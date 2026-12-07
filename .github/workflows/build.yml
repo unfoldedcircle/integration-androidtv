@@ -91,7 +91,7 @@ jobs:
             bash -c \
             "cd /workspace && \
               python -m pip install -r requirements.txt && \
-              pyinstaller --clean --onedir --name intg-androidtv src/driver.py"
+              pyinstaller --clean --onedir --strip --name intg-androidtv src/driver.py"
 
       - name: Add version
         run: |
