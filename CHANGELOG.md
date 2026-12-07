@@ -10,6 +10,18 @@ _Changes in the next release_
 
 ---
 
+## v0.10.1 - 2026-12-07
+### Changed
+- Update ucapi to 0.8.0.
+- Update androidtvremote2 to 0.3.3 ([#188](https://github.com/unfoldedcircle/integration-androidtv/pull/188)).
+- Update pychromecast to 14.1.1 ([#183](https://github.com/unfoldedcircle/integration-androidtv/pull/183), [#186](https://github.com/unfoldedcircle/integration-androidtv/pull/186)).
+- Update pillow to 13.0.0 ([#179](https://github.com/unfoldedcircle/integration-androidtv/pull/179)).
+- Update sanitize-filename to 1.3.0 ([#184](https://github.com/unfoldedcircle/integration-androidtv/pull/184), [#192](https://github.com/unfoldedcircle/integration-androidtv/pull/192)).
+- Update PyInstaller build image to 0.8.1.
+- Ignore pyee >= 14 in dependabot (dropped Python 3.11 support).
+- Update GitHub Actions dependencies ([#175](https://github.com/unfoldedcircle/integration-androidtv/pull/175), [#176](https://github.com/unfoldedcircle/integration-androidtv/pull/176), [#177](https://github.com/unfoldedcircle/integration-androidtv/pull/177), [#181](https://github.com/unfoldedcircle/integration-androidtv/pull/181), [#187](https://github.com/unfoldedcircle/integration-androidtv/pull/187)).
+- Update pylint to 4.1.4 ([#178](https://github.com/unfoldedcircle/integration-androidtv/pull/178), [#191](https://github.com/unfoldedcircle/integration-androidtv/pull/191)).
+
 ## v0.10.0 - 2026-10-19
 ### Changed
 - Update pyinstaller, websockets and zeroconf packages ([#174](https://github.com/unfoldedcircle/integration-androidtv/pull/174)).
