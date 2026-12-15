@@ -88,3 +88,40 @@ Every known defect, quirk and open request that touches a baseline capability, w
 | D-DC-4 | Shared identity files that are leftovers | Files of an aborted pairing look like the files of a single-device version and trigger the completion at every start. | **Fix** | Follows from D-DP-1: a pairing in progress no longer writes shared files. |
 | D-DC-5 | Completing device information at start | Runs before the driver accepts connections and waits up to about 20 seconds per unreachable TV; also resets the internet metadata option to off. | **Fix** | The baseline: completed on connection, never delaying the start. |
 | D-DC-6 | Local experiments with more members (`backoff_*`) | Not in a released version. | **Keep**: ignored like any unknown member. | — |
+
+## media-player-entity
+
+| Id | Item | Python driver today | Decision | Note |
+|---|---|---|---|---|
+| D-MP-1 | Google Cast features leak to other TVs | The features are appended to a list that TVs with the same profile share. Once one TV has the option, every TV with that profile shows the seven features, and each further TV with the option appends them once more. | **Fix** | Only visible with more than one TV. |
+| D-MP-2 | `media_type` is never sent | The value is set from Google Cast, but it is not in the list of attributes that are passed on as changes; the Remote only sees the initial empty value. | **Fix** | Detail in batch 5. |
+| D-MP-3 | Every app in the foreground is `PLAYING` | Without Google Cast the driver cannot know whether something plays; any app that is neither home screen nor screensaver is reported as `PLAYING`. | **Open** — proposed: **Keep**. `ON` would be more honest, but the Remote shows the media controls for `PLAYING`, and users' pages rely on it. | The plan asks for a decision in this stage. |
+| D-MP-4 | State after switching on | The power report sets `ON` even when an app is in the foreground; the state becomes `PLAYING` only with the next app report. A power report "off" for a TV on the home screen is sent as `OFF` correctly. | **Fix**: when on, the state follows the foreground app at once. | — |
+| D-MP-5 | State at subscription | Only `ON`, `OFF` or `UNAVAILABLE` from the power state; the state by app follows with the next report of the TV. After a connection, `UNKNOWN` until then. | **Fix**: the state the driver already knows is reported. | — |
+| D-MP-6 | Why the app name is also the title | Marked as a question in the code. It gives the media widget of the Remote a text when no media information exists. | **Keep** | — |
+| D-MP-7 | Media information of the app before stays (#76, #149) | Home screen and screensaver clear it. A change from one app to another keeps title, artist, album and image that came from Google Cast, until Google Cast reports something else. Regression reported for 0.8.5. | **Fix** in M6 | The Google Cast part is specified in batch 5. |
+| D-MP-8 | `volume` and `seek` without parameters | Raise an error inside the driver instead of answering "bad request". The range of `volume` is only checked when Google Cast is connected. | **Fix** | The SDK checks parameters before the driver sees the command; to be confirmed in M3. |
+| D-MP-9 | Seek rejected in the web configurator (#104) | Not a driver defect; confirmed as a defect of the web configurator. | **Drop** from the migration; stays with the Remote. | — |
+
+## app-launching
+
+| Id | Item | Python driver today | Decision | Note |
+|---|---|---|---|---|
+| D-AL-1 | The source list is missing after setup (#78) | The list is sent when the connection is established and is not part of the entity as it is created, so it is lost when the entity is configured later. A restart helps. | **Fix**: the list is part of the entity from the start. | — |
+| D-AL-2 | The app tables are part of the program (#50, #162, PR requests for single apps) | Adding an app needs a release. | **Fix** the form, **Defer** the feature: in the Rust driver the three tables are data files shipped with the driver, like the profiles; letting a user add or upload apps (#50) stays for after the cutover. Requests for single apps (#162) are data changes and can go into the Python driver too. | The baseline specifies the content of the tables as shipped today. |
+| D-AL-3 | Reading the installed apps (#59, #49, PR 77) | Not possible with the remote protocol; would need the SHIELD TCP protocol or ADB. | **Defer** | Out of scope of the migration (plan, section 7). |
+| D-AL-4 | Names in the lists differ | The source list says `Youtube`, `Arte`, `Ziggo`, `1und1`; the reported source says `YouTube`, `ARTE`, `Ziggo GO TV`, `1und1 TV`. The Remote cannot mark the running app in its list. Selection is case sensitive. | **Open** — proposed: **Keep** the names of the source list, since users' buttons and activities hold them, and **Fix** the reported source to use the name of the source list where the app is in it. | A change of a name in the source list would break stored commands. |
+| D-AL-5 | Inputs are a "test function" | Selectable by name but not listed; most keys only work on TVs, not on streaming boxes. The same keys can be put on buttons through a profile. | **Keep** | — |
+| D-AL-6 | A link the TV cannot open | Answered "ok"; nothing happens on the TV. | **Keep** | Protocol limit. |
+| D-AL-7 | Name parts match too much | `apple` names Apple Music variants and any other package with "apple" in it `Apple TV`; `videomanager` names forks of SmartTube `YouTube`. | **Keep** | Data; corrected by entries in the table of identifiers. |
+| D-AL-8 | Home screens of other launchers | Four launchers and two screensavers are known. Any other launcher counts as an app and is reported as `PLAYING`; `com.spocky.projengmenu` has no name and shows its identifier. | **Keep** as data; a name for the Projectivity launcher is added. | — |
+
+## power-and-volume
+
+| Id | Item | Python driver today | Decision | Note |
+|---|---|---|---|---|
+| D-PV-1 | Power state not yet known | Right after connecting, before the TV reported its power state, `on` sends the power key and `off` does nothing. | **Keep** | The window is short; the TV reports its state as part of connecting. |
+| D-PV-2 | Switching on a TV that is not reachable | No Wake-on-LAN. A TV that closes its connection when off cannot be switched on. | **Keep**; Wake-on-LAN **Defer**. | Most Android TVs keep the connection in standby. |
+| D-PV-3 | Mute through Google Cast | The driver toggles its own idea of the mute state, which the TV's reports overwrite; the two can disagree, and the command then does nothing audible. | **Fix**: toggles the state Google Cast reports. | M6. |
+| D-PV-4 | The `volume` feature is offered without Google Cast | The built-in default profile has the feature; the shipped profiles do not (D-CM-3). The command works with a Google Cast connection even when the option "Google Cast volume" is off, and answers "service unavailable" otherwise. | **Open** — proposed: **Fix**: the feature is offered exactly when the option "Google Cast volume" is enabled, and the command follows the option. | Changes what the entity offers; needs a decision. |
+| D-PV-5 | Reported volume is not a percentage | The level the TV reports is passed on as it is (for example 10 of 25 shows as 10). With the option "Google Cast volume" the first value is a fraction from 0 to 1. Volume changes reported by Google Cast are not passed on. | **Fix**: always a percentage. | The plan asks for a decision in this stage; proposed with the batch. |

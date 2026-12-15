@@ -29,10 +29,11 @@ decide every disposition marked "Open".
 
 ## 4. Batch 4 — entity
 
-- [ ] 4.1 Spec `media-player-entity`
-- [ ] 4.2 Spec `app-launching`
-- [ ] 4.3 Spec `power-and-volume`
-- [ ] 4.4 Traceability, dispositions, review
+- [x] 4.1 Spec `media-player-entity`
+- [x] 4.2 Spec `app-launching`
+- [x] 4.3 Spec `power-and-volume`
+- [x] 4.4 Traceability and dispositions
+- [ ] 4.5 Review; decide D-MP-3, D-AL-4, D-PV-4
 
 ## 5. Batch 5 — optional features
 

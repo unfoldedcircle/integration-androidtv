@@ -111,3 +111,48 @@ identifiers change with the SDK's standard setup flow (D-DS-1).
 | The identity of the first single-device versions is used | `src/config.py:173-179`, `:300-302`, `:348-382`; PR 35, #37 | D-DC-4 |
 | Missing device information is completed from the TV | `src/config.py:286-346`; `src/driver.py:423-425`; `src/setup_flow.py:148-150`; #37 | D-DC-5 |
 | An unreadable device list does not stop the driver | `src/config.py:253-284` | — |
+
+## media-player-entity
+
+| Requirement | Evidence | Disposition |
+|---|---|---|
+| Every configured TV has one media-player entity | `src/media_player.py:26-40`; `src/config.py:23-30`; `src/driver.py:320-343` | — |
+| Google Cast media information adds features | `src/profiles.py:76-84`, `:259-261`; PR 56 | D-MP-1 |
+| The entity reports its attributes | `src/tv.py:398-414`; `src/media_player.py:85-115` | D-MP-2 |
+| The state follows the TV | `src/tv.py:715-733`, `:786`, `:805-816`; `src/apps.py:4-18` | D-MP-3, D-MP-4 |
+| The state is known as soon as the Remote uses the entity | `src/driver.py:92-120`, `:150-170`; `src/util.py:78-89` | D-MP-5 |
+| Only changes are reported | `src/media_player.py:85-115`; `src/util.py:64-75`; `src/driver.py:205-231` | D-MP-2 |
+| The title shows the app when nothing else is known | `src/tv.py:375-382`, `:771-797`, `:257-258` | D-MP-6 |
+| Media information does not outlive what it describes | `src/tv.py:718-733`, `:1091-1099`; #76, #149 | D-MP-7 |
+| Commands with parameters are checked | `src/media_player.py:43-83`; `src/tv.py:1161-1173` | D-MP-8 |
+
+## app-launching
+
+| Requirement | Evidence | Disposition |
+|---|---|---|
+| The entity offers a list of apps as sources | `src/tv.py:584`, `:847-854`; `src/apps.py:23-55`; #78 | D-AL-1, D-AL-2 |
+| Built-in apps | `src/apps.py:23-55`; #162 | D-AL-2, D-AL-3 |
+| A selected source is resolved in a fixed order | `src/tv.py:904-915` | D-AL-4 |
+| Any link or package identifier can be opened | `src/tv.py:915`, `:955-959` | — |
+| TV inputs can be selected by name | `src/inputs.py:8-23`; `src/tv.py:961-969` | D-AL-5 |
+| The result of a selection tells whether it was sent | `src/tv.py:129-171`, `:955-959` | D-AL-6 |
+| The foreground app is reported as the source | `src/tv.py:818-825`, `:773` | — |
+| The foreground app is named in a fixed order | `src/tv.py:734-771` | D-AL-4 |
+| Known package identifiers | `src/apps.py:60-107` | D-AL-2 |
+| Known name parts | `src/apps.py:112-122` | D-AL-7 |
+| Home screen and screensaver are recognised | `src/apps.py:4-18`; `src/tv.py:718-733` | D-AL-8 |
+
+## power-and-volume
+
+| Requirement | Evidence | Disposition |
+|---|---|---|
+| On and off only press the power key when needed | `src/tv.py:883-902`; `src/media_player.py:64-67` | D-PV-1 |
+| Toggle always presses the power key | `src/profiles.py:28`; `src/tv.py:856-881` | — |
+| On and off need a connection | `src/tv.py:129-171`, `:355-358` | D-PV-2 |
+| The power state is reported by the TV | `src/tv.py:801-816` | — |
+| Volume commands press the volume keys | `src/tv.py:1128`, `:1146`, `:1159`; `src/profiles.py:35-37` | — |
+| Google Cast volume changes the volume by a step | `src/tv.py:1112-1159`; PR 73 | D-PV-3 |
+| Volume commands fall back to keys | `src/tv.py:1114-1115`, `:1128` | — |
+| Setting a volume needs Google Cast | `src/tv.py:1161-1173`; `src/profiles.py:168` | D-PV-4 |
+| Volume and mute are reported | `src/tv.py:384-391`, `:412-413`, `:827-832` | D-PV-5 |
+| A failed Google Cast command is an error | `src/tv.py:1125-1127`, `:1143-1145`, `:1156-1158`, `:1170-1173` | — |
