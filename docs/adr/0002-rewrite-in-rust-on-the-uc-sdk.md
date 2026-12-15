@@ -43,6 +43,9 @@ Rewrite the driver in **Rust** on **`ucr-integration`**, with **Tokio** as the o
    changed or its maintainers decide; the driver does not work around it. The final release waits
    for a tagged SDK release.
 6. **The Rust driver lives on the long-lived `rust` branch** until it replaces the Python driver.
+   The branch shares its history with `main`; the Python code is removed from it at the start.
+   At the cutover `rust` is merged into `main`, and the Python driver continues on a
+   maintenance branch.
    `main` stays the Python driver. It gets bug fixes and, at most, small additions; a change
    there to specified behaviour comes with a spec delta. Specs and ADRs land on `main`.
 7. **Pre-releases install next to the Python driver** under their own driver id and client name.
@@ -76,7 +79,8 @@ Alternatives considered:
   CLI lets community members test devices we do not have.
 - `rustls` has no legacy TLS. A TV that offers nothing newer cannot connect, and there is no
   fallback. This is tested on real devices before the design is fixed.
-- Two code bases until the cutover, and a long-lived branch that has to follow `main`.
+- Two code bases until the cutover, and a long-lived branch that has to follow `main`. A Python
+  fix on `main` conflicts with its deletion on `rust` at every merge; the resolution is fixed.
 - The SDK may change under us; every revision bump is deliberate work.
 - Existing installations must upgrade without pairing again. The import of the Python driver's
   configuration and identities is part of the release gate.

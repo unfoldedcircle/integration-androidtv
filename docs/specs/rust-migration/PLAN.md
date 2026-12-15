@@ -176,7 +176,7 @@ one or a few PRs. Order is by dependency; M5–M7 are independent of each other.
 | **M5** `voice` | Voice-assistant entity and transport | per S5 |
 | **M6** `cast-media-info` | Cast status, metadata, seek, Cast volume | per S4 |
 | **M7** `app-metadata` | Play Store lookup, icon cache, image delivery per S6 | per S6 |
-| **M8** `cutover` | Remove Python sources and tooling, docs, README, release pipeline switch, changelog, version bump | `driver-runtime`, `packaging-release` |
+| **M8** `cutover` | Switch to the real driver id and client name, release pipeline, docs and README, changelog, version; take a maintenance branch off `main` and merge `rust` into `main` | `driver-runtime`, `packaging-release` |
 
 Pre-releases are custom-integration archives under a distinct `driver_id`, installable
 next to the Python driver: alphas from M3/M4, betas once M5–M7 are in. The final
@@ -254,7 +254,7 @@ Then: release, with Python kept on a maintenance branch for one release cycle as
 | # | Decision | Consequence for the plan |
 |---|---|---|
 | Q1 | Build on the moving SDK with a **pinned revision**. | Rev bumps are deliberate, one per change at most. Whether cutover additionally waits for a tagged SDK release is still open (Q1b). |
-| Q2 | **Long-lived branch** for the Rust work. | Supersedes the side-by-side recommendation. Python stays alone on `main`. OpenSpec bootstrap and baseline specs (Stages 1–2) also land on the branch unless decided otherwise (Q2b). The branch is rebased/merged from `main` regularly; M8 merges it. |
+| Q2 | **Long-lived branch** for the Rust work. | Supersedes the side-by-side recommendation. Python stays alone on `main`. OpenSpec bootstrap and baseline specs (Stages 1–2) also land on the branch unless decided otherwise (Q2b). `main` is merged into the branch regularly; M8 merges the branch into `main`. See "Branches" below. |
 | Q3 | Connection management uses an **explicit state machine**. | The Rust driver carries spec 001's pure FSM (states, triggers, intents, INV-1..7) rather than relying only on the SDK `Supervisor`. Spike S2 determines how the two compose (FSM driving `DeviceHandle::set_connection` directly, or FSM inside a `Supervisor` link); if they conflict, that is an SDK question, not a workaround. Fate of Python PR 155 still open (Q3b). |
 | Q5 | **SDK standard setup flow**, with additional screens only where required. | Screens and field ids change; backup/restore is added. M4 lists each extra screen with its justification. |
 | Q6 | **Pairing may be part of the backup.** | Client certificate and key move into the device record. One-time import from `config.json` + PEM files; old files left untouched for rollback. Backup text contains secrets — to be stated in the setup UI text and the docs. |
@@ -276,6 +276,21 @@ Second round (2026-12-15):
 | Q11 | Stay **MPL-2.0** with file headers. | Upstream protos keep their own attribution (NOTICE). |
 | Q12 | **Distinct driver id for now**, so the Rust driver installs as a custom integration in parallel to the Python one. | Raises Q14–Q16 below. The switch to the real id is part of M8. |
 | Q13 | Plan stays under `docs/specs/rust-migration/`. | — |
+
+### Branches (decided 2026-12-15)
+
+- **`rust` shares its history with `main`, and the Python driver is removed from it at the
+  start** (PR #202), not at the cutover. The tree of the rewrite shows the rewrite; the Python
+  code is read on `main`.
+- What both drivers share stays on `rust`: device profiles, `driver.json`, the user
+  documentation, the changelog, the licence, and `openspec/` once it is merged from `main`.
+- **Merging `main` into `rust`** brings specs, ADRs and shared files. A Python fix on `main`
+  then conflicts ("modified there, deleted here"); the resolution is always to keep the deletion.
+- **Cutover:** a maintenance branch (`python`) is taken off `main`, then `rust` is merged into
+  `main` with every conflict resolved in favour of `rust`. `main` keeps one continuous history
+  and every link to it keeps working.
+- Rejected: an orphan branch with a new history (loses history and blame of what is shared, and
+  specs could not be merged from `main`), and a new repository (loses issues and releases).
 
 ## 8. Open questions for refinement
 
@@ -309,8 +324,9 @@ musl), decided from S3 measurements.
 | Stage | State |
 |---|---|
 | 1 OpenSpec bootstrap | Draft PR #198 to `main` |
-| 2 Baseline specs | Draft PR #199, stacked on #198. Batch 1 of 7 (`command-mapping`) is written; its form and two dispositions await review. |
+| 2 Baseline specs | Draft PR #199, stacked on #198. Batches 1 and 2 of 7 are written and reviewed. |
 | 3 Spikes | S1: draft PR #200 to `rust` — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S2–S6 not started. |
+| — Python removed from `rust` | Draft PR #202, stacked on #200 |
 | 4 Migration changes | Blocked on gate G1 |
 
 Pull requests stay drafts while the migration is in progress.
@@ -319,6 +335,6 @@ Pull requests stay drafts while the migration is in progress.
 
 | Task | Note |
 |---|---|
-| **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail. Needs prebuilt `atv-probe` binaries for Linux, macOS and Windows, and a call for testers. |
+| **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail. The binaries are built by CI for Linux, macOS and Windows (#200). Outstanding: merge #200, publish the pre-release with a tag `atv-probe-v<version>`, and the call for testers. `atv-probe` pairs on its own; testers need nothing from an existing installation. |
 | Run `atv-probe` on SHIELD, onn and Chromecast | Expected to work; still needed for the existing-pairing check and the parallel-pairing check (Q14). Not possible at the moment. |
-| Baseline review | Form approved, D-CM-1 and D-CM-2 decided (2026-12-15). Batches 2–7 to write. |
+| Baseline review | Batches 1 and 2 written, their form approved and all their dispositions decided (2026-12-15). Batches 3–7 to write. |
