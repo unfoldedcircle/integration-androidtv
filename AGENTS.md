@@ -10,7 +10,7 @@ The driver is being rewritten from Python to Rust
 ([ADR 0002](docs/adr/0002-rewrite-in-rust-on-the-uc-sdk.md),
 [migration plan](docs/specs/rust-migration/PLAN.md)).
 
-- **`main`** is the released Python driver (`src/`, Python 3.11). It receives fixes only.
+- **`main`** is the released Python driver (`src/`, Python 3.11). It gets bug fixes and, at most, small additions. A change to behaviour the specs describe comes with a spec delta, so the Rust driver follows.
 - **`rust`** is the long-lived branch of the Rust driver.
 - Specs (`openspec/`) and ADRs (`docs/adr/`) land on `main` and hold for both.
 

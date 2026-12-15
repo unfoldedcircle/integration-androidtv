@@ -13,7 +13,8 @@ context: |
   research behind them are in docs/specs/rust-migration/ (PLAN.md, research.md); the decision
   itself is ADR 0002.
   - `main` holds the released Python driver (Python 3.11, `ucapi`, `androidtvremote2`,
-    `pychromecast`). It receives fixes only.
+    `pychromecast`). It gets bug fixes and, at most, small additions; a change to behaviour
+    the specs describe comes with a spec delta, so the Rust driver follows.
   - The long-lived `rust` branch holds the Rust driver: edition 2024, Tokio, the
     `ucr-integration` SDK (https://github.com/unfoldedcircle/integration-rust-sdk) pinned to a
     revision, `tracing` for logging. Actix is not used.

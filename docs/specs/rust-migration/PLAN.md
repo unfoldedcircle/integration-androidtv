@@ -51,7 +51,9 @@ migrate. I agree with the order, with four adjustments.
   question to the maintainer, recorded in the change's design. Never a local hack.
 - **Parity first, improvements second.** A migration change either reproduces a baseline
   requirement or carries an explicit spec delta. No silent behaviour change.
-- **Python stays releasable** until cutover; only fixes, no features (see Q2).
+- **Python stays releasable** until cutover. The intent is bug fixes only; small additions
+  may still happen if the migration takes long. Whatever changes specified behaviour on `main`
+  comes with a spec delta, which keeps the baseline current and tells the Rust side what to follow.
 - **Idiomatic Tokio:** one task per device owning its state, `mpsc` inbox with `oneshot`
   replies, `watch` for state, `CancellationToken`/`JoinSet` for lifetime, futures stay
   `Send`. No `Arc<Mutex<…>>` sprawl, no re-created actor framework, no globals.
@@ -264,7 +266,7 @@ Second round (2026-12-15):
 |---|---|---|
 | Q1b | Final release waits for a **tagged SDK release**. | Part of gate G2. |
 | Q2b | OpenSpec bootstrap and baseline specs land on **`main`**. | Stages 1–2 are PRs to `main`; the long-lived branch carries code and the migration changes. |
-| Q3b | **Park Python PR 155.** Python receives fixes only. | The state machine is implemented once, in Rust. |
+| Q3b | **Park Python PR 155.** Python gets bug fixes; small additions are not ruled out (2026-12-15). | The state machine is implemented once, in Rust. Additions on `main` carry a spec delta. |
 | Q3c | If a state machine **crate** is used, it is the **same one the SDK uses** (`rust-fsm`, used there for the standard setup flow). | M3's design decides crate vs. plain `enum` + `match`. To check there: spec 001's transitions emit a *list* of intents per transition, which must map cleanly onto the crate's output model; if it does not, the choice comes back as a question. |
 | Q4 | **Full parity at the final release**; **alpha and beta releases** before it. | Alphas from M3/M4, betas once M5–M7 are in. |
 | Q4b | Google Cast: use an **existing Rust crate; which one is TBD**. | S4 compares the candidates (`oxicast`, `rust_cast`, `cast-sender`; research §5) on runtime fit, TLS backend, passive status listening and maintenance. Writing an own client is only the fallback if none is acceptable. |
@@ -308,7 +310,15 @@ musl), decided from S3 measurements.
 |---|---|
 | 1 OpenSpec bootstrap | Draft PR #198 to `main` |
 | 2 Baseline specs | Draft PR #199, stacked on #198. Batch 1 of 7 (`command-mapping`) is written; its form and two dispositions await review. |
-| 3 Spikes | S1: draft PR #200 to `rust` — protocol crate and `atv-probe`, tested against a simulated TV only. **Device runs on SHIELD, onn and Chromecast are outstanding**, and with them the answers S1 exists for. S2–S6 not started. |
+| 3 Spikes | S1: draft PR #200 to `rust` — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S2–S6 not started. |
 | 4 Migration changes | Blocked on gate G1 |
 
 Pull requests stay drafts while the migration is in progress.
+
+### Open tasks
+
+| Task | Note |
+|---|---|
+| **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail. Needs prebuilt `atv-probe` binaries for Linux, macOS and Windows, and a call for testers. |
+| Run `atv-probe` on SHIELD, onn and Chromecast | Expected to work; still needed for the existing-pairing check and the parallel-pairing check (Q14). Not possible at the moment. |
+| Baseline review | Form approved, D-CM-1 and D-CM-2 decided (2026-12-15). Batches 2–7 to write. |

@@ -61,7 +61,9 @@ The roadmap is [docs/specs/rust-migration/PLAN.md](specs/rust-migration/PLAN.md)
 - The behaviour of the Python driver is captured first, as a baseline change that is archived
   into the living specs. A migration change then only carries what it deliberately does
   differently.
-- `main` receives fixes only until the Rust driver replaces the Python one.
+- Until the Rust driver replaces the Python one, `main` gets bug fixes and, at most, small
+  additions. A change there to behaviour the specs describe comes with a spec delta, so the
+  Rust driver follows it.
 
 ## Applying a change
 

@@ -43,7 +43,8 @@ Rewrite the driver in **Rust** on **`ucr-integration`**, with **Tokio** as the o
    changed or its maintainers decide; the driver does not work around it. The final release waits
    for a tagged SDK release.
 6. **The Rust driver lives on the long-lived `rust` branch** until it replaces the Python driver.
-   `main` stays the Python driver and receives fixes only. Specs and ADRs land on `main`.
+   `main` stays the Python driver. It gets bug fixes and, at most, small additions; a change
+   there to specified behaviour comes with a spec delta. Specs and ADRs land on `main`.
 7. **Pre-releases install next to the Python driver** under their own driver id and client name.
    The final release takes over the Python driver's id, configuration and pairings, and requires
    full feature parity.
