@@ -224,7 +224,7 @@ Then: release, with Python kept on a maintenance branch for one release cycle as
 | ATV Remote v2 client | Own crate. No published Rust crate covers pairing + remote + voice. | Confirm in S1 |
 | Protobuf | `prost`, generated code committed (no `protoc` at build time) | Proposal |
 | TLS | `tokio-rustls` with custom server-cert verifier; `x509-parser` for peer key and name/MAC | Confirm in S1 |
-| Crypto provider | Exactly one; ring vs aws-lc-rs depends on S1/S3/S4 | Open |
+| Crypto provider | Exactly one: `aws-lc-rs`. rustls deprecated its `ring` provider in 0.23.48, which supersedes the survey's recommendation in research §5. Cross-build of its C code is checked in S3. | Found in S1; ADR pending |
 | mDNS | Through the SDK's discovery API (`mdns-sd`, same daemon) | Confirm in S2 |
 | Cast | An existing crate behind our own trait; which one is TBD | Open (S4) |
 | Connection state machine | Explicit FSM from spec 001; `rust-fsm` (the SDK's crate) if a crate is used | M3 design |
@@ -306,9 +306,9 @@ musl), decided from S3 measurements.
 
 | Stage | State |
 |---|---|
-| 1 OpenSpec bootstrap | Draft PR to `main` (`docs/adopt-openspec`) |
-| 2 Baseline specs | Not started |
-| 3 Spikes | Not started; S1 with the diagnostic CLI is first, on `rust` |
+| 1 OpenSpec bootstrap | Draft PR #198 to `main` |
+| 2 Baseline specs | Draft PR #199, stacked on #198. Batch 1 of 7 (`command-mapping`) is written; its form and two dispositions await review. |
+| 3 Spikes | S1: draft PR #200 to `rust` — protocol crate and `atv-probe`, tested against a simulated TV only. **Device runs on SHIELD, onn and Chromecast are outstanding**, and with them the answers S1 exists for. S2–S6 not started. |
 | 4 Migration changes | Blocked on gate G1 |
 
 Pull requests stay drafts while the migration is in progress.
