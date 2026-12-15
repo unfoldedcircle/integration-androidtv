@@ -37,10 +37,11 @@ decide every disposition marked "Open".
 
 ## 5. Batch 5 — optional features
 
-- [ ] 5.1 Spec `cast-media-info`
-- [ ] 5.2 Spec `app-metadata`
-- [ ] 5.3 Spec `voice-assistant`
-- [ ] 5.4 Traceability, dispositions, review
+- [x] 5.1 Spec `cast-media-info`
+- [x] 5.2 Spec `app-metadata`
+- [x] 5.3 Spec `voice-assistant`
+- [x] 5.4 Traceability and dispositions
+- [ ] 5.5 Review; decide D-CI-2, D-VA-2
 
 ## 6. Batch 6 — protocol
 

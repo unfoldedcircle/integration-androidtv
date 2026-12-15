@@ -125,3 +125,36 @@ Every known defect, quirk and open request that touches a baseline capability, w
 | D-PV-3 | Mute through Google Cast | The driver toggles its own idea of the mute state, which the TV's reports overwrite; the two can disagree, and the command then does nothing audible. | **Fix**: toggles the state Google Cast reports. | M6. |
 | D-PV-4 | The `volume` feature is offered without Google Cast | The built-in default profile has the feature; the shipped profiles do not (D-CM-3). The command works with a Google Cast connection even when the option "Google Cast volume" is off, and answers "service unavailable" otherwise. | **Open** — proposed: **Fix**: the feature is offered exactly when the option "Google Cast volume" is enabled, and the command follows the option. | Changes what the entity offers; needs a decision. |
 | D-PV-5 | Reported volume is not a percentage | The level the TV reports is passed on as it is (for example 10 of 25 shows as 10). With the option "Google Cast volume" the first value is a fraction from 0 to 1. Volume changes reported by Google Cast are not passed on. | **Fix**: always a percentage. | The plan asks for a decision in this stage; proposed with the batch. |
+
+## cast-media-info
+
+| Id | Item | Python driver today | Decision | Note |
+|---|---|---|---|---|
+| D-CI-1 | A lost Google Cast connection is not re-established | It is opened when the remote connection is established and when the TV reports "on". When it is lost in between, media information stops and the volume commands fall back to keys until the TV is switched off and on ("Google cast sometimes disconnects"). | **Fix** in M6 | The retry policy is part of the design of M6; it must not affect the remote connection. |
+| D-CI-2 | The app report and Google Cast disagree about the state | An app report always sets `PLAYING`, also when Google Cast reported `PAUSED` a moment ago; a Google Cast report "idle" sets `ON` while an app is in the foreground. The last report wins. | **Open** — proposed: **Fix**: while Google Cast reports a playback state for the app in the foreground, that state is shown; otherwise the state by app (D-MP-3). | Depends on the decision on D-MP-3. |
+| D-CI-3 | Media information of the app before (#76, #149) | See D-MP-7. | **Fix** in M6 | — |
+| D-CI-4 | Position after seeking | A jump of the position is only reported with the next interval of 30 seconds, unless the playback state changes. | **Fix**: a position that differs from the expected one by more than a few seconds is reported at once. | The threshold is a design value of M6. |
+| D-CI-5 | Artwork the Remote cannot load (#79, #81) | The address is passed on; a Plex server with a self-signed certificate or an address the Remote cannot reach shows no image. Earlier versions downloaded the image and retried without limit (#81). | **Keep**: the address is passed on. #81 no longer applies to artwork; for icons see D-AM-4. | — |
+| D-CI-6 | Which Rust crate speaks Google Cast | `pychromecast`, with its own threads. | Decided in spike S4 with an ADR. | Not a baseline matter. |
+
+## app-metadata
+
+| Id | Item | Python driver today | Decision | Note |
+|---|---|---|---|---|
+| D-AM-1 | How the store is read | By reading the web page of the Google Play store with `google-play-scraper`; there is no official interface. Language and country are the defaults of that library (English, US). | **Keep** the source; the way to read it is decided in spike S6. | Fragile by nature: a change of the page breaks the lookup. The baseline makes that harmless (failed lookup). |
+| D-AM-2 | Icon wins over the Android TV image only with the option | Without the option the image is always the Android TV image when there is no artwork. | **Keep** | — |
+| D-AM-3 | What is kept never expires | `external_cache/app_metadata.json` and `external_cache/icons/` in the data directory; never refreshed, never limited in size. | **Keep**; the kept data of the Python driver is not imported, the Rust driver looks the apps up again. | Not part of a backup. |
+| D-AM-4 | Failed lookups are repeated without limit (#81) | An app that is not in the store is looked up at every change to it; the lookup has no time limit of its own besides 10 seconds for the icon. | **Fix**: a failed lookup is remembered for a time and the whole lookup is limited in time. | Values are design values of M7. |
+| D-AM-5 | Where the Android TV image lives | `icons/androidtv.png` in the configuration directory, read once at the first connection; a user can replace it. | **Keep** the image; **Drop** that it is a file a user replaces: it is built into the driver. | Not documented as a feature. |
+| D-AM-6 | The option is reset by the completion of device information | See D-DC-5. | **Fix** | — |
+
+## voice-assistant
+
+| Id | Item | Python driver today | Decision | Note |
+|---|---|---|---|---|
+| D-VA-1 | Entity for a TV that turns out not to support voice | At start the support is unknown, so the entity is offered whenever the option is on; it is not withdrawn when the TV then reports no support. | **Keep** | The start then fails with an error event. |
+| D-VA-2 | The first attempt fails on SHIELD (#133) | Reported: the voice bar appears, the Remote shows an error after about 2 seconds, the second attempt works. Probably the TV needs longer than 2 seconds to start its voice search the first time. | **Open** — proposed: **Fix** in M5 by a time limit found in a device test; the baseline states the intended result. | Cannot be confirmed without the device; if it is a limit of the TV, the requirement is changed by a spec delta. |
+| D-VA-3 | Audio is collected and sent at the end | Everything the Remote sends is collected and passed to the TV in one piece after the end, followed by 4096 zero bytes. The TV hears nothing while the user speaks. | **Keep** the result; whether the Rust driver passes audio on as it arrives is decided in the design of M5 with a device test. | The zero bytes are a workaround whose reason is not recorded. |
+| D-VA-4 | Two events after an interrupted stream | The error is followed by "finished". | **Fix**: one event. | — |
+| D-VA-5 | Sessions are kept per Remote connection and identifier | A session whose audio never arrives stays open on the TV until the same identifier is started again; a second start with another identifier fails with "unexpected error" because the TV allows one session. | **Fix**: a session without audio is ended after a time limit and when the Remote disconnects. | Value is a design value of M5. |
+| D-VA-6 | Voice is a preview | Labelled "Preview feature" in the setup. | **Keep** the label until the device tests of M5 are done. | — |

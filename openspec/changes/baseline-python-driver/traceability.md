@@ -156,3 +156,46 @@ identifiers change with the SDK's standard setup flow (D-DS-1).
 | Setting a volume needs Google Cast | `src/tv.py:1161-1173`; `src/profiles.py:168` | D-PV-4 |
 | Volume and mute are reported | `src/tv.py:384-391`, `:412-413`, `:827-832` | D-PV-5 |
 | A failed Google Cast command is an error | `src/tv.py:1125-1127`, `:1143-1145`, `:1156-1158`, `:1170-1173` | — |
+
+## cast-media-info
+
+| Requirement | Evidence | Disposition |
+|---|---|---|
+| Google Cast is only used when the option is enabled | `src/tv.py:592-622`; PR 56 | — |
+| Google Cast follows the remote connection | `src/tv.py:588-589`, `:805-809`, `:706-710`; PR 142 | D-CI-1 |
+| Google Cast never blocks the remote control | `src/tv.py:600-622`, `:624-629`; PR 142 | D-CI-1 |
+| Media information is taken from Google Cast | `src/tv.py:986-1027`, `:1081-1089`, `:375-382` | D-CI-3 |
+| The media type is taken from Google Cast | `src/tv.py:108-113`, `:1036-1041` | D-MP-2 |
+| The playback state is taken from Google Cast | `src/tv.py:115-121`, `:988-999` | D-CI-2 |
+| The position is reported at intervals | `src/tv.py:1017-1034` | D-CI-4 |
+| The artwork is the first image Google Cast reports | `src/tv.py:1043-1057`; #79, #81 | D-CI-5 |
+| Large Plex artwork is requested smaller | `src/external_metadata.py:239-305`; `tests/test_external_metadata.py` | — |
+| Seeking uses Google Cast | `src/tv.py:1101-1110`; `src/media_player.py:80-81`; #104 | D-MP-8, D-MP-9 |
+
+## app-metadata
+
+| Requirement | Evidence | Disposition |
+|---|---|---|
+| Nothing is looked up unless the option is enabled | `src/tv.py:755-759`; `src/config.py:47-72`; PR 66 | — |
+| Name and icon are looked up by package identifier | `src/external_metadata.py:183-236`; `src/tv.py:718-771` | D-AM-1 |
+| The icon of the app is shown while there is no artwork | `src/tv.py:775-797`, `:1050-1057`; `src/external_metadata.py:97-172` | D-AM-2 |
+| What was found is kept | `src/external_metadata.py:27-95`, `:219-234` | D-AM-3 |
+| A failed lookup has no other effect | `src/external_metadata.py:183-200`, `:236`; #81 | D-AM-4 |
+| The Android TV image comes with the driver | `src/tv.py:257-258`; `config/icons/androidtv.png`; `src/external_metadata.py:67-72`, `:150-172` | D-AM-5 |
+| Image data is not written to the log | `src/util.py:20-62`; `src/driver.py:213-216` | — |
+
+## voice-assistant
+
+| Requirement | Evidence | Disposition |
+|---|---|---|
+| A TV with voice has a voice-assistant entity | `src/driver.py:333-337`; `src/voice_command.py:79-103`; `src/config.py:23-30`; PR 120 | D-DS-4, D-VA-1 |
+| The entity states the audio it takes | `src/voice_command.py:45-47`, `:96-100` | — |
+| The state follows the TV | `src/voice_command.py:60-76`, `:136-150` | — |
+| Starting a session opens the voice search on the TV | `src/voice_command.py:105-134`, `:152-163`; `androidtvremote2` 0.3.3 `remote.py:207-244` | — |
+| A start that cannot be served is rejected | `src/voice_command.py:116-134` | — |
+| A TV that does not get ready ends the session with an error | `src/voice_command.py:164-184`; `androidtvremote2` 0.3.3 `remote.py:43`; #133 | D-VA-2 |
+| Audio in another format is refused | `src/voice_command.py:211-229` | — |
+| Audio without a session is refused | `src/voice_command.py:188-201` | — |
+| The audio is passed to the TV | `src/voice_command.py:231-243`, `:268-275` | D-VA-3 |
+| An interrupted audio stream ends the session | `src/voice_command.py:244-268` | D-VA-4 |
+| A new start replaces a session that never got audio | `src/voice_command.py:154-157` | D-VA-5 |
