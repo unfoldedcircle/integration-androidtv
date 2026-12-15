@@ -107,3 +107,8 @@ licenses.json
 tools/licenses.md
 /data/
 *.wav
+
+### Rust
+/target
+# Identities are secrets and never committed (*.pem above). The exception is test data.
+!/crates/androidtv-remote/tests/data/*.pem

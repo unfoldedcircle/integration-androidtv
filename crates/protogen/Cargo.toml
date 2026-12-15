@@ -1,0 +1,15 @@
+[package]
+name = "protogen"
+version = "0.1.0"
+description = "Generates the protobuf types of androidtv-remote"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+prost-build = "0.14.6"
+protox = "0.10.0"
+
+[lints]
+workspace = true

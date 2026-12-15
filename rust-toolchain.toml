@@ -1,0 +1,4 @@
+# The toolchain every build uses, locally and in CI. Raise it on purpose.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]

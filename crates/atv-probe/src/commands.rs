@@ -1,0 +1,298 @@
+//! The commands of the tool.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+use std::time::Duration;
+
+use androidtv_remote::framing::ProtobufCodec;
+use androidtv_remote::keycode::{Direction, KeyCode};
+use androidtv_remote::pairing::Pairing;
+use androidtv_remote::proto::remote::RemoteMessage;
+use androidtv_remote::session::{Features, Options, Session, State};
+use androidtv_remote::tls::{self, TlsInfo};
+use androidtv_remote::{DeviceCertificate, Identity, MDNS_SERVICE_TYPE, PAIRING_PORT, REMOTE_PORT};
+use futures_util::StreamExt;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio_util::codec::Framed;
+
+use crate::{Error, IdentityFiles, files};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a key is held for a long press, as the driver does.
+const LONG_PRESS: Duration = Duration::from_millis(800);
+/// How long to wait for a TV to react to an identity it does not know.
+const REJECTION_WAIT: Duration = Duration::from_secs(3);
+/// How often a mistyped pairing code may be entered again.
+const CODE_ATTEMPTS: usize = 3;
+
+/// Shortens a MAC address so a report does not identify the device.
+fn masked(mac: &str) -> String {
+    match mac.char_indices().nth(8) {
+        Some((cut, _)) if mac.is_ascii() => format!("{}:xx:xx:xx", &mac[..cut]),
+        _ => "(not a MAC address)".to_owned(),
+    }
+}
+
+fn print_tls(port: u16, info: &TlsInfo) {
+    println!("port {port}: TLS handshake ok");
+    println!("  protocol        {}", info.protocol);
+    println!("  cipher suite    {}", info.cipher_suite);
+    match DeviceCertificate::parse(&info.certificate) {
+        Ok(cert) => {
+            println!("  device name     {}", cert.name);
+            println!("  MAC             {}", masked(&cert.mac));
+            println!("  key             RSA {} bits", cert.public_key.bits());
+            println!("  cert signature  {}", cert.signature_algorithm);
+        }
+        Err(e) => println!("  certificate     NOT USABLE: {e}"),
+    }
+}
+
+fn print_state(state: &State) {
+    let volume = state.volume.map_or_else(
+        || "unknown".to_owned(),
+        |v| {
+            format!(
+                "{}/{}{}",
+                v.level,
+                v.max,
+                if v.muted { " muted" } else { "" }
+            )
+        },
+    );
+    let app = if state.current_app.is_empty() {
+        "unknown"
+    } else {
+        &state.current_app
+    };
+    println!(
+        "  state: power {}, app {app}, volume {volume}",
+        if state.is_on { "on" } else { "off" }
+    );
+}
+
+pub(crate) async fn discover(seconds: u64) -> Result<(), Error> {
+    let daemon = mdns_sd::ServiceDaemon::new()?;
+    let events = daemon.browse(MDNS_SERVICE_TYPE)?;
+    println!("searching for {MDNS_SERVICE_TYPE} for {seconds} s …");
+
+    let mut found = 0;
+    let search = async {
+        while let Ok(event) = events.recv_async().await {
+            if let mdns_sd::ServiceEvent::ServiceResolved(service) = event {
+                found += 1;
+                let name = service
+                    .fullname
+                    .strip_suffix(&format!(".{MDNS_SERVICE_TYPE}"))
+                    .unwrap_or(&service.fullname);
+                let mut addresses: Vec<String> = service
+                    .addresses
+                    .iter()
+                    .map(|a| a.to_ip_addr().to_string())
+                    .collect();
+                addresses.sort();
+                println!("  {name}  port {}  {}", service.port, addresses.join(" "));
+            }
+        }
+    };
+    // The search has no end of its own; the time limit is the normal way out.
+    let _ = tokio::time::timeout(Duration::from_secs(seconds), search).await;
+    if let Ok(stopped) = daemon.shutdown() {
+        let _ = stopped.recv_async().await;
+    }
+    println!("{found} found");
+    Ok(())
+}
+
+pub(crate) async fn tls(host: &str) -> Result<(), Error> {
+    println!(
+        "atv-probe {} — TLS report for {host}",
+        env!("CARGO_PKG_VERSION")
+    );
+    println!("generating a temporary identity …");
+    let identity = tokio::task::spawn_blocking(|| Identity::generate("atv-probe"))
+        .await
+        .map_err(|e| Error::Input(format!("key generation was interrupted: {e}")))??
+        .identity;
+
+    // The pairing service accepts every client certificate.
+    let pairing = tls::connect(host, PAIRING_PORT, &identity, CONNECT_TIMEOUT).await;
+    match &pairing {
+        Ok(connection) => print_tls(PAIRING_PORT, &connection.info),
+        Err(e) => println!("port {PAIRING_PORT}: FAILED: {e}\n  detail: {e:?}"),
+    }
+    drop(pairing);
+
+    // The remote service only accepts a paired identity. How a TV refuses an unknown one is what
+    // the driver has to recognise as "pairing required".
+    match tls::connect(host, REMOTE_PORT, &identity, CONNECT_TIMEOUT).await {
+        Ok(connection) => {
+            print_tls(REMOTE_PORT, &connection.info);
+            let mut framed =
+                Framed::new(connection.stream, ProtobufCodec::<RemoteMessage>::default());
+            let reaction = match tokio::time::timeout(REJECTION_WAIT, framed.next()).await {
+                Ok(Some(Err(e))) => format!("{e}\n    detail: {e:?}"),
+                Ok(Some(Ok(_))) => {
+                    "the TV sent a message although the identity is not paired".to_owned()
+                }
+                Ok(None) => "the TV closed the connection without a TLS alert".to_owned(),
+                Err(_) => format!("no reaction within {REJECTION_WAIT:?}"),
+            };
+            println!("  unknown identity: {reaction}");
+        }
+        Err(e) => {
+            println!("port {REMOTE_PORT}: handshake with an unknown identity: {e}\n  detail: {e:?}")
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn pair(host: &str, name: &str, identity: &IdentityFiles) -> Result<(), Error> {
+    let (id, is_new) = files::load_or_generate(identity, name).await?;
+    if is_new {
+        println!(
+            "new identity stored in {} and {}",
+            identity.cert.display(),
+            identity.key.display()
+        );
+    } else {
+        println!("using the identity in {}", identity.cert.display());
+    }
+
+    let pairing = Pairing::start(host, PAIRING_PORT, &id, name, CONNECT_TIMEOUT).await?;
+    print_tls(PAIRING_PORT, pairing.tls());
+
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    for attempt in 1..=CODE_ATTEMPTS {
+        println!("enter the code shown on the TV:");
+        let line = lines
+            .next_line()
+            .await
+            .map_err(|e| Error::Input(format!("cannot read the code: {e}")))?;
+        let code = line.ok_or_else(|| Error::Input("no code entered".to_owned()))?;
+        let code = code.trim();
+        match pairing.check_code(code) {
+            Ok(()) => {
+                let device = pairing.finish(code).await?;
+                println!("paired with {} ({})", device.name, masked(&device.mac));
+                return Ok(());
+            }
+            Err(e) if attempt < CODE_ATTEMPTS => println!("{e}"),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+async fn open(host: &str, identity: &IdentityFiles, options: Options) -> Result<Session, Error> {
+    let id = files::load(identity)?;
+    Ok(Session::connect(host, REMOTE_PORT, &id, options).await?)
+}
+
+pub(crate) async fn connect(
+    host: &str,
+    watch: u64,
+    voice: bool,
+    ime: bool,
+    identity: &IdentityFiles,
+) -> Result<(), Error> {
+    println!(
+        "atv-probe {} — session report for {host}",
+        env!("CARGO_PKG_VERSION")
+    );
+    let options = Options {
+        ime,
+        voice,
+        timeout: CONNECT_TIMEOUT,
+    };
+    let mut session = open(host, identity, options).await?;
+
+    let info = session.info();
+    print_tls(REMOTE_PORT, &info.tls);
+    println!("  manufacturer    {}", info.device.manufacturer);
+    println!("  model           {}", info.device.model);
+    println!("  remote service  {}", info.device.software_version);
+    println!(
+        "  supported       {:?} ({:#x})",
+        info.supported,
+        info.supported.bits()
+    );
+    println!("  active          {:?}", info.active);
+    println!(
+        "  voice           {}",
+        if info.supported.contains(Features::VOICE) {
+            "supported"
+        } else {
+            "not supported"
+        }
+    );
+
+    let mut state = session.state();
+    print_state(&state.borrow_and_update());
+    println!("watching for {watch} s; use the TV's own remote to change app, volume or power …");
+
+    let deadline = tokio::time::sleep(Duration::from_secs(watch));
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            () = &mut deadline => {
+                println!("still connected after {watch} s");
+                return Ok(());
+            }
+            changed = state.changed() => {
+                if changed.is_err() {
+                    return Err(session.closed().await.into());
+                }
+                print_state(&state.borrow_and_update());
+            }
+        }
+    }
+}
+
+pub(crate) async fn key(
+    host: &str,
+    key: &str,
+    long: bool,
+    identity: &IdentityFiles,
+) -> Result<(), Error> {
+    let code: KeyCode = key.parse()?;
+    let session = open(host, identity, Options::default()).await?;
+    if long {
+        session.key(code, Direction::StartLong).await?;
+        tokio::time::sleep(LONG_PRESS).await;
+        session.key(code, Direction::EndLong).await?;
+    } else {
+        session.key(code, Direction::Short).await?;
+    }
+    println!(
+        "sent {} ({}) as a {} press",
+        code.name().unwrap_or("unnamed key code"),
+        code.value(),
+        if long { "long" } else { "short" }
+    );
+    Ok(())
+}
+
+pub(crate) async fn app(host: &str, app: &str, identity: &IdentityFiles) -> Result<(), Error> {
+    let session = open(host, identity, Options::default()).await?;
+    session.launch_app(app).await?;
+    println!("sent the request to launch {app}");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::masked;
+
+    #[test]
+    fn a_mac_address_keeps_its_vendor_part_only() {
+        assert_eq!(masked("AA:BB:CC:DD:EE:FF"), "AA:BB:CC:xx:xx:xx");
+    }
+
+    #[test]
+    fn anything_else_is_not_printed() {
+        assert_eq!(masked("short"), "(not a MAC address)");
+        assert_eq!(masked("ÄÄ:BB:CC:DD:EE:FF"), "(not a MAC address)");
+    }
+}

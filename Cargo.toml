@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/androidtv-remote", "crates/atv-probe", "crates/protogen"]
+
+[workspace.package]
+edition = "2024"
+license = "MPL-2.0"
+repository = "https://github.com/unfoldedcircle/integration-androidtv"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+
+[profile.release]
+strip = true

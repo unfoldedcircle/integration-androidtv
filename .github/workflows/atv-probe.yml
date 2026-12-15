@@ -1,0 +1,167 @@
+# Checks the Rust workspace and builds atv-probe, the tool for testing a TV with the protocol
+# client (crates/atv-probe/README.md).
+#
+# Every run uploads the binaries as workflow artifacts. A tag `atv-probe-v<version>` also
+# publishes them as a pre-release, so testers can download them without a GitHub login.
+---
+name: "atv-probe"
+
+on:
+  push:
+    branches:
+      - rust
+    tags:
+      - "atv-probe-v[0-9]+.[0-9]+.[0-9]+*"
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/atv-probe.yml"
+  pull_request:
+    branches:
+      - rust
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/atv-probe.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Format, lint, test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rustup installs the toolchain of rust-toolchain.toml on first use.
+      - name: Show the toolchain
+        run: cargo --version && rustc --version
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Generated protocol types are up to date
+        run: |
+          cargo run --locked -p protogen
+          git diff --exit-code -- crates/androidtv-remote/src/proto
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: check
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu runners, so the binaries run with an older glibc as well.
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Add the target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --locked --release -p atv-probe --target ${{ matrix.target }}
+
+      - name: Package
+        id: package
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/atv-probe-v* ]]; then
+            version="${GITHUB_REF_NAME#atv-probe-v}"
+          else
+            version="dev-${GITHUB_SHA::7}"
+          fi
+          name="atv-probe-${version}-${TARGET}"
+          mkdir "$name"
+          cp crates/atv-probe/README.md LICENSE "$name/"
+          if [[ "$TARGET" == *windows* ]]; then
+            cp "target/${TARGET}/release/atv-probe.exe" "$name/"
+            7z a -bso0 "${name}.zip" "$name"
+            echo "archive=${name}.zip" >> "$GITHUB_OUTPUT"
+          else
+            cp "target/${TARGET}/release/atv-probe" "$name/"
+            tar -czf "${name}.tar.gz" "$name"
+            echo "archive=${name}.tar.gz" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Only where the binary can run on the runner.
+      - name: Smoke test
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: target/${{ matrix.target }}/release/atv-probe --version
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.archive }}
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish a pre-release
+    if: startsWith(github.ref, 'refs/tags/atv-probe-v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum atv-probe-* > SHA256SUMS
+
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --prerelease \
+            --title "atv-probe ${GITHUB_REF_NAME#atv-probe-v}" \
+            --notes "Test tool for the Rust rewrite of the Android TV integration. It is not the integration driver and is not installed on a Remote. See the README in the archive for how to use it and what to report."
