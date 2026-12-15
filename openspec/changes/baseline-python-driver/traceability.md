@@ -119,7 +119,7 @@ identifiers change with the SDK's standard setup flow (D-DS-1).
 | Every configured TV has one media-player entity | `src/media_player.py:26-40`; `src/config.py:23-30`; `src/driver.py:320-343` | — |
 | Google Cast media information adds features | `src/profiles.py:76-84`, `:259-261`; PR 56 | D-MP-1 |
 | The entity reports its attributes | `src/tv.py:398-414`; `src/media_player.py:85-115` | D-MP-2 |
-| The state follows the TV | `src/tv.py:715-733`, `:786`, `:805-816`; `src/apps.py:4-18` | D-MP-3, D-MP-4 |
+| The state follows the TV | `src/tv.py:715-733`, `:789`, `:805-816`; `src/apps.py:4-18` | D-MP-3, D-MP-4 |
 | The state is known as soon as the Remote uses the entity | `src/driver.py:92-120`, `:150-170`; `src/util.py:78-89` | D-MP-5 |
 | Only changes are reported | `src/media_player.py:85-115`; `src/util.py:64-75`; `src/driver.py:205-231` | D-MP-2 |
 | The title shows the app when nothing else is known | `src/tv.py:375-382`, `:771-797`, `:257-258` | D-MP-6 |
@@ -188,17 +188,17 @@ identifiers change with the SDK's standard setup flow (D-DS-1).
 
 | Requirement | Evidence | Disposition |
 |---|---|---|
-| A TV with voice has a voice-assistant entity | `src/driver.py:333-337`; `src/voice_command.py:79-103`; `src/config.py:23-30`; PR 120 | D-DS-4, D-VA-1 |
+| A TV with voice has a voice-assistant entity | `src/driver.py:333-337`; `src/voice_command.py:78-100`; `src/config.py:23-30`; PR 120 | D-DS-4, D-VA-1 |
 | The entity states the audio it takes | `src/voice_command.py:45-47`, `:96-100` | — |
-| The state follows the TV | `src/voice_command.py:60-76`, `:136-150` | — |
-| Starting a session opens the voice search on the TV | `src/voice_command.py:105-134`, `:152-163`; `androidtvremote2` 0.3.3 `remote.py:207-244` | — |
-| A start that cannot be served is rejected | `src/voice_command.py:116-134` | — |
-| A TV that does not get ready ends the session with an error | `src/voice_command.py:164-184`; `androidtvremote2` 0.3.3 `remote.py:43`; #133 | D-VA-2 |
-| Audio in another format is refused | `src/voice_command.py:211-229` | — |
+| The state follows the TV | `src/voice_command.py:60-75`, `:131-145` | — |
+| Starting a session opens the voice search on the TV | `src/voice_command.py:102-129`, `:147-159`; `androidtvremote2` 0.3.3 `remote.py:207-244` | — |
+| A start that cannot be served is rejected | `src/voice_command.py:114-129` | — |
+| A TV that does not get ready ends the session with an error | `src/voice_command.py:160-183`; `androidtvremote2` 0.3.3 `remote.py:43`; #133 | D-VA-2 |
+| Audio in another format is refused | `src/voice_command.py:212-229` | — |
 | Audio without a session is refused | `src/voice_command.py:188-201` | — |
-| The audio is passed to the TV | `src/voice_command.py:231-243`, `:268-275` | D-VA-3 |
-| An interrupted audio stream ends the session | `src/voice_command.py:244-268` | D-VA-4 |
-| A new start replaces a session that never got audio | `src/voice_command.py:154-157` | D-VA-5 |
+| The audio is passed to the TV | `src/voice_command.py:231-259`, `:281-289` | D-VA-3 |
+| An interrupted audio stream ends the session | `src/voice_command.py:261-282` | D-VA-4 |
+| A new start replaces a session that never got audio | `src/voice_command.py:149-151` | D-VA-5 |
 
 ## androidtv-remote-protocol
 
@@ -232,13 +232,13 @@ has a test against a simulated TV for most rows; none of it has run against a re
 
 | Requirement | Evidence | Disposition |
 |---|---|---|
-| The driver presents its metadata | `driver.json`; `src/driver.py:433` | D-DR-1 |
-| Directories are given by the environment | `src/driver.py:420-422`; `src/external_metadata.py:34-45`; `README.md` ("Run"); #28 | — |
+| The driver presents its metadata | `driver.json`; `src/driver.py:431` | D-DR-1 |
+| Directories are given by the environment | `src/driver.py:418-422`; `src/external_metadata.py:34-45`; `README.md` ("Run"); #28 | — |
 | The listening address is given by the environment | `ucapi` 0.8.0 `api.py` (`UC_INTEGRATION_INTERFACE`, `UC_INTEGRATION_HTTP_PORT`, `UC_DISABLE_MDNS_PUBLISH`); `README.md` | D-DR-2 |
 | The client name is the host name unless set | `src/tv.py:206`; `README.md`; #39 | D-DP-2 |
-| The log level is given by the environment | `src/driver.py:405-416` | D-DR-3 |
+| The log level is given by the environment | `src/driver.py:406-416` | D-DR-3 |
 | The log fits where the driver runs | `src/driver.py:373-403`; `src/tv.py:335-338` | D-DR-4 |
-| The driver starts without the network and without a TV | `src/driver.py:418-433`; `src/config.py:286-346` | D-DC-5 |
+| The driver starts without the network and without a TV | `src/driver.py:418-431`; `src/config.py:286-346` | D-DC-5 |
 | The driver serves more than one Remote connection | `ucapi` 0.8.0 `api.py`; `src/driver.py:47-147` | D-DR-5 |
 | The driver only contacts what the user configured | `src/tv.py`, `src/discover.py`, `src/external_metadata.py` (all network use) | — |
 | An error in one part does not end the driver | `src/driver.py:40-45`; `src/tv.py:469-481`; `src/driver.py:435-436` | D-DR-6 |
