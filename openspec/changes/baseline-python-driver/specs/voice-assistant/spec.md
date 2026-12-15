@@ -13,15 +13,15 @@ told when a session cannot be completed. The feature is marked as a preview in t
 
 The driver SHALL offer a voice-assistant entity for a TV when the option "voice" is enabled for it
 and the TV has not reported that it does not support voice. The identifier of the entity SHALL be
-`voice_assistant.` followed by the identifier of the TV, and its name the name of the TV followed
-by ` Voice Command`. The entity SHALL have no optional features: it takes speech and gives no
-answer.
+`voice_assistant.` followed by the identifier of the TV. Its name SHALL be the name of the TV
+with the text for "voice command" in the language of the Remote, in English ` Voice Command`
+after the name. The entity SHALL have no optional features: it takes speech and gives no answer.
 
 #### Scenario: Option enabled
 
 - **GIVEN** a TV `0123456789ab` named `Living room` with the option "voice"
 - **WHEN** the Remote asks for the available entities
-- **THEN** the list holds a voice-assistant entity `voice_assistant.0123456789ab` named `Living room Voice Command`
+- **THEN** the list holds a voice-assistant entity `voice_assistant.0123456789ab` whose English name is `Living room Voice Command`
 
 #### Scenario: Option disabled
 

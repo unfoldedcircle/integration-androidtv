@@ -14,7 +14,7 @@ cannot be completed. Pairing itself is defined by `device-pairing`, finding TVs 
 Before the setup starts, the Remote SHALL show a text of the driver that states which TVs are
 supported, that the TV has to be switched on, that a code shown on the TV may have to be entered,
 and what to do when pairing keeps failing, with a link to the support article. The text SHALL be
-available in English, German and French.
+shown in the language of the Remote, as the `driver-runtime` capability defines for every text.
 
 #### Scenario: German user interface
 
@@ -189,17 +189,26 @@ that cannot be carried out.
 - **WHEN** a search finds nothing
 - **THEN** the setup ends with the error "not found"
 
-### Requirement: The setup can be used in English, German and French
+### Requirement: The setup is shown in the language of the Remote
 
-Every text the setup shows SHALL be available in English, German and French, and in English for
-any other language of the user interface.
+Every text the setup shows — titles, labels, options, hints and error texts — SHALL be shown in
+the language of the user interface, for every language the Remote offers, as the `driver-runtime`
+capability defines for every text of the driver. The setup SHALL NOT hold a text of its own
+outside the text catalogs.
 
 #### Scenario: French user interface
 
 - **WHEN** a user with a French user interface configures a TV
 - **THEN** the titles, labels and options are shown in French
 
-#### Scenario: Another language
+#### Scenario: A language added later
 
+- **GIVEN** a catalog for Italian was added to the driver
 - **WHEN** a user with an Italian user interface runs the setup
+- **THEN** every screen of the setup is shown in Italian
+
+#### Scenario: A language without a translation
+
+- **GIVEN** the driver has no translation for a language the Remote offers
+- **WHEN** a user with that language runs the setup
 - **THEN** the texts are shown in English

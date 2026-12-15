@@ -21,10 +21,41 @@ Android TV Remote Service and the link to the support article.
 - **WHEN** a Remote asks the driver for its metadata
 - **THEN** the answer holds identifier, name and version as `driver.json` states them
 
-#### Scenario: Languages
+### Requirement: Every text for a user is available in every language of the Remote
 
-- **WHEN** a Remote set to German shows the driver
-- **THEN** description and setup introduction are shown in German
+Every text of the driver that a user reads — the description of the driver, the introduction and
+all texts of the setup, and the names the driver gives to entities — SHALL be offered to the
+Remote in every language the Remote offers for which the driver has a translation, not in a fixed
+set of languages. Where a translation is missing, the English text SHALL be used.
+
+#### Scenario: German
+
+- **WHEN** a Remote set to German shows the driver and its setup
+- **THEN** description, introduction and setup are shown in German
+
+#### Scenario: Missing translation
+
+- **GIVEN** the driver has no translation of one text for Danish
+- **WHEN** a Remote set to Danish shows that text
+- **THEN** the English text is shown, and the texts that are translated are shown in Danish
+
+### Requirement: Texts are kept in catalogs for a translation service
+
+The texts SHALL be kept outside the program code in catalogs, one per language, named by the
+language code of the Remote. A text SHALL be ICU MessageFormat, so that parameters and plurals
+are part of the text a translator works on. A language SHALL be added, and a text corrected, by
+changing a catalog only. The catalogs SHALL be in a form a translation service exchanges.
+
+#### Scenario: New language
+
+- **WHEN** a catalog for a further language is added to the driver
+- **THEN** the driver offers its texts in that language without a change to its code
+
+#### Scenario: Text with a parameter
+
+- **GIVEN** a text that names the TV, with the name as a parameter of the text
+- **WHEN** the text is shown in German for the TV `Wohnzimmer TV`
+- **THEN** the name stands where the German translation places it
 
 ### Requirement: Identifier and name are set by the build
 

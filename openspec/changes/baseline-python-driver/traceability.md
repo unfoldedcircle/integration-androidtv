@@ -96,7 +96,7 @@ identifiers change with the SDK's standard setup flow (D-DS-1).
 | Resetting removes every TV and continues with adding one | `src/setup_flow.py:330-337`; `src/config.py:218-236` | — |
 | A completed setup makes the TV available | `src/setup_flow.py:556-578`; `src/driver.py:345` | — |
 | A setup that cannot be completed ends with a specific error | `src/setup_flow.py:292`, `:301`, `:333`, `:380`, `:405`, `:623-632` | D-DP-3 |
-| The setup can be used in English, German and French | `src/setup_flow.py` (texts in the code); `driver.json`; #9 | D-DS-6 |
+| The setup is shown in the language of the Remote | `src/setup_flow.py` (texts in the code, English, German, French); `driver.json`; #9; maintainer, 2026-12-15 | D-DS-6 |
 
 ## device-configuration
 
@@ -233,6 +233,8 @@ has a test against a simulated TV for most rows; none of it has run against a re
 | Requirement | Evidence | Disposition |
 |---|---|---|
 | The driver presents its metadata | `driver.json`; `src/driver.py:431` | — |
+| Every text for a user is available in every language of the Remote | `driver.json`; `src/setup_flow.py`; `src/voice_command.py:90`; #9; maintainer, 2026-12-15 | D-DS-6, D-VA-7 |
+| Texts are kept in catalogs for a translation service | #9; maintainer, 2026-12-15; `integration-rust-sdk` ADR 0009 | D-DS-6 |
 | Identifier and name are set by the build | `driver.json`; `.github/workflows/build.yml` step "Prepare artifacts"; `README.md`; maintainer, 2026-12-15 (firmware build) | D-DR-1, D-PK-3 |
 | Directories are given by the environment | `src/driver.py:418-422`; `src/external_metadata.py:34-45`; `README.md` ("Run"); #28 | — |
 | The listening address is given by the environment | `ucapi` 0.8.0 `api.py` (`UC_INTEGRATION_INTERFACE`, `UC_INTEGRATION_HTTP_PORT`, `UC_DISABLE_MDNS_PUBLISH`); `README.md` | D-DR-2 |

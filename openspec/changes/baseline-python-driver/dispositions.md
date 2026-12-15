@@ -73,7 +73,7 @@ Every known defect, quirk and open request that touches a baseline capability, w
 | D-DS-3 | How a found TV is matched with a configured one | By name or address. A configured TV with a new address and a changed name is offered as new; two TVs of the same name hide each other. | **Fix**: by identifier, where it is known before pairing (address entered by hand); by name or address otherwise. | Related to #109. |
 | D-DS-4 | Voice enabled for a TV that does not support it | When adding, voice is stored only if the TV supports it. When configuring, it is stored as chosen; the entity is still only offered when the TV supports voice. | **Keep** as observable. | The entity is specified in batch 5. |
 | D-DS-5 | Changed options take effect | The entities are removed and created again; the TV is not connected again until the next subscription or wake-up (inferred from the code). | **Fix** | — |
-| D-DS-6 | Texts | Titles and labels are in the code, partly without French, with one wrong French label; other languages get English. | **Fix** (#9): all texts from catalogs, as the SDK provides. | Further languages are data. |
+| D-DS-6 | Texts and languages (#9) | Titles and labels are literals in the code, in English, German and partly French, with one wrong French label; the texts of `driver.json` are in the same three languages. Any other language gets English. | **Fix** in M4 (decided 2026-12-15): every text for a user comes from catalogs outside the code, one per language, in ICU MessageFormat, in a form a translation service exchanges; every language of the Remote can be served, English where a translation is missing. | The SDK does the same for its own texts (its ADR 0009: JSON catalogs, 15 languages of the Remote, SimpleLocalize). The driver uses the SDK's catalog support and does not write a formatter. The baseline specifies the goal, not the three languages of today. |
 | D-DS-7 | Waits of one second before answers | Workaround for the web configurator not picking up the first answer. | **Drop** | Re-test with the SDK; an SDK matter if still needed. |
 | D-DS-8 | Time limits of the setup (PR 68) | The Remote ends a screen after 3 minutes and a setup after 5. | **Keep** as a constraint; not a requirement of the driver. | — |
 | D-DS-9 | Option `enable_ime` (#13) | Not offered; always on. | **Defer** | — |
@@ -159,6 +159,7 @@ Every known defect, quirk and open request that touches a baseline capability, w
 | D-VA-4 | Two events after an interrupted stream | The error is followed by "finished". | **Fix**: one event. | — |
 | D-VA-5 | Sessions are kept per Remote connection and identifier | A session whose audio never arrives stays open on the TV until the same identifier is started again; a second start with another identifier fails with "unexpected error" because the TV allows one session. | **Fix**: a session without audio is ended after a time limit and when the Remote disconnects. | Value is a design value of M5. |
 | D-VA-6 | Voice is a preview | Labelled "Preview feature" in the setup. | **Keep** the label until the device tests of M5 are done. | — |
+| D-VA-7 | Name of the voice entity | The English text " Voice Command" is appended in the code, in every language. | **Fix**: the text comes from the catalogs (D-DS-6). The English name stays as it is. | — |
 
 ## androidtv-remote-protocol
 
