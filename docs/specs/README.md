@@ -1,5 +1,11 @@
 # Feature Specifications
 
+> **Frozen.** Since December 2026 work is planned with OpenSpec: see
+> [docs/workflow.md](../workflow.md), [openspec/](../../openspec/README.md) and
+> [ADR 0001](../adr/0001-adopt-openspec.md). The specifications below are history; no new ones
+> are added here. [rust-migration/](rust-migration/PLAN.md) holds the roadmap of the migration
+> to Rust.
+
 Implementation specifications for features that are developed with (or handed to)
 coding agents. A spec is the single source of truth for a feature: agents implement
 *against the spec*, reviewers review *against the spec*.

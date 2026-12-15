@@ -1,0 +1,71 @@
+# Repository Guidelines for Agents
+
+Project-specific guidance for AI agents and human developers working on the Android TV
+integration driver for the Unfolded Circle Remote Two/3.
+Also read [README.md](README.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## State of the project
+
+The driver is being rewritten from Python to Rust
+([ADR 0002](docs/adr/0002-rewrite-in-rust-on-the-uc-sdk.md),
+[migration plan](docs/specs/rust-migration/PLAN.md)).
+
+- **`main`** is the released Python driver (`src/`, Python 3.11). It receives fixes only.
+- **`rust`** is the long-lived branch of the Rust driver.
+- Specs (`openspec/`) and ADRs (`docs/adr/`) land on `main` and hold for both.
+
+## Rules & Boundaries
+
+### Always
+
+- Keep changes small, focused, and traceable to a single feature, bug, or explicit request.
+- Match the existing code style of the language you are working in.
+- Run the formatting checks and unit tests before opening a pull request
+  ([CONTRIBUTING.md](CONTRIBUTING.md)).
+- Add the MPL-2.0 copyright header to every new source file.
+
+### Ask First
+
+- New dependencies. Name the license.
+- Large refactors and cross-cutting changes.
+- Anything the SDK does not support: ask, do not work around it.
+
+### Never
+
+- Dependencies with a license that is incompatible with shipping on the Remote (GPL and similar).
+- Forked libraries in the tree.
+- Edit an accepted ADR; supersede it with a new one instead.
+- Session links or session IDs of a coding agent in commit messages, pull requests or comments.
+  This is a public repository.
+- Secrets in logs: pairing PINs, private keys, certificates, values of setup fields.
+
+## Specification workflow
+
+Non-trivial work is planned as an **OpenSpec change** under
+[`openspec/changes/<slug>/`](openspec/README.md) before it is implemented. Read
+[docs/workflow.md](docs/workflow.md) before creating one.
+
+- **Implementing a change:** read its `proposal.md`, `design.md`, `specs/**/spec.md`, `adr.md` and
+  `tasks.md` in full first, and the ADRs in [docs/adr/](docs/adr/README.md). Work through `tasks.md`
+  in order and do not exceed its scope. Re-verify every `file:line` reference in `design.md`
+  against the current source.
+- **Blocked?** If an Open Question in `design.md` blocks you, or an approval a task needs is
+  missing, stop and surface it. Fix the change's artifacts in the same pull request instead of
+  coding around them.
+- **Do not archive a change in its implementation pull request.** Archiving happens after the
+  merge: it merges the requirements into the living specs under `openspec/specs/`.
+- **Durable decisions** become new, immutable ADRs in [docs/adr/](docs/adr/README.md). Anything
+  narrower belongs in the change's `design.md`.
+- **Authoring needs Node 22.20+** and the pinned CLI (`npx @fission-ai/openspec@2.3.0`). The skills
+  for a coding agent are installed per developer
+  (`npx @fission-ai/openspec@2.3.0 init --tools <tool> --scope project`) and are not tracked.
+
+`openspec/config.yaml` carries the project's conventions and the CLI injects them into every
+artifact.
+
+## Commits and releases
+
+- Conventional Commits; the changelog of a release is generated from them.
+- `CHANGELOG.md` gets an entry under `## Unreleased` for every user-visible change
+  (Keep a Changelog).
+- The version in `driver.json` must match the git tag of a release.
