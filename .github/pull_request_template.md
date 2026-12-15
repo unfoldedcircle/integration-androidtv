@@ -30,7 +30,7 @@ Please also list any relevant details for your test configuration
 
 # Checklist:
 
-- [ ] My code follows the [code guidelines](https://github.com/unfoldedcircle/integration-androidtv/blob/main/docs/code_guidelines.md) of this project
+- [ ] My code follows the [contribution guidelines](https://github.com/unfoldedcircle/integration-androidtv/blob/rust/CONTRIBUTING.md) of this project
 - [ ] My pull request represents one logical piece of work. Do not combine multiple unrelated changes into a single pull request.
-- [ ] My changes pass the linter checks (see [code guidelines](https://github.com/unfoldedcircle/integration-androidtv/blob/main/docs/code_guidelines.md)) and unit tests `python -m unittest discover tests`. PRs with failing linter or unit tests will not be merged.
+- [ ] My changes pass `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`. PRs with failing checks will not be merged.
 - [ ] I have tested and performed a self-review of my code
