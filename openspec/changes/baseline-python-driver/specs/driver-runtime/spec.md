@@ -1,0 +1,160 @@
+# Spec Delta
+
+## Purpose
+
+The driver is a process that the Remote starts and supervises, or that a developer runs on a
+computer. This capability defines what it presents to a Remote as its identity, which settings of
+its environment it honours, how it starts, what it writes to the log and which network
+connections it makes, so that an installation that works with the Python driver needs no change.
+
+## ADDED Requirements
+
+### Requirement: The driver presents its metadata
+
+The driver SHALL present to a Remote the metadata of `driver.json`: the driver identifier
+`androidtv`, the name `Android TV`, its version, the lowest version of the Core API it needs
+(`0.20.0`), icon, description, developer and release date, and the introduction of the setup with
+the note on the Android TV Remote Service and the link to the support article.
+
+#### Scenario: Remote reads the metadata
+
+- **WHEN** a Remote asks the driver for its metadata
+- **THEN** the answer holds the identifier `androidtv`, the name `Android TV` and the version of the release
+
+#### Scenario: Languages
+
+- **WHEN** a Remote set to German shows the driver
+- **THEN** description and setup introduction are shown in German
+
+### Requirement: Directories are given by the environment
+
+The driver SHALL read and write its configuration, including profiles, in the directory named by
+`UC_CONFIG_HOME` and its other data in the directory named by `UC_DATA_HOME`. It SHALL NOT write
+anywhere else. Data in the data directory can be lost without the loss of a TV or a pairing.
+
+#### Scenario: Data directory emptied
+
+- **GIVEN** a configured and paired TV
+- **WHEN** the data directory is emptied and the driver restarts
+- **THEN** the TV is configured and connects without pairing
+
+### Requirement: The listening address is given by the environment
+
+The driver SHALL accept connections of Remotes on port 9090 unless `driver.json` or the variable
+`UC_INTEGRATION_HTTP_PORT` names another port, the variable winning. It SHALL listen on the
+interface named by `UC_INTEGRATION_INTERFACE` and on all interfaces otherwise. It SHALL announce
+itself on the network for discovery by a Remote unless `UC_DISABLE_MDNS_PUBLISH` is set.
+
+#### Scenario: Port from the environment
+
+- **GIVEN** `UC_INTEGRATION_HTTP_PORT=8090`
+- **WHEN** the driver starts
+- **THEN** it accepts connections on port 8090
+
+### Requirement: The client name is the host name unless set
+
+The name the driver gives a TV for pairing SHALL be the value of `UC_CLIENT_NAME` when it is set,
+and otherwise the host name of the device the driver runs on, without its domain. The name is
+defined further by the `device-pairing` capability.
+
+#### Scenario: Default
+
+- **GIVEN** `UC_CLIENT_NAME` is not set and the host name is `remote-3.local`
+- **WHEN** a TV is paired
+- **THEN** the TV shows the name `remote-3`
+
+#### Scenario: Set
+
+- **GIVEN** `UC_CLIENT_NAME=Living room remote`
+- **WHEN** a TV is paired
+- **THEN** the TV shows the name `Living room remote`
+
+### Requirement: The log level is given by the environment
+
+The driver SHALL write its log at the level named by `UC_LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`,
+`ERROR`, in any case). The level SHALL apply to the driver and to the parts it is built from.
+
+#### Scenario: Warnings only
+
+- **GIVEN** `UC_LOG_LEVEL=warning`
+- **WHEN** a TV connects without a problem
+- **THEN** nothing is logged
+
+### Requirement: The log fits where the driver runs
+
+When the driver runs as a service of the Remote (under systemd), each log line SHALL begin with
+the priority of the message in the form the system journal reads, and SHALL NOT carry a time: the
+journal adds it. Otherwise each line SHALL carry date and time with milliseconds, the level and
+where the message comes from. Every line that concerns a TV SHALL name the TV.
+
+#### Scenario: On the Remote
+
+- **GIVEN** the driver runs under systemd
+- **WHEN** it logs a warning
+- **THEN** the line begins with `<4>` and the journal records it as a warning
+
+#### Scenario: On a computer
+
+- **GIVEN** the driver is started from a terminal
+- **WHEN** it logs a warning
+- **THEN** the line begins with date and time
+
+### Requirement: The driver starts without the network and without a TV
+
+The driver SHALL start and accept connections of Remotes when no TV is configured, when no TV is
+reachable and when there is no network yet. Its start SHALL NOT wait for a TV or for the
+internet. Every configured TV SHALL be an available entity before a Remote asks, with the state
+the `media-player-entity` capability defines.
+
+#### Scenario: Start before the network is up
+
+- **GIVEN** two configured TVs and no network
+- **WHEN** the driver starts
+- **THEN** it accepts the connection of the Remote at once and lists the entities of both TVs
+
+#### Scenario: Nothing configured
+
+- **GIVEN** no configuration
+- **WHEN** the driver starts
+- **THEN** it runs and offers the setup
+
+### Requirement: The driver serves more than one Remote connection
+
+The driver SHALL accept connections of several clients at a time, for example a Remote and the
+web configurator, and SHALL report changes of entities to each client that subscribed to them.
+When a TV is needed is defined by the `connection-lifecycle` capability.
+
+#### Scenario: Remote and web configurator
+
+- **GIVEN** a Remote is connected and subscribed to the entity of a TV
+- **WHEN** the web configurator connects and runs the setup for another TV
+- **THEN** the Remote keeps receiving the changes of its TV
+
+### Requirement: The driver only contacts what the user configured
+
+The driver SHALL open network connections only to the TVs the user configured or is setting up,
+to those TVs over Google Cast when that option is enabled, and to the Google Play store when the
+option for app names and icons is enabled. Discovery uses multicast DNS on the local network. It
+SHALL NOT send usage data anywhere.
+
+#### Scenario: All options off
+
+- **GIVEN** one configured TV with all options disabled
+- **WHEN** the driver runs for a day
+- **THEN** it opened connections to that TV only
+
+### Requirement: An error in one part does not end the driver
+
+A failure while handling a TV, a command, a setup or a client SHALL be logged and SHALL NOT end
+the driver or affect another TV or client. The driver SHALL end when it is asked to (termination
+signal) and SHALL then close its connections to TVs.
+
+#### Scenario: Faulty message of a TV
+
+- **WHEN** handling a message of one TV fails
+- **THEN** the driver keeps running and the other TV keeps working
+
+#### Scenario: Stop
+
+- **WHEN** the Remote stops the driver
+- **THEN** the driver closes its connections and ends within a few seconds

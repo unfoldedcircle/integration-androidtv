@@ -51,14 +51,15 @@ decide every disposition marked "Open".
 
 ## 7. Batch 7 — runtime and release
 
-- [ ] 7.1 Spec `driver-runtime`
-- [ ] 7.2 Spec `packaging-release`
-- [ ] 7.3 Traceability, dispositions, review
+- [x] 7.1 Spec `driver-runtime`
+- [x] 7.2 Spec `packaging-release`
+- [x] 7.3 Traceability and dispositions
+- [ ] 7.4 Review; decide D-DR-3, D-PK-3
 
 ## 8. Completion
 
 - [ ] 8.1 Every disposition is decided; none is "Open"
-- [ ] 8.2 Every open issue and open pull request of the repository appears in `dispositions.md`
+- [x] 8.2 Every open issue and open pull request of the repository appears in `dispositions.md` (checked 2026-12-15; #198 and #199 are this work)
 - [ ] 8.3 `validate --changes --strict` passes
 - [ ] 8.4 `CHANGELOG.md`: no entry, nothing a user notices
 - [ ] 8.5 Merged to `main`, then archived (gate G1 of the migration plan)

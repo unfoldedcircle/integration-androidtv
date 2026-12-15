@@ -42,6 +42,7 @@ Every known defect, quirk and open request that touches a baseline capability, w
 | D-CL-10 | Reconnection can end silently (001 F11, #40) | An unexpected error in the library's reconnect task ends it. | **Fix** | #40 can be closed with the Rust driver. |
 | D-CL-11 | Giving up (001 state `UNREACHABLE`) | Only the setup flow limits the total time (20 s / 10 s); at runtime the driver retries without end. | **Keep** | Setup limits are in `device-pairing`. |
 | D-CL-12 | Retry after a failed wake-up (PR 112) | Declined: the Remote guarantees a routable network at wake-up. | **Keep** (no special case) | — |
+| D-CL-13 | Wiring the state machine into the Python driver (PR 155) | `src/connection_fsm.py` exists with tests but is not used; PR 155 would use it. | **Drop** for the Python driver: PR 155 is parked (decided 2026-12-15). The Rust driver gets an explicit state machine in M3. | The specification 001 behind it is the source of this capability. |
 
 ## device-pairing
 
@@ -171,3 +172,28 @@ Every known defect, quirk and open request that touches a baseline capability, w
 | D-RP-6 | Text input and key `text:` | The library can send text to the focused field; the driver does not use it. | **Defer** (D-CM-9) | — |
 | D-RP-7 | Secret in the debug log | The library logs every message it sends at debug level, including the pairing secret. | **Fix** | The code itself is logged by the driver nowhere. |
 | D-RP-8 | Reconnecting | The library has its own reconnect loop that the driver builds on. | **Drop** from the protocol: reconnecting is defined by `connection-lifecycle` and implemented in the driver (D-CL-3). | — |
+
+## driver-runtime
+
+| Id | Item | Python driver today | Decision | Note |
+|---|---|---|---|---|
+| D-DR-1 | Identifier and name while both drivers exist | `androidtv`, `Android TV`. | **Keep** for the final release. Until then the Rust driver is `androidtv_rs`, "Android TV (Rust preview)", so that it installs next to the Python driver (decided 2026-12-15); M8 switches. | The baseline states the final values. |
+| D-DR-2 | Settings of the integration library | `UC_INTEGRATION_INTERFACE`, `UC_INTEGRATION_HTTP_PORT`, `UC_DISABLE_MDNS_PUBLISH`, `UC_MDNS_LOCAL_HOSTNAME`, `UC_CONFIG_HOME`, `UC_DATA_HOME` are read by the Python library, not by the driver. | **Keep**. The SDK reads the same variables (its source at `7cbc96b`); M2 confirms each. A difference is raised with the SDK, not worked around in the driver. | `UC_MDNS_LOCAL_HOSTNAME` is not specified: no known use. |
+| D-DR-3 | Default log level | `DEBUG` when `UC_LOG_LEVEL` is not set. | **Open** — proposed: **Fix** to `INFO`; debug stays one variable away. | Debug logs of every Remote are what support works with today; the maintainers know whether that is wanted. |
+| D-DR-4 | Priorities in the journal | Debug is written as "info" (6) and info as "notice" (5), a workaround for the log system of the Remote. A library that logs under another name (`pychromecast`) keeps its own level. | **Fix** by using the logging of the SDK, with the mapping the SDK defines; checked in M2. | The baseline only fixes the form (priority prefix, no time). |
+| D-DR-5 | A client disconnect disconnects every TV | On the disconnect event of any client all TVs are disconnected, also those another client uses. | **Fix**: defined in `connection-lifecycle` ("nobody needs"); the SDK counts the clients. | — |
+| D-DR-6 | Ending the driver | No handling of a termination signal; the process is ended by the system, connections are closed by the operating system. | **Fix** | — |
+
+## packaging-release
+
+| Id | Item | Python driver today | Decision | Note |
+|---|---|---|---|---|
+| D-PK-1 | Content of `config` in the archive | The whole directory `config` of the repository, which holds the profiles and the icon. | **Keep** the layout. Whether profiles, app tables and the image are files in `config` or built into the executable with files as overrides is decided in M3 (profiles must stay replaceable, see `command-mapping`). | — |
+| D-PK-2 | How the executable is built | PyInstaller, one directory with the interpreter and all libraries, built in an aarch64 container. | **Fix**: one static executable built by cross-compilation or on an ARM runner (M1). | The baseline only requires that it runs without anything else. |
+| D-PK-3 | Identifier of the built-in driver | The README names `uc_androidtv_driver` as the identifier used in the firmware; `driver.json` and the project notes say `androidtv`. | **Open**: which one the firmware uses decides what the Rust driver must be called to take over the configured entities of the built-in driver. | Needed for M8, not before. |
+| D-PK-4 | Where the version is stated | `driver.json`. | **Fix**: `Cargo.toml`, with `driver.json` generated or checked against it (decided 2026-12-15). | — |
+| D-PK-5 | Checks before a release | Unit tests. Format and lint run in another workflow and do not gate the release. | **Fix**: format, lint and tests gate the release. | — |
+| D-PK-6 | Development builds while two branches exist | From `main` only. | **Keep** for `main` (Python). Pre-releases of the Rust driver are tagged `v0.20.0-alpha.N` and built from `rust` (decided 2026-12-15); they do not replace `latest`. | — |
+| D-PK-7 | How the licence list is made | `pip-licenses` and a script, by hand. | **Fix**: generated from the Cargo dependencies in CI (M1). | Tool choice in M1. |
+| D-PK-8 | Other architectures and a container image | Only aarch64 archives; no container image. | **Defer** | Rust makes x86-64 builds cheap; not part of parity. |
+| D-PK-9 | Smaller archive by stripping (PR 194) | Open pull request for the PyInstaller build. | **Keep** for the Python driver as its maintainers decide; not carried over: the Rust release build strips its executable. | — |
