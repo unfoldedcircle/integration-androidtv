@@ -41,8 +41,8 @@ There are no living specs and no ADR other than 0001 and 0002.
 ## Decisions
 
 **One baseline change, written in batches.** The capabilities belong together and are archived
-together, so the living specs appear complete. Review happens per batch, each a pull request into
-the branch of this change. Alternative: one change per capability; rejected, because fifteen
+together, so the living specs appear complete. Review happens per batch; the batches are commits
+of one pull request. Alternative: one change per capability; rejected, because fifteen
 changes with a design and tasks each add nothing.
 
 **Intended behaviour, not bug-for-bug.** Where the Python driver has a known defect that the
@@ -83,8 +83,9 @@ not refer to them.
   not from how the driver calls it.
 - [A defect is specified as intended behaviour by accident] → Every requirement that differs from
   Python has a disposition, and the review of a batch reads the dispositions first.
-- [The baseline is out of date when the Python driver gets a fix] → `main` receives fixes only; a
-  fix that changes specified behaviour comes with a delta.
+- [The baseline is out of date when the Python driver changes] → `main` gets bug fixes and, at
+  most, small additions. A change there to specified behaviour comes with a spec delta: against
+  this change while it is open, against the living specs afterwards.
 - [Device-specific behaviour cannot be verified] → A requirement that rests on one report names it
   in the traceability; it is confirmed on the test devices (SHIELD, onn, Chromecast) or through the
   diagnostic CLI when the Rust driver is tested.

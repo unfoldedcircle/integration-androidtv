@@ -9,15 +9,16 @@ decide every disposition marked "Open".
 - [x] 1.1 `proposal.md`, `design.md`, `adr.md`
 - [x] 1.2 Spec `command-mapping`
 - [x] 1.3 Traceability and dispositions for `command-mapping`
-- [ ] 1.4 Review: the form of specs, traceability and dispositions is agreed
-- [ ] 1.5 Dispositions D-CM-1 and D-CM-2 decided
+- [x] 1.4 Review: the form of specs, traceability and dispositions is agreed
+- [x] 1.5 Dispositions D-CM-1 and D-CM-2 decided
 
 ## 2. Batch 2 — connection
 
-- [ ] 2.1 Spec `connection-lifecycle`, from spec 001 (invariants INV-1 to INV-7, failure modes F1 to F11) and `src/tv.py`
-- [ ] 2.2 Spec `device-pairing`
-- [ ] 2.3 Spec `device-discovery`
-- [ ] 2.4 Traceability, dispositions, review
+- [x] 2.1 Spec `connection-lifecycle`, from spec 001 (invariants INV-1 to INV-7, failure modes F1 to F11) and `src/tv.py`
+- [x] 2.2 Spec `device-pairing`
+- [x] 2.3 Spec `device-discovery`
+- [x] 2.4 Traceability and dispositions
+- [ ] 2.5 Review; decide D-CL-1, D-CL-3, D-DP-2, D-DD-1
 
 ## 3. Batch 3 — setup and stored data
 
