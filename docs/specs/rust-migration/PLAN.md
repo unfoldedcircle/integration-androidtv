@@ -324,9 +324,9 @@ musl), decided from S3 measurements.
 | Stage | State |
 |---|---|
 | 1 OpenSpec bootstrap | Draft PR #198 to `main` |
-| 2 Baseline specs | Draft PR #199, stacked on #198. Batches 1 and 2 of 7 are written and reviewed. |
-| 3 Spikes | S1: draft PR #200 to `rust` — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S2–S6 not started. |
-| — Python removed from `rust` | Draft PR #202, stacked on #200 |
+| 2 Baseline specs | Draft PR #199, stacked on #198. All 7 batches are written: 15 capabilities, 164 requirements. Batches 1 and 2 are reviewed; batches 3 to 7 await review. |
+| 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S2–S6 not started. |
+| — Python removed from `rust` | Merged (#202) |
 | 4 Migration changes | Blocked on gate G1 |
 
 Pull requests stay drafts while the migration is in progress.
@@ -335,6 +335,7 @@ Pull requests stay drafts while the migration is in progress.
 
 | Task | Note |
 |---|---|
-| **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail. The binaries are built by CI for Linux, macOS and Windows (#200). Outstanding: merge #200, publish the pre-release with a tag `atv-probe-v<version>`, and the call for testers. `atv-probe` pairs on its own; testers need nothing from an existing installation. |
+| **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail (disposition D-RP-1). CI builds the binaries for Linux, macOS and Windows; the tag `atv-probe-v0.1.0` publishes them as a pre-release. Outstanding: the call for testers. `atv-probe` pairs on its own; testers need nothing from an existing installation. |
 | Run `atv-probe` on SHIELD, onn and Chromecast | Expected to work; still needed for the existing-pairing check and the parallel-pairing check (Q14). Not possible at the moment. |
-| Baseline review | Batches 1 and 2 written, their form approved and all their dispositions decided (2026-12-15). Batches 3–7 to write. |
+| Baseline review | Batches 1 and 2: form approved, all dispositions decided (2026-12-15). Batches 3 to 7: to review. Open dispositions: D-DS-2, D-MP-3, D-AL-4, D-PV-4, D-CI-2, D-VA-2, D-DR-3, D-PK-3; D-RP-1 stays open until the device tests. |
+| Check the source references of batches 4 to 7 | Taken from the source while writing; not checked a second time as for batches 1 to 3. |
