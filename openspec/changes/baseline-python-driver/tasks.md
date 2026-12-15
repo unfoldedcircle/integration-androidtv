@@ -18,7 +18,7 @@ decide every disposition marked "Open".
 - [x] 2.2 Spec `device-pairing`
 - [x] 2.3 Spec `device-discovery`
 - [x] 2.4 Traceability and dispositions
-- [ ] 2.5 Review; decide D-CL-1, D-CL-3, D-DP-2, D-DD-1
+- [x] 2.5 Review; D-CL-1, D-CL-3, D-DP-2, D-DD-1 decided
 
 ## 3. Batch 3 — setup and stored data
 

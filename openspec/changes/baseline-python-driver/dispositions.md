@@ -29,9 +29,9 @@ Every known defect, quirk and open request that touches a baseline capability, w
 
 | Id | Item | Python driver today | Decision | Note |
 |---|---|---|---|---|
-| D-CL-1 | A command arrives before the Remote reports that it left standby (#108, PR 171) | The command is answered "service unavailable"; the connection starts with the wake-up event. | **Open** — to be decided in spike S2 (connect on demand, or keep). | The baseline keeps today's behaviour. |
+| D-CL-1 | A command arrives before the Remote reports that it left standby (#108, PR 171) | The command is answered "service unavailable"; the connection starts with the wake-up event. | **Fix, in the SDK** (decided 2026-12-15): no special case in the driver. | The SDK ends standby for a Remote on `exit_standby`, `connect` or any request (its `entity-state` spec), so the request makes the device needed and the driver connects. Still to check in spike S2: the request that ended standby meets a TV that is not connected yet. Whether it is held until the connection is there is SDK behaviour; if it is not, that is an SDK issue, not a workaround here. |
 | D-CL-2 | Unsubscribed device stays in memory | Disconnected, listeners removed, object kept. | **Keep** as far as observable: nothing is. | — |
-| D-CL-3 | Two retry policies | First connection: 0.75 s × 1.5 up to 30 s, attempt time deducted. After a loss: 0.1 s × 2 up to 30 s (inside `androidtvremote2`). | **Open** — proposed: **Fix** to one policy in M3, values set there. | The baseline states both as they are. |
+| D-CL-3 | Two retry policies | First connection: 0.75 s × 1.5 up to 30 s, attempt time deducted. After a loss: 0.1 s × 2 up to 30 s (inside `androidtvremote2`). | **Fix** (decided 2026-12-15): one policy, values set in M3. | The baseline states both as they are. |
 | D-CL-4 | Entities after setup show "off" until refreshed (`_issues/open_issues.md`) | State of available entities is not refreshed. | **Fix** | Covered by "unknown until the TV reports its state". |
 | D-CL-5 | Short interruptions | Every loss makes the entities "unavailable" at once; the Remote UI flickers. | **Fix** (001 INV-5) | 1.5 s is marked provisional in 001 and needs field tuning. |
 | D-CL-5a | A separate "reconnecting" indication (001 phase 3) | Not implemented; the Integration API has no such state. | **Defer** | — |
@@ -48,7 +48,7 @@ Every known defect, quirk and open request that touches a baseline capability, w
 | Id | Item | Python driver today | Decision | Note |
 |---|---|---|---|---|
 | D-DP-1 | Identity files before the device is known | Pairing uses shared default files that are renamed to the device afterwards; leftovers of an aborted pairing trigger a migration at every start. | **Fix** | The identity belongs to the pairing in progress and is stored with the device on success. Stored formats are in `device-configuration`. |
-| D-DP-2 | Setting up a third device fails (T#658) | Reported, cause unknown. | **Open** — re-test with the Rust driver before closing. | — |
+| D-DP-2 | Setting up a third device fails (T#658) | Reported, cause unknown. | **Defer** (decided 2026-12-15): re-test with the Rust driver before closing. | — |
 | D-DP-3 | Error shown for a wrong code | The connection is closed before the error is chosen, which resets the state: a wrong code is reported as "connection refused". | **Fix** | The baseline: "authorization error". |
 | D-DP-4 | Connection of the manual-address check is never closed | Stays open until the process ends. | **Fix** | — |
 | D-DP-5 | A first setup deletes every identity | A setup that is not a reconfiguration removes all devices and all `*.pem` files. | **Fix** in `driver-setup` (batch 3) | Decided with the SDK's standard setup flow. |
@@ -58,7 +58,7 @@ Every known defect, quirk and open request that touches a baseline capability, w
 
 | Id | Item | Python driver today | Decision | Note |
 |---|---|---|---|---|
-| D-DD-1 | Length of a search | Always the full 10 s. | **Open** — proposed: **Keep** 10 s as the limit; whether the SDK's discovery can end earlier is for M4. | — |
+| D-DD-1 | Length of a search | Always the full 10 s. | **Keep** (decided 2026-12-15): 10 s as the limit; whether the SDK's discovery can end earlier is for M4. | — |
 | D-DD-2 | Duplicates | A TV that answers twice is listed twice. | **Fix** | — |
 | D-DD-3 | Address family | The first address zeroconf returns; IPv4 comes first there. | **Keep**, stated as "IPv4 preferred". | Inferred; confirm in M4. |
 | D-DD-4 | Configured TVs in the result | Hidden when adding a device, unless marked as needing pairing. | Specified in `driver-setup` (batch 3). | — |
