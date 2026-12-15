@@ -22,9 +22,10 @@ decide every disposition marked "Open".
 
 ## 3. Batch 3 — setup and stored data
 
-- [ ] 3.1 Spec `driver-setup`
-- [ ] 3.2 Spec `device-configuration`, with every stored format an upgrade must read
-- [ ] 3.3 Traceability, dispositions, review
+- [x] 3.1 Spec `driver-setup`
+- [x] 3.2 Spec `device-configuration`, with every stored format an upgrade must read
+- [x] 3.3 Traceability and dispositions
+- [ ] 3.4 Review; decide D-DS-2
 
 ## 4. Batch 4 — entity
 

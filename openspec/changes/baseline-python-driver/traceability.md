@@ -76,3 +76,38 @@ have a disposition.
 | An IPv4 address is preferred | `src/discover.py` (`parsed_scoped_addresses()[0]`); inferred from the order zeroconf returns addresses in | D-DD-3 |
 | A TV can be added by its address | `src/setup_flow.py:339-381`; #12, PR 18 | — |
 | A failing search is an empty result | `src/discover.py:70-72`; PR 16 | — |
+
+## driver-setup
+
+The requirements state what a user can do, not the screens: the screens and their field
+identifiers change with the SDK's standard setup flow (D-DS-1).
+
+| Requirement | Evidence | Disposition |
+|---|---|---|
+| The setup starts by explaining what is needed | `driver.json` (`setup_data_schema`) | — |
+| A new setup leads to adding a TV | `src/setup_flow.py:131-146`, `:259-262`, `:339-360` | D-DS-2 |
+| A reconfiguration offers the available actions | `src/setup_flow.py:147-258`; PR 73 | D-DS-1 |
+| Configured TVs are listed so that they can be told apart | `src/setup_flow.py:154-163`; T#464, PR 36 | — |
+| A configured TV is not offered again | `src/setup_flow.py:372-380`, `:384-405`; `src/config.py:144-154` | D-DS-3 |
+| A TV has five options | `src/setup_flow.py:301-325`, `:423-429`, `:635-692`; PR 73, PR 56, PR 66, PR 71, PR 120 | D-DS-4 |
+| Options are off unless the user enables them | `src/setup_flow.py:425-429`, `:659-670`; `src/config.py:47-72` | — |
+| Configuring a TV changes its options without pairing again | `src/setup_flow.py:580-621`; `src/config.py:115-130`; PR 73 | D-DS-5 |
+| Removing a TV removes everything that belongs to it | `src/setup_flow.py:285-293`; `src/config.py:189-216`; `src/driver.py:351` | — |
+| Resetting removes every TV and continues with adding one | `src/setup_flow.py:330-337`; `src/config.py:218-236` | — |
+| A completed setup makes the TV available | `src/setup_flow.py:556-578`; `src/driver.py:345` | — |
+| A setup that cannot be completed ends with a specific error | `src/setup_flow.py:292`, `:301`, `:333`, `:380`, `:405`, `:623-632` | D-DP-3 |
+| The setup can be used in English, German and French | `src/setup_flow.py` (texts in the code); `driver.json`; #9 | D-DS-6 |
+
+## device-configuration
+
+| Requirement | Evidence | Disposition |
+|---|---|---|
+| What is stored for a TV | `src/config.py:47-72` | D-DC-1 |
+| Changes are stored when they happen | `src/config.py:115-130`, `:156-171`, `:238-251`; `src/driver.py:164-170`, `:184-200`; `src/setup_flow.py:293` | D-DC-2 |
+| The configuration lives in the configuration directory | `src/driver.py:422`; `src/config.py:173-187`; #28, PR 66 | — |
+| The device list of the Python driver is read | `src/config.py:238-284` | D-DC-3 |
+| Device lists of older versions are read | `src/config.py:260-276`, `:168-169` | — |
+| The identities of the Python driver are used | `src/config.py:181-187`; `androidtvremote2` 0.3.3 `certificate_generator.py`; PR 35 | D-DC-3 |
+| The identity of the first single-device versions is used | `src/config.py:173-179`, `:300-302`, `:348-382`; PR 35, #37 | D-DC-4 |
+| Missing device information is completed from the TV | `src/config.py:286-346`; `src/driver.py:423-425`; `src/setup_flow.py:148-150`; #37 | D-DC-5 |
+| An unreadable device list does not stop the driver | `src/config.py:253-284` | — |

@@ -62,3 +62,29 @@ Every known defect, quirk and open request that touches a baseline capability, w
 | D-DD-2 | Duplicates | A TV that answers twice is listed twice. | **Fix** | — |
 | D-DD-3 | Address family | The first address zeroconf returns; IPv4 comes first there. | **Keep**, stated as "IPv4 preferred". | Inferred; confirm in M4. |
 | D-DD-4 | Configured TVs in the result | Hidden when adding a device, unless marked as needing pairing. | Specified in `driver-setup` (batch 3). | — |
+
+## driver-setup
+
+| Id | Item | Python driver today | Decision | Note |
+|---|---|---|---|---|
+| D-DS-1 | Screens and field identifiers | Own screens: configuration mode (`choice`, `action`), discovery (`address`), device choice, pairing code, reconfigure. | **Fix** in M4: the SDK's standard setup flow, with additional screens only where needed (decided 2026-12-15). | The baseline does not specify screens. M4 adds backup and restore, which do not exist today, as its own requirements. |
+| D-DS-2 | A new setup deletes the configuration | A setup that is not a reconfiguration removes every TV and every `*.pem` file before it asks anything. | **Open** — proposed: **Fix** in M4 to what the SDK's standard flow does for a first setup; nothing is deleted before the user chose to. | The baseline only says that a new setup leads to adding a TV. |
+| D-DS-3 | How a found TV is matched with a configured one | By name or address. A configured TV with a new address and a changed name is offered as new; two TVs of the same name hide each other. | **Fix**: by identifier, where it is known before pairing (address entered by hand); by name or address otherwise. | Related to #109. |
+| D-DS-4 | Voice enabled for a TV that does not support it | When adding, voice is stored only if the TV supports it. When configuring, it is stored as chosen; the entity is still only offered when the TV supports voice. | **Keep** as observable. | The entity is specified in batch 5. |
+| D-DS-5 | Changed options take effect | The entities are removed and created again; the TV is not connected again until the next subscription or wake-up (inferred from the code). | **Fix** | — |
+| D-DS-6 | Texts | Titles and labels are in the code, partly without French, with one wrong French label; other languages get English. | **Fix** (#9): all texts from catalogs, as the SDK provides. | Further languages are data. |
+| D-DS-7 | Waits of one second before answers | Workaround for the web configurator not picking up the first answer. | **Drop** | Re-test with the SDK; an SDK matter if still needed. |
+| D-DS-8 | Time limits of the setup (PR 68) | The Remote ends a screen after 3 minutes and a setup after 5. | **Keep** as a constraint; not a requirement of the driver. | — |
+| D-DS-9 | Option `enable_ime` (#13) | Not offered; always on. | **Defer** | — |
+| D-DS-10 | Entities are not added automatically after setup (#86) | By design of the Remote. | **Drop** (closed as not planned). | — |
+
+## device-configuration
+
+| Id | Item | Python driver today | Decision | Note |
+|---|---|---|---|---|
+| D-DC-1 | Where the identity is stored | In two files per TV next to the device list. | **Fix** in M3 (decided 2026-12-15): the identity becomes part of the device record, so a backup carries the pairing. | The baseline only says that it is stored. |
+| D-DC-2 | Removing a TV is stored by the setup flow, not by the configuration | `remove()` does not write; the caller has to. | **Fix** | Not observable as long as every caller writes. |
+| D-DC-3 | Format after the upgrade | — | **Fix** in M3: the Python files are imported once into the SDK's device store and left untouched, so a downgrade stays possible (decided 2026-12-15). | The two "is read" requirements are the import contract. |
+| D-DC-4 | Shared identity files that are leftovers | Files of an aborted pairing look like the files of a single-device version and trigger the completion at every start. | **Fix** | Follows from D-DP-1: a pairing in progress no longer writes shared files. |
+| D-DC-5 | Completing device information at start | Runs before the driver accepts connections and waits up to about 20 seconds per unreachable TV; also resets the internet metadata option to off. | **Fix** | The baseline: completed on connection, never delaying the start. |
+| D-DC-6 | Local experiments with more members (`backoff_*`) | Not in a released version. | **Keep**: ignored like any unknown member. | — |
