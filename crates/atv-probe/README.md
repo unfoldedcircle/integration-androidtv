@@ -7,13 +7,28 @@ is not known whether the TLS library of the driver can talk to them at all.
 It prints a report that can be pasted into an issue. The report contains no keys and no pairing
 code, and shortens the MAC address.
 
-## Build
+## Get it
+
+Prebuilt binaries for Linux (x86-64, arm64), macOS (Apple silicon, Intel) and Windows (x86-64)
+are attached to the `atv-probe` pre-releases of
+[integration-androidtv](https://github.com/unfoldedcircle/integration-androidtv/releases).
+Unpack the archive and run `atv-probe` in a terminal from the unpacked folder. Nothing is
+installed.
+
+- macOS: the binary is not signed. If macOS refuses to run it, remove the download mark first:
+  `xattr -d com.apple.quarantine atv-probe`.
+- Windows: run `atv-probe.exe` in PowerShell or the command prompt.
+
+To build it yourself, with Rust and a C compiler installed:
 
 ```shell
 cargo build --release -p atv-probe
 ```
 
-A C compiler is needed (for the TLS library). The binary is `target/release/atv-probe`.
+## What you need
+
+Only the TV and a computer in the same network. `atv-probe` pairs with the TV itself and creates
+its own identity for that; nothing from an existing installation of the integration is needed.
 
 ## Use
 
@@ -29,8 +44,8 @@ atv-probe key 192.168.1.20 DPAD_CENTER --long
 atv-probe app 192.168.1.20 com.google.android.youtube.tv
 ```
 
-`pair` stores the client identity in `atv-probe-cert.pem` and `atv-probe-key.pem` in the current
-directory. The key file is secret; delete both files when done, and remove "atv-probe" from the
+`pair` creates a client identity and stores it in `atv-probe-cert.pem` and `atv-probe-key.pem` in
+the current directory; the later commands use it. The key file is secret; delete both files when done, and remove "atv-probe" from the
 paired remotes on the TV if it lists them.
 
 Add `-v` to see protocol details.
@@ -40,9 +55,9 @@ Add `-v` to see protocol details.
 Please send the output of `tls` and `connect`, with the make and model of the TV and its Android
 version. If a command fails, its error output is the interesting part.
 
-## Testing an identity of the Python driver
+## Optional: testing an identity of the Python driver
 
-To check that an existing pairing of the Python driver keeps working, copy its two files from the
+This is not needed for a device test. To check that an existing pairing of the Python driver keeps working, copy its two files from the
 driver's configuration directory and pass them:
 
 ```shell
