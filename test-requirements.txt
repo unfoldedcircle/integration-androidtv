@@ -1,6 +1,0 @@
-# pin pylint version: it has a tendendy for stricter rules in patch updates!
-pylint==4.1.5
-flake8-docstrings
-flake8
-black
-isort

@@ -41,22 +41,24 @@ With that out of the way, here's the process of creating a pull request and maki
 
    Contributed code must be licensed under the [Mozilla Public License 2.0](https://choosealicense.com/licenses/mpl-2.0/),
    or a compatible license, if existing parts of other projects are reused (e.g. MIT licensed code).  
-   It is required to add a boilerplate copyright notice to the top of each file:
+   It is required to add a boilerplate copyright notice to the top of each source file:
 
     ```
-    """
-    {fileheader}
-   
-    :copyright: (c) {year} {person OR org} <{email}>
-    :license: MPL-2.0, see LICENSE for more details.
-    """
+    //! {what the file is for}
+    //!
+    //! :copyright: (c) {year} {person OR org} <{email}>
+    //! :license: MPL-2.0, see LICENSE for more details.
     ```
 
-3. Make sure your changes follow the project's code style and the lints pass described in [Code Style](docs/code_guidelines.md).
-
-4. Make sure the unit tests still pass and add tests for new or changed logic.
+3. Make sure your changes are formatted and pass the lints:
     ```shell
-    python -m unittest discover tests
+    cargo fmt --all -- --check
+    cargo clippy --all-targets -- -D warnings
+    ```
+
+4. Make sure the tests still pass and add tests for new or changed logic.
+    ```shell
+    cargo test
     ```
 
 5. Push to your fork.
