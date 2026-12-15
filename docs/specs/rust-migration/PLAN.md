@@ -303,6 +303,14 @@ All questions are answered (§8a and below). Third round (2026-12-15):
 | Q16 | Pre-release driver id **`androidtv_rs`**, name **"Android TV (Rust preview)"**. | Set in M1; switched in M8. |
 | Q17 | Versions **`0.20.0-alpha.N`**, **`-beta.N`**, **`-rc.N`**, final **`0.20.0`**. | Fits the 20-character archive limit. |
 
+From the review of the baseline (2026-12-15):
+
+| Decision | Consequence for the plan |
+|---|---|
+| **Texts for a user are available in every language of the Remote**, not in English, German and French only. They are kept outside the code in catalogs, one per language, in ICU MessageFormat, in a form a translation service exchanges. | Stated in the baseline (`driver-runtime`, `driver-setup`, `voice-assistant`; D-DS-6, D-VA-7). M4 uses the catalog support of the SDK (its ADR 0009); it covers the setup, the texts of `driver.json` and the entity names the driver adds. |
+| **The driver identifier is set by the build**: `driver.json` is rewritten by the packaging of the custom archive and by the firmware build; `androidtv` in the source is a development default. | The driver does not depend on its identifier (D-PK-3). The one-time import of the Python configuration (Q15) is therefore not tied to the identifier `androidtv`: M3 defines what triggers it, for the firmware build and for the custom archive. |
+| **No hosted macOS runners in CI.** | `atv-probe` is built for Linux and Windows (#204); the same holds for the driver's workflows in M1. |
+
 Left to a spike, no decision needed now: **Q8 toolchain** (Buildroot-SDK gnu vs `cross`
 musl), decided from S3 measurements.
 
@@ -324,7 +332,7 @@ musl), decided from S3 measurements.
 | Stage | State |
 |---|---|
 | 1 OpenSpec bootstrap | Draft PR #198 to `main` |
-| 2 Baseline specs | Draft PR #199, stacked on #198. All 7 batches are written: 15 capabilities, 165 requirements. Batches 1 and 2 are reviewed; batches 3 to 7 await review. |
+| 2 Baseline specs | Draft PR #199, stacked on #198. All 7 batches are written: 15 capabilities, 167 requirements. Batches 1 and 2 are reviewed; batches 3 to 7 await review. |
 | 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S2–S6 not started. |
 | — Python removed from `rust` | Merged (#202) |
 | 4 Migration changes | Blocked on gate G1 |
