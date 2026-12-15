@@ -158,3 +158,16 @@ Every known defect, quirk and open request that touches a baseline capability, w
 | D-VA-4 | Two events after an interrupted stream | The error is followed by "finished". | **Fix**: one event. | — |
 | D-VA-5 | Sessions are kept per Remote connection and identifier | A session whose audio never arrives stays open on the TV until the same identifier is started again; a second start with another identifier fails with "unexpected error" because the TV allows one session. | **Fix**: a session without audio is ended after a time limit and when the Remote disconnects. | Value is a design value of M5. |
 | D-VA-6 | Voice is a preview | Labelled "Preview feature" in the setup. | **Keep** the label until the device tests of M5 are done. | — |
+
+## androidtv-remote-protocol
+
+| Id | Item | Python driver today | Decision | Note |
+|---|---|---|---|---|
+| D-RP-1 | TLS versions and ciphers | Whatever the OpenSSL of the Python runtime offers by default. The Rust driver uses rustls, which offers TLS 1.2 and 1.3 with modern ciphers only. | **Open** until device tests: the requirement "every TV that works today" stands; whether rustls meets it on older TVs (Sony, Philips/TPV) is the open task of spike S1 (`atv-probe`). | If a TV needs more, the TLS library is decided by an ADR; no silent loss of devices. |
+| D-RP-2 | Content of a new certificate | Common name and alternative name are the client name; serial number 1000; marked as a certificate authority; valid ten years. | **Keep** what a TV may look at (RSA 2048, SHA-256, common name); the rest is not specified. | An expiry is not checked by TVs as far as known; identities older than ten years are an open point for later. |
+| D-RP-3 | Largest message | No limit. | **Fix**: a limit (256 KiB in the spike) protects against a corrupt length. | Largest real message is a voice payload of about 20 KiB. |
+| D-RP-4 | Device information the client sends | Fixed values: package name `atvremote`, version `1.0.0`, two fields of unknown meaning set to 1. | **Keep** | The values every known client sends; nothing is gained by changing them. |
+| D-RP-5 | Which TLS failure means "pairing needed" | Any TLS error. | **Fix**: a TLS alert of the TV; other TLS failures are connection failures. | Stated in `connection-lifecycle`; the alerts real TVs send are recorded with `atv-probe`. |
+| D-RP-6 | Text input and key `text:` | The library can send text to the focused field; the driver does not use it. | **Defer** (D-CM-9) | — |
+| D-RP-7 | Secret in the debug log | The library logs every message it sends at debug level, including the pairing secret. | **Fix** | The code itself is logged by the driver nowhere. |
+| D-RP-8 | Reconnecting | The library has its own reconnect loop that the driver builds on. | **Drop** from the protocol: reconnecting is defined by `connection-lifecycle` and implemented in the driver (D-CL-3). | — |

@@ -45,8 +45,9 @@ decide every disposition marked "Open".
 
 ## 6. Batch 6 — protocol
 
-- [ ] 6.1 Spec `androidtv-remote-protocol`, from the source and tests of `androidtvremote2` 0.3.3
-- [ ] 6.2 Traceability, dispositions, review
+- [x] 6.1 Spec `androidtv-remote-protocol`, from the source and tests of `androidtvremote2` 0.3.3
+- [x] 6.2 Traceability and dispositions
+- [ ] 6.3 Review; D-RP-1 stays open until the device tests
 
 ## 7. Batch 7 — runtime and release
 

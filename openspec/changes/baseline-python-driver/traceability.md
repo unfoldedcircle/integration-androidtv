@@ -199,3 +199,31 @@ identifiers change with the SDK's standard setup flow (D-DS-1).
 | The audio is passed to the TV | `src/voice_command.py:231-243`, `:268-275` | D-VA-3 |
 | An interrupted audio stream ends the session | `src/voice_command.py:244-268` | D-VA-4 |
 | A new start replaces a session that never got audio | `src/voice_command.py:154-157` | D-VA-5 |
+
+## androidtv-remote-protocol
+
+Evidence is the source of `androidtvremote2` 0.3.3 (Apache-2.0), named by file and function, and
+its tests. The Rust implementation of spike S1 (`crates/androidtv-remote` on the branch `rust`)
+has a test against a simulated TV for most rows; none of it has run against a real TV yet.
+
+| Requirement | Evidence | Disposition |
+|---|---|---|
+| Two services, both over TLS | `androidtv_remote.py` `__init__` (ports), `_load_cert_chain` | D-RP-1 |
+| The client identity is an RSA certificate | `certificate_generator.py` `generate_selfsigned_cert`; `src/config.py:181-187` | D-RP-2 |
+| Messages are protobuf messages with a length prefix | `base.py` `data_received`, `_send_message`; `polo.proto`, `remotemessage.proto` | — |
+| A stream that cannot be read ends the connection | `base.py` `data_received`; `remote.py` `_handle_message` | D-RP-3 |
+| The TV names itself in its certificate | `androidtv_remote.py` `_parse_name_and_mac`, `async_get_name_and_mac` | — |
+| Pairing is a fixed exchange | `pairing.py` `_create_message`, `async_start_pairing`, `_handle_message` | — |
+| The secret is a hash over both public keys and the code | `pairing.py` `async_finish_pairing`, `_get_modulus_and_exponent`, `_int_to_bytes` | — |
+| A wrong code is found before it is sent | `pairing.py` `async_finish_pairing` | D-DP-3 |
+| A pairing that does not proceed fails | `pairing.py` `PAIRING_TIMEOUT`, `_async_wait_for_future_or_con_lost`, `_handle_error` | — |
+| The remote service starts with a negotiation | `remote.py` `_handle_message` (`remote_configure`, `remote_set_active`, `remote_start`) | D-RP-4 |
+| Features are a bit set | `remote.py` `Feature`, `__init__`, `is_voice_enabled` | D-DS-9 |
+| A TV that rejects the identity is told apart | `androidtv_remote.py` `async_connect` (`ssl.SSLError`); `src/tv.py:490-590` | D-RP-5 |
+| Pings are answered and silence ends the connection | `remote.py` `_handle_message` (`remote_ping_request`), `_async_idle_disconnect` | — |
+| The TV reports power, app and volume | `remote.py` `_handle_message` (`remote_start`, `remote_ime_key_inject`, `remote_set_volume_level`) | — |
+| Keys are sent with a direction | `remote.py` `send_key_command`; `remotemessage.proto` `RemoteKeyCode`, `RemoteDirection` | D-RP-6 |
+| Apps are opened by a link | `remote.py` `send_launch_app_command` | — |
+| A voice session is opened by the search key | `remote.py` `start_voice`, `connection_lost`; PR 120 | D-VA-2 |
+| Audio is sent in pieces of limited size | `remote.py` `send_voice_chunk`, `end_voice`, `VOICE_CHUNK_SIZE`, `VOICE_CHUNK_MIN_SIZE` | D-VA-3 |
+| Secrets are not written to the log | `base.py` `_send_message`; `AGENTS.md` | D-RP-7 |
