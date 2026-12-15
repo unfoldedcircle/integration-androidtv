@@ -232,7 +232,8 @@ has a test against a simulated TV for most rows; none of it has run against a re
 
 | Requirement | Evidence | Disposition |
 |---|---|---|
-| The driver presents its metadata | `driver.json`; `src/driver.py:431` | D-DR-1 |
+| The driver presents its metadata | `driver.json`; `src/driver.py:431` | — |
+| Identifier and name are set by the build | `driver.json`; `.github/workflows/build.yml` step "Prepare artifacts"; `README.md`; maintainer, 2026-12-15 (firmware build) | D-DR-1, D-PK-3 |
 | Directories are given by the environment | `src/driver.py:418-422`; `src/external_metadata.py:34-45`; `README.md` ("Run"); #28 | — |
 | The listening address is given by the environment | `ucapi` 0.8.0 `api.py` (`UC_INTEGRATION_INTERFACE`, `UC_INTEGRATION_HTTP_PORT`, `UC_DISABLE_MDNS_PUBLISH`); `README.md` | D-DR-2 |
 | The client name is the host name unless set | `src/tv.py:206`; `README.md`; #39 | D-DP-2 |

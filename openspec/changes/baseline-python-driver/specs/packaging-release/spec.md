@@ -46,9 +46,10 @@ commit relative to the last version tag. A release SHALL come with the file
 
 ### Requirement: The archive does not collide with the built-in driver
 
-The `driver.json` in the archive SHALL have a driver identifier and a name that differ from those
-of the driver built into the firmware, so that both can be present on one Remote and a user can
-tell them apart: the identifier `androidtv_custom` and the name `Android TV custom`.
+The packaging SHALL set, in the `driver.json` of the archive, the driver identifier
+`androidtv_custom` and the name `Android TV custom`, so that the archive and the driver built into
+the firmware can be present on one Remote and a user can tell them apart. The `driver.json` of the
+source SHALL stay a file a build can rewrite in this way; the firmware build sets its own values.
 
 #### Scenario: Both installed
 

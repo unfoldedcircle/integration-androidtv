@@ -25,7 +25,7 @@ decide every disposition marked "Open".
 - [x] 3.1 Spec `driver-setup`
 - [x] 3.2 Spec `device-configuration`, with every stored format an upgrade must read
 - [x] 3.3 Traceability and dispositions
-- [ ] 3.4 Review; decide D-DS-2
+- [ ] 3.4 Review (D-DS-2 decided 2026-12-15)
 
 ## 4. Batch 4 — entity
 
@@ -33,7 +33,7 @@ decide every disposition marked "Open".
 - [x] 4.2 Spec `app-launching`
 - [x] 4.3 Spec `power-and-volume`
 - [x] 4.4 Traceability and dispositions
-- [ ] 4.5 Review; decide D-MP-3, D-AL-4, D-PV-4
+- [ ] 4.5 Review (D-MP-3, D-AL-4, D-PV-4 decided 2026-12-15)
 
 ## 5. Batch 5 — optional features
 
@@ -41,7 +41,7 @@ decide every disposition marked "Open".
 - [x] 5.2 Spec `app-metadata`
 - [x] 5.3 Spec `voice-assistant`
 - [x] 5.4 Traceability and dispositions
-- [ ] 5.5 Review; decide D-CI-2, D-VA-2
+- [ ] 5.5 Review (D-CI-2, D-VA-2 decided 2026-12-15)
 
 ## 6. Batch 6 — protocol
 
@@ -54,7 +54,7 @@ decide every disposition marked "Open".
 - [x] 7.1 Spec `driver-runtime`
 - [x] 7.2 Spec `packaging-release`
 - [x] 7.3 Traceability and dispositions
-- [ ] 7.4 Review; decide D-DR-3, D-PK-3
+- [ ] 7.4 Review (D-DR-3 decided, D-PK-3 answered 2026-12-15)
 
 ## 8. Completion
 

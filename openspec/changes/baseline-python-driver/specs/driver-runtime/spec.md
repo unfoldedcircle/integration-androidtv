@@ -11,20 +11,38 @@ connections it makes, so that an installation that works with the Python driver 
 
 ### Requirement: The driver presents its metadata
 
-The driver SHALL present to a Remote the metadata of `driver.json`: the driver identifier
-`androidtv`, the name `Android TV`, its version, the lowest version of the Core API it needs
-(`0.20.0`), icon, description, developer and release date, and the introduction of the setup with
-the note on the Android TV Remote Service and the link to the support article.
+The driver SHALL present to a Remote the metadata of the `driver.json` it is installed with:
+driver identifier, name, version, the lowest version of the Core API it needs (`0.20.0`), icon,
+description, developer and release date, and the introduction of the setup with the note on the
+Android TV Remote Service and the link to the support article.
 
 #### Scenario: Remote reads the metadata
 
 - **WHEN** a Remote asks the driver for its metadata
-- **THEN** the answer holds the identifier `androidtv`, the name `Android TV` and the version of the release
+- **THEN** the answer holds identifier, name and version as `driver.json` states them
 
 #### Scenario: Languages
 
 - **WHEN** a Remote set to German shows the driver
 - **THEN** description and setup introduction are shown in German
+
+### Requirement: Identifier and name are set by the build
+
+The driver SHALL take its identifier and its name from `driver.json` as it finds the file, and
+SHALL NOT depend on a particular identifier. In the source they are `androidtv` and `Android TV`,
+a default for development; the packaging of the archive and the firmware build set their own.
+
+#### Scenario: From the source tree
+
+- **GIVEN** the driver runs from the source tree
+- **WHEN** a Remote asks the driver for its metadata
+- **THEN** the answer holds the identifier `androidtv` and the name `Android TV`
+
+#### Scenario: Identifier set by the build
+
+- **GIVEN** a build changed the identifier in `driver.json` to `androidtv_custom`
+- **WHEN** a Remote asks the driver for its metadata
+- **THEN** the answer holds the identifier `androidtv_custom` and the driver works as before
 
 ### Requirement: Directories are given by the environment
 
