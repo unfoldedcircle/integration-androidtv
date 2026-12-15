@@ -38,19 +38,19 @@ have a disposition.
 |---|---|---|
 | The driver connects to a TV when a Remote needs it | `src/driver.py:46-55`, `:77-88`, `:91-113`; PR 26 | D-CL-1 |
 | The driver disconnects from a TV nobody needs | `src/driver.py:57-74`, `:122-147`; `src/tv.py:699-713`; 001 INV-7, F4, F5; PR 26 | D-CL-2 |
-| There is at most one connection per TV | `src/tv.py:497-508`; 001 INV-2, F1; PR 83, PR 153 | — |
-| A connection attempt is limited in time | `src/tv.py:64`, `:527-528`; #11, #40, PR 15 | — |
-| Failed attempts are retried with a growing delay | `src/tv.py:66-69`, `:416-422`, `:631-636`; #11, PR 15 | D-CL-3 |
-| A lost connection is re-established | `androidtvremote2` 0.3.3 `androidtv_remote.py:294-323`; `src/tv.py:578`; #40, PR 153 | D-CL-3 |
-| Entities are unavailable while there is no connection | `src/driver.py:150-182`; `src/util.py` (`handle_entity_state_after_update`); `tests/test_util.py` | D-CL-4 |
+| There is at most one connection per TV | `src/tv.py:498-508`; 001 INV-2, F1; PR 83, PR 153 | — |
+| A connection attempt is limited in time | `src/tv.py:64`, `:530-531`; #11, #40, PR 15 | — |
+| Failed attempts are retried with a growing delay | `src/tv.py:66-69`, `:416-422`, `:631-637`; #11, PR 15 | D-CL-3 |
+| A lost connection is re-established | `androidtvremote2` 0.3.3 `androidtv_remote.py:294-323`; `src/tv.py:579`; #40, PR 153 | D-CL-3 |
+| Entities are unavailable while there is no connection | `src/driver.py:150-182`; `src/util.py:78`; `tests/test_util.py` | D-CL-4 |
 | A short interruption does not make entities unavailable | 001 INV-5, "Grace duration", F3; `tests/test_connection_fsm.py` | D-CL-5 |
 | Connected means a usable connection, not a TV that is on | `src/tv.py:483-487`; 001 INV-4; PR 153 | — |
-| A rejected identity stops the attempts | `src/tv.py:531-535`, `:570-578`; `src/driver.py:164-170`, `:184-193`; 001 INV-6, F6; PR 36, T#603, T#457 | D-CL-6 |
+| A rejected identity stops the attempts | `src/tv.py:535-539`, `:570-579`; `src/driver.py:164-170`, `:184-193`; 001 INV-6, F6; PR 36, T#603, T#457 | D-CL-6 |
 | Only a rejected identity counts as a pairing problem | 001 F10; `androidtvremote2` 0.3.3 `androidtv_remote.py:272`, `:290` | D-CL-7 |
-| A TV with a new address is found again | `src/tv.py:71-72`, `:646-673`, `:677-697`, `:841-844`; `src/driver.py:196`; #10, PR 15, PR 16, PR 153 | D-CL-8 |
+| A TV with a new address is found again | `src/tv.py:71-72`, `:647-674`, `:677-697`, `:841-844`; `src/driver.py:196`; #10, PR 15, PR 16, PR 153 | D-CL-8 |
 | A new address is only taken from the same device | #109 | D-CL-9 |
 | TVs are connected independently of each other | `src/driver.py:51-54`; #14, PR 35, PR 152 | — |
-| Connection failures never stop the driver | `src/tv.py:548-557`, `:671-673`, `:695-697`; 001 F8, F11; #2, #40, PR 5, PR 16 | D-CL-10 |
+| Connection failures never stop the driver | `src/tv.py:553-562`, `:672-674`, `:696-697`; 001 F8, F11; #2, #40, PR 5, PR 16 | D-CL-10 |
 
 ## device-pairing
 
@@ -62,7 +62,7 @@ have a disposition.
 | A TV is paired with the code it shows | `src/setup_flow.py:483-511`, `:513-531`; `androidtvremote2` 0.3.3 `pairing.py` | — |
 | A wrong code fails the setup with an authorization error | `src/tv.py:446-467`; `src/setup_flow.py:623-631`; `pairing.py:104-111`, `:128-130` | D-DP-3 |
 | A TV that cannot be reached fails the setup | `src/setup_flow.py:485-487`; `src/tv.py:274-292`; `src/setup_flow.py:623-631` | D-DP-3 |
-| An aborted setup leaves nothing behind | `src/setup_flow.py:116-124`, `:551-555` | D-DP-4 |
+| An aborted setup leaves nothing behind | `src/setup_flow.py:117-124`, `:551-555` | D-DP-4 |
 | A TV is identified by the address in its certificate | `src/tv.py:313-315`; `androidtv_remote.py:28-50`; `src/config.py:23-29` | — |
 | What the TV supports is determined after pairing | `src/setup_flow.py:536-570` | — |
 | A TV that rejects the pairing can be paired again | `src/setup_flow.py:372-380`; PR 36, T#603 | — |
