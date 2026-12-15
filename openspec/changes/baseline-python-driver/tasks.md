@@ -1,0 +1,59 @@
+# Tasks
+
+Each batch: write the specs, add the rows to `traceability.md` and `dispositions.md`, run
+`npx @fission-ai/openspec@2.3.0 validate baseline-python-driver --strict`, review by a maintainer,
+decide every disposition marked "Open".
+
+## 1. Batch 1 — form
+
+- [x] 1.1 `proposal.md`, `design.md`, `adr.md`
+- [x] 1.2 Spec `command-mapping`
+- [x] 1.3 Traceability and dispositions for `command-mapping`
+- [ ] 1.4 Review: the form of specs, traceability and dispositions is agreed
+- [ ] 1.5 Dispositions D-CM-1 and D-CM-2 decided
+
+## 2. Batch 2 — connection
+
+- [ ] 2.1 Spec `connection-lifecycle`, from spec 001 (invariants INV-1 to INV-7, failure modes F1 to F11) and `src/tv.py`
+- [ ] 2.2 Spec `device-pairing`
+- [ ] 2.3 Spec `device-discovery`
+- [ ] 2.4 Traceability, dispositions, review
+
+## 3. Batch 3 — setup and stored data
+
+- [ ] 3.1 Spec `driver-setup`
+- [ ] 3.2 Spec `device-configuration`, with every stored format an upgrade must read
+- [ ] 3.3 Traceability, dispositions, review
+
+## 4. Batch 4 — entity
+
+- [ ] 4.1 Spec `media-player-entity`
+- [ ] 4.2 Spec `app-launching`
+- [ ] 4.3 Spec `power-and-volume`
+- [ ] 4.4 Traceability, dispositions, review
+
+## 5. Batch 5 — optional features
+
+- [ ] 5.1 Spec `cast-media-info`
+- [ ] 5.2 Spec `app-metadata`
+- [ ] 5.3 Spec `voice-assistant`
+- [ ] 5.4 Traceability, dispositions, review
+
+## 6. Batch 6 — protocol
+
+- [ ] 6.1 Spec `androidtv-remote-protocol`, from the source and tests of `androidtvremote2` 0.3.3
+- [ ] 6.2 Traceability, dispositions, review
+
+## 7. Batch 7 — runtime and release
+
+- [ ] 7.1 Spec `driver-runtime`
+- [ ] 7.2 Spec `packaging-release`
+- [ ] 7.3 Traceability, dispositions, review
+
+## 8. Completion
+
+- [ ] 8.1 Every disposition is decided; none is "Open"
+- [ ] 8.2 Every open issue and open pull request of the repository appears in `dispositions.md`
+- [ ] 8.3 `validate --changes --strict` passes
+- [ ] 8.4 `CHANGELOG.md`: no entry, nothing a user notices
+- [ ] 8.5 Merged to `main`, then archived (gate G1 of the migration plan)
