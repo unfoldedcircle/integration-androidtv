@@ -44,8 +44,8 @@ other processes.
 
 What the builds need:
 - **The gnu build** requires `GLIBC_2.33` and the system's `libgcc_s`, `libpthread`, `libm`,
-  `libdl` and `libc`. It runs on the Remote only if the firmware has glibc 2.33 or newer. The
-  Python bundle needs `GLIBC_2.30`, so the firmware has at least that.
+  `libdl` and `libc`. The firmware of a current Remote has glibc 2.38 (`ldd (Arm) 2.38`, read on a
+  Remote by the maintainers, 2026-12-16), so it runs there. The Python bundle needs `GLIBC_2.30`.
 - **The musl build** needs nothing: `aws-lc-sys` (ADR 0006) built natively with gcc 15.2 in an
   Alpine container.
 
@@ -76,8 +76,8 @@ What the builds need:
 ### Alternatives considered
 
 - **gnu with the Buildroot toolchain, as the reference drivers.** Not chosen:
-  - The binary is tied to glibc 2.33 or newer in the firmware, which this repository cannot
-    check.
+  - The binary is tied to the glibc of the firmware (2.33 or newer; a Remote has 2.38 today), so
+    a firmware update is one more thing that can break it.
   - CI needs a 411 MB x86-64 toolchain with a relocation and a removed link before cargo works.
   - It measured more memory, partly from the shared C library.
 
@@ -114,4 +114,4 @@ What the builds need:
   confirms with a pre-release.
 - The musl builds of the spike were measured without `target-cpu`; the effect of `cortex-a55` on
   size and memory is expected to be small and is measured in M1.
-- The glibc version of the firmware. It matters only for the fallback.
+- Older firmware versions than the one read (glibc 2.38). It matters only for the fallback.
