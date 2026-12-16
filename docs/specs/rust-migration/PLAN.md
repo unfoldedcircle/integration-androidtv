@@ -148,8 +148,8 @@ with hardware we do not have (Philips/TPV, Sony, older firmware). Scope: discove
 report the TLS handshake result (protocol version, cipher suite, server certificate
 subject and key type), pair with a PIN, send one key, optionally connect with an
 existing PEM identity; output is a copy-pasteable report without secrets. It is built
-on the first cut of the protocol crate, needs prebuilt binaries for Linux, macOS and
-Windows, and stays in the workspace as a support tool.
+on the first cut of the protocol crate, needs prebuilt binaries for Linux and Windows (no
+hosted macOS runners, #204), and stays in the workspace as a support tool.
 
 Own test devices: NVIDIA Shield, onn streamer, Chromecast.
 
@@ -226,10 +226,10 @@ Then: release, with Python kept on a maintenance branch for one release cycle as
 
 | Area | Direction | Status |
 |---|---|---|
-| ATV Remote v2 client | Own crate. No published Rust crate covers pairing + remote + voice. | Confirm in S1 |
+| ATV Remote v2 client | Own workspace crate `androidtv-remote`, no SDK dependency, the wire only; pairing and session as a core without I/O, a thin Tokio layer. | ADR 0005 accepted |
 | Protobuf | `prost` 0.14, the same crate and version as the SDK's model crate `uc_api` 0.24.0 (one protobuf stack in the tree; checked 2026-12-16). Generated code is committed, as in `uc_api`; it is generated with `prost-build` 0.14 from `protox` (pure Rust), so no `protoc` is needed. | Decided |
 | TLS | `tokio-rustls` with custom server-cert verifier; `x509-parser` for peer key and name/MAC | Confirm in S1 |
-| Crypto provider | Exactly one: `aws-lc-rs`. rustls deprecated its `ring` provider in 0.23.48, which supersedes the survey's recommendation in research §5. Cross-build of its C code is checked in S3. | Found in S1; ADR pending |
+| Crypto provider | Exactly one: `aws-lc-rs`, installed as the process default by the driver; CI checks the built graph for `ring`, OpenSSL, `native-tls`. rustls deprecated its `ring` provider in 0.23.48. `aws-lc-sys` builds for aarch64 musl natively and with the Buildroot gnu toolchain (S3). | ADR 0006 accepted |
 | mDNS | Through the SDK's discovery API (`mdns-sd`, same daemon) | Confirm in S2 |
 | Cast | Own minimal passive client behind our own trait: no existing crate fits the single crypto provider, Tokio and passive observation (spike S4). `oxicast` is reference code. | ADR 0004 accepted |
 | Connection state machine | One state machine per TV that owns all its connections (remote service and Google Cast), without I/O: events and the current time in, effects out; time and jitter injected; a generation per attempt so that late events of an ended connection are dropped. A thin Tokio task executes the effects and holds no policy. Model: `ucr-ws-client` (`core::Machine`, `driver.rs`). `rust-fsm` only if it fits that model (Q3c). How it composes with the SDK's `Wanted` and `Supervisor` is spike S2. | Decided 2026-12-16; ADR in S2 |
@@ -338,7 +338,7 @@ musl), decided from S3 measurements.
 |---|---|
 | 1 OpenSpec bootstrap | Draft PR #198 to `rust` (moved from `main` on 2026-12-16) |
 | 2 Baseline specs | Draft PR #199, stacked on #198. 15 capabilities, 186 requirements. All 7 batches revised with the maintainer on 2026-12-16: the specs state the rewrite, not the Python driver, and do not contradict the SDK (`b4295f0`). Approved by the maintainer on 2026-12-16; waiting for the merge. |
-| 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S2: ADR 0003 accepted 2026-12-16 (one state machine without I/O per TV, the SDK's device lifecycle without its `Supervisor`); the skeleton and a run on a Remote verify it in M3. S4: ADR 0004 accepted 2026-12-16 (own passive Cast client, its own crate). S6: answered by the SDK's artwork (SDK ADR 0011; D-AM-7), no own ADR. S3: a cross-build of a skeleton started locally, not reported yet. S5 not started. |
+| 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S1 ADRs 0005 (protocol crate) and 0006 (crypto provider) accepted 2026-12-16. S2: ADR 0003 accepted 2026-12-16 (one state machine without I/O per TV, the SDK's device lifecycle without its `Supervisor`); the skeleton and a run on a Remote verify it in M3. S4: ADR 0004 accepted 2026-12-16 (own passive Cast client, its own crate). S6: answered by the SDK's artwork (SDK ADR 0011; D-AM-7), no own ADR. S3: a cross-build of a skeleton started locally, not reported yet. S5 not started. |
 | — Python removed from `rust` | Merged (#202) |
 | 4 Migration changes | Blocked on gate G1 |
 
@@ -348,6 +348,6 @@ Pull requests stay drafts while the migration is in progress.
 
 | Task | Note |
 |---|---|
-| **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail (disposition D-RP-1). CI builds the binaries for Linux, macOS and Windows; the tag `atv-probe-v0.1.0` publishes them as a pre-release. Outstanding: the call for testers. `atv-probe` pairs on its own; testers need nothing from an existing installation. |
+| **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail (disposition D-RP-1). CI builds the binaries for Linux and Windows (#204); the tag `atv-probe-v0.1.0` publishes them as a pre-release. Outstanding: the call for testers, asking above all for the output of `atv-probe tls` (D-RP-1, narrowed 2026-12-16). `atv-probe` pairs on its own; testers need nothing from an existing installation. |
 | Run `atv-probe` on SHIELD, onn and Chromecast | Expected to work; still needed for the existing-pairing check and the parallel-pairing check (Q14). Not possible at the moment. |
 | Baseline review | Open dispositions: D-RP-1 (TLS gap of older TVs, narrowed; waits for `atv-probe` reports) and D-DS-15 (mark of a TV that needs pairing; SDK issue #166). All batches revised 2026-12-16. |
