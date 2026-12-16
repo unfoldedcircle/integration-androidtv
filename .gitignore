@@ -27,4 +27,8 @@ venv/
 /.claude
 # OpenSpec skills generated for an AI coding tool; every developer generates them for the tool
 # they use: npx @fission-ai/openspec@2.3.0 init --tools <tool> --scope project
-/.agents
+# The tracked exception is the skill that checks a new release of a parent (ADR 0008).
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/parent-sync/

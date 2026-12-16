@@ -56,12 +56,26 @@ Non-trivial work is planned as an **OpenSpec change** under
   merge: it merges the requirements into the living specs under `openspec/specs/`.
 - **Durable decisions** become new, immutable ADRs in [docs/adr/](docs/adr/README.md). Anything
   narrower belongs in the change's `design.md`.
-- **Authoring needs Node 22.20+** and the pinned CLI (`npx @fission-ai/openspec@2.3.0`). The skills
-  for a coding agent are installed per developer
+- **Authoring needs Node 22.20+** and the pinned CLI (`npx @fission-ai/openspec@2.3.0`). The
+  OpenSpec skills for a coding agent are installed per developer
   (`npx @fission-ai/openspec@2.3.0 init --tools <tool> --scope project`) and are not tracked.
 
 `openspec/config.yaml` carries the project's conventions and the CLI injects them into every
 artifact.
+
+## Rebuilt libraries
+
+A crate that rebuilds a Python library tracks it as its parent
+([ADR 0008](docs/adr/0008-a-rebuilt-python-library-is-a-crate-that-tracks-its-parent.md)):
+`[package.metadata.parent]` in its `Cargo.toml` and its `PARENT.md` record the synced version,
+the ported tests and the deliberate differences. `python3 tools/parent-version.py` checks the
+record; `--latest` reports a newer release of the parent.
+
+- **A new release of a parent** is checked with the tracked skill
+  [`.agents/skills/parent-sync/`](.agents/skills/parent-sync/SKILL.md). It copies no code; a
+  maintainer reviews its result.
+- **A test ported from a parent** is written anew and carries the doc comment
+  `/// Ported from <package> <version>, tests/<file>::<test>`.
 
 ## Commits and releases
 

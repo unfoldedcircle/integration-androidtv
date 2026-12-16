@@ -7,6 +7,16 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# The Python library this crate rebuilds (ADR 0008). Cargo ignores the table;
+# tools/parent-version.py reads it. PARENT.md lists what was taken over.
+[package.metadata.parent]
+package = "androidtvremote2"
+index = "pypi"
+repository = "https://github.com/tronikos/androidtvremote2"
+license = "Apache-2.0"
+version = "0.3.3"
+commit = "f95bfb4"
+
 [dependencies]
 bytes = { workspace = true }
 futures-util = { workspace = true, features = ["sink", "std"] }
