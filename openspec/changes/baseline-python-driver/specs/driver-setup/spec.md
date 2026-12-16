@@ -71,7 +71,8 @@ NOT end the setup with an error for that reason, and SHALL NOT change the config
 A reconfiguration SHALL offer at least: add a TV; configure a TV; remove a TV; pair a TV again; and
 reset the configuration. Configure, remove, pair again and reset SHALL only be offered with at least
 one configured TV. Configure SHALL be preselected when offered, add otherwise. An action for one TV
-SHALL let the user choose the TV.
+SHALL apply to the TV the user chooses; with a single configured TV it SHALL apply to that TV,
+and only a removal SHALL still be confirmed by choosing it.
 
 #### Scenario: Devices exist
 
@@ -99,9 +100,9 @@ Where the user chooses a configured TV, each TV SHALL be shown with its name and
 ### Requirement: A configured TV is not added twice
 
 When a TV is added, a TV that is already configured SHALL NOT be offered. When only configured TVs
-are found, the setup SHALL say so as for a search that found nothing. When the TV that is paired
-turns out to be a configured one, the setup SHALL end with an error that names the configured TV
-and SHALL change nothing.
+are found, at the address too, the setup SHALL say so as for a search that found nothing, naming
+the configured TV. When the TV that is paired turns out to be a configured one, the setup SHALL
+end with an error that names it. Neither SHALL change anything.
 
 #### Scenario: One of two found TVs is configured
 
@@ -119,7 +120,7 @@ and SHALL change nothing.
 
 - **GIVEN** the user chose the advanced setup
 - **WHEN** the user enters the address of a TV that is already configured
-- **THEN** the setup ends with an error that names the configured TV, and nothing is changed
+- **THEN** the setup names the configured TV, and nothing is changed
 
 ### Requirement: A configured TV can be paired again
 
