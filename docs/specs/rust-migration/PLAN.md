@@ -227,12 +227,12 @@ Then: release, with Python kept on a maintenance branch for one release cycle as
 | Area | Direction | Status |
 |---|---|---|
 | ATV Remote v2 client | Own crate. No published Rust crate covers pairing + remote + voice. | Confirm in S1 |
-| Protobuf | `prost`, generated code committed (no `protoc` at build time) | Proposal |
+| Protobuf | `prost` 0.14, the same crate and version as the SDK's model crate `uc_api` 0.24.0 (one protobuf stack in the tree; checked 2026-12-16). Generated code is committed, as in `uc_api`; it is generated with `prost-build` 0.14 from `protox` (pure Rust), so no `protoc` is needed. | Decided |
 | TLS | `tokio-rustls` with custom server-cert verifier; `x509-parser` for peer key and name/MAC | Confirm in S1 |
 | Crypto provider | Exactly one: `aws-lc-rs`. rustls deprecated its `ring` provider in 0.23.48, which supersedes the survey's recommendation in research §5. Cross-build of its C code is checked in S3. | Found in S1; ADR pending |
 | mDNS | Through the SDK's discovery API (`mdns-sd`, same daemon) | Confirm in S2 |
 | Cast | An existing crate behind our own trait; which one is TBD | Open (S4) |
-| Connection state machine | Explicit FSM from spec 001; `rust-fsm` (the SDK's crate) if a crate is used | M3 design |
+| Connection state machine | One state machine per TV that owns all its connections (remote service and Google Cast), without I/O: events and the current time in, effects out; time and jitter injected; a generation per attempt so that late events of an ended connection are dropped. A thin Tokio task executes the effects and holds no policy. Model: `ucr-ws-client` (`core::Machine`, `driver.rs`). `rust-fsm` only if it fits that model (Q3c). How it composes with the SDK's `Wanted` and `Supervisor` is spike S2. | Decided 2026-12-16; ADR in S2 |
 | Play Store | Own minimal fetch + parse, best-effort, cached, optional | Proposal |
 | Images | `image` crate with png/jpeg/webp only, decoded off the runtime with limits | Proposal |
 | HTTP client | `reqwest` with rustls and minimal features | Proposal |
@@ -271,6 +271,7 @@ Second round (2026-12-15):
 | Q2b | ~~OpenSpec bootstrap and baseline specs land on `main`.~~ **Revised 2026-12-16: they land on `rust`.** | The specs describe the Rust driver, which `main` does not hold; on `main` they would contradict the code next to them, and archiving the baseline there would claim behaviour `main` never had. #198 and #199 were moved to `rust`. Specs, ADRs and plan reach `main` at the cutover. |
 | Q3b | **Park Python PR 155.** Python gets bug fixes; small additions are not ruled out (2026-12-15). | The state machine is implemented once, in Rust. (Until 2026-12-16: additions on `main` carry a spec delta; dropped with the revision of Q2b.) |
 | Q3c | If a state machine **crate** is used, it is the **same one the SDK uses** (`rust-fsm`, used there for the standard setup flow). | M3's design decides crate vs. plain `enum` + `match`. To check there: spec 001's transitions emit a *list* of intents per transition, which must map cleanly onto the crate's output model; if it does not, the choice comes back as a question. |
+| Q3d | **The connection lifecycle is production-ready and testable without I/O** (2026-12-16). It was the biggest problem of the Python driver: several reconnection mechanisms (driver loop, `androidtvremote2`, `pychromecast`) that did not know of each other. | One sans-io state machine per TV for both connections, after `ucr-ws-client` (§6). The baseline states one owner per TV (D-CL-16); M3 builds it; S2 decides with an ADR how it uses the SDK's supervisor. |
 | Q4 | **Full parity at the final release**; **alpha and beta releases** before it. | Alphas from M3/M4, betas once M5–M7 are in. |
 | Q4b | Google Cast: use an **existing Rust crate; which one is TBD**. | S4 compares the candidates (`oxicast`, `rust_cast`, `cast-sender`; research §5) on runtime fit, TLS backend, passive status listening and maintenance. Writing an own client is only the fallback if none is acceptable. |
 | Q7 | Protocol client is a **workspace crate** in this repo. | Extraction to its own repo stays possible. |
@@ -323,7 +324,7 @@ musl), decided from S3 measurements.
 | Risk | Mitigation |
 |---|---|
 | Own protocol client meets device quirks that `androidtvremote2` solved over years | S1 on several vendors; port its tests; read its changelog for field fixes |
-| rustls rejects old TV firmware (no TLS < 1.2, no legacy suites) and there is no fallback | S1 on the oldest supported devices **before** G1 |
+| rustls rejects a TV the Python driver reaches. Narrowed 2026-12-16: Python's TLS already needs TLS 1.2 with forward secrecy; the gap is CBC suites, finite-field DHE, renegotiation and RSA keys < 2048 (D-RP-1) | `atv-probe tls` on older TVs by community testers **before** G1 |
 | Users must re-pair after upgrade | S1 legacy-identity test; upgrade fixtures in G2 |
 | SDK API churn or missing features | Pinned rev; gaps go upstream; cutover gated on a tag |
 | Cast crate immaturity | Trait boundary; own passive client as planned fallback |
@@ -336,7 +337,7 @@ musl), decided from S3 measurements.
 | Stage | State |
 |---|---|
 | 1 OpenSpec bootstrap | Draft PR #198 to `rust` (moved from `main` on 2026-12-16) |
-| 2 Baseline specs | Draft PR #199, stacked on #198. All 7 batches are written: 15 capabilities, 167 requirements. Batches 1 and 2 are reviewed; batches 3 to 7 are in review. `driver-setup` was aligned with the SDK's standard setup flow (2026-12-16). |
+| 2 Baseline specs | Draft PR #199, stacked on #198. 15 capabilities, 186 requirements. All 7 batches revised with the maintainer on 2026-12-16: the specs state the rewrite, not the Python driver, and do not contradict the SDK (`b4295f0`). Waiting for approval and merge. |
 | 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S2–S6 not started. |
 | — Python removed from `rust` | Merged (#202) |
 | 4 Migration changes | Blocked on gate G1 |
@@ -349,4 +350,4 @@ Pull requests stay drafts while the migration is in progress.
 |---|---|
 | **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail (disposition D-RP-1). CI builds the binaries for Linux, macOS and Windows; the tag `atv-probe-v0.1.0` publishes them as a pre-release. Outstanding: the call for testers. `atv-probe` pairs on its own; testers need nothing from an existing installation. |
 | Run `atv-probe` on SHIELD, onn and Chromecast | Expected to work; still needed for the existing-pairing check and the parallel-pairing check (Q14). Not possible at the moment. |
-| Baseline review | Open dispositions: D-RP-1 (rustls on older TVs), which waits for the device tests, and D-DS-15 (mark of a TV that needs pairing in the setup's device list; an SDK question). Batches 1 and 2 are reviewed; the text of batches 3 to 7 is in review. |
+| Baseline review | Open dispositions: D-RP-1 (TLS gap of older TVs, narrowed; waits for `atv-probe` reports) and D-DS-15 (mark of a TV that needs pairing; SDK issue #166). All batches revised 2026-12-16. |

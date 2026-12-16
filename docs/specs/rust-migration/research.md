@@ -289,7 +289,7 @@ and musl build; API churn.
 | Protocol facts | Varint length-prefixed protobuf; pairing secret `SHA256(client mod ‖ exp ‖ server mod ‖ exp ‖ code[2:])`, check `hash[0] == code[0:2]`; voice = raw PCM chunks ≤ 20 KB, padded to ≥ 8 KB (Shield) | — |
 | Protobuf | `prost` 0.14; `prost-build` needs `protoc` → commit generated code or use `protox` | Commit generated |
 | Cert | `rcgen` 0.14 (RSA keygen only with aws-lc-rs) or RustCrypto `rsa` for keygen; legacy PKCS#1 PEM loads via rustls-pki-types | S1 |
-| TLS | `tokio-rustls` 0.26 + custom verifier; rustls has no TLS < 1.2, no RSA key exchange, no SHA-1 handshake signatures — a device needing those cannot connect | S1 on old firmware |
+| TLS | `tokio-rustls` 0.26 + custom verifier; rustls has no TLS < 1.2, no RSA key exchange, no CBC suites, no finite-field DHE, no SHA-1 handshake signatures, no renegotiation. **Update 2026-12-16:** the Python driver's own TLS (Python 3.11 `SSLContext` defaults) already requires TLS 1.2, forward secrecy and no SHA-1, so the gap is only CBC suites, DHE, renegotiation and possibly RSA keys < 2048 (D-RP-1) | S1 on old firmware; `atv-probe tls` |
 | Crypto provider | aws-lc-rs: default, C build, larger; ring: simpler cross-build, no release in 21 months. Exactly one must be installed. **Update from spike S1:** rustls 0.23.48 deprecated its ring provider. | aws-lc-rs |
 | Cast | `oxicast` 0.0.5 (tokio, rustls+ring, passive join, single maintainer); `rust_cast` blocking; `cast-sender` smol + native-tls | S4 |
 | Play Store | No usable crate. Python lib: GET details page, regex `AF_initDataCallback` blobs, fixed JSON indices — brittle | Own, best-effort |
