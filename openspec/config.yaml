@@ -73,6 +73,9 @@ rules:
       maintainer decision); a workaround is not a resolution.
     - Under Migration Plan, state the verification target (unit tests, fake TV, Remote
       simulator, device checks with the devices).
+    - For a module that rebuilds a Python library (its parent, ADR 0008), name the parent and the
+      version the crate is synced to, list the parent's tests that are ported and those that are
+      not with the reason, and list where the crate deliberately differs from the parent.
   specs:
     - Requirements describe behaviour a user, a Remote or a TV can observe (entity states and
       attributes, setup screens, messages on the wire, timings, files an upgrade must read); no
@@ -89,6 +92,8 @@ rules:
       fails without the fix.
     - List device checks separately from automated tests, with the device each must run on.
     - Include the `CHANGELOG.md` entry as an explicit checkbox.
+    - For a module that rebuilds a Python library (ADR 0008), the entry of the parent manifest,
+      the ported tests with their origin, and the parent version check are explicit tasks.
 
 operations:
   apply:

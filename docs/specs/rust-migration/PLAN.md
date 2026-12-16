@@ -61,6 +61,9 @@ migrate. I agree with the order, with four adjustments.
   replies, `watch` for state, `CancellationToken`/`JoinSet` for lifetime, futures stay
   `Send`. No `Arc<Mutex<…>>` sprawl, no re-created actor framework, no globals.
 - **Typed errors** (`thiserror`) with one mapping to the SDK's `CommandError`/`SetupError`.
+- **A rebuilt Python library tracks its parent** (ADR 0008): its own crate, a manifest with
+  the synced version, a CI check for new versions, an agent skill that checks them, and the
+  parent's tests where usable.
 - **Every dependency is a decision:** licence checked (`cargo deny`), named in the
   proposal, one rustls crypto provider for the whole tree.
 
