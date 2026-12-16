@@ -50,16 +50,33 @@ With that out of the way, here's the process of creating a pull request and maki
     //! :license: MPL-2.0, see LICENSE for more details.
     ```
 
-3. Make sure your changes are formatted and pass the lints:
+3. Make sure your changes are formatted, pass the lints and carry the header:
     ```shell
     cargo fmt --all -- --check
-    cargo clippy --all-targets -- -D warnings
+    cargo clippy --locked --all-targets -- -D warnings
+    tools/check-headers.sh
     ```
 
 4. Make sure the tests still pass and add tests for new or changed logic.
     ```shell
     cargo test
     ```
+
+   A change to a dependency is checked as well. A new dependency is agreed with us first; name it
+   with its licence in the pull request.
+    ```shell
+    cargo deny --locked check licenses sources bans
+    cargo about generate --locked --target aarch64-unknown-linux-musl \
+        -m crates/intg-androidtv/Cargo.toml -o THIRD-PARTY-LICENSES.md about.hbs
+    ```
+   - `cargo deny` refuses a licence that is not in `deny.toml`: check that the licence allows
+     shipping the driver on the Remote. If it does, add it to `deny.toml` and `about.toml` and say
+     which crate needs it; a copyleft licence such as the GPL is never added.
+   - It refuses a banned crate such as `ring` or `openssl-sys`: the dependency brings a second
+     cryptographic library ([ADR 0006](docs/adr/0006-aws-lc-rs-is-the-only-crypto-provider.md)).
+     Turn off the feature that brings it, or choose another dependency.
+   - `THIRD-PARTY-LICENSES.md` is generated; commit it with the dependency change. CI fails when
+     it is out of date.
 
 5. Push to your fork.
 

@@ -135,11 +135,13 @@ The same script runs locally.
 `--all-features`, so the check sees the graph that is built, not the lock file (ADR 0006).
 
 - **licenses**:
-  - Allowed are the permissive licences in the tree: MIT, Apache-2.0, BSD-2-Clause,
-    BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, and the OpenSSL licence of `aws-lc-sys`.
-  - The exact list is taken from `cargo deny list` in the implementation; each addition names
-    the crate that needs it.
-  - GPL, LGPL and AGPL are denied.
+  - Allowed are exactly the licences of the graph that is built (`cargo deny list`, checked
+    while implementing): Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-3-Clause, CC0-1.0, ISC,
+    MIT, MIT-0, MPL-2.0, Unicode-3.0, Unlicense, Zlib.
+  - `aws-lc-sys` needs ISC, BSD-3-Clause and MIT-0, not the OpenSSL licence, as assumed before
+    implementing.
+  - GPL, LGPL and AGPL are never added; `CONTRIBUTING.md` says what to do when a licence is
+    refused.
 - **sources**: crates.io, plus the git repositories `unfoldedcircle/integration-rust-sdk` and
   `unfoldedcircle/api-model-rs`.
 - **bans**: `ring`, `openssl-sys`, `openssl` and `native-tls` denied; multiple versions warned.
