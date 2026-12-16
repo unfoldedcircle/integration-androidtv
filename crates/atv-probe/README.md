@@ -9,15 +9,14 @@ code, and shortens the MAC address.
 
 ## Get it
 
-Prebuilt binaries for Linux (x86-64, arm64), macOS (Apple silicon, Intel) and Windows (x86-64)
-are attached to the `atv-probe` pre-releases of
+Prebuilt binaries for Linux (x86-64, arm64) and Windows (x86-64) are attached to the `atv-probe`
+pre-releases of
 [integration-androidtv](https://github.com/unfoldedcircle/integration-androidtv/releases).
 Unpack the archive and run `atv-probe` in a terminal from the unpacked folder. Nothing is
 installed.
 
-- macOS: the binary is not signed. If macOS refuses to run it, remove the download mark first:
-  `xattr -d com.apple.quarantine atv-probe`.
 - Windows: run `atv-probe.exe` in PowerShell or the command prompt.
+- macOS: there is no prebuilt binary at the moment; build it as described below.
 
 To build it yourself, with Rust and a C compiler installed:
 
