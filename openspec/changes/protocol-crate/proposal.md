@@ -38,11 +38,12 @@ requires the crate to record and follow its parent `androidtvremote2`. M3 (drive
     decided each;
   - the parent's tests that check the wire or a shared decision are ported and name their
     origin;
-  - a CI check that fails when PyPI has a newer release than the synced one;
+  - a CI check that fails its weekly and manual runs when PyPI has a newer release than the
+    synced one, and only warns on pull requests (design D13);
   - a tracked agent skill for syncing with a new parent release.
 - **`atv-probe`** moves to the new API, reports the TLS alert of a rejected identity, and gains a
   voice command so the voice transport can be checked on a device before M5.
-- **Wire behaviour of app links (needs the maintainer's decision, see design D9).** The Python
+- **Wire behaviour of app links (design D9, decided: keep).** The Python
   driver sends a package identifier as `market://launch?id=<identifier>` through
   `androidtvremote2`; the living spec says the identifier is sent unchanged. The spike does what
   the Python driver does. The spec delta states that behaviour.
