@@ -1,0 +1,25 @@
+[package]
+name = "intg-androidtv"
+# The one place of the driver's version (packaging-release). The packaging writes it into the
+# driver.json of the archive.
+version = "0.20.0-alpha.0"
+description = "Android TV integration driver for the Unfolded Circle Remote"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing = { workspace = true }
+ucr-integration = { workspace = true, features = ["journald"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+ucr-integration-testing = { workspace = true }
+
+[lints]
+workspace = true

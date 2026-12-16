@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/androidtv-remote", "crates/atv-probe", "crates/protogen"]
+members = [
+    "crates/androidtv-remote",
+    "crates/atv-probe",
+    "crates/intg-androidtv",
+    "crates/protogen",
+]
 
 [workspace.package]
 edition = "2024"
@@ -22,6 +27,7 @@ protox = "0.10.0"
 rcgen = { version = "0.14.12", default-features = false }
 rustls = { version = "0.23.49", default-features = false }
 rustls-pki-types = "1.16.0"
+serde_json = "1"
 sha2 = "0.11.3"
 thiserror = "2.0.21"
 time = "0.3.55"
@@ -30,6 +36,10 @@ tokio-rustls = { version = "0.26.6", default-features = false }
 tokio-util = "0.7.20"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false }
+# The SDK, pinned to a revision while it is unreleased (ADR 0002). Bump on purpose, one change at a
+# time, and both crates together.
+ucr-integration = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "b4295f0c479d89918156b121813476bee5e4d033" }
+ucr-integration-testing = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "b4295f0c479d89918156b121813476bee5e4d033" }
 x509-parser = "0.18.1"
 
 [workspace.lints.rust]
