@@ -2,7 +2,7 @@
 
 |                |                                                                                     |
 | -------------- | ----------------------------------------------------------------------------------- |
-| **Status**     | Proposed                                                                            |
+| **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-16                                                                          |
 | **Deciders**   | integration-androidtv maintainers                                                   |
@@ -50,8 +50,9 @@ Until all are merged the crate could not be used.
 
 ## Decision
 
-1. **An own minimal Google Cast client, in this workspace, behind an own trait.** The rest of the
-   driver depends only on the trait:
+1. **An own minimal Google Cast client, as its own crate in this workspace, behind an own
+   trait.** The crate has no dependency on the SDK or the driver. The rest of the driver depends
+   only on the trait:
    - events: connection state, receiver status with volume, merged media status;
    - commands: seek, set the volume level, set mute, ask for the status.
 2. **Passive only.** The client never sends LAUNCH, LOAD, STOP or queue messages. It connects to
