@@ -62,4 +62,4 @@ decide every disposition marked "Open".
 - [x] 8.2 Every open issue and open pull request of the repository appears in `dispositions.md` (checked 2026-12-15; #198 and #199 are this work)
 - [ ] 8.3 `validate --changes --strict` passes
 - [ ] 8.4 `CHANGELOG.md`: no entry, nothing a user notices
-- [ ] 8.5 Merged to `main`, then archived (gate G1 of the migration plan)
+- [ ] 8.5 Merged to `rust`, then archived (gate G1 of the migration plan)

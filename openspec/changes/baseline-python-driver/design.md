@@ -83,9 +83,9 @@ not refer to them.
   not from how the driver calls it.
 - [A defect is specified as intended behaviour by accident] → Every requirement that differs from
   Python has a disposition, and the review of a batch reads the dispositions first.
-- [The baseline is out of date when the Python driver changes] → `main` gets bug fixes and, at
-  most, small additions. A change there to specified behaviour comes with a spec delta: against
-  this change while it is open, against the living specs afterwards.
+- [The baseline misses a fix made to the Python driver] → `main` gets bug fixes and, at most,
+  small additions. A fix there that matters for the Rust driver is recorded on `rust` as an issue
+  or a disposition, and a spec delta where it changes intended behaviour.
 - [Device-specific behaviour cannot be verified] → A requirement that rests on one report names it
   in the traceability; it is confirmed on the test devices (SHIELD, onn, Chromecast) or through the
   diagnostic CLI when the Rust driver is tested.
