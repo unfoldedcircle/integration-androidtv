@@ -78,8 +78,8 @@ a default for development; the packaging of the archive and the firmware build s
 
 ### Requirement: Directories are given by the environment
 
-The driver SHALL read and write its configuration, including profiles, in the directory named by
-`UC_CONFIG_HOME` and its other data in the directory named by `UC_DATA_HOME`. It SHALL NOT write
+The driver SHALL read and write its configuration in the directory named by `UC_CONFIG_HOME` and
+its other data in the directory named by `UC_DATA_HOME`. It SHALL NOT write
 anywhere else. Data in the data directory can be lost without the loss of a TV or a pairing.
 
 #### Scenario: Data directory emptied
@@ -92,8 +92,9 @@ anywhere else. Data in the data directory can be lost without the loss of a TV o
 
 The driver SHALL accept connections of Remotes on port 9090 unless `driver.json` or the variable
 `UC_INTEGRATION_HTTP_PORT` names another port, the variable winning. It SHALL listen on the
-interface named by `UC_INTEGRATION_INTERFACE` and on all interfaces otherwise. It SHALL announce
-itself on the network for discovery by a Remote unless `UC_DISABLE_MDNS_PUBLISH` is set.
+interface named by `UC_INTEGRATION_INTERFACE` and on all IPv4 interfaces otherwise. A value that
+is not an address or a port SHALL make the start fail with an error that names the variable. It
+SHALL announce itself for discovery by a Remote unless `UC_DISABLE_MDNS_PUBLISH` is `true` or `1`.
 
 #### Scenario: Port from the environment
 
@@ -121,8 +122,10 @@ defined further by the `device-pairing` capability.
 
 ### Requirement: The log level is given by the environment
 
-The driver SHALL write its log at the level named by `UC_LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`,
-`ERROR`, in any case). The level SHALL apply to the driver and to the parts it is built from.
+The default log level SHALL be the level in `RUST_LOG`, else the one in `UC_LOG_LEVEL` (`trace`,
+`debug`, `info`, `warn` or `warning`, `error`, in any case), else info. `RUST_LOG` SHALL also set
+levels per part, such as `mdns_sd=trace`. The level SHALL apply to the driver and to the parts it
+is built from.
 
 #### Scenario: Warnings only
 
@@ -130,18 +133,29 @@ The driver SHALL write its log at the level named by `UC_LOG_LEVEL` (`DEBUG`, `I
 - **WHEN** a TV connects without a problem
 - **THEN** nothing is logged
 
+### Requirement: The log level can be changed in the advanced setup
+
+The advanced setup SHALL let the user override the default log level, also debug for the driver
+alone, and set it back. The chosen level SHALL apply at once and SHALL be kept across restarts,
+whatever `UC_LOG_LEVEL` says.
+
+#### Scenario: Debug for a while
+
+- **WHEN** the user chooses debug in the advanced setup and the driver restarts
+- **THEN** the driver logs at debug until the user sets the level back
+
 ### Requirement: The log fits where the driver runs
 
-When the driver runs as a service of the Remote (under systemd), each log line SHALL begin with
-the priority of the message in the form the system journal reads, and SHALL NOT carry a time: the
-journal adds it. Otherwise each line SHALL carry date and time with milliseconds, the level and
-where the message comes from. Every line that concerns a TV SHALL name the TV.
+When the driver runs as a service of the Remote (its output goes to the system journal), each
+message SHALL reach the journal with the priority 3 for an error, 4 for a warning, 5 for info and 6
+for debug, and without a time of its own: the journal adds it. Otherwise each line SHALL carry date
+and time, the level and the message. Every line that concerns a TV SHALL name the TV.
 
 #### Scenario: On the Remote
 
 - **GIVEN** the driver runs under systemd
 - **WHEN** it logs a warning
-- **THEN** the line begins with `<4>` and the journal records it as a warning
+- **THEN** the journal records it with the priority 4 and without a time of the driver's own
 
 #### Scenario: On a computer
 

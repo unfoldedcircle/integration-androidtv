@@ -258,6 +258,7 @@ has a test against a simulated TV for most rows; none of it has run against a re
 | The listening address is given by the environment | `ucapi` 0.8.0 `api.py` (`UC_INTEGRATION_INTERFACE`, `UC_INTEGRATION_HTTP_PORT`, `UC_DISABLE_MDNS_PUBLISH`); `README.md` | D-DR-2 |
 | The client name is the host name unless set | `src/tv.py:206`; `README.md`; #39 | D-DP-2 |
 | The log level is given by the environment | `src/driver.py:406-416` | D-DR-3 |
+| The log level can be changed in the advanced setup | SDK `logging` (override kept in the configuration directory), `device-setup` (log level in the advanced menu) | D-DR-7 |
 | The log fits where the driver runs | `src/driver.py:373-403`; `src/tv.py:335-338` | D-DR-4 |
 | The driver starts without the network and without a TV | `src/driver.py:418-431`; `src/config.py:286-346` | D-DC-5 |
 | The driver serves more than one Remote connection | `ucapi` 0.8.0 `api.py`; `src/driver.py:47-147` | D-DR-5 |
@@ -275,6 +276,7 @@ Evidence is `.github/workflows/build.yml`, named by job and step.
 | The archive is named by version and architecture | job `build`, step "Prepare artifacts"; job `release`, steps "Create GitHub release archives" | — |
 | The archive does not collide with the built-in driver | job `build`, step "Prepare artifacts" (`jq`); `README.md` | D-PK-3 |
 | A version has one source and a release checks it | job `build`, step "Verify driver.json version for release build"; `driver.json` | D-PK-4 |
+| The version fits what the Remote accepts | SDK `template/package.sh` (20 characters); PLAN Q17 | — |
 | A version tag creates a release | jobs `test`, `release` (`needs`) | D-PK-5 |
 | The main branch has a development build | job `release`, steps "Remove previous pre-release", "Create Pre-Release" | D-PK-6 |
 | Changes are recorded for users | `CHANGELOG.md`; `CONTRIBUTING.md`; job `changelog` | — |

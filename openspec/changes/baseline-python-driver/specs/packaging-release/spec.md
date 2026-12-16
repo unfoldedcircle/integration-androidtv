@@ -12,9 +12,9 @@ the Rust driver can be installed and updated in the same way.
 ### Requirement: The archive has the layout the Remote installs
 
 A build SHALL produce a gzip-compressed tar archive with, at its top level: `driver.json`; the
-directory `bin` with the executable `driver`; the directory `config` with the files shipped with
-the driver (device profiles and the Android TV image); `LICENSE`; and `version.txt` with the
-version of the build.
+directory `bin` with the executable `driver`; the directory `config` with the data files the
+driver ships, such as device profiles, where they are files and not part of the executable;
+`LICENSE`; and `version.txt` with the version of the build.
 
 #### Scenario: Installing the archive
 
@@ -69,10 +69,21 @@ version in the metadata the driver presents SHALL be the stated version.
 - **WHEN** the tag `v0.11.0` is built
 - **THEN** the build fails and nothing is released
 
+### Requirement: The version fits what the Remote accepts
+
+The version of an archive SHALL have at most 20 characters: the Remote refuses to install an
+archive with a longer version. A build whose version is longer SHALL fail.
+
+#### Scenario: Pre-release
+
+- **WHEN** the version `0.20.0-alpha.12` is built
+- **THEN** the build succeeds, the version has 15 characters
+
 ### Requirement: A version tag creates a release
 
-A build for a version tag SHALL run the tests and, when they pass, create a public release with
-the archive, the checksum file and release notes. A failing test SHALL prevent the release.
+A build for a version tag SHALL run the format check, the lint and the tests and, when they pass,
+create a public release with the archive, the checksum file and release notes. A failing check
+SHALL prevent the release.
 
 #### Scenario: Tests fail
 
