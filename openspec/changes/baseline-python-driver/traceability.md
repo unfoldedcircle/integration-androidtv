@@ -107,15 +107,19 @@ flow at SDK commit `b4295f0` and do not contradict it.
 
 | Requirement | Evidence | Disposition |
 |---|---|---|
-| What is stored for a TV | `src/config.py:47-72` | D-DC-1 |
+| What is stored for a TV | `src/config.py:47-72`; Q6 (pairing in the backup), 2026-12-15 | D-DC-1 |
 | Changes are stored when they happen | `src/config.py:115-130`, `:156-171`, `:238-251`; `src/driver.py:164-170`, `:184-200`; `src/setup_flow.py:293` | D-DC-2 |
+| A write never leaves a damaged configuration | `src/config.py:238-251` (written in place) | D-DC-7 |
 | The configuration lives in the configuration directory | `src/driver.py:422`; `src/config.py:173-187`; #28, PR 66 | — |
-| The device list of the Python driver is read | `src/config.py:238-284` | D-DC-3 |
-| Device lists of older versions are read | `src/config.py:260-276`, `:168-169` | — |
-| The identities of the Python driver are used | `src/config.py:181-187`; `androidtvremote2` 0.3.3 `certificate_generator.py`; PR 35 | D-DC-3 |
-| The identity of the first single-device versions is used | `src/config.py:173-179`, `:300-302`, `:348-382`; PR 35, #37 | D-DC-4 |
+| The configuration of the Python driver is imported once | maintainer, 2026-12-15 (D-DC-3, Q15) | D-DC-3 |
+| The files of the Python driver are left unchanged | maintainer, 2026-12-15 (D-DC-3) | D-DC-3 |
+| The device list of the Python driver has a known form | `src/config.py:238-284` | D-DC-3 |
+| Device lists of older Python versions are imported | `src/config.py:260-276`, `:168-169` | — |
+| The identities of the Python driver are imported | `src/config.py:181-187`; `androidtvremote2` 0.3.3 `certificate_generator.py`; PR 35 | D-DC-3 |
+| The identity of the first single-device versions is imported | `src/config.py:173-179`, `:300-302`, `:348-382`; PR 35, #37 | D-DC-4 |
 | Missing device information is completed from the TV | `src/config.py:286-346`; `src/driver.py:423-425`; `src/setup_flow.py:148-150`; #37 | D-DC-5 |
-| An unreadable device list does not stop the driver | `src/config.py:253-284` | — |
+| A damaged configuration does not stop the driver | `src/config.py:253-284`; maintainer, 2026-12-16 | D-DC-8 |
+| A damaged device list of the Python driver is not imported | `src/config.py:253-284` | D-DC-8 |
 
 ## media-player-entity
 

@@ -89,12 +89,14 @@ Every known defect, quirk and open request that touches a baseline capability, w
 
 | Id | Item | Python driver today | Decision | Note |
 |---|---|---|---|---|
-| D-DC-1 | Where the identity is stored | In two files per TV next to the device list. | **Fix** in M3 (decided 2026-12-15): the identity becomes part of the device record, so a backup carries the pairing. | The baseline only says that it is stored. |
-| D-DC-2 | Removing a TV is stored by the setup flow, not by the configuration | `remove()` does not write; the caller has to. | **Fix** | Not observable as long as every caller writes. |
-| D-DC-3 | Format after the upgrade | — | **Fix** in M3: the Python files are imported once into the SDK's device store and left untouched, so a downgrade stays possible (decided 2026-12-15). | The two "is read" requirements are the import contract. |
+| D-DC-1 | Where the identity is stored | In two files per TV next to the device list. | **Fix** in M3 (decided 2026-12-15): the identity is part of the stored TV, so a backup of the setup carries the pairing. | Stated in the baseline. The backup text then holds secrets; M4 says so in the setup and the docs. |
+| D-DC-2 | Removing a TV is stored by the setup flow, not by the configuration | `remove()` does not write; the caller has to. | **Drop** as an item: not observable, and the SDK's device store owns every write. | — |
+| D-DC-3 | Format after the upgrade | — | **Fix** in M3 (decided 2026-12-15): the Python configuration is imported once into the SDK's device store when the driver has none of its own; the Python files are left unchanged, so a downgrade stays possible. | Stated in the baseline. The "known form" requirements are the import contract. The import does not depend on the driver identifier (PLAN, decisions of the baseline review). |
 | D-DC-4 | Shared identity files that are leftovers | Files of an aborted pairing look like the files of a single-device version and trigger the completion at every start. | **Fix** | Follows from D-DP-1: a pairing in progress no longer writes shared files. |
 | D-DC-5 | Completing device information at start | Runs before the driver accepts connections and waits up to about 20 seconds per unreachable TV; also resets the internet metadata option to off. | **Fix** | The baseline: completed on connection, never delaying the start. |
 | D-DC-6 | Local experiments with more members (`backoff_*`) | Not in a released version. | **Keep**: ignored like any unknown member. | — |
+| D-DC-7 | Writing the device list | `config.json` is written in place; a power loss during the write can leave a damaged file, and with it every TV and its pairing lost. | **Fix**: the stored TVs are replaced as a whole (the SDK's device store does this). | — |
+| D-DC-8 | Unreadable configuration | The driver starts without TVs, and the next setup overwrites the file. | **Fix** (maintainer, 2026-12-16): the driver starts without TVs, logs the reason and keeps the unreadable file under another name, so that no setup overwrites it; done in the driver, since the SDK's device store reports the error and leaves the decision to the driver. A damaged Python device list is not imported and not changed. | A user has no access to the files on the Remote: the kept file is for support and diagnosis, and the user's way back is a backup restored in the setup. |
 
 ## media-player-entity
 
