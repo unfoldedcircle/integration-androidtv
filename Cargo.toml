@@ -23,6 +23,7 @@ futures-util = { version = "0.3.34", default-features = false }
 mdns-sd = "0.23.0"
 prost = "0.14.6"
 prost-build = "0.14.6"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 protox = "0.10.0"
 rcgen = { version = "0.14.12", default-features = false }
 rustls = { version = "0.23.49", default-features = false }

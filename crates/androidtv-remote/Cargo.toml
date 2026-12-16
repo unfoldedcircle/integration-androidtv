@@ -27,5 +27,6 @@ x509-parser = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+proptest = { workspace = true }
 rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "test-util"] }

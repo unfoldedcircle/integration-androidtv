@@ -18,6 +18,7 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+pub mod core;
 pub mod device_cert;
 mod error;
 pub mod framing;
@@ -41,7 +42,7 @@ pub mod proto {
 }
 
 pub use device_cert::DeviceCertificate;
-pub use error::Error;
+pub use error::{Error, ErrorKind};
 pub use identity::Identity;
 
 /// Port of the remote service on the TV.
