@@ -160,7 +160,7 @@ pub(crate) async fn pair(host: &str, name: &str, identity: &IdentityFiles) -> Re
         println!("using the identity in {}", identity.cert.display());
     }
 
-    let pairing = Pairing::start(host, PAIRING_PORT, &id, name, CONNECT_TIMEOUT).await?;
+    let mut pairing = Pairing::start(host, PAIRING_PORT, &id, name, CONNECT_TIMEOUT).await?;
     print_tls(PAIRING_PORT, pairing.tls());
 
     let mut lines = BufReader::new(tokio::io::stdin()).lines();

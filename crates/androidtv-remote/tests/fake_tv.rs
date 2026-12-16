@@ -303,7 +303,7 @@ async fn pairing_sends_the_secret_for_the_code_the_tv_shows() {
     let (code, secret) = code_for(identity.public_key(), &tv_key, [0x12, 0xAB]);
 
     let (received, device) = tokio::join!(serve_pairing(&tv), async {
-        let pairing = Pairing::start("127.0.0.1", tv.port(), &identity, "Test Remote", TIMEOUT)
+        let mut pairing = Pairing::start("127.0.0.1", tv.port(), &identity, "Test Remote", TIMEOUT)
             .await
             .expect("starts");
         assert_eq!(pairing.device().name, "Fake TV");
@@ -358,7 +358,7 @@ async fn a_mistyped_code_is_refused_without_telling_the_tv() {
         );
     };
     let pair = async {
-        let pairing = Pairing::start("127.0.0.1", tv.port(), &identity, "Test Remote", TIMEOUT)
+        let mut pairing = Pairing::start("127.0.0.1", tv.port(), &identity, "Test Remote", TIMEOUT)
             .await
             .expect("starts");
         assert!(matches!(

@@ -115,6 +115,20 @@ enum Answer {
     SecretAck,
 }
 
+/// Checks a code against the keys of a pairing without sending anything: its form, and its first
+/// two characters against the secret.
+///
+/// # Errors
+///
+/// [`Error::InvalidCode`] with the reason.
+pub fn check_code(
+    client_key: &RsaPublicKey,
+    tv_key: &RsaPublicKey,
+    code: &str,
+) -> Result<(), Error> {
+    pairing_secret(client_key, tv_key, code).map(|_| ())
+}
+
 /// The pairing state machine. See the [module documentation](self).
 #[derive(Debug)]
 pub struct Machine {
@@ -176,7 +190,7 @@ impl Machine {
     ///
     /// [`Error::InvalidCode`] with the reason, which never contains the code.
     pub fn check_code(&self, code: &str) -> Result<(), Error> {
-        pairing_secret(&self.client_key, &self.tv_key, code).map(|_| ())
+        check_code(&self.client_key, &self.tv_key, code)
     }
 
     /// Feeds what happened at `now` and returns what to do, in order.
