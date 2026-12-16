@@ -33,3 +33,4 @@ what is currently in force. See [docs/workflow.md](../workflow.md) and
 | [0004](0004-an-own-passive-google-cast-client.md) | An own passive Google Cast client behind an own trait | Accepted |
 | [0005](0005-the-protocol-client-is-a-workspace-crate-with-a-core-without-io.md) | The protocol client is a workspace crate with a core without I/O | Accepted |
 | [0006](0006-aws-lc-rs-is-the-only-crypto-provider.md) | `aws-lc-rs` is the only crypto provider | Accepted |
+| [0007](0007-the-release-is-a-static-musl-executable-built-on-arm64.md) | The release is a static musl executable built natively on arm64 | Accepted |
