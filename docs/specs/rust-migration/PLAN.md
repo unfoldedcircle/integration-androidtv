@@ -324,7 +324,7 @@ musl), decided from S3 measurements.
 | Risk | Mitigation |
 |---|---|
 | Own protocol client meets device quirks that `androidtvremote2` solved over years | S1 on several vendors; port its tests; read its changelog for field fixes |
-| rustls rejects old TV firmware (no TLS < 1.2, no legacy suites) and there is no fallback | S1 on the oldest supported devices **before** G1 |
+| rustls rejects a TV the Python driver reaches. Narrowed 2026-12-16: Python's TLS already needs TLS 1.2 with forward secrecy; the gap is CBC suites, finite-field DHE, renegotiation and RSA keys < 2048 (D-RP-1) | `atv-probe tls` on older TVs by community testers **before** G1 |
 | Users must re-pair after upgrade | S1 legacy-identity test; upgrade fixtures in G2 |
 | SDK API churn or missing features | Pinned rev; gaps go upstream; cutover gated on a tag |
 | Cast crate immaturity | Trait boundary; own passive client as planned fallback |
