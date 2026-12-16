@@ -28,16 +28,17 @@ all texts of the setup, and the names the driver gives to entities — SHALL be 
 Remote in every language the Remote offers for which the driver has a translation, not in a fixed
 set of languages. Where a translation is missing, the English text SHALL be used.
 
-#### Scenario: German
+#### Scenario: Any language of the Remote
 
-- **WHEN** a Remote set to German shows the driver and its setup
-- **THEN** description, introduction and setup are shown in German
+- **GIVEN** the driver has a translation for the language the Remote is set to
+- **WHEN** the Remote shows the driver and its setup
+- **THEN** description, introduction and setup are shown in that language
 
 #### Scenario: Missing translation
 
-- **GIVEN** the driver has no translation of one text for Danish
-- **WHEN** a Remote set to Danish shows that text
-- **THEN** the English text is shown, and the texts that are translated are shown in Danish
+- **GIVEN** the driver has no translation of one text for the language the Remote is set to
+- **WHEN** the Remote shows that text
+- **THEN** the English text is shown, and the texts that are translated are shown in that language
 
 ### Requirement: Texts are kept in catalogs for a translation service
 
@@ -54,8 +55,8 @@ changing a catalog only. The catalogs SHALL be in a form a translation service e
 #### Scenario: Text with a parameter
 
 - **GIVEN** a text that names the TV, with the name as a parameter of the text
-- **WHEN** the text is shown in German for the TV `Wohnzimmer TV`
-- **THEN** the name stands where the German translation places it
+- **WHEN** the text is shown in a language whose translation puts the name elsewhere than English does
+- **THEN** the name stands where that translation places it
 
 ### Requirement: Identifier and name are set by the build
 

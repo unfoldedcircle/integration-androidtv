@@ -80,23 +80,28 @@ have a disposition.
 ## driver-setup
 
 The requirements state what a user can do, not the screens: the screens and their field
-identifiers change with the SDK's standard setup flow (D-DS-1).
+identifiers change with the SDK's standard setup flow (D-DS-1). They were checked against that
+flow at SDK commit `b4295f0` and do not contradict it.
 
 | Requirement | Evidence | Disposition |
 |---|---|---|
 | The setup starts by explaining what is needed | `driver.json` (`setup_data_schema`) | — |
-| A new setup leads to adding a TV | `src/setup_flow.py:131-146`, `:259-262`, `:339-360` | D-DS-2 |
-| A reconfiguration offers the available actions | `src/setup_flow.py:147-258`; PR 73 | D-DS-1 |
-| Configured TVs are listed so that they can be told apart | `src/setup_flow.py:154-163`; T#464, PR 36 | — |
-| A configured TV is not offered again | `src/setup_flow.py:372-380`, `:384-405`; `src/config.py:144-154` | D-DS-3 |
-| A TV has five options | `src/setup_flow.py:301-325`, `:423-429`, `:635-692`; PR 73, PR 56, PR 66, PR 71, PR 120 | D-DS-4 |
+| The introduction offers an advanced setup | SDK standard flow (`b4295f0`); maintainer, 2026-12-16 | D-DS-11, D-DS-12 |
+| A new setup searches for TVs and pairs the chosen one | `src/setup_flow.py:131-146`, `:259-262`, `:339-360` | D-DS-2, D-DS-11 |
+| A search that finds no TV can be repeated | `src/setup_flow.py:380`; SDK standard flow | D-DS-13 |
+| A reconfiguration offers the available actions | `src/setup_flow.py:147-258`; PR 73 | D-DS-1, D-DS-14 |
+| Configured TVs are listed so that they can be told apart | `src/setup_flow.py:154-163`; T#464, PR 36 | D-DS-15 |
+| A configured TV is not added twice | `src/setup_flow.py:372-380`, `:384-405`; `src/config.py:144-154` | D-DS-3, D-DD-4 |
+| A configured TV can be paired again | `src/setup_flow.py:372-380`; PR 35, PR 36, T#603 | D-DS-14 |
+| A TV has options | `src/setup_flow.py:301-325`, `:423-429`, `:635-692`; PR 73, PR 56, PR 66, PR 71, PR 120 | D-DS-4, D-DS-12 |
+| Options a setup does not show keep their value | maintainer, 2026-12-16 | D-DS-12 |
 | Options are off unless the user enables them | `src/setup_flow.py:425-429`, `:659-670`; `src/config.py:47-72` | — |
 | Configuring a TV changes its options without pairing again | `src/setup_flow.py:580-621`; `src/config.py:115-130`; PR 73 | D-DS-5 |
 | Removing a TV removes everything that belongs to it | `src/setup_flow.py:285-293`; `src/config.py:189-216`; `src/driver.py:351` | — |
-| Resetting removes every TV and continues with adding one | `src/setup_flow.py:330-337`; `src/config.py:218-236` | — |
+| A new TV replaces the configuration only when it is paired | `src/setup_flow.py:330-337`; `src/config.py:218-236` | D-DS-2 |
 | A completed setup makes the TV available | `src/setup_flow.py:556-578`; `src/driver.py:345` | — |
-| A setup that cannot be completed ends with a specific error | `src/setup_flow.py:292`, `:301`, `:333`, `:380`, `:405`, `:623-632` | D-DP-3 |
-| The setup is shown in the language of the Remote | `src/setup_flow.py` (texts in the code, English, German, French); `driver.json`; #9; maintainer, 2026-12-15 | D-DS-6 |
+| A setup that cannot be completed ends with a specific error | `src/setup_flow.py:292`, `:301`, `:333`, `:380`, `:405`, `:623-632` | D-DP-3, D-DS-13, D-DS-16 |
+| The setup is shown in the language of the Remote | `src/setup_flow.py` (texts in the code); `driver.json`; #9; maintainer, 2026-12-15 | D-DS-6 |
 
 ## device-configuration
 

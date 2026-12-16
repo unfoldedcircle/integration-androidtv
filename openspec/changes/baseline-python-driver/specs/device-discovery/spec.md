@@ -16,14 +16,14 @@ name and one network address. The name SHALL be the instance name of the announc
 #### Scenario: Two TVs in the network
 
 - **GIVEN** two Android TVs that are switched on and announce the service
-- **WHEN** the user starts the setup without entering an address
+- **WHEN** the user starts a new setup
 - **THEN** both are offered, each with its name and address
 
 #### Scenario: Nothing found
 
 - **GIVEN** no Android TV announces the service
 - **WHEN** the search ends
-- **THEN** the setup ends with the error "not found"
+- **THEN** the setup says that no TV was found and offers to search again, as `driver-setup` defines
 
 #### Scenario: A TV in standby
 
@@ -52,15 +52,16 @@ When a TV announces IPv4 and IPv6 addresses, the driver SHALL use an IPv4 addres
 
 ### Requirement: A TV can be added by its address
 
-The setup SHALL accept the address or host name of a TV instead of searching. The driver SHALL
-then ask the TV at that address for its name and identifier. A TV that does not answer within 20
-seconds SHALL end the setup with the error "timeout".
+The advanced setup SHALL accept the address or host name of a TV instead of searching, as
+`driver-setup` defines. The driver SHALL then ask the TV at that address for its name and
+identifier. A TV that does not answer within 20 seconds SHALL end the setup with the error
+"timeout".
 
 #### Scenario: Another subnet
 
 - **GIVEN** a TV in a network segment that mDNS does not reach
-- **WHEN** the user enters its address
-- **THEN** the TV is offered with the name from its certificate
+- **WHEN** the user chooses the advanced setup and enters its address
+- **THEN** the TV is paired without a choice, and stored with the name from its certificate
 
 #### Scenario: Wrong address
 

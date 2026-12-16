@@ -159,13 +159,13 @@ fails, the setup SHALL end with an error and the TV SHALL NOT be stored.
 
 ### Requirement: A TV that rejects the pairing can be paired again
 
-A configured TV that is marked as needing pairing SHALL be offered for pairing in the setup flow
-although it is configured. Pairing it again SHALL replace its identity and SHALL keep its
-identifier, its entities and its settings.
+A configured TV SHALL be able to be paired again in the setup flow, by the action for it that
+`driver-setup` defines, also when it is marked as needing pairing. Pairing it again SHALL replace
+its identity and SHALL keep its identifier, its entities and its settings.
 
 #### Scenario: Re-pairing
 
 - **GIVEN** a configured TV that is marked as needing pairing and whose entity is used in an activity
-- **WHEN** the user runs the setup, selects the TV and enters the new code
+- **WHEN** the user runs the setup, chooses to pair that TV again and enters the new code
 - **THEN** the TV is controllable again
 - **AND** the activity still refers to the same entity
