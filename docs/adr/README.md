@@ -30,3 +30,4 @@ what is currently in force. See [docs/workflow.md](../workflow.md) and
 | [0001](0001-adopt-openspec.md)                  | Adopt OpenSpec (`spec-driven-with-adr`) as the spec-driven workflow | Accepted |
 | [0002](0002-rewrite-in-rust-on-the-uc-sdk.md)   | Rewrite the driver in Rust on the `ucr-integration` SDK with Tokio  | Accepted |
 | [0003](0003-one-sans-io-state-machine-owns-the-connections-of-a-tv.md) | One state machine without I/O owns the connections of a TV | Accepted |
+| [0004](0004-an-own-passive-google-cast-client.md) | An own passive Google Cast client behind an own trait | Proposed |
