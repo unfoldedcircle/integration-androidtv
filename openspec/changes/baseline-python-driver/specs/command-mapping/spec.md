@@ -4,7 +4,7 @@
 
 Android TV devices differ in the key codes they understand. This capability defines how a command
 sent to the media-player entity becomes key presses on a particular TV, through device profiles
-that a user can add to or replace.
+that ship with the driver and can be added or changed without changing its program.
 
 ## ADDED Requirements
 
@@ -13,7 +13,8 @@ that a user can add to or replace.
 The driver SHALL select one device profile per TV from the manufacturer and model the TV reports.
 A profile matches when the reported manufacturer starts with the profile's manufacturer and, if the
 profile names a model, the reported model starts with it. The comparison SHALL ignore case.
-Profiles SHALL be tried in ascending order of their file names and the first match SHALL be used.
+Of several matching profiles, one that names a model SHALL win over one that does not; among
+equals, the first in ascending order of the profile names SHALL be used.
 
 #### Scenario: Manufacturer and model are prefixes
 
@@ -32,6 +33,12 @@ Profiles SHALL be tried in ascending order of their file names and the first mat
 - **GIVEN** a profile with manufacturer `Acme` and an empty model
 - **WHEN** a TV reports manufacturer `Acme` and any model
 - **THEN** that profile is selected
+
+#### Scenario: The more specific profile wins
+
+- **GIVEN** a profile `acme` with manufacturer `Acme` and no model, and a profile `zz-acme-box` with manufacturer `Acme` and model `Box`
+- **WHEN** a TV reports manufacturer `Acme` and model `Box 2`
+- **THEN** the profile `zz-acme-box` is selected
 
 #### Scenario: The model does not match
 
@@ -61,16 +68,17 @@ A profile file whose manufacturer is `default` SHALL replace the built-in defaul
 - **WHEN** a TV reports a manufacturer that no other profile matches
 - **THEN** the features, simple commands and command map of that file are used
 
-### Requirement: Profiles are read from files a user can change
+### Requirement: Profiles are data that ship with the driver
 
-The driver SHALL read device profiles at start from the `profiles` directory of its configuration
-directory, one JSON file per profile. A change to these files SHALL take effect at the next start
-of the driver.
+The driver SHALL take its device profiles, one per device family, from data that ships with it,
+separate from its program, so that a profile can be added or changed by a new release or a custom
+archive of the driver without a change to the program. A user cannot change profiles on the
+Remote. Profiles SHALL be read at start.
 
-#### Scenario: A user adds a profile
+#### Scenario: A profile added to a custom archive
 
-- **GIVEN** a user stored a valid profile file for their TV in the `profiles` directory
-- **WHEN** the driver starts
+- **GIVEN** a custom archive of the driver with an added profile for a TV family
+- **WHEN** the archive is installed and the driver starts
 - **THEN** the profile is used for a TV that matches it
 
 ### Requirement: Profile file format
@@ -361,8 +369,7 @@ command SHALL NOT be stored to be sent later.
 ### Requirement: Profiles are shipped for known device families
 
 The driver SHALL ship a default profile and profiles for Chromecast with Google TV, NVIDIA SHIELD
-TV, onn. streaming devices, TPV (Philips) TVs and Dune HD Homatics boxes. The installation SHALL
-place them in the `profiles` directory.
+TV, onn. streaming devices, TPV (Philips) TVs and Dune HD Homatics boxes.
 
 #### Scenario: Context menu on a Chromecast
 

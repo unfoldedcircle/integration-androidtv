@@ -14,8 +14,8 @@ Every known defect, quirk and open request that touches a baseline capability, w
 
 | Id | Item | Python driver today | Decision | Note |
 |---|---|---|---|---|
-| D-CM-1 | Order in which profiles are tried | File names are sorted with upper and lower case swapped, so `default.json` and `onn_…` sort before `DUNE…`, `Google…`, `NVIDIA…`, `TPV…`. | **Fix** (decided 2026-12-15): plain ascending order of the file name, as the documentation says ("sorted alphabetically"). | Only matters when two profiles match the same TV. The baseline says "ascending order of their file names" without naming a collation. |
-| D-CM-2 | A profile for a whole manufacturer can hide a profile for one model | The first match wins. A profile without a model that sorts before a profile of the same manufacturer with a model is always used. | **Keep** (decided 2026-12-15); a "most specific profile wins" rule would be a change of its own. | No shipped profile is affected. |
+| D-CM-1 | Order in which profiles are tried | File names are sorted with upper and lower case swapped, so `default.json` and `onn_…` sort before `DUNE…`, `Google…`, `NVIDIA…`, `TPV…`; the first match wins. | **Fix**: the most specific match wins (D-CM-2); among equals, plain ascending order of the profile name. | — |
+| D-CM-2 | A profile for a whole manufacturer can hide a profile for one model | The first match wins. A profile without a model that sorts before a profile of the same manufacturer with a model is always used. | **Fix** (maintainer, 2026-12-16): a profile that names a model wins over one that does not. | No shipped profile is affected. |
 | D-CM-3 | Built-in and shipped default profile differ | The built-in default has the `volume` feature and no `context_menu`, `settings`, `search`; the shipped `default.json`, which replaces it, is the other way round and adds simple commands. | **Keep** | The built-in one is only used when the profile files are missing. The baseline does not list the features of either; they are data. |
 | D-CM-4 | Case of command names | Profile entries match by exact name; the built-in mapping ignores case (`PLAY_PAUSE` works). | **Keep** | The SDK parses media-player commands itself; whether a differently cased name still reaches the driver is checked in the design of M3. If it does not, this becomes a spec delta there. |
 | D-CM-5 | Long press blocks the command | The command is answered only after the 0.8 s hold. | **Keep** | The SDK runs the commands of a device one after the other with a 10 s limit; 0.8 s fits. |
@@ -24,6 +24,7 @@ Every known defect, quirk and open request that touches a baseline capability, w
 | D-CM-7 | Short press dropped after a long-press macro (#48) | Reported; cause unknown, may be in the Remote. | **Defer** | To be re-tested with the Rust driver; no requirement. |
 | D-CM-8 | Vendor buttons without a key code (#167, T#827) | Cannot be sent. | **Defer** | Protocol limit. |
 | D-CM-9 | Commands for single letters or text (#163, PR 69, PR 164) | Letters are simple commands of the shipped default profile (`KEYCODE_A` …); text input is not offered. | **Keep** letters as profile data; text input **Defer** (T#808). | — |
+| D-CM-10 | Who can change profiles | Read from the `profiles` directory of the configuration directory; documented as files a user can change. | **Fix** (maintainer, 2026-12-16): a user has no access to files on the Remote. Profiles are data that ship with the driver, changed by a release or a custom archive. Files or built into the program: M3 (D-PK-1). | — |
 
 ## connection-lifecycle
 
@@ -31,9 +32,9 @@ Every known defect, quirk and open request that touches a baseline capability, w
 |---|---|---|---|---|
 | D-CL-1 | A command arrives before the Remote reports that it left standby (#108, PR 171) | The command is answered "service unavailable"; the connection starts with the wake-up event. | **Fix, in the SDK** (decided 2026-12-15): no special case in the driver. | The SDK ends standby for a Remote on `exit_standby`, `connect` or any request (its `entity-state` spec), so the request makes the device needed and the driver connects. Still to check in spike S2: the request that ended standby meets a TV that is not connected yet. Whether it is held until the connection is there is SDK behaviour; if it is not, that is an SDK issue, not a workaround here. |
 | D-CL-2 | Unsubscribed device stays in memory | Disconnected, listeners removed, object kept. | **Keep** as far as observable: nothing is. | — |
-| D-CL-3 | Two retry policies | First connection: 0.75 s × 1.5 up to 30 s, attempt time deducted. After a loss: 0.1 s × 2 up to 30 s (inside `androidtvremote2`). | **Fix** (decided 2026-12-15): one policy, values set in M3. | The baseline states both as they are. |
-| D-CL-4 | Entities after setup show "off" until refreshed (`_issues/open_issues.md`) | State of available entities is not refreshed. | **Fix** | Covered by "unknown until the TV reports its state". |
-| D-CL-5 | Short interruptions | Every loss makes the entities "unavailable" at once; the Remote UI flickers. | **Fix** (001 INV-5) | 1.5 s is marked provisional in 001 and needs field tuning. |
+| D-CL-3 | Two retry policies | First connection: 0.75 s × 1.5 up to 30 s, attempt time deducted. After a loss: 0.1 s × 2 up to 30 s (inside `androidtvremote2`). | **Fix** (decided 2026-12-15, values 2026-12-16): one policy, the model of the SDK's connection supervisor: at once first, then about 0.5 s doubling up to 30 s with jitter; at once after a wake and after a connection that was up for 30 s. | Stated in the baseline. |
+| D-CL-4 | Entities after setup show "off" until refreshed (`_issues/open_issues.md`) | State of available entities is not refreshed. | **Fix** | Covered by "last known state, or unknown, until the TV reports its state"; a new entity has none. |
+| D-CL-5 | Short interruptions | Every loss makes the entities "unavailable" at once; the Remote UI flickers. | **Fix** (001 INV-5) the SDK's way (maintainer, 2026-12-16): entities keep their state during the immediate attempt to reconnect, and become unavailable only when it fails. | Replaces the provisional grace time of 1.5 s of 001. A network that is still down at that attempt still shows a short "unavailable". |
 | D-CL-5a | A separate "reconnecting" indication (001 phase 3) | Not implemented; the Integration API has no such state. | **Defer** | — |
 | D-CL-6 | Mark is only cleared when an entity is configured | Clearing happens inside the loop over configured entities. | **Fix** | The baseline: cleared when a connection succeeds. |
 | D-CL-7 | Transient TLS errors become "pairing required" (001 F10) | The library maps every TLS error to an authentication error, which ends reconnection. | **Fix** | Possible because the Rust driver has its own protocol client. Which alerts TVs really send is a question of spike S1. |
@@ -43,6 +44,9 @@ Every known defect, quirk and open request that touches a baseline capability, w
 | D-CL-11 | Giving up (001 state `UNREACHABLE`) | Only the setup flow limits the total time (20 s / 10 s); at runtime the driver retries without end. | **Keep** | Setup limits are in `device-pairing`. |
 | D-CL-12 | Retry after a failed wake-up (PR 112) | Declined: the Remote guarantees a routable network at wake-up. | **Keep** (no special case) | — |
 | D-CL-13 | Wiring the state machine into the Python driver (PR 155) | `src/connection_fsm.py` exists with tests but is not used; PR 155 would use it. | **Drop** for the Python driver: PR 155 is parked (decided 2026-12-15). The Rust driver gets an explicit state machine in M3. | The specification 001 behind it is the source of this capability. |
+| D-CL-14 | Entities when no Remote uses the TV | Standby or a disconnect of the Remote makes the entities "unavailable". | **Fix**: they keep their state, as in the SDK; nobody looks at them meanwhile. | — |
+| D-CL-15 | When the driver connects | To every configured TV when a Remote connects or wakes up, subscribed or not. | **Fix**: while a Remote uses the TV, as the SDK defines it (awake and subscribed to an entity of the TV). | In practice the same: a Remote subscribes after it connects. |
+| D-CL-16 | Who reconnects | Three mechanisms: the driver's connect loop, the reconnect task of `androidtvremote2`, and `pychromecast` with its own threads. They do not know of each other; the class of defects behind #40, F10 and F11. | **Fix** (maintainer, 2026-12-16): one owner per TV for all its connections; a late event of an ended connection changes nothing. | Built as an explicit state machine without I/O, testable without a network, with generations against late events, after the model of `ucr-ws-client` (PLAN §6; ADR in spike S2). |
 
 ## device-pairing
 
@@ -50,10 +54,11 @@ Every known defect, quirk and open request that touches a baseline capability, w
 |---|---|---|---|---|
 | D-DP-1 | Identity files before the device is known | Pairing uses shared default files that are renamed to the device afterwards; leftovers of an aborted pairing trigger a migration at every start. | **Fix** | The identity belongs to the pairing in progress and is stored with the device on success. Stored formats are in `device-configuration`. |
 | D-DP-2 | Setting up a third device fails (T#658) | Reported, cause unknown. | **Defer** (decided 2026-12-15): re-test with the Rust driver before closing. | — |
-| D-DP-3 | Error shown for a wrong code | The connection is closed before the error is chosen, which resets the state: a wrong code is reported as "connection refused". | **Fix** | The baseline: "authorization error". |
+| D-DP-3 | Error shown for a wrong code | The connection is closed before the error is chosen, which resets the state: a wrong code is reported as "connection refused", and a mistyped code ends the setup. | **Fix**: a mistyped code is caught by its check characters and asked for again (maintainer, 2026-12-16); a code the TV refuses ends the setup with "authorization error". | — |
 | D-DP-4 | Connection of the manual-address check is never closed | Stays open until the process ends. | **Fix** | — |
 | D-DP-5 | A first setup deletes every identity | A setup that is not a reconfiguration removes all devices and all `*.pem` files. | **Fix** in `driver-setup` (batch 3) | Decided with the SDK's standard setup flow. |
 | D-DP-6 | Pairing code field prefilled with `000000` | — | **Drop** | Part of the setup screens, batch 3. |
+| D-DP-7 | Connection after pairing fails | The setup ends with an error and the new pairing is lost; the user has to pair again. | **Fix** (maintainer, 2026-12-16): the TV is stored with its pairing, and manufacturer, model and voice support are completed at the next connection. | — |
 
 ## device-discovery
 

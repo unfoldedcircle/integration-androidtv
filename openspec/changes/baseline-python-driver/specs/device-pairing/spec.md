@@ -72,21 +72,33 @@ TV accepts the code, the TV is paired.
 - **THEN** the TV shows a code and the Remote asks for it
 - **AND** after the user entered the code, the setup completes and the TV is configured
 
-### Requirement: A wrong code fails the setup with an authorization error
+### Requirement: A mistyped code is asked for again
 
-When the code does not match, the driver SHALL end the setup with the error "authorization error"
-and SHALL NOT store the TV. This includes a code that does not have the required form.
+A code that does not have the required form, or that the driver can tell from its check
+characters is not the code the TV shows, SHALL NOT be sent to the TV. The driver SHALL ask for
+the code again with a message, while the TV keeps showing its code.
 
 #### Scenario: Mistyped code
 
-- **WHEN** the user enters a code that differs from the one the TV shows
-- **THEN** the setup ends with "authorization error"
-- **AND** no device is added
+- **WHEN** the user enters a code that differs from the one the TV shows in its check characters
+- **THEN** the page for the code is shown again with a message, and the TV still shows its code
+- **AND** the right code entered then pairs the TV
 
 #### Scenario: Not a code
 
 - **WHEN** the user enters `12345` or `hello!`
+- **THEN** the page for the code is shown again with a message
+
+### Requirement: A code the TV refuses fails the setup with an authorization error
+
+When the TV refuses the code the driver sent, the driver SHALL end the setup with the error
+"authorization error" and SHALL NOT store the TV.
+
+#### Scenario: Refused code
+
+- **WHEN** the TV refuses the code
 - **THEN** the setup ends with "authorization error"
+- **AND** no device is added
 
 ### Requirement: A TV that cannot be reached fails the setup
 
@@ -144,12 +156,19 @@ name of the device.
 
 After a successful pairing the driver SHALL connect to the TV once to learn its manufacturer, its
 model and whether it supports voice, and SHALL store them with the device. When this connection
-fails, the setup SHALL end with an error and the TV SHALL NOT be stored.
+fails, the TV SHALL be stored nonetheless, and the information SHALL be completed when the driver
+next connects to the TV, as `device-configuration` defines.
 
 #### Scenario: Manufacturer and model
 
 - **WHEN** an NVIDIA SHIELD is paired
 - **THEN** the stored device has the manufacturer `NVIDIA` and a model starting with `SHIELD`
+
+#### Scenario: The TV cannot be reached right after pairing
+
+- **WHEN** the pairing succeeded and the connection that follows it fails
+- **THEN** the TV is stored with its new pairing, without manufacturer and model
+- **AND** they are filled in when the driver next connects to the TV
 
 #### Scenario: Voice asked for but not supported
 

@@ -243,13 +243,13 @@ setup. The connection to the TV is established as `connection-lifecycle` defines
 ### Requirement: A setup that cannot be completed ends with a specific error
 
 The driver SHALL end a failed setup with the error that fits its cause: "timeout" when the TV does
-not answer; "authorization error" when the pairing code is wrong; "connection refused" when the
+not answer; "authorization error" when the TV refuses the pairing code; "connection refused" when the
 connection to the TV fails or breaks; "other" for any other cause. An aborted setup SHALL change
 nothing.
 
-#### Scenario: Wrong code
+#### Scenario: Refused code
 
-- **WHEN** the user enters a code that is not the one the TV shows
+- **WHEN** the TV refuses the pairing code
 - **THEN** the setup ends with "authorization error", and nothing is stored
 
 #### Scenario: TV switched off during pairing
