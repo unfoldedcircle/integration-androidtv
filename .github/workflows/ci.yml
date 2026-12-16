@@ -1,0 +1,108 @@
+# Checks every change of the Rust workspace: format, lints, tests, generated files, headers and
+# dependencies (design D9 of the change rust-workspace). No hosted macOS runners.
+---
+name: "CI"
+
+on:
+  push:
+    branches:
+      - rust
+  pull_request:
+    branches:
+      - rust
+  schedule:
+    # Advisories change without a change of the code. Mondays, 05:41 UTC (only on the default
+    # branch, so from the cutover on).
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Format, lint, test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rustup installs the toolchain of rust-toolchain.toml on first use.
+      - name: Show the toolchain
+        run: cargo --version && rustc --version
+
+      - name: Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/rust' }}
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Headers
+        run: tools/check-headers.sh
+
+      - name: Generated protocol types are up to date
+        run: |
+          cargo run --locked -p protogen
+          git diff --exit-code -- crates/androidtv-remote/src/proto
+
+  dependencies:
+    name: Dependencies and licences
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-deny and cargo-about
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.22.3,cargo-about@0.9.2
+
+      - name: Licences, sources and banned crates
+        run: cargo deny --locked check licenses sources bans
+
+      - name: The list of third-party licences is up to date
+        run: |
+          cargo about generate --locked --target aarch64-unknown-linux-musl \
+              -m crates/intg-androidtv/Cargo.toml -o THIRD-PARTY-LICENSES.md about.hbs
+          git diff --exit-code -- THIRD-PARTY-LICENSES.md
+
+  advisories:
+    name: Security advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # A new advisory shows on a pull request without failing an unrelated change.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: Advisories
+        run: cargo deny --locked check advisories

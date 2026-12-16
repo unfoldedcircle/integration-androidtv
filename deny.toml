@@ -1,0 +1,53 @@
+# Dependency checks of the workspace (cargo deny). CI runs
+# `cargo deny --locked check licenses sources bans` on every change.
+# See CONTRIBUTING.md for what to do when a check refuses a dependency.
+
+[graph]
+# The graph that is built: the driver for the Remote, and the hosts atv-probe is built for. Only
+# the features that are enabled, so an optional dependency nothing activates is not counted
+# (ADR 0006).
+targets = ["aarch64-unknown-linux-musl", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+all-features = false
+
+[licenses]
+# Licences that allow shipping the driver on the Remote. Each entry is here because a dependency
+# needs it; add one only on purpose, never a copyleft licence such as the GPL.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# One crypto provider and TLS stack in the whole tree (ADR 0006).
+deny = [
+    { name = "ring", reason = "ADR 0006: aws-lc-rs is the only crypto provider" },
+    { name = "openssl", reason = "ADR 0006: rustls is the only TLS stack" },
+    { name = "openssl-sys", reason = "ADR 0006: rustls is the only TLS stack" },
+    { name = "native-tls", reason = "ADR 0006: rustls is the only TLS stack" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The SDK, pinned to a revision, and its model crate.
+allow-git = [
+    "https://github.com/unfoldedcircle/integration-rust-sdk",
+    "https://github.com/unfoldedcircle/api-model-rs",
+]
+
+[advisories]
+# Reported in CI by a job of its own (design D9 of the change rust-workspace).

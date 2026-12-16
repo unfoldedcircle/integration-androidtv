@@ -1,0 +1,41 @@
+//! Android TV integration driver for the Unfolded Circle Remote.
+//!
+//! The driver speaks the Integration API to the Remote through the `ucr-integration` SDK. This
+//! first version only starts and presents its metadata; entities and the setup follow in later
+//! changes of the migration.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+pub mod version;
+
+use ucr_integration::{DriverMetadata, Error};
+
+/// The `driver.json` of the repository. The packaging writes the archive's copy with the
+/// identifier, name, version and date of the build.
+pub const DRIVER_JSON: &str = include_str!("../../../driver.json");
+
+/// The version of this build: the tag or the description of the commit when CI sets
+/// `UC_VERSION`, else the version of `Cargo.toml`.
+pub const VERSION: &str = env!("DRIVER_VERSION");
+
+/// The metadata the driver presents to a Remote: `driver.json` with the version of the build.
+///
+/// # Errors
+///
+/// When the SDK cannot read `driver.json`.
+pub fn metadata() -> Result<DriverMetadata, Error> {
+    Ok(DriverMetadata::from_json(DRIVER_JSON)?.with_version(VERSION))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{VERSION, metadata};
+
+    #[test]
+    fn the_real_driver_json_is_read_with_the_build_version() {
+        let metadata = metadata().expect("driver.json is valid for the SDK");
+        assert_eq!(metadata.driver_id(), "androidtv");
+        assert_eq!(metadata.version(), VERSION);
+    }
+}

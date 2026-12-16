@@ -1,0 +1,4 @@
+# The CPU of the Remote, as production builds have used from the start (ADR 0007). Only for the
+# target of the release build, so tests and builds for the host are not affected.
+[target.aarch64-unknown-linux-musl]
+rustflags = ["-C", "target-cpu=cortex-a55"]

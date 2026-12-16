@@ -1,0 +1,125 @@
+# Builds the archive a Remote installs for every change of the Rust driver; a tag v0.20.* creates
+# a pre-release with it (packaging-release; ADR 0007; design D4, D5, D9 of the change
+# rust-workspace). The archive is a static aarch64-unknown-linux-musl executable built natively
+# on a hosted arm64 runner.
+---
+name: "Build"
+
+on:
+  push:
+    branches:
+      - rust
+    tags:
+      - "v0.20.*"
+  pull_request:
+    branches:
+      - rust
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: aarch64-unknown-linux-musl
+  # Must match rust-toolchain.toml.
+  RUST_IMAGE: rust:1.99.1-alpine
+
+jobs:
+  build:
+    name: Remote archive
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # History and tags, so that the version names the commit relative to the last tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Version
+        id: version
+        env:
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+        run: |
+          version=$(tools/build-version.sh "$TAG")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+
+      - name: The toolchain image matches rust-toolchain.toml
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          [ "$RUST_IMAGE" = "rust:${channel}-alpine" ] || { echo "::error::$RUST_IMAGE does not match the toolchain $channel"; exit 1; }
+
+      - name: Build
+        env:
+          UC_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker run --rm -v "$PWD":/src -w /src -e UC_VERSION -e CARGO_TARGET_DIR=/src/target \
+              "$RUST_IMAGE" sh -c "apk add --no-cache build-base >/dev/null \
+              && cargo build --locked --release -p intg-androidtv --target $TARGET"
+
+      - name: Package
+        id: package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" target
+          archive=$(tools/package.sh "target/$TARGET/release/intg-androidtv" "$VERSION" dist | tail -n 1)
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+          ls -l dist
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: uc-intg-androidtv-${{ steps.version.outputs.version }}-aarch64
+          path: |
+            ${{ steps.package.outputs.archive }}
+            dist/uc-intg-androidtv.hash
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Pre-release
+    if: startsWith(github.ref, 'refs/tags/v0.20.')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Only a commit of the Rust driver's branch is released.
+      - name: The tag is on the rust branch
+        run: |
+          git fetch origin rust
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/rust || { echo "::error::The tag is not on rust"; exit 1; }
+
+      - name: Download the archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: uc-intg-androidtv-${{ needs.build.outputs.version }}-aarch64
+          path: dist
+
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --prerelease \
+            --title "Android TV (Rust preview) $VERSION" \
+            --generate-notes

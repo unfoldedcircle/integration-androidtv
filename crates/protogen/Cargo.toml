@@ -8,8 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-prost-build = "0.14.6"
-protox = "0.10.0"
+prost-build = { workspace = true }
+protox = { workspace = true }
 
 [lints]
 workspace = true
