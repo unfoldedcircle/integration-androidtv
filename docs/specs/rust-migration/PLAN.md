@@ -337,7 +337,7 @@ musl), decided from S3 measurements.
 | Stage | State |
 |---|---|
 | 1 OpenSpec bootstrap | Draft PR #198 to `rust` (moved from `main` on 2026-12-16) |
-| 2 Baseline specs | Draft PR #199, stacked on #198. All 7 batches are written: 15 capabilities, 167 requirements. Batches 1 and 2 are reviewed; batches 3 to 7 are in review. `driver-setup` was aligned with the SDK's standard setup flow (2026-12-16). |
+| 2 Baseline specs | Draft PR #199, stacked on #198. 15 capabilities, 186 requirements. All 7 batches revised with the maintainer on 2026-12-16: the specs state the rewrite, not the Python driver, and do not contradict the SDK (`b4295f0`). Waiting for approval and merge. |
 | 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S2–S6 not started. |
 | — Python removed from `rust` | Merged (#202) |
 | 4 Migration changes | Blocked on gate G1 |
@@ -350,4 +350,4 @@ Pull requests stay drafts while the migration is in progress.
 |---|---|
 | **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail (disposition D-RP-1). CI builds the binaries for Linux, macOS and Windows; the tag `atv-probe-v0.1.0` publishes them as a pre-release. Outstanding: the call for testers. `atv-probe` pairs on its own; testers need nothing from an existing installation. |
 | Run `atv-probe` on SHIELD, onn and Chromecast | Expected to work; still needed for the existing-pairing check and the parallel-pairing check (Q14). Not possible at the moment. |
-| Baseline review | Open dispositions: D-RP-1 (rustls on older TVs), which waits for the device tests, and D-DS-15 (mark of a TV that needs pairing in the setup's device list; an SDK question). Batches 1 and 2 are reviewed; the text of batches 3 to 7 is in review. |
+| Baseline review | Open dispositions: D-RP-1 (TLS gap of older TVs, narrowed; waits for `atv-probe` reports) and D-DS-15 (mark of a TV that needs pairing; SDK issue #166). All batches revised 2026-12-16. |
