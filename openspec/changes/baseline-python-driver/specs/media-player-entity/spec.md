@@ -45,18 +45,37 @@ and `seek`. The option of one TV SHALL NOT change the features of another TV.
 - **WHEN** the Remote asks for the available entities
 - **THEN** the entity of the second TV does not have the feature `seek`
 
+### Requirement: Google Cast volume adds the volume feature
+
+The entity SHALL have the feature `volume` exactly when the option "Google Cast volume" is
+enabled for the TV, whatever the device profile holds. The features `volume_up_down` and
+`mute_toggle` follow the profile.
+
+#### Scenario: Option off, profile with volume
+
+- **GIVEN** a TV whose profile has the feature `volume` and the option "Google Cast volume" disabled
+- **WHEN** the Remote asks for the available entities
+- **THEN** the entity does not have the feature `volume`
+
+#### Scenario: Option on
+
+- **GIVEN** a TV with the option "Google Cast volume" enabled
+- **WHEN** the Remote asks for the available entities
+- **THEN** the entity has the feature `volume`
+
 ### Requirement: The entity reports its attributes
 
 The entity SHALL report the attributes `state`, `muted`, `source`, `source_list`, `media_title`,
 `media_image_url`, `media_type`, `media_album`, `media_artist`, `media_position` and
 `media_duration`. It SHALL report `volume` as defined by the `power-and-volume` capability.
-Attributes without a value SHALL be reported as an empty text, positions and durations as `0`.
+An attribute without a value SHALL be reported as cleared, without a value, not as an empty text
+or `0`.
 
 #### Scenario: Nothing is played
 
 - **GIVEN** a connected TV that shows its home screen
 - **WHEN** the Remote reads the entity
-- **THEN** `media_title`, `media_album` and `media_artist` are empty and `media_position` and `media_duration` are `0`
+- **THEN** `media_title`, `media_album`, `media_artist`, `media_position` and `media_duration` have no value
 
 ### Requirement: The state follows the TV
 
@@ -97,17 +116,23 @@ refines the state with playback information.
 
 ### Requirement: The state is known as soon as the Remote uses the entity
 
-When a Remote subscribes to the entity, the driver SHALL report the state at once: `UNAVAILABLE`
-when there is no connection to the TV, otherwise the state that follows from the TV. An entity
-SHALL NOT stay `UNAVAILABLE` once the driver is connected: until the TV has reported its power
-state the state SHALL be `UNKNOWN`. When entities become unavailable is defined by the
-`connection-lifecycle` capability.
+When a Remote subscribes to the entity, the driver SHALL report at once the state it knows: the
+state that follows from the TV while connected, otherwise the last known state, or `UNKNOWN` if
+there is none. When entities become unavailable is defined by the `connection-lifecycle`
+capability.
 
 #### Scenario: Subscription without a connection
 
-- **GIVEN** the driver is not connected to the TV
+- **GIVEN** the driver is not connected to the TV, which it last saw off
 - **WHEN** the Remote subscribes to the entity
-- **THEN** the state `UNAVAILABLE` is reported and the driver starts to connect
+- **THEN** the state `OFF` is reported and the driver starts to connect
+- **AND** the state becomes `UNAVAILABLE` only if the attempt to connect fails
+
+#### Scenario: First subscription after a start
+
+- **GIVEN** the driver started and has not been connected to the TV yet
+- **WHEN** the Remote subscribes to the entity
+- **THEN** the state `UNKNOWN` is reported
 
 #### Scenario: Subscription with a connection
 
@@ -155,7 +180,7 @@ and image of the app before SHALL NOT be shown any longer.
 
 - **GIVEN** the entity shows title, artist and artwork of a song
 - **WHEN** the user presses Home and the home screen comes to the foreground
-- **THEN** title and artist are empty and the image is the Android TV image of the driver
+- **THEN** title and artist have no value and the image is the Android TV image of the driver
 
 #### Scenario: From one app to another
 

@@ -86,7 +86,7 @@ reports, as defined for the app name by the `media-player-entity` capability.
 
 - **GIVEN** the entity shows an album
 - **WHEN** Google Cast reports the next item without an album
-- **THEN** `media_album` is empty
+- **THEN** `media_album` has no value
 
 ### Requirement: The media type is taken from Google Cast
 

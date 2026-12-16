@@ -20,7 +20,7 @@ SHALL NOT depend on which apps are installed.
 
 - **GIVEN** a connected TV
 - **WHEN** the Remote reads the entity
-- **THEN** `source_list` starts with `Youtube`, `Prime Video`, `Plex`, `Netflix`
+- **THEN** `source_list` starts with `YouTube`, `Prime Video`, `Plex`, `Netflix`
 
 #### Scenario: App not installed
 
@@ -40,7 +40,7 @@ holds for an app when that app is selected as a source.
 
 | Name | Link |
 |---|---|
-| Youtube | `https://www.youtube.com` |
+| YouTube | `https://www.youtube.com` |
 | Prime Video | `https://app.primevideo.com` |
 | Plex | `plex://` |
 | Netflix | `netflix://` |
@@ -61,7 +61,7 @@ holds for an app when that app is selected as a source.
 | ZDF Mediathek | `https://www.zdf.de/filme` |
 | Kodi | `market://launch?id=org.xbmc.kodi` |
 | 1und1 | `1und1tv://1und1.tv` |
-| Arte | `arte://display` |
+| ARTE | `arte://display` |
 | Google Play Store | `https://play.google.com/store/` |
 | DVB-C/T/S | `market://launch?id=org.droidtv.playtv` |
 | ATV Inputs | `market://launch?id=org.droidtv.channels` |
@@ -82,7 +82,7 @@ holds for an app when that app is selected as a source.
 For `select_source` the driver SHALL compare the source with the names of the built-in apps and,
 on a match, ask the TV to open the link of that app. Otherwise it SHALL compare the source with
 the names of the TV inputs and, on a match, send the key of that input. Otherwise it SHALL ask
-the TV to open the source as it was given. Names SHALL match exactly, including case.
+the TV to open the source as it was given. Names SHALL match regardless of case.
 
 #### Scenario: Built-in app
 
@@ -97,7 +97,13 @@ the TV to open the source as it was given. Names SHALL match exactly, including 
 #### Scenario: Different case
 
 - **WHEN** the Remote selects the source `netflix`
-- **THEN** the TV is asked to open `netflix`
+- **THEN** the TV is asked to open `netflix://`
+
+#### Scenario: A button stored with an earlier name
+
+- **GIVEN** a button that selects the source `Youtube`, stored with the Python driver
+- **WHEN** the user presses it
+- **THEN** the TV is asked to open `https://www.youtube.com`
 
 ### Requirement: Any link or package identifier can be opened
 
@@ -195,6 +201,22 @@ capability defines; the package identifier itself.
 - **WHEN** the TV reports `com.example.unknown` as the foreground app
 - **THEN** the source is `com.example.unknown`
 
+### Requirement: A foreground app of the source list has the name of the list
+
+When the foreground app is one of the apps of the source list, the reported `source` SHALL be
+written exactly as in `source_list`, so that the Remote can mark the running app in the list. The
+tables of this capability hold the names in that form.
+
+#### Scenario: YouTube runs
+
+- **WHEN** the TV reports `com.google.android.youtube.tv` as the foreground app
+- **THEN** `source` is `YouTube`, as written in `source_list`
+
+#### Scenario: Ziggo runs
+
+- **WHEN** the TV reports `com.ziggo.tv` as the foreground app
+- **THEN** `source` is `Ziggo`, as written in `source_list`
+
 ### Requirement: Known package identifiers
 
 The driver SHALL name the apps of the table below by their package identifier.
@@ -238,7 +260,7 @@ The driver SHALL name the apps of the table below by their package identifier.
 | `nl.uitzendinggemist` | NPO Start |
 | `com.valvesoftware.steamlink` | Steam Link |
 | `org.videolan.vlc` | VLC |
-| `com.ziggo.tv` | Ziggo GO TV |
+| `com.ziggo.tv` | Ziggo |
 | `com.hbo.hbonow` | HBO Max |
 | `com.wbd.stream` | Max |
 | `de.swr.avp.ard.tv` | ARD Mediathek |
@@ -275,7 +297,7 @@ parts of the table below from the top and use the name of the first part the ide
 | `kodi` | Kodi |
 | `emby` | Emby |
 | `dune` | Dune HD |
-| `einsundeins` | 1und1 TV |
+| `einsundeins` | 1und1 |
 
 #### Scenario: YouTube variants
 

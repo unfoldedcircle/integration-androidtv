@@ -159,6 +159,17 @@ through the driver.
 - **WHEN** the user mutes the TV with another remote
 - **THEN** the entity reports `muted` as true
 
+### Requirement: A TV without a volume range reports no volume
+
+When the TV reports a volume range of zero, as a TV does whose sound an external audio system
+controls, `volume` SHALL have no value; it SHALL NOT be reported as `0`.
+
+#### Scenario: Sound through a receiver
+
+- **GIVEN** a TV whose volume is controlled by an AV receiver, and which reports a level of 0 of 0
+- **WHEN** the Remote reads the entity
+- **THEN** `volume` has no value
+
 ### Requirement: A failed Google Cast command is an error
 
 When a volume command is sent through Google Cast and fails, the driver SHALL answer "server

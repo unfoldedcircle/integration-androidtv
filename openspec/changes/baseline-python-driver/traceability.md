@@ -131,7 +131,8 @@ flow at SDK commit `b4295f0` and do not contradict it.
 |---|---|---|
 | Every configured TV has one media-player entity | `src/media_player.py:26-40`; `src/config.py:23-30`; `src/driver.py:320-343` | — |
 | Google Cast media information adds features | `src/profiles.py:76-84`, `:259-261`; PR 56 | D-MP-1 |
-| The entity reports its attributes | `src/tv.py:398-414`; `src/media_player.py:85-115` | D-MP-2 |
+| Google Cast volume adds the volume feature | `src/profiles.py` (built-in default with `volume`); `src/tv.py:387`, `:412`; maintainer, 2026-12-15 | D-PV-4 |
+| The entity reports its attributes | `src/tv.py:398-414`; `src/media_player.py:85-115`; SDK `media-player` (cleared as `null`) | D-MP-2, D-MP-10 |
 | The state follows the TV | `src/tv.py:715-733`, `:789`, `:805-816`; `src/apps.py:4-18` | D-MP-3, D-MP-4 |
 | The state is known as soon as the Remote uses the entity | `src/driver.py:92-120`, `:150-170`; `src/util.py:78-89` | D-MP-5 |
 | Only changes are reported | `src/media_player.py:85-115`; `src/util.py:64-75`; `src/driver.py:205-231` | D-MP-2 |
@@ -152,6 +153,7 @@ flow at SDK commit `b4295f0` and do not contradict it.
 | The foreground app is reported as the source | `src/tv.py:818-825`, `:773` | — |
 | The foreground app is named in a fixed order | `src/tv.py:734-771` | D-AL-4 |
 | Known package identifiers | `src/apps.py:60-107` | D-AL-2 |
+| A foreground app of the source list has the name of the list | maintainer, 2026-12-15 | D-AL-4 |
 | Known name parts | `src/apps.py:112-122` | D-AL-7 |
 | Home screen and screensaver are recognised | `src/apps.py:4-18`; `src/tv.py:718-733` | D-AL-8 |
 
@@ -168,6 +170,7 @@ flow at SDK commit `b4295f0` and do not contradict it.
 | Volume commands fall back to keys | `src/tv.py:1114-1115`, `:1128` | — |
 | Setting a volume needs Google Cast | `src/tv.py:1161-1173`; `src/profiles.py:168` | D-PV-4 |
 | Volume and mute are reported | `src/tv.py:384-391`, `:412-413`, `:827-832` | D-PV-5 |
+| A TV without a volume range reports no volume | louis49/androidtv-remote#18 (0 of 0 with an external audio system) | D-PV-5 |
 | A failed Google Cast command is an error | `src/tv.py:1125-1127`, `:1143-1145`, `:1156-1158`, `:1170-1173` | — |
 
 ## cast-media-info
