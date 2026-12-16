@@ -2,7 +2,7 @@
 
 |                |                                                                                     |
 | -------------- | ----------------------------------------------------------------------------------- |
-| **Status**     | Proposed                                                                            |
+| **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-16                                                                          |
 | **Deciders**   | integration-androidtv maintainers                                                   |
@@ -115,10 +115,11 @@ The SDK offers two levels:
   must follow it if the SDK changes it. If several drivers need this, the SDK could expose its
   policy as a pure type; that would be an issue for the SDK, not a reason to wait.
 - More types than an async loop: events, effects, generations. Simple cases read longer.
-- Spike S2 still has to show this on a real Remote, together with what else S2 asks (the use of
-  `avahi-browse` in the sandbox of a custom integration). Until then this ADR stays proposed.
+- Spike S2 asks to see this on a real Remote, together with the use of `avahi-browse` in the
+  sandbox of a custom integration. That is verified in M3. A gap found there is an SDK issue or a
+  new ADR that supersedes this one.
 
-### Verification before acceptance
+### Verification in M3
 
 A skeleton on the `rust` branch:
 - the machine with unit and property tests;
