@@ -93,8 +93,8 @@ flow at SDK commit `b4295f0` and do not contradict it.
 | Configured TVs are listed so that they can be told apart | `src/setup_flow.py:154-163`; T#464, PR 36 | D-DS-15 |
 | A configured TV is not added twice | `src/setup_flow.py:372-380`, `:384-405`; `src/config.py:144-154` | D-DS-3, D-DD-4 |
 | A configured TV can be paired again | `src/setup_flow.py:372-380`; PR 35, PR 36, T#603 | D-DS-14 |
-| A TV has options | `src/setup_flow.py:301-325`, `:423-429`, `:635-692`; PR 73, PR 56, PR 66, PR 71, PR 120 | D-DS-4, D-DS-12 |
-| Options a setup does not show keep their value | maintainer, 2026-12-16 | D-DS-12 |
+| A TV has options in the advanced setup | `src/setup_flow.py:301-325`, `:423-429`, `:635-692`; PR 73, PR 56, PR 66, PR 71, PR 120 | D-DS-4, D-DS-12 |
+| Options a setup does not show keep their value | maintainer, 2026-12-16; `src/tv.py:1114-1141` (the step is used by Google Cast volume only) | D-DS-12 |
 | Options are off unless the user enables them | `src/setup_flow.py:425-429`, `:659-670`; `src/config.py:47-72` | — |
 | Configuring a TV changes its options without pairing again | `src/setup_flow.py:580-621`; `src/config.py:115-130`; PR 73 | D-DS-5 |
 | Removing a TV removes everything that belongs to it | `src/setup_flow.py:285-293`; `src/config.py:189-216`; `src/driver.py:351` | — |

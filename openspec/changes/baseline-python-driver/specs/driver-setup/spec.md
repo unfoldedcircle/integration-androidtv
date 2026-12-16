@@ -24,18 +24,18 @@ shown in the language of the Remote, as the `driver-runtime` capability defines 
 ### Requirement: The introduction offers an advanced setup
 
 The introduction SHALL let the user choose the advanced setup. Only the advanced setup SHALL offer
-entering the address of a TV and the options this capability names as advanced. Without that
-choice the setup SHALL show none of them.
+entering the address of a TV, the options of a TV, and configuring a TV. Without that choice the
+setup SHALL show none of them.
 
 #### Scenario: Normal setup
 
 - **WHEN** the user starts a setup without choosing the advanced setup
-- **THEN** no page of the setup asks for an address or shows an advanced option
+- **THEN** no page of the setup asks for an address or shows an option of the TV
 
 #### Scenario: Advanced setup
 
 - **WHEN** the user chooses the advanced setup and adds a TV
-- **THEN** the user can enter the address of the TV instead of searching, and the advanced options are offered for it
+- **THEN** the user can enter the address of the TV instead of searching, and the options are offered for it
 
 ### Requirement: A new setup searches for TVs and pairs the chosen one
 
@@ -68,18 +68,24 @@ NOT end the setup with an error for that reason, and SHALL NOT change the config
 
 ### Requirement: A reconfiguration offers the available actions
 
-A reconfiguration SHALL offer at least: add a TV; configure a TV; remove a TV; pair a TV again; and
-reset the configuration. Configure, remove, pair again and reset SHALL only be offered with at least
-one configured TV. Configure SHALL be preselected when offered, add otherwise. An action for one TV
+A reconfiguration SHALL offer at least: add a TV; remove a TV; pair a TV again; reset the
+configuration; and in the advanced setup configure a TV. Every action but add SHALL only be offered
+with at least one configured TV. Configure SHALL be preselected when offered, add otherwise. An action for one TV
 SHALL apply to the TV the user chooses; with a single configured TV it SHALL apply to that TV,
 and only a removal SHALL still be confirmed by choosing it.
 
 #### Scenario: Devices exist
 
 - **GIVEN** two configured TVs
-- **WHEN** the user opens the setup of the configured integration
+- **WHEN** the user opens the setup of the configured integration in the advanced setup
 - **THEN** all five actions are offered, with "configure" preselected
 - **AND** after choosing "configure" the user chooses one of the two TVs
+
+#### Scenario: Devices exist, normal setup
+
+- **GIVEN** two configured TVs
+- **WHEN** the user opens the setup of the configured integration without the advanced setup
+- **THEN** add, remove, pair again and reset are offered, with "add" preselected
 
 #### Scenario: No devices
 
@@ -134,34 +140,34 @@ not by adding it.
 - **WHEN** the user chooses "pair again", chooses that TV and enters the code shown on it
 - **THEN** the TV is controllable again with the same entity and the same options
 
-### Requirement: A TV has options
+### Requirement: A TV has options in the advanced setup
 
-After a TV is paired, and when a configured TV is configured, the user SHALL be able to set its
-options. The volume step SHALL be offered in every setup. Media information by Google Cast, volume
-control by Google Cast, app names and icons from the internet, and voice are advanced options:
-only the advanced setup SHALL offer them, marked as preview features.
+After a TV is paired in the advanced setup, and when a configured TV is configured, the user SHALL
+be able to set its options, each marked as a preview feature: media information by Google Cast;
+volume control by Google Cast, with its volume step; app names and icons from the internet; and
+voice. The volume step SHALL be shown as part of the volume control by Google Cast.
 
-#### Scenario: Options of a normal setup
+#### Scenario: Normal setup
 
 - **WHEN** the user pairs a TV without the advanced setup
-- **THEN** the volume step is offered, and none of the advanced options
+- **THEN** no option is offered, and the TV is stored with the defaults
 
 #### Scenario: Options of an advanced setup
 
 - **GIVEN** a TV configured with Google Cast enabled and a volume step of 5
 - **WHEN** the user configures that TV in the advanced setup
-- **THEN** the volume step and the four advanced options are offered, with Google Cast enabled and the volume step 5
+- **THEN** the four options and the volume step are offered, with Google Cast enabled and the volume step 5
 
 ### Requirement: Options a setup does not show keep their value
 
 An option that a setup does not show SHALL keep its stored value; for a new TV it SHALL have its
 default.
 
-#### Scenario: Normal setup of a TV with Google Cast
+#### Scenario: A TV with Google Cast is paired again
 
 - **GIVEN** a TV configured with Google Cast enabled
-- **WHEN** the user configures it without the advanced setup and changes the volume step
-- **THEN** the new volume step is stored and Google Cast stays enabled
+- **WHEN** the user pairs it again without the advanced setup
+- **THEN** Google Cast stays enabled
 
 ### Requirement: Options are off unless the user enables them
 
