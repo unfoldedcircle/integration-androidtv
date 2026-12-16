@@ -25,7 +25,7 @@ decide every disposition marked "Open".
 - [x] 3.1 Spec `driver-setup`
 - [x] 3.2 Spec `device-configuration`, with every stored format an upgrade must read
 - [x] 3.3 Traceability and dispositions
-- [ ] 3.4 Review (D-DS-2 decided 2026-12-15)
+- [x] 3.4 Review (D-DS-2 decided 2026-12-15; revised with the SDK on 2026-12-16)
 
 ## 4. Batch 4 — entity
 
@@ -33,7 +33,7 @@ decide every disposition marked "Open".
 - [x] 4.2 Spec `app-launching`
 - [x] 4.3 Spec `power-and-volume`
 - [x] 4.4 Traceability and dispositions
-- [ ] 4.5 Review (D-MP-3, D-AL-4, D-PV-4 decided 2026-12-15)
+- [x] 4.5 Review (D-MP-3, D-AL-4, D-PV-4 decided 2026-12-15; revised 2026-12-16)
 
 ## 5. Batch 5 — optional features
 
@@ -41,25 +41,25 @@ decide every disposition marked "Open".
 - [x] 5.2 Spec `app-metadata`
 - [x] 5.3 Spec `voice-assistant`
 - [x] 5.4 Traceability and dispositions
-- [ ] 5.5 Review (D-CI-2, D-VA-2 decided 2026-12-15)
+- [x] 5.5 Review (D-CI-2, D-VA-2 decided 2026-12-15; revised 2026-12-16)
 
 ## 6. Batch 6 — protocol
 
 - [x] 6.1 Spec `androidtv-remote-protocol`, from the source and tests of `androidtvremote2` 0.3.3
 - [x] 6.2 Traceability and dispositions
-- [ ] 6.3 Review; D-RP-1 stays open until the device tests
+- [x] 6.3 Review; D-RP-1 stays open until the device tests (narrowed 2026-12-16)
 
 ## 7. Batch 7 — runtime and release
 
 - [x] 7.1 Spec `driver-runtime`
 - [x] 7.2 Spec `packaging-release`
 - [x] 7.3 Traceability and dispositions
-- [ ] 7.4 Review (D-DR-3 decided, D-PK-3 answered 2026-12-15)
+- [x] 7.4 Review (D-DR-3 decided, D-PK-3 answered 2026-12-15; revised 2026-12-16)
 
 ## 8. Completion
 
-- [ ] 8.1 Every disposition is decided; none is "Open"
+- [x] 8.1 Every disposition is decided, except D-RP-1 (waits for device tests) and D-DS-15 (waits for integration-rust-sdk#166), which stay open with the maintainers' approval of 2026-12-16
 - [x] 8.2 Every open issue and open pull request of the repository appears in `dispositions.md` (checked 2026-12-15; #198 and #199 are this work)
-- [ ] 8.3 `validate --changes --strict` passes
-- [ ] 8.4 `CHANGELOG.md`: no entry, nothing a user notices
-- [ ] 8.5 Merged to `rust`, then archived (gate G1 of the migration plan)
+- [x] 8.3 `validate --changes --strict` passes
+- [x] 8.4 `CHANGELOG.md`: no entry, nothing a user notices
+- [x] 8.5 Merged to `rust` (#199), then archived (gate G1 of the migration plan)
