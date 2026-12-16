@@ -27,8 +27,8 @@ context (`cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -
 ## 4. Packaging and workflows
 
 - [x] 4.1 Add `tools/package.sh` (design D5): archive layout, rewritten `driver.json` (`androidtv_rs`, `Android TV (Rust preview)`, version, release date), `version.txt`, `THIRD-PARTY-LICENSES.md`, the hash file, the 20-character check; verify by building locally in `rust:1.99.1-alpine` and reading back the archive's `driver.json` and file list.
-- [ ] 4.2 Add `.github/workflows/ci.yml` (design D9) and remove the check job from `atv-probe.yml`; verify the pull request runs every check green and `atv-probe` still builds.
-- [ ] 4.3 Add `.github/workflows/build.yml` (design D9) with the version derivation of design D4; verify the pull request's run uploads `uc-intg-androidtv-<version>-aarch64.tar.gz` with a version that names the commit.
+- [x] 4.2 Add `.github/workflows/ci.yml` (design D9) and remove the check job from `atv-probe.yml`; verify the pull request runs every check green and `atv-probe` still builds.
+- [x] 4.3 Add `.github/workflows/build.yml` (design D9) with the version derivation of design D4; verify the pull request's run uploads `uc-intg-androidtv-<version>-aarch64.tar.gz` with a version that names the commit.
 - [ ] 4.4 Add the tag path of `build.yml` (tag check against `Cargo.toml`, pre-release with archive and hash file); verify with a dry run on a fork or a throwaway tag in a scratch repository, not on this repository.
 
 ## 5. Device check and records

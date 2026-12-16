@@ -109,6 +109,8 @@ drift.
   release tag. Without such a tag the `Cargo.toml` version takes the place of the tag, also
   without a `+`. The hash is cut so the version has at most 20 characters
   (`tools/build-version.sh`).
+  On a pull request the build is of GitHub's merge commit of the pull request into `rust`, so
+  the hash names that commit, not the head of the pull request.
 - **Every build** fails when the version has more than 20 characters (`packaging-release`).
 - The archive is named `uc-intg-androidtv-<version>-aarch64.tar.gz`.
 
