@@ -1,6 +1,10 @@
 //! The protocol core does no I/O and reads no clock (ADR 0005, design D2): a file under
 //! `src/core/` that uses Tokio or asks for the current time fails this test.
 //!
+//! The check covers the code of the core up to its `#[cfg(test)]` line: the tests at the end of a
+//! file may read the clock to get a starting time. Keep the tests after that line, and never
+//! disguise a clock call to get past the check.
+//!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
@@ -26,6 +30,10 @@ fn offences(dir: &Path) -> Vec<String> {
         }
         let text = fs::read_to_string(&path).expect("readable");
         for (number, line) in text.lines().enumerate() {
+            // The tests of a file start here; they may read the clock.
+            if line.trim_start().starts_with("#[cfg(test)]") {
+                break;
+            }
             // Documentation may name what the core does not do.
             if line.trim_start().starts_with("//") {
                 continue;
