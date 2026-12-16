@@ -19,7 +19,6 @@ commit = "f95bfb4"
 
 [dependencies]
 bytes = { workspace = true }
-futures-util = { workspace = true, features = ["sink", "std"] }
 prost = { workspace = true }
 rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
 rustls = { workspace = true, features = ["aws_lc_rs", "std", "tls12"] }
@@ -29,7 +28,6 @@ thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "rt", "macros"] }
 tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
-tokio-util = { workspace = true, features = ["codec"] }
 tracing = { workspace = true }
 x509-parser = { workspace = true }
 

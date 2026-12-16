@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use androidtv_remote::device_cert::RsaPublicKey;
-use androidtv_remote::framing::ProtobufCodec;
+use androidtv_remote::framing::{FrameDecoder, encode};
 use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::pairing::Pairing;
 use androidtv_remote::proto::polo::outer_message::Status;
@@ -20,7 +20,6 @@ use androidtv_remote::proto::remote::{
 };
 use androidtv_remote::session::{Features, Options, Session, Volume};
 use androidtv_remote::{DeviceCertificate, Error, ErrorKind, Identity};
-use futures_util::{SinkExt, StreamExt};
 use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_RSA_SHA256, RsaKeySize};
 use rustls::crypto::{
     CryptoProvider, WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature,
@@ -32,7 +31,6 @@ use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
-use tokio_util::codec::Framed;
 
 /// An identity in the form the Python driver stores it: the key is PKCS#1. It was generated for
 /// this test with OpenSSL and is used nowhere else.
@@ -40,6 +38,49 @@ const LEGACY_CERT: &str = include_str!("data/python_driver_cert.pem");
 const LEGACY_KEY: &str = include_str!("data/python_driver_key.pem");
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The TV's side of a connection: whole messages over the length-prefixed framing, with the
+/// crate's own decoder and encoder.
+struct Wire<M> {
+    stream: TlsStream<TcpStream>,
+    decoder: FrameDecoder,
+    frames: std::collections::VecDeque<bytes::Bytes>,
+    _message: std::marker::PhantomData<M>,
+}
+
+impl<M: prost::Message + Default> Wire<M> {
+    fn new(stream: TlsStream<TcpStream>) -> Self {
+        Self {
+            stream,
+            decoder: FrameDecoder::new(),
+            frames: std::collections::VecDeque::new(),
+            _message: std::marker::PhantomData,
+        }
+    }
+
+    async fn send(&mut self, msg: M) -> Result<(), std::io::Error> {
+        use tokio::io::AsyncWriteExt;
+        self.stream.write_all(&encode(&msg)).await
+    }
+
+    /// The next message, `None` when the client closed the connection, an error when the bytes
+    /// are not a message.
+    async fn next(&mut self) -> Option<Result<M, Error>> {
+        use tokio::io::AsyncReadExt;
+        let mut buf = vec![0u8; 8192];
+        while self.frames.is_empty() {
+            match self.stream.read(&mut buf).await {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => match self.decoder.decode(&buf[..n]) {
+                    Ok(frames) => self.frames.extend(frames),
+                    Err(error) => return Some(Err(error)),
+                },
+            }
+        }
+        let frame = self.frames.pop_front()?;
+        Some(M::decode(frame).map_err(|e| Error::Protocol(e.to_string())))
+    }
+}
 
 /// Accepts every client certificate, as a TV does on its pairing port.
 #[derive(Debug)]
@@ -136,7 +177,7 @@ fn ok(msg: OuterMessage) -> OuterMessage {
 
 /// Serves the pairing protocol once and returns the secret the client sent.
 async fn serve_pairing(tv: &FakeTv) -> Vec<u8> {
-    let mut framed = Framed::new(tv.accept().await, ProtobufCodec::<OuterMessage>::default());
+    let mut framed = Wire::<OuterMessage>::new(tv.accept().await);
 
     let request = framed.next().await.expect("message").expect("valid");
     let request = request.pairing_request.expect("pairing request");
@@ -232,14 +273,8 @@ fn configure(features: i32) -> RemoteMessage {
 }
 
 /// Runs the start of a session as a TV does and returns the connection, ready for commands.
-async fn serve_session_start(
-    tv: &FakeTv,
-    features: i32,
-) -> (
-    Framed<TlsStream<TcpStream>, ProtobufCodec<RemoteMessage>>,
-    i32,
-) {
-    let mut framed = Framed::new(tv.accept().await, ProtobufCodec::<RemoteMessage>::default());
+async fn serve_session_start(tv: &FakeTv, features: i32) -> (Wire<RemoteMessage>, i32) {
+    let mut framed = Wire::<RemoteMessage>::new(tv.accept().await);
 
     framed.send(configure(features)).await.expect("send");
     let answer = framed
@@ -333,7 +368,7 @@ async fn a_mistyped_code_is_refused_without_telling_the_tv() {
     );
 
     let serve = async {
-        let mut framed = Framed::new(tv.accept().await, ProtobufCodec::<OuterMessage>::default());
+        let mut framed = Wire::<OuterMessage>::new(tv.accept().await);
         for answer in [
             OuterMessage {
                 pairing_request_ack: Some(PairingRequestAck::default()),
@@ -374,7 +409,7 @@ async fn a_tv_that_rejects_pairing_is_reported() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
     let serve = async {
-        let mut framed = Framed::new(tv.accept().await, ProtobufCodec::<OuterMessage>::default());
+        let mut framed = Wire::<OuterMessage>::new(tv.accept().await);
         framed.next().await.expect("message").expect("valid");
         let error = OuterMessage {
             protocol_version: 2,
@@ -619,7 +654,7 @@ async fn a_tv_that_never_becomes_ready_times_out() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
     let serve = async {
-        let mut framed = Framed::new(tv.accept().await, ProtobufCodec::<RemoteMessage>::default());
+        let mut framed = Wire::<RemoteMessage>::new(tv.accept().await);
         framed.send(configure(TV_FEATURES)).await.expect("send");
         // Keep the connection open without ever sending `remote_start`.
         while framed.next().await.is_some() {}

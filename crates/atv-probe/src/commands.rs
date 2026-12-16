@@ -5,16 +5,12 @@
 
 use std::time::Duration;
 
-use androidtv_remote::framing::ProtobufCodec;
 use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::pairing::Pairing;
-use androidtv_remote::proto::remote::RemoteMessage;
 use androidtv_remote::session::{Features, Options, Session, State};
 use androidtv_remote::tls::{self, TlsInfo};
 use androidtv_remote::{DeviceCertificate, Identity, MDNS_SERVICE_TYPE, PAIRING_PORT, REMOTE_PORT};
-use futures_util::StreamExt;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio_util::codec::Framed;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
 use crate::{Error, IdentityFiles, files};
 
@@ -129,14 +125,18 @@ pub(crate) async fn tls(host: &str) -> Result<(), Error> {
     match tls::connect(host, REMOTE_PORT, &identity, CONNECT_TIMEOUT).await {
         Ok(connection) => {
             print_tls(REMOTE_PORT, &connection.info);
-            let mut framed =
-                Framed::new(connection.stream, ProtobufCodec::<RemoteMessage>::default());
-            let reaction = match tokio::time::timeout(REJECTION_WAIT, framed.next()).await {
-                Ok(Some(Err(e))) => format!("{e}\n    detail: {e:?}"),
-                Ok(Some(Ok(_))) => {
-                    "the TV sent a message although the identity is not paired".to_owned()
-                }
-                Ok(None) => "the TV closed the connection without a TLS alert".to_owned(),
+            let mut stream = connection.stream;
+            let mut buf = [0u8; 1024];
+            let read = tokio::time::timeout(REJECTION_WAIT, stream.read(&mut buf)).await;
+            let reaction = match read {
+                Ok(Err(e)) => match androidtv_remote::Error::from_io(e) {
+                    androidtv_remote::Error::Unauthorized(alert) => {
+                        format!("TLS alert {alert:?}: the TV rejects the identity")
+                    }
+                    other => format!("{other}\n    detail: {other:?}"),
+                },
+                Ok(Ok(0)) => "the TV closed the connection without a TLS alert".to_owned(),
+                Ok(Ok(_)) => "the TV sent a message although the identity is not paired".to_owned(),
                 Err(_) => format!("no reaction within {REJECTION_WAIT:?}"),
             };
             println!("  unknown identity: {reaction}");

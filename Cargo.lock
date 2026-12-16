@@ -25,7 +25,6 @@ name = "androidtv-remote"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "futures-util",
  "proptest",
  "prost",
  "rcgen",
@@ -36,7 +35,6 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
- "tokio-util",
  "tracing",
  "x509-parser",
 ]
@@ -142,11 +140,9 @@ version = "0.1.0"
 dependencies = [
  "androidtv-remote",
  "clap",
- "futures-util",
  "mdns-sd 0.23.0",
  "thiserror",
  "tokio",
- "tokio-util",
  "tracing",
  "tracing-subscriber",
 ]
@@ -2521,7 +2517,6 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
- "libc",
  "pin-project-lite",
  "tokio",
 ]

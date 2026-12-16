@@ -133,8 +133,9 @@ impl Error {
     /// Maps an I/O error of a TLS stream to the error it stands for.
     ///
     /// rustls reports its own errors, including alerts sent by the TV, wrapped in an
-    /// [`std::io::Error`].
-    pub(crate) fn from_io(err: std::io::Error) -> Self {
+    /// [`std::io::Error`]. An error alert becomes [`Error::Unauthorized`] with the alert.
+    #[must_use]
+    pub fn from_io(err: std::io::Error) -> Self {
         if err.kind() == std::io::ErrorKind::UnexpectedEof {
             return Self::ConnectionClosed;
         }
