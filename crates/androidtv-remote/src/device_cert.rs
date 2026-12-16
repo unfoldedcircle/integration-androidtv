@@ -121,7 +121,82 @@ fn name_and_mac(common_name: &str, dn_qualifier: &str) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
+    use rcgen::{
+        CertificateParams, DistinguishedName, DnType, DnValue, KeyPair, PKCS_RSA_SHA256, RsaKeySize,
+    };
+
     use super::*;
+
+    /// Object identifier of `dnQualifier`.
+    const DN_QUALIFIER: [u64; 4] = [2, 5, 4, 46];
+
+    /// Builds a self-signed certificate with the given subject, as a TV would present it.
+    fn build_cert(
+        key: &KeyPair,
+        common_name: Option<&str>,
+        dn_qualifier: Option<&str>,
+    ) -> CertificateDer<'static> {
+        let mut name = DistinguishedName::new();
+        if let Some(common_name) = common_name {
+            name.push(DnType::CommonName, common_name);
+        }
+        if let Some(dn_qualifier) = dn_qualifier {
+            name.push(
+                DnType::CustomDnType(DN_QUALIFIER.to_vec()),
+                DnValue::PrintableString(dn_qualifier.try_into().expect("printable")),
+            );
+        }
+        let mut params = CertificateParams::default();
+        params.distinguished_name = name;
+        params.self_signed(key).expect("signs").der().clone()
+    }
+
+    fn rsa_key() -> KeyPair {
+        KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_2048).expect("generates")
+    }
+
+    /// Ported from androidtvremote2 0.3.3, tests/test_androidtv_remote.py::test_parse_name_and_mac
+    #[test]
+    fn parse_name_and_mac() {
+        let key = rsa_key();
+        let cases = [
+            // NVIDIA SHIELD
+            (
+                "atvremote/darcy/darcy/SHIELD Android TV/AA:BB:CC:DD:EE:FF",
+                None,
+                ("SHIELD Android TV", "AA:BB:CC:DD:EE:FF"),
+            ),
+            // Nexus Player
+            (
+                "atvremote/AA:BB:CC:DD:EE:FF",
+                Some("fugu/fugu/Nexus Player"),
+                ("Nexus Player", "AA:BB:CC:DD:EE:FF"),
+            ),
+            // A subject without any "/" separator.
+            ("atvremote", None, ("atvremote", "atvremote")),
+        ];
+
+        for (common_name, dn_qualifier, (name, mac)) in cases {
+            let parsed =
+                DeviceCertificate::parse(&build_cert(&key, Some(common_name), dn_qualifier))
+                    .expect("parses");
+            assert_eq!(
+                (parsed.name.as_str(), parsed.mac.as_str()),
+                (name, mac),
+                "{common_name}"
+            );
+        }
+    }
+
+    /// Ported from androidtvremote2 0.3.3, tests/test_androidtv_remote.py::test_parse_name_and_mac_without_a_common_name
+    #[test]
+    fn parse_name_and_mac_without_a_common_name() {
+        let cert = build_cert(&rsa_key(), None, Some("fugu/Nexus Player"));
+
+        let parsed = DeviceCertificate::parse(&cert).expect("parses");
+        assert_eq!(parsed.name, "Nexus Player");
+        assert_eq!(parsed.mac, "");
+    }
 
     #[test]
     fn shield_form() {

@@ -1,0 +1,54 @@
+# Checks the crates that rebuild a Python library, their parent (ADR 0008; design D13 of the change
+# protocol-crate). A pull request that touches such a crate, the script or this workflow checks the
+# record: the parent table in Cargo.toml, PARENT.md and the ported tests. Once a week, and on a
+# manual run, it also fails when a parent has released a newer version; the job summary then names
+# the agent skill parent-sync as the next step. On a pull request a newer release is only a warning.
+#
+# A new crate with a parent adds its directory to the paths below.
+---
+name: "Parent version"
+
+on:
+  pull_request:
+    branches:
+      - rust
+    paths:
+      - "crates/androidtv-remote/**"
+      - "tools/parent-version.py"
+      - ".github/workflows/parent-version.yml"
+  schedule:
+    # Mondays, 05:23 UTC (only on the default branch, so from the cutover on; until then by hand).
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  parent-version:
+    name: Check the parents of rebuilt libraries
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The parent record is complete and every ported test is found
+        run: python3 tools/parent-version.py
+
+      # A new release of a parent must not fail unrelated pull requests: there it is a warning
+      # annotation only.
+      - name: The synced version is the latest release (warning only)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: python3 tools/parent-version.py --latest --warning
+
+      # On the schedule and on a manual run a newer release fails the check. The job summary lists
+      # the steps to check the release.
+      - name: The synced version is the latest release
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        run: python3 tools/parent-version.py --latest
