@@ -215,9 +215,18 @@ Decided with the maintainers (2026-12-17), after a look at what the Python drive
   ends the connection before "remote start". That includes an unexpected end of the stream and a
   damaged record, which is how a short network failure became a terminal "needs pairing"
   (D-CL-7, D-RP-5).
-- **The rule here** follows the living spec: any alert the TV sends on the remote service during
-  the handshake or before "remote start" is a rejected identity; every other failure, and an
-  alert after "remote start", is a failed or lost connection. The alert is kept in the error.
+- **The rule here** follows the living spec: any error alert the TV sends on the remote service
+  during the handshake or before "remote start" is a rejected identity; every other failure, and
+  an alert after "remote start", is a failed or lost connection. The alert is kept in the error.
+- **Error alert, not a clean close:** `close_notify` is also a TLS alert, but the TV ends the
+  connection cleanly with it, so it is a failed connection. This change makes that explicit with
+  a MODIFIED requirement "A TV that rejects the identity is told apart" (decided with the
+  maintainers, 2026-12-17).
+- **Not covered:** a TV that rejects an identity without any alert, by closing or resetting the
+  connection during the handshake, would be retried without end. The Python driver happens to
+  report that as "needs pairing", because it surfaces as an `ssl.SSLError`. No TV is known to do
+  this; device check 8.8 and testers' reports show it. If one does, the answer is a spec delta,
+  for example the same rejection on several attempts in a row, not a guess now.
 - **Why not only the certificate alerts (the spike):** the two mistakes do not cost the same. A
   wrong "needs pairing" stops the attempts until a Remote uses the TV again, and a success clears
   the mark (ADR 0003). A missed rejection, from a TV that answers an unknown identity with

@@ -23,7 +23,8 @@ requires the crate to record and follow its parent `androidtvremote2`. M3 (drive
     connection;
   - a mistyped pairing code is reported without ending the pairing;
   - a TLS alert before "remote start" is a rejected identity; afterwards the connection is lost,
-    not rejected (any alert counts, design D8, decided with the maintainers);
+    not rejected (any error alert counts, a clean close does not; design D8, decided with the
+    maintainers);
   - nothing secret and no audio in the log, at any level, checked by a test.
 - **Typed results for the owner of the connection (ADR 0003):** every way a connection ends is
   classified as a rejected identity, a failed connection, a lost connection or a protocol error,
@@ -61,8 +62,9 @@ None.
 
 - `androidtv-remote-protocol`: MODIFIED "Apps are opened by a link": a link with a scheme is
   sent unchanged, an identifier without a scheme is sent as a market link, as the Python driver
-  does today. No other requirement changes: everything else in this change brings the crate up
-  to requirements that already exist.
+  does today. MODIFIED "A TV that rejects the identity is told apart": an error alert counts, a
+  clean close (`close_notify`) does not. Everything else in this change brings the crate up to
+  requirements that already exist.
 
 ## Impact
 
