@@ -9,7 +9,7 @@ File ownership, so parallel worktrees do not collide: phase 1 owns `src/error.rs
 `src/device_cert.rs`; phase 3 owns `src/core/pairing.rs`; phase 4 owns `src/core/session.rs` and
 `src/core/voice.rs`; phase 5 owns `src/lib.rs`, `src/pairing.rs`, `src/session.rs`, `src/tls.rs`
 and `tests/fake_tv.rs`; phase 6 owns `crates/atv-probe/`; phase 7 owns `PARENT.md`, `tools/`,
-`.github/workflows/parent-version.yml`, `docs/skills/` and `AGENTS.md`. The crate's `Cargo.toml`
+`.github/workflows/parent-version.yml`, `.agents/skills/parent-sync/`, `.gitignore` and `AGENTS.md`. The crate's `Cargo.toml`
 is touched by phase 1 (dev-dependencies), phase 5 (removes `tokio-util`) and phase 7
 (`[package.metadata.parent]`), each in its own section.
 
@@ -61,7 +61,7 @@ androidtvremote2 0.3.3, tests/<file>::<test>` (design D15).
 
 - [ ] 6.1 Move `atv-probe` to the new API (design D16); verify `cargo build --locked -p atv-probe` and that `discover`, `tls`, `pair`, `connect`, `key` and `app` run against the simulated TV of a test or by hand with unchanged output.
 - [ ] 6.2 Print the received alert by name in `tls` when the remote service refuses the unknown identity; verify with a test against a simulated TV that rejects the certificate.
-- [ ] 6.3 Add `voice <host> <file>` (raw 16-bit 8 kHz mono PCM, or a WAV with that format; another format is refused with a message) and print the time until "voice begin"; document it in `crates/atv-probe/README.md`; verify with a unit test of the WAV header check and a run against the simulated TV.
+- [ ] 6.3 Add `voice <host> <file>` (a WAV of PCM, 16-bit, 8 kHz, mono; another format is refused with a message that shows how to convert it) and print the time until "voice begin"; document it in `crates/atv-probe/README.md` with the commands to create such a file; verify with unit tests on WAV data the tests generate (the accepted format; stereo, 16 kHz, 8-bit, compressed and a truncated header refused) and a run against the simulated TV that checks the search key, "voice begin", the payload sizes and "voice end" in that order.
 - [ ] 6.4 Set the `atv-probe` version to 0.2.0; verify `atv-probe --version`.
 
 ## 7. Parent tracking (ADR 0008)
@@ -69,8 +69,8 @@ androidtvremote2 0.3.3, tests/<file>::<test>` (design D15).
 - [ ] 7.1 Add `[package.metadata.parent]` to the crate's `Cargo.toml` (package `androidtvremote2`, index `pypi`, repository, licence `Apache-2.0`, version `0.3.3`, commit `f95bfb4`) (design D12); verify `cargo metadata --format-version 1` shows the table.
 - [ ] 7.2 Write `crates/androidtv-remote/PARENT.md`: the parent, what was taken over, the ported and the not ported tests with reasons (design D15), and the deliberate differences with their dispositions; verify every test name in it matches the parent's tests at `v0.3.3`.
 - [ ] 7.3 Add `tools/parent-version.py` (MPL-2.0 header): without an option it checks the manifest and that every ported test named in `PARENT.md` exists in the crate; `--latest` fails when PyPI has a newer release; verify it passes on the tree, fails with a version set to `0.3.2`, and fails when a named test is renamed.
-- [ ] 7.4 Add `.github/workflows/parent-version.yml` with the triggers of design D13 as confirmed by the maintainers; verify the pull request runs it green and a manual run of `--latest` passes.
-- [ ] 7.5 Add the sync skill at the location the maintainers confirm (design D14; proposed `docs/skills/parent-sync/SKILL.md`) and name it in `AGENTS.md`; verify by a dry run against `v0.3.2` to `v0.3.3` of the parent that it produces a sorted change list and no code change.
+- [ ] 7.4 Add `.github/workflows/parent-version.yml` with the triggers of design D13 (`--latest` on pull requests as a warning annotation only); verify the pull request runs it green and a manual run of `--latest` passes.
+- [ ] 7.5 Add the sync skill at `.agents/skills/parent-sync/SKILL.md` with the narrow `.gitignore` exception of design D14, and name it in `AGENTS.md`; verify `git check-ignore` keeps a generated `.agents/skills/openspec-x/` ignored and tracks the skill; verify by a dry run against `v0.3.2` to `v0.3.3` of the parent that it produces a sorted change list and no code change.
 - [ ] 7.6 After phase 5, run `python3 tools/parent-version.py` and verify every ported test named in `PARENT.md` is found.
 
 ## 8. Device checks
@@ -85,7 +85,7 @@ request. Until then nothing in this change is verified on a real TV.
 - [ ] 8.4 `atv-probe connect` on each device: manufacturer, model, granted features; standby with the TV's own remote reports off and the connection stays; an app change and a volume change are reported.
 - [ ] 8.5 `atv-probe key` short and `--long`, and `atv-probe app` with a link and with a package identifier (the market prefix of design D9) on each device.
 - [ ] 8.6 Disconnect the device from the network during `connect`: the session ends as lost after about 16 seconds.
-- [ ] 8.7 `atv-probe voice` with a spoken search on SHIELD and Chromecast with Google TV (onn if it grants voice): the search runs, no voice search stays open afterwards; note the time until "voice begin", first attempt and second (input for D-VA-2 and S5).
+- [ ] 8.7 `atv-probe voice` with a WAV of a spoken search phrase (design D16) on SHIELD and Chromecast with Google TV (onn if it grants voice): the search runs, no voice search stays open afterwards; note the time until "voice begin", first attempt and second (input for D-VA-2 and S5).
 - [ ] 8.8 Clear the storage of "Android TV Remote Service" on one device and run `atv-probe connect`: the identity is reported as rejected, with the alert.
 
 ## 9. Records

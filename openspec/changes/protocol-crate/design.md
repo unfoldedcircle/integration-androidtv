@@ -206,22 +206,28 @@ The time limit for the start is a parameter. Its default, 2 seconds, is the one 
 The variants keep their detail for logs and `atv-probe`. No error text contains a code, a secret
 or a key.
 
-### D8 Which TLS alerts mean a rejected identity — maintainer to confirm
+### D8 Which TLS alerts mean a rejected identity — decided: any alert before "remote start"
 
-**Recommendation:** follow the living spec as written: any alert the TV sends on the remote
-service during the handshake or before "remote start" is a rejected identity; an alert after
-"remote start" is a lost connection. The alert is kept in the error, and `atv-probe` and the
-device checks record which alert each TV sends.
+Decided with the maintainers (2026-12-17), after a look at what the Python driver does:
 
-*Alternative (the spike):* only the certificate alerts (`bad_certificate`,
-`unsupported_certificate`, `certificate_revoked`, `certificate_expired`,
-`certificate_unknown`, `unknown_ca`, `access_denied`, `certificate_required`). It keeps a TV
-that cannot negotiate a cipher (`handshake_failure`, `protocol_version`,
-`insufficient_security`; the D-RP-1 case) from being marked "needs pairing". It narrows the
-spec, so choosing it adds a MODIFIED requirement "A TV that rejects the identity is told apart"
-to this change. No real TV has been observed yet; either way the device checks feed the record.
+- **The Python driver** (`androidtvremote2` 0.3.3, `androidtv_remote.py:270-273` and `:288-291`)
+  treats every TLS error as "needs pairing": an `ssl.SSLError` during the handshake, and one that
+  ends the connection before "remote start". That includes an unexpected end of the stream and a
+  damaged record, which is how a short network failure became a terminal "needs pairing"
+  (D-CL-7, D-RP-5).
+- **The rule here** follows the living spec: any alert the TV sends on the remote service during
+  the handshake or before "remote start" is a rejected identity; every other failure, and an
+  alert after "remote start", is a failed or lost connection. The alert is kept in the error.
+- **Why not only the certificate alerts (the spike):** the two mistakes do not cost the same. A
+  wrong "needs pairing" stops the attempts until a Remote uses the TV again, and a success clears
+  the mark (ADR 0003). A missed rejection, from a TV that answers an unknown identity with
+  `handshake_failure` or `access_denied`, retries forever and never tells the user to pair again.
+- **What it costs:** a TV that cannot negotiate a cipher with us (the D-RP-1 case) is reported as
+  "needs pairing"; pairing it fails in the same way, so the user does not lose a working TV, and
+  `atv-probe tls` tells the cases apart. The device checks and testers' reports record which
+  alert each TV sends; a narrower rule needs that evidence and a spec delta.
 
-### D9 App links keep the market prefix of the Python driver — maintainer to confirm
+### D9 App links keep the market prefix of the Python driver — decided: keep
 
 The Python driver calls the library's facade, which sends an identifier without a URI scheme as
 `market://launch?id=<identifier>` (`androidtv_remote.py` `send_launch_app_command`; parent test
@@ -230,8 +236,8 @@ traced the requirement to the protocol layer (`remote.py`), which sends unchange
 facade. The spike already does what the Python driver does; a scheme is a letter followed by
 letters, digits, `+`, `-` or `.` and a colon, as Python's `urlparse` reads it.
 
-**Recommendation:** keep it, and correct the spec with this change's MODIFIED requirement, so
-that a button with a package identifier keeps working after the upgrade.
+**Decided** with the maintainers (2026-12-17): keep it, and correct the spec with this change's
+MODIFIED requirement, so that a button with a package identifier keeps working after the upgrade.
 
 *Alternative:* send identifiers unchanged as the spec says. Rejected as the default: it changes
 what every TV receives for such a button, and no TV is known to open a bare package identifier.
@@ -295,20 +301,25 @@ A later rebuilt library (M6, M7) adds the same two entries to its own crate.
     workflow;
   - `--latest` weekly and by hand. The scheduled run only fires on the default branch
     (ADR 0008), so until the cutover it runs on `rust` by hand and on pull requests.
-  - **Maintainer to confirm:** `--latest` also on pull requests that touch a crate with a
-    parent, failing them while the crate is behind its parent (recommended: the crate is not
-    changed while a parent fix may be missing). The alternative is a warning annotation only.
+  - `--latest` also on pull requests that touch a crate with a parent, as a **warning
+    annotation only**; it does not fail the pull request (decided with the maintainers,
+    2026-12-17).
 
-### D14 The tracked agent skill — maintainer to confirm the location
+### D14 The tracked agent skill — decided: `.agents/skills/parent-sync/`
 
-`/.claude` and `/.agents` are ignored (`.gitignore`), the latter for the generated OpenSpec
-skills. **Recommendation:** a tool-neutral `docs/skills/parent-sync/SKILL.md` (Agent Skills
+Decided with the maintainers (2026-12-17): `.agents/skills/parent-sync/SKILL.md` (Agent Skills
 format: name and description in the front matter, then the steps of ADR 0008 item 3), named in
-`AGENTS.md`; a developer links it into their tool's skill directory, as the OpenSpec skills are
-installed per developer.
+`AGENTS.md`.
 
-*Alternatives:* `.agents/skills/parent-sync/` with a `.gitignore` exception (tracked and
-generated skills in one directory); `.claude/skills/` (one tool only, and ignored as well).
+`.gitignore` ignores `/.agents` for the OpenSpec skills each developer generates there, so the
+exception is narrow and keeps those ignored:
+
+```
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/parent-sync/
+```
 
 The skill takes a parent and a new version, reads the changelog and the diff of source,
 protocol definitions and tests between the synced and the new version, sorts each change (bug
@@ -355,10 +366,18 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
 - Moves to the new API; behaviour of its commands unchanged.
 - `tls` prints the received alert by name when the TV refuses the unknown identity, so testers'
   reports answer D8.
-- New `voice <host> <file>`: starts a voice session, sends a file of 16-bit, 8 kHz, mono audio
-  (raw PCM, or WAV whose header states that format; the header is checked without a new
-  dependency), ends the session, and prints the time until "voice begin". It lets the device
-  checks verify the transport before M5.
+- New `voice <host> <file>` (accepted by the maintainers): starts a voice session, sends the
+  audio of a WAV file, ends the session, and prints the time until "voice begin". The file must
+  be PCM, 16-bit, 8 kHz, mono, as the voice entity states; the header is checked without a new
+  dependency, and another format is refused with a message that shows how to convert it. It lets
+  the device checks verify the transport before M5. How it is tested:
+  - **Unit tests** read WAV data the tests generate (a tone): the accepted format, and each
+    refused one (stereo, 16 kHz, 8-bit, compressed, a truncated header).
+  - **Against the simulated TV:** the search key, "voice begin", the payloads of at most
+    20,480 bytes with the last one filled to 8,192, and "voice end", in that order.
+  - **On a device:** a WAV of a spoken search phrase that the tester creates, for example
+    `say -o search.wav --data-format=LEI16@8000 "YouTube"` on macOS or
+    `ffmpeg -i search.m4a -ar 8000 -ac 1 -c:a pcm_s16le search.wav`. No recording is committed.
 - Its version becomes 0.2.0; a release tag is the maintainers' call.
 
 ### Bounds
@@ -434,8 +453,8 @@ removed only when the new core passes the existing tests.
 
 ## Open Questions
 
-- Which alert each TV sends for an unknown identity (D8): recorded by the device checks and
-  `atv-probe` reports; changes the spec only with that evidence.
+- Which alert each TV sends for an unknown identity (D8, decided as "any alert"): recorded by
+  the device checks and `atv-probe` reports; a narrower rule only with that evidence.
 - A late "voice begin" after a timed-out start (FMA above): M5 with the device test of D-VA-2.
 - D-RP-1 stays open: whether any TV needs CBC suites, finite-field DHE, renegotiation or an RSA
   key under 2048 bits.

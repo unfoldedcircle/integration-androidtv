@@ -23,7 +23,7 @@ requires the crate to record and follow its parent `androidtvremote2`. M3 (drive
     connection;
   - a mistyped pairing code is reported without ending the pairing;
   - a TLS alert before "remote start" is a rejected identity; afterwards the connection is lost,
-    not rejected (which alerts count: design D8, for the maintainer to confirm);
+    not rejected (any alert counts, design D8, decided with the maintainers);
   - nothing secret and no audio in the log, at any level, checked by a test.
 - **Typed results for the owner of the connection (ADR 0003):** every way a connection ends is
   classified as a rejected identity, a failed connection, a lost connection or a protocol error,
