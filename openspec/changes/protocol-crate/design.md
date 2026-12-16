@@ -1,0 +1,469 @@
+# Design
+
+## Context
+
+See proposal.md for why. Constraints: ADR 0003 (the owner of a TV's connections decides
+everything that is policy; the protocol clients never reconnect), ADR 0005 (a workspace crate
+without the SDK, the wire only, a core without I/O, the stated bounds), ADR 0006 (`aws-lc-rs`,
+passed explicitly), ADR 0008 (the parent is recorded, followed and its tests ported), and the
+plan of M1 `rust-workspace`, which moves dependency versions into `[workspace.dependencies]`,
+adds lints, `cargo deny`, the CI workflow `ci.yml` and the header check.
+
+### Current State Analysis
+
+Measured against `rust` at `027cb47` (#213). Paths are relative to `crates/androidtv-remote/`
+unless stated.
+
+**What M2 replaces from the Python driver.** The library `androidtvremote2` 0.3.3 (tag `v0.3.3`,
+commit `f95bfb4`, Apache-2.0): `base.py` (framing), `pairing.py`, `remote.py` (session, voice),
+`voice_stream.py`, `certificate_generator.py`, and the connection and pairing parts of
+`androidtv_remote.py` (`async_connect`, `async_start_pairing`, `async_finish_pairing`,
+`send_launch_app_command`, `_parse_name_and_mac`). Its reconnect loop (`_async_reconnect`,
+`keep_reconnecting`) is not rebuilt here (D-RP-8; ADR 0003, M3). The Python driver's call sites
+(`main` at `7a498bb`: `src/tv.py:207` creates the client, `:434`, `:457` pair, `:531` connects,
+`:579` hands reconnecting to the library, `:945-951` keys, `:958` app links, `:1186` voice) are
+replaced by M3 to M5.
+
+**The spike crate.** 29 unit tests, 10 tests against a simulated TV
+(`tests/fake_tv.rs:296-667`). Nothing has run against a real TV.
+
+| Area | Where | State |
+|---|---|---|
+| Module layout | `src/lib.rs:21-28` | `framing`, `pairing`, `session`, `tls`, `identity`, `device_cert`, `keycode`, generated `proto`; no separation of protocol decisions from I/O. |
+| Framing | `src/framing.rs:18`, `:41-56`, `:62-80` | `tokio-util` codec, 256 KiB limit, varint of at most 5 bytes. It decodes the protobuf body itself: an undecodable body is an error of the stream (`:77-79`). |
+| Errors | `src/error.rs:13-61`, `:68-85`, `:96-107` | One `Error` enum. A received alert from a fixed list of certificate alerts becomes `Unauthorized`, in any phase. No classification the owner of a connection can use. |
+| TLS | `src/tls.rs:46-85`, `:87-101`, `:115-155` | Accepts any server certificate, verifies the handshake signature; `aws-lc-rs` passed explicitly (`:90`); TLS 1.2 and 1.3 (`:95`); TCP and handshake within one timeout (`:133-135`). Meets ADR 0005 and 0006. |
+| Identity | `src/identity.rs:23-27`, `:65-102`, `:111-117`, `:36-43` | RSA 2048, SHA-256, CN and SAN DNS name, serial 1000, CA flag, ten years; loads PKCS#1 and PKCS#8; `Debug` hides the key. A client name that is not ASCII is refused (`:78-81`). |
+| TV certificate | `src/device_cert.rs:54-74`, `:108-120` | Name and MAC per spec; RSA key for the secret. |
+| Key codes | `src/keycode.rs:44-60` | Name with or without `KEYCODE_`, any case, or number; unknown is an error. Meets the spec. |
+| Pairing | `src/pairing.rs:33`, `:61-125`, `:147-159`, `:167-169`, `:176-193`, `:209-240` | Async exchange with 10 s per step; secret and local check per spec. `finish` consumes the pairing (`:147`): a mistyped code passed to it drops the connection, against the spec "A wrong code is found before it is sent". Nothing reads the connection between `start` and `finish`. |
+| Session | `src/session.rs:236-287`, `:386-421`, `:424-508` | Negotiation, ping answers, reports in a `watch` channel, keys, app links, 16 s idle (`:37`, `:417-419`), command queue of 16 (`:41`). Gaps below. |
+| App links | `src/session.rs:48`, `:526-543` | An identifier without a scheme becomes `market://launch?id=…`, as the parent's facade does; the living spec says "unchanged" (D9). |
+| `atv-probe` | `crates/atv-probe/src/commands.rs:8-14`, `:120-147`, `:163`, `:188-190` | Uses `ProtobufCodec`, `tls::connect`, `Pairing`, `Session` directly. |
+| Protocol definitions | `proto/NOTICE.md`; `crates/protogen/src/main.rs:15-35` | Taken over unchanged from the parent with their origin; generated with `prost-build` through `protox`, committed. Meets ADR 0005 item 4. |
+| Dependencies | `Cargo.toml` of the crate | Own versions; M1 moves them to the workspace. |
+
+**Gaps to the living spec and the ADRs:**
+
+1. No core without I/O (ADR 0005 item 3): pairing and session decide inside async code.
+2. No voice transport at all (`src/session.rs:483-506` has no voice branch; no API).
+3. An undecodable remote message ends the session (`src/framing.rs:77-79` with
+   `src/session.rs:394-399`); the spec says it is ignored.
+4. A mistyped code passed to `finish` ends the pairing (`src/pairing.rs:147-148`).
+5. An alert after "remote start" is reported as a rejected identity (`src/session.rs:394` with
+   `src/error.rs:68-85`); the spec limits that to the handshake and the time before "remote
+   start". Which alerts count differs from the spec (D8).
+6. A write is awaited inside the `select!` (`src/session.rs:406`, `:445-459`): a TV that stops
+   reading blocks the task and its idle timer forever.
+7. A message the client does not handle is logged with its whole content
+   (`src/session.rs:505`); the spec forbids audio in the log, and the same pattern would log
+   voice payloads and the pairing secret once they pass through it (D-RP-7).
+8. Errors cannot be classified by the owner of the connection without matching on variants
+   that mix causes (`Io`, `Tls`, `ConnectionClosed`, `Timeout` for both phases).
+9. No parent manifest, no ported tests with their origin, no version check, no sync skill
+   (ADR 0008).
+
+**The SDK.** The crate does not use it and must not depend on it (ADR 0005). Nothing is needed
+from it for this change.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Every requirement of `androidtv-remote-protocol` is met by the crate and covered by a test
+  against the core or the simulated TV.
+- The protocol decisions are testable without TLS, a runtime or sleeps.
+- The owner of the connection (M3) gets a classified end reason and a snapshot of the TV's state;
+  M4 gets a pairing that survives a mistyped code; M5 gets the voice transport.
+- The crate follows its parent by the rules of ADR 0008.
+
+**Non-Goals:**
+- Reconnecting, retries, the "needs pairing" mark, discovery, Google Cast (ADR 0003, 0004).
+- The 2-second voice start of the driver and how audio is buffered (M5; D-VA-2, D-VA-3); the
+  crate takes the time limit as a parameter.
+- Text input (D-RP-6, D-CM-9).
+- Closing the TLS gap of older TVs (D-RP-1); it stays open until `atv-probe` reports arrive.
+- Workspace dependencies, lints, `cargo deny`, the CI workflow for format, lint and tests (M1).
+
+## Decisions
+
+### D1 Three layers in one crate
+
+- **Wire, without state:** framing, the generated protocol types, key codes, the client
+  identity, the TV's certificate, the pairing secret. Pure functions and types.
+- **Core, without I/O:** `core::pairing`, `core::session` (with voice). State machines.
+- **Tokio layer:** `tls` (unchanged), and the tasks that own a TLS stream for a pairing or a
+  session. They hold no protocol decision.
+
+The public API keeps its shape where it already fits: `Pairing::start`, `Session::connect`,
+`Session::state`, `Session::key`, `Session::launch_app`, `Session::closed`. New: the voice calls,
+`Pairing::finish` that keeps the pairing on a mistyped code, and `Error::kind`.
+
+*Alternative:* two crates, core and I/O. Rejected: ADR 0005 decides one crate; a module boundary
+and a test that the core does not import Tokio are enough.
+
+### D2 The core: inputs and the time in, outputs out
+
+Both machines follow `ucr-ws-client` (`core/mod.rs`, `Machine::on_event`) and the machine of
+ADR 0003:
+
+- `handle(input, now) -> Vec<Output>`. Inputs: a received frame, a request of the caller with a
+  request number, the time (`Tick`), and that the connection ended. `now` is passed in; the
+  core never reads a clock.
+- `deadline() -> Option<Instant>`: when the core wants the next `Tick`. One deadline per machine,
+  the earliest of its timers (connect, pairing step, idle, voice start). The layer keeps one
+  sleep.
+- Outputs, in order: a message to send; a report (power, app, volume, ready, code shown);
+  the result of a request; close, with the end reason. The layer executes them in order, so the
+  result of a request is delivered after the messages before it are written.
+
+*Alternatives:* timers as outputs ("arm timer at T"), as in `ucr-ws-client`. Rejected for this
+crate: there is one timer per machine, and a deadline query keeps the layer to one sleep without
+bookkeeping. A `poll_output` queue (as `rustls` and `quinn-proto`): equivalent; a returned `Vec`
+is what ADR 0003's machine does, so M3 reads one style.
+
+### D3 Framing is a bounded decoder of frames, not of messages
+
+The decoder takes bytes and returns complete frames (the bytes of one message). The protobuf
+body is decoded by the core that knows what an undecodable body means: the session ignores it
+(spec), the pairing fails (spec: an unexpected message ends the pairing; parent test
+`test_undecodable_message_aborts_pairing`). A length prefix longer than 5 bytes or larger than
+256 KiB is an error of the stream; the layer closes the connection. `tokio-util` leaves the crate;
+`atv-probe` reads frames through the layer.
+
+*Alternative:* keep the codec and catch decode errors in the session. Rejected: it keeps a
+protocol decision in the framing and two crates for one loop.
+
+### D4 The pairing core
+
+States: waiting for the request acknowledgement, the options, the configuration
+acknowledgement (each with a 10 s step deadline), code shown (no deadline: the user types),
+waiting for the secret acknowledgement (10 s), paired, failed.
+
+- A code is checked locally (format, then the first byte of the hash). A wrong code yields
+  `InvalidCode`, sends nothing and **stays** in "code shown", so `finish` can be called again
+  (spec; fixes gap 4).
+- A status other than OK, a message the step does not expect, or an undecodable message ends the
+  pairing with an error and closes the connection.
+- A repeated acknowledgement of a step that is already done is ignored, as the parent does
+  (`test_duplicate_acks_do_not_raise`). It is the same message, not one the exchange does not
+  expect.
+- The step deadline passing ends the pairing with "the TV does not answer".
+
+The Tokio pairing task reads the connection while the code is shown, so a TV that closes it
+(the user dismissed the dialog) ends the pairing at once, and `finish` returns that.
+
+### D5 The session core
+
+- **Negotiation:** answers the configuration with the requested features that the TV supports
+  and the device information of D-RP-4; answers "set active" with the same features; becomes
+  ready at "remote start". Connecting, the handshake and the negotiation share one 10 s
+  deadline (ADR 0005).
+- **Ready report:** device information, supported and active features, whether key presses and
+  app links are missing (the parent logs this as an error; we report it and log a warning).
+- **Reports:** power from "remote start", the foreground app from the input-method message with
+  app information, volume level, maximum and mute from "set volume level". The layer keeps the
+  latest state in a `watch` channel: one value, never a queue.
+- **Pings** are answered with the value of the request.
+- **Idle:** the deadline is 16 s after the last frame received or written; when it passes, the
+  session ends as lost.
+- **Ignored:** unknown message types, unknown fields, undecodable bodies; a TV error report is
+  logged (its kind, not its content).
+- **Requests:** a key with a direction; an app link (D9); the voice requests (D6). A request is
+  answered once its messages are handed to the layer; the protocol has no acknowledgement.
+
+### D6 The voice transport in the session core
+
+- **Start:** allowed only when the TV granted voice and no voice session is open or starting;
+  otherwise rejected with `VoiceBusy` or `VoiceNotGranted`, and nothing is sent. Sends
+  `KEYCODE_SEARCH` (short) and waits for "voice begin" until the caller's deadline. On "voice
+  begin" it answers "voice begin" for that session and returns the session identifier. When the
+  deadline passes, the start fails with a timeout and no session is left (parent
+  `test_start_voice_times_out_without_a_response`).
+- **Audio** for the open session is split into "voice payload" messages of at most 20,480 bytes;
+  a piece shorter than 8,192 bytes is filled with zero bytes to 8,192; empty audio sends nothing.
+  Audio for another session identifier is rejected.
+- **End** sends "voice end" for the open session and closes it; a second end does nothing.
+- **"Voice begin" without a start** is ignored (parent `test_unexpected_voice_begin_is_ignored`).
+- **The end of the connection** ends the voice session; requests after it fail.
+
+The time limit for the start is a parameter. Its default, 2 seconds, is the one the
+`voice-assistant` spec states; M5 may change it after the device test of D-VA-2.
+
+### D7 Errors are classified by what the owner of the connection does with them
+
+`Error::kind()` returns one of:
+
+| Kind | Meaning | What M3 / M4 does |
+|---|---|---|
+| `IdentityRejected` | A TLS alert received from the TV on the remote service, during the handshake or before "remote start" (D8). Carries the alert. | Stop, mark "needs pairing" |
+| `Unreachable` | Before the session was ready: refused, unreachable, TCP or TLS timeout, a TLS failure without a received alert, closed without an alert, no "remote start" in time | Retry |
+| `Lost` | After the session was ready: closed by the TV, idle, a stalled write, an I/O error or an alert | Retry at once |
+| `PairingRejected` | The TV answered a pairing message with a status other than OK | Setup: "authorization error" |
+| `InvalidCode` | A code with a wrong form or check characters; the pairing stays open | Setup: ask again |
+| `Protocol` | The TV broke the protocol: corrupt framing, an unexpected pairing message | Retry / setup error |
+| `InvalidRequest` | Caller error: unknown key, voice busy, voice not granted, no such voice session | Command error |
+
+The variants keep their detail for logs and `atv-probe`. No error text contains a code, a secret
+or a key.
+
+### D8 Which TLS alerts mean a rejected identity — decided: any alert before "remote start"
+
+Decided with the maintainers (2026-12-17), after a look at what the Python driver does:
+
+- **The Python driver** (`androidtvremote2` 0.3.3, `androidtv_remote.py:270-273` and `:288-291`)
+  treats every TLS error as "needs pairing": an `ssl.SSLError` during the handshake, and one that
+  ends the connection before "remote start". That includes an unexpected end of the stream and a
+  damaged record, which is how a short network failure became a terminal "needs pairing"
+  (D-CL-7, D-RP-5).
+- **The rule here** follows the living spec: any error alert the TV sends on the remote service
+  during the handshake or before "remote start" is a rejected identity; every other failure, and
+  an alert after "remote start", is a failed or lost connection. The alert is kept in the error.
+- **Error alert, not a clean close:** `close_notify` is also a TLS alert, but the TV ends the
+  connection cleanly with it, so it is a failed connection. This change makes that explicit with
+  a MODIFIED requirement "A TV that rejects the identity is told apart" (decided with the
+  maintainers, 2026-12-17).
+- **Not covered:** a TV that rejects an identity without any alert, by closing or resetting the
+  connection during the handshake, would be retried without end. The Python driver happens to
+  report that as "needs pairing", because it surfaces as an `ssl.SSLError`. No TV is known to do
+  this; device check 8.8 and testers' reports show it. If one does, the answer is a spec delta,
+  for example the same rejection on several attempts in a row, not a guess now.
+- **Why not only the certificate alerts (the spike):** the two mistakes do not cost the same. A
+  wrong "needs pairing" stops the attempts until a Remote uses the TV again, and a success clears
+  the mark (ADR 0003). A missed rejection, from a TV that answers an unknown identity with
+  `handshake_failure` or `access_denied`, retries forever and never tells the user to pair again.
+- **What it costs:** a TV that cannot negotiate a cipher with us (the D-RP-1 case) is reported as
+  "needs pairing"; pairing it fails in the same way, so the user does not lose a working TV, and
+  `atv-probe tls` tells the cases apart. The device checks and testers' reports record which
+  alert each TV sends; a narrower rule needs that evidence and a spec delta.
+
+### D9 App links keep the market prefix of the Python driver — decided: keep
+
+The Python driver calls the library's facade, which sends an identifier without a URI scheme as
+`market://launch?id=<identifier>` (`androidtv_remote.py` `send_launch_app_command`; parent test
+`test_send_launch_app_command_prefixes_only_app_ids`; Python driver `src/tv.py:958`). The baseline
+traced the requirement to the protocol layer (`remote.py`), which sends unchanged, and missed the
+facade. The spike already does what the Python driver does; a scheme is a letter followed by
+letters, digits, `+`, `-` or `.` and a colon, as Python's `urlparse` reads it.
+
+**Decided** with the maintainers (2026-12-17): keep it, and correct the spec with this change's
+MODIFIED requirement, so that a button with a package identifier keeps working after the upgrade.
+
+*Alternative:* send identifiers unchanged as the spec says. Rejected as the default: it changes
+what every TV receives for such a button, and no TV is known to open a bare package identifier.
+
+`app-launching` "Any link or package identifier can be opened" says the source is passed to the
+TV unchanged; read with this delta it means the driver does not alter the source before the
+protocol client. M3 implements app launching and may restate it.
+
+### D10 The Tokio layer
+
+- **One task per pairing and per session**, owning the TLS stream, a read buffer, one sleep
+  until the core's deadline and the command receiver. Each loop: wait for a frame, a command, or
+  the deadline; hand it to the core with `Instant::now()`; execute the outputs.
+- **Writes have a limit:** a write that is not taken by the TV within 10 s ends the session as
+  lost (fixes gap 6). The parent has no such limit; its transport buffers without bound.
+- **Commands** go through a bounded channel of 16 with a reply each, so a caller waits when the
+  connection stalls instead of queueing without limit. Audio is passed as `Bytes` and sliced;
+  the crate holds at most the queued calls.
+- **The end:** `closed()` returns the end reason (D7). Dropping the `Session` or the `Pairing`
+  ends the task and closes the connection; a dropped `connect` closes what it opened (parent
+  `test_cancelling_async_connect_closes_protocol_and_idle_task`).
+- **TLS** stays as it is (`src/tls.rs`): accept any certificate, check the handshake
+  signature, `aws-lc-rs` passed explicitly (ADR 0006).
+
+### D11 Nothing secret and no audio in the log (D-RP-7)
+
+- Logs name message kinds and sizes (`"sent": "secret"`, `"voice_payload", 20480`), never the
+  content of a protobuf message, of the code, of the secret, of a key or of audio samples.
+  A message the core does not handle is logged by its kind only.
+- `Identity` keeps its `Debug` without the key; `Pairing` gets a `Debug` that prints the TV's
+  name and the step only.
+- A test captures the log at the most detailed level while pairing with the simulated TV and
+  while sending audio, and fails if the code, the secret (hex or bytes), the private key PEM or
+  the audio pattern appears.
+
+### D12 The parent manifest: machine-readable in `Cargo.toml`, readable in `PARENT.md`
+
+- `[package.metadata.parent]` in the crate's `Cargo.toml`: package `androidtvremote2`, index
+  `pypi`, repository `https://github.com/tronikos/androidtvremote2`, licence `Apache-2.0`,
+  version `0.3.3`, commit `f95bfb4`. Cargo ignores the table; the version check reads it.
+- `crates/androidtv-remote/PARENT.md`: what was taken over (the protocol definitions, the
+  pairing secret, the feature bits, the device information of D-RP-4, the voice sizes, the
+  tests below), the ported and the not ported tests with reasons, and the deliberate
+  differences (table below).
+
+A later rebuilt library (M6, M7) adds the same two entries to its own crate.
+
+*Alternatives:* one `PARENTS.md` at the root (a parser for a Markdown table in CI); a root
+`parents.toml` (a second place to keep in step with the crates).
+
+### D13 The parent version check
+
+- `tools/parent-version.py`, in the style of `tools/openspec-version.py`, finds every crate with
+  `[package.metadata.parent]`.
+  - Without an option it checks the manifest: the fields are present, `PARENT.md` exists, and
+    every ported test that `PARENT.md` names exists in the crate.
+  - `--latest` reads the PyPI JSON API and fails when the parent has a newer release than the
+    synced version. The job summary names the skill of D14 as the next step.
+- `.github/workflows/parent-version.yml`:
+  - the manifest check on pull requests that touch a crate with a parent, the script or the
+    workflow;
+  - `--latest` weekly and by hand. The scheduled run only fires on the default branch
+    (ADR 0008), so until the cutover it runs on `rust` by hand and on pull requests.
+  - `--latest` also on pull requests that touch a crate with a parent, as a **warning
+    annotation only**; it does not fail the pull request (decided with the maintainers,
+    2026-12-17).
+
+### D14 The tracked agent skill — decided: `.agents/skills/parent-sync/`
+
+Decided with the maintainers (2026-12-17): `.agents/skills/parent-sync/SKILL.md` (Agent Skills
+format: name and description in the front matter, then the steps of ADR 0008 item 3), named in
+`AGENTS.md`.
+
+`.gitignore` ignores `/.agents` for the OpenSpec skills each developer generates there, so the
+exception is narrow and keeps those ignored:
+
+```
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/parent-sync/
+```
+
+The skill takes a parent and a new version, reads the changelog and the diff of source,
+protocol definitions and tests between the synced and the new version, sorts each change (bug
+fix, device quirk, feature, protocol definition, not relevant), checks our crate with a failing
+test first where possible, proposes an issue or an OpenSpec change for each relevant change, and
+updates the synced version in a pull request. It copies no code without review and keeps the
+parent's attribution.
+
+### D15 Ported tests name their origin
+
+A ported test is written anew in Rust against our core or the simulated TV and carries a doc
+comment `Ported from androidtvremote2 0.3.3, tests/<file>::<test>`. The parent is Apache-2.0
+without a NOTICE file; the comment and `PARENT.md` are its attribution. Our own tests keep
+their names.
+
+| Parent file | Ported | Not ported (reason) |
+|---|---|---|
+| `test_base.py` | `test_single_message`, `test_multiple_messages_in_one_read`, `test_message_split_in_body`, `test_message_split_inside_length_varint`, `test_complete_message_followed_by_partial_varint`, `test_byte_by_byte_and_arbitrary_splits`, `test_one_byte_at_a_time`, `test_empty_data_is_ignored`, `test_corrupt_length_varint_closes_the_connection`, `test_send_message_writes_length_prefixed_bytes`, `test_round_trip_through_both_sides`; `test_send_message_can_suppress_debug_logging` as the log test of D11 | `test_connection_lost_sets_on_con_lost`, `test_send_message_without_transport_does_not_raise` (asyncio glue); `test_send_message_is_a_noop_when_closing` (deliberate difference: a send after the end is an error) |
+| `test_pairing.py` | all 13: `test_start_pairing_completes_the_handshake`, `test_finish_pairing_sends_the_secret`, `test_finish_pairing_handles_odd_hex_length_modulus_and_even_hex_exponent`, `test_duplicate_acks_do_not_raise`, `test_pairing_code_must_be_six_characters`, `test_pairing_code_must_be_hex`, `test_wrong_pairing_code_is_rejected_locally` (plus: the pairing stays open), `test_pairing_requires_a_connection`, `test_start_pairing_times_out`, `test_connection_lost_while_pairing`, `test_error_status_aborts_pairing`, `test_unhandled_message_aborts_pairing`, `test_undecodable_message_aborts_pairing` | — |
+| `test_remote.py` | negotiation: `test_configure_reports_device_info_and_negotiates_features`, `test_features_are_intersected_with_the_device`, `test_ime_can_be_disabled_by_the_client`, `test_missing_essential_feature_is_logged_as_an_error` (as a report), `test_unknown_feature_bits_do_not_break_negotiation`, `test_set_active_is_answered`; messages: `test_ping_is_answered_with_the_same_value`, `test_remote_start_updates_is_on_and_resolves_the_future`, `test_ime_key_inject_updates_current_app`, `test_volume_level_updates_volume_info`, `test_remote_error_is_logged_as_an_error`, `test_unhandled_message_is_logged_and_ignored`, `test_undecodable_message_does_not_raise`; commands: `test_send_key_command_accepts_ints_and_names`, `test_send_key_command_rejects_unknown_names` (key part), `test_send_launch_app_command`; voice: `test_start_voice_sends_search_then_voice_begin`, `test_start_voice_times_out_without_a_response`, `test_start_voice_requires_a_connection`, `test_start_voice_rejects_a_second_session`, `test_start_voice_rejects_a_concurrent_session`, `test_losing_the_connection_clears_the_voice_session`, `test_end_voice_sends_the_end_message`, `test_voice_chunks_are_split_and_padded`, `test_voice_chunk_payloads_carry_the_session_id`, `test_send_voice_chunk_requires_a_connection`, `test_unexpected_voice_begin_is_ignored`; idle: `test_idle_disconnect_task_is_replaced_on_activity` (as: activity moves the deadline), `test_idle_disconnect_closes_the_connection` | text input: `test_send_text_uses_the_focused_fields_counters`, `test_ime_show_request_updates_the_field_counter`, `test_ime_batch_edit_is_used_when_key_inject_has_no_counters`, `test_send_key_command_dispatches_the_text_prefix`, `test_send_text_builds_the_batch_edit`, `test_send_text_rejects_empty_text` (D-RP-6, deferred); `test_send_key_command_accepts_directions` and the direction part of `…rejects_unknown_names` (our API takes a typed direction); `test_connection_lost_cancels_the_idle_disconnect_task`, `test_close_cancels_the_idle_disconnect_task`, `test_no_new_idle_task_once_the_transport_is_closing` (asyncio task glue; our timer belongs to the task) |
+| `test_voice_stream.py` | `test_send_chunk_forwards_to_the_protocol`, `test_end_sends_voice_end_once`, `test_send_chunk_after_end_is_refused`, `test_send_chunk_raises_when_the_connection_is_gone` | `test_context_manager_ends_the_session`, `test_context_manager_ends_the_session_on_error` (Python context manager; M5 ends sessions explicitly) |
+| `test_androidtv_remote.py` | `test_send_launch_app_command_prefixes_only_app_ids` (D9), `test_commands_after_disconnect_raise`, `test_start_voice_after_disconnect_raises`, `test_finish_pairing_after_disconnect_raises`, `test_cancelling_async_connect_closes_protocol_and_idle_task`, `test_parse_name_and_mac`, `test_parse_name_and_mac_without_a_common_name`, `test_voice_round_trip_through_the_facade` | facade API: `test_send_key_command_forwards`, `test_send_text_forwards`, `test_start_voice_returns_a_stream`, `test_properties_are_none_before_connecting`, `test_properties_follow_the_protocol`, `test_callbacks_are_notified_until_removed`, `test_removing_an_unknown_callback_raises`, `test_disconnect_closes_the_protocol_and_stops_the_timer`, `test_disconnect_is_idempotent`; reconnecting (D-RP-8): `test_disconnect_cancels_the_reconnect_task`, `test_keep_reconnecting_cancels_previous_reconnect_task`; files (the driver stores identities, M3/M4): `test_generate_cert_if_missing_creates_both_files`, `test_generating_a_new_cert_invalidates_the_cached_context`, `test_missing_certificate_raises_invalid_auth` |
+| `test_certificate_generator.py` | `test_certificate_matches_the_hostname`, `test_key_is_a_usable_rsa_2048_key`, `test_certificate_is_valid_for_about_ten_years`, `test_modulus_hex_has_an_even_number_of_digits` (as: the modulus has 256 bytes), `test_each_call_generates_a_new_key` | `test_generation_does_not_emit_deprecation_warnings` (Python only) |
+
+The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
+
+### Deliberate differences from the parent
+
+| Difference | Decided by |
+|---|---|
+| No reconnect loop; the crate reports the end and its reason | D-RP-8, ADR 0003, ADR 0005 |
+| Only a TLS alert of the TV before "remote start" means a rejected identity; the parent treats every `ssl.SSLError` as `InvalidAuth` | D-RP-5, D-CL-7 (and D8) |
+| Frames of at most 256 KiB, a length prefix of at most 5 bytes; the parent has no limit | D-RP-3 |
+| No secret and no audio in the log; the parent logs every sent message, the pairing secret included | D-RP-7 |
+| Sends have results: a request after the end is an error; the parent drops it silently | ADR 0002 (Consequences), ADR 0005 |
+| A wrong code (`InvalidCode`), a code the TV refuses (`PairingRejected`) and a lost connection are told apart; the parent raises `InvalidAuth` or `ConnectionClosed` for several of them | D-DP-3 |
+| A write the TV does not take within 10 s ends the connection | this design, D10 |
+| Connecting has a 10 s limit up to "remote start" | ADR 0005 item 6 |
+| A new identity's key is stored as PKCS#8; the parent writes PKCS#1. Both are read | D-RP-2 |
+| No text input | D-RP-6 |
+
+### D16 `atv-probe`
+
+- Moves to the new API; behaviour of its commands unchanged.
+- `tls` prints the received alert by name when the TV refuses the unknown identity, so testers'
+  reports answer D8.
+- New `voice <host> <file>` (accepted by the maintainers): starts a voice session, sends the
+  audio of a WAV file, ends the session, and prints the time until "voice begin". The file must
+  be PCM, 16-bit, 8 kHz, mono, as the voice entity states; the header is checked without a new
+  dependency, and another format is refused with a message that shows how to convert it. It lets
+  the device checks verify the transport before M5. How it is tested:
+  - **Unit tests** read WAV data the tests generate (a tone): the accepted format, and each
+    refused one (stereo, 16 kHz, 8-bit, compressed, a truncated header).
+  - **Against the simulated TV:** the search key, "voice begin", the payloads of at most
+    20,480 bytes with the last one filled to 8,192, and "voice end", in that order.
+  - **On a device:** a WAV of a spoken search phrase that the tester creates, for example
+    `say -o search.wav --data-format=LEI16@8000 "YouTube"` on macOS or
+    `ffmpeg -i search.m4a -ar 8000 -ac 1 -c:a pcm_s16le search.wav`. No recording is committed.
+- Its version becomes 0.2.0; a release tag is the maintainers' call.
+
+### Bounds
+
+| Bound | Value | When exceeded |
+|---|---|---|
+| Frame length | 256 KiB | Connection closed, `Protocol` |
+| Length prefix | 5 bytes | Connection closed, `Protocol` |
+| Read buffer | one frame plus one read of 8 KiB | Cannot be exceeded: the length check runs before the body is buffered |
+| Connect (TCP, TLS, negotiation up to "remote start") | 10 s | `Unreachable` |
+| Pairing: connect, and each answer of the TV | 10 s each | Pairing ends, connection closed |
+| Pairing: code shown | none; the TV decides | Ends when the TV closes the connection |
+| Silence (nothing received or written) | 16 s | Session ends, `Lost` |
+| One write | 10 s | Session ends, `Lost` |
+| Command queue | 16 requests | The caller waits |
+| State | one snapshot (`watch`) | Older values are replaced |
+| Voice sessions per connection | 1 | `InvalidRequest` (`VoiceBusy`) |
+| Voice start | caller's limit, default 2 s | Start fails with a timeout, no session left |
+| Voice payload | 20,480 bytes; last piece filled to 8,192 | Split; filled |
+
+## Risks / Trade-offs
+
+Failure Mode Analysis (pairing and identities, the TV connection, voice audio):
+
+- [A TV sends an alert for a reason other than the identity before "remote start" (D8)] → The
+  alert is kept in the error and logged; device checks and `atv-probe` reports record which
+  alerts TVs send; narrowing the rule is a spec change with evidence.
+- [The refactor changes what goes on the wire] → The existing 10 simulated-TV tests and the
+  ported parent tests run against the new core before the old session code is removed; the
+  pairing secret test against the reference values stays.
+- [An existing pairing stops working] → The test with the identity written by the Python
+  driver (`tests/data/python_driver_*.pem`) stays; device check 3.
+- [A TV stops reading and a write blocks] → 10 s write limit, then `Lost` (D10).
+- [A TV keeps the connection open without pings] → 16 s idle; sending counts as activity, as the
+  spec states.
+- [A corrupt length makes the client buffer] → The length is checked before the body is
+  buffered; at most 256 KiB plus one read.
+- [A late "voice begin" after the start timed out leaves the TV in voice search] → Ignored, as
+  the parent does; M5 decides with device test D-VA-2 whether to answer it with "voice end"
+  (Open Questions).
+- [Audio reaches the log] → Logs name kinds and sizes only; the log test of D11.
+- [The pairing code or secret reaches the log or an error text] → Same test; `InvalidCode`
+  carries a fixed text, never the code.
+- [The user cancels on the TV while the Remote shows the code entry] → The pairing task keeps
+  reading and reports the closed connection; `finish` returns it (M4: "connection refused").
+- [A client name that is not ASCII (`UC_CLIENT_NAME`)] → Identity generation fails with
+  `Identity`; the certificate's DNS name has to be ASCII. M4 decides how the setup handles it;
+  not checked whether the Python driver accepts such a name.
+- [The parent releases a fix we miss] → The version check (D13) and the skill (D14).
+- [M1 and M2 both change the crate's `Cargo.toml`] → M2's implementation starts after M1's
+  phase 1 (workspace dependencies) is merged, and takes its dependencies with
+  `workspace = true` (tasks phase 0).
+- Trade-off: a core plus a layer is more code than the spike's loop, and the API of `atv-probe`
+  changes. Accepted by ADR 0005.
+
+## Migration Plan
+
+Nothing is migrated: no stored data, no driver yet. Rollback is reverting the pull request.
+
+Order: M1 phase 1 merged; then the phases of `tasks.md`. The old session and pairing code is
+removed only when the new core passes the existing tests.
+
+**Verification target:**
+- Unit and property tests of the wire layer and both cores, with tables of inputs and times.
+- The simulated TV in `tests/` (TLS, a real Tokio runtime, paused time for 16 s and 10 s):
+  the existing 10 tests plus voice, an undecodable message, an alert after "remote start", a
+  stalled write, a mistyped code followed by the right one, a cancelled pairing, and the log
+  test.
+- The ported parent tests, each with its origin.
+- No Remote simulator: the crate has no SDK.
+- **Device checks by the maintainers** on NVIDIA SHIELD, onn and Chromecast with Google TV, with
+  `atv-probe` (listed in `tasks.md`). **Nothing in M2 is verified on a real TV** until they run.
+
+## Open Questions
+
+- Which alert each TV sends for an unknown identity (D8, decided as "any alert"): recorded by
+  the device checks and `atv-probe` reports; a narrower rule only with that evidence.
+- A late "voice begin" after a timed-out start (FMA above): M5 with the device test of D-VA-2.
+- D-RP-1 stays open: whether any TV needs CBC suites, finite-field DHE, renegotiation or an RSA
+  key under 2048 bits.

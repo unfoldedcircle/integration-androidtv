@@ -1,0 +1,100 @@
+# Tasks
+
+Dependencies: phase 0 first. Phases 1, 2 and 7 can then run in parallel. Phases 3 and 4 need 1
+and can run in parallel with each other. Phase 5 needs 1 to 4. Phase 6 needs 5. Task 7.6 needs
+5. Phase 8 needs 6. Phase 9 comes last.
+
+File ownership, so parallel worktrees do not collide: phase 1 owns `src/error.rs`,
+`src/framing.rs` and creates `src/core/mod.rs` and `tests/core_has_no_io.rs`; phase 2 owns `src/identity.rs` and
+`src/device_cert.rs`; phase 3 owns `src/core/pairing.rs`; phase 4 owns `src/core/session.rs` and
+`src/core/voice.rs`; phase 5 owns `src/lib.rs`, `src/pairing.rs`, `src/session.rs`, `src/tls.rs`
+and `tests/fake_tv.rs`; phase 6 owns `crates/atv-probe/`; phase 7 owns `PARENT.md`, `tools/`,
+`.github/workflows/parent-version.yml`, `.agents/skills/parent-sync/`, `.gitignore` and `AGENTS.md`. The crate's `Cargo.toml`
+is touched by phase 1 (dev-dependencies), phase 5 (removes `tokio-util`) and phase 7
+(`[package.metadata.parent]`), each in its own section.
+
+Every phase ends with `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D
+warnings` and `cargo test --locked` passing. A ported test carries the doc comment `Ported from
+androidtvremote2 0.3.3, tests/<file>::<test>` (design D15).
+
+## 0. Start on M1's workspace
+
+- [ ] 0.1 Start from `rust` after M1's phase 1 (workspace dependencies) is merged, take the crate's dependencies with `workspace = true`, and verify `cargo build --locked -p androidtv-remote -p atv-probe` passes and `cargo tree -p androidtv-remote` lists no `ucr-integration` (ADR 0005).
+
+## 1. Errors and framing
+
+- [ ] 1.1 Add `Error::kind()` with the kinds of design D7 (`IdentityRejected`, `Unreachable`, `Lost`, `PairingRejected`, `InvalidCode`, `Protocol`, `InvalidRequest`) and the voice errors (`VoiceBusy`, `VoiceNotGranted`, no such voice session); verify with a unit test per kind that `kind()` and the `Display` text are as designed and that no `Display` text of `InvalidCode` contains the code passed in.
+- [ ] 1.2 Turn `src/framing.rs` into a decoder of frames without `tokio-util` (design D3): bytes in, frames out, the 256 KiB and 5-byte limits checked before a body is buffered, plus an encoder of a message; keep the old codec until phase 5 removes its users. Verify with the existing framing tests moved over and these ported from `test_base.py`: `test_single_message`, `test_multiple_messages_in_one_read`, `test_message_split_in_body`, `test_message_split_inside_length_varint`, `test_complete_message_followed_by_partial_varint`, `test_byte_by_byte_and_arbitrary_splits`, `test_one_byte_at_a_time`, `test_empty_data_is_ignored`, `test_corrupt_length_varint_closes_the_connection`, `test_send_message_writes_length_prefixed_bytes`, `test_round_trip_through_both_sides`.
+- [ ] 1.3 Add `proptest` (MIT OR Apache-2.0) as a dev-dependency and property tests of the decoder: any split of a valid stream yields the same frames; arbitrary bytes never panic and never buffer more than one frame plus one read; verify with `cargo test --locked -p androidtv-remote framing`.
+- [ ] 1.4 Create `src/core/mod.rs` declaring the modules `pairing`, `session` and `voice` as empty files, and a test `tests/core_has_no_io.rs` that no file under `src/core/` uses `tokio` or `std::time::Instant::now` (design D2: no I/O, no clock); verify the test passes and fails when such a line is added.
+
+## 2. Identity and certificates
+
+- [ ] 2.1 Port from `test_certificate_generator.py`: `test_certificate_matches_the_hostname` (CN and SAN DNS name, issuer equals subject), `test_key_is_a_usable_rsa_2048_key`, `test_certificate_is_valid_for_about_ten_years`, `test_modulus_hex_has_an_even_number_of_digits` (as: the modulus has 256 bytes), `test_each_call_generates_a_new_key`; verify with `cargo test --locked -p androidtv-remote identity`.
+- [ ] 2.2 Port from `test_androidtv_remote.py`: `test_parse_name_and_mac` (the three subjects, on certificates built in the test) and `test_parse_name_and_mac_without_a_common_name`; verify with `cargo test --locked -p androidtv-remote device_cert`.
+- [ ] 2.3 Give `GeneratedIdentity` a `Debug` that hides the key PEM and test it as `debug_does_not_print_the_key` does; verify the test fails when the key is printed.
+
+## 3. Pairing core
+
+- [ ] 3.1 Implement the pairing state machine of design D4 in `src/core/pairing.rs` (inputs: frame, `submit_code`, tick, connection ended; outputs: messages, "code shown", paired with the TV's certificate, end with reason; `deadline()`); verify with table tests of inputs and times.
+- [ ] 3.2 Port from `test_pairing.py` against the core: `test_start_pairing_completes_the_handshake`, `test_finish_pairing_sends_the_secret`, `test_finish_pairing_handles_odd_hex_length_modulus_and_even_hex_exponent`, `test_duplicate_acks_do_not_raise`, `test_pairing_code_must_be_six_characters`, `test_pairing_code_must_be_hex`, `test_wrong_pairing_code_is_rejected_locally`, `test_start_pairing_times_out`, `test_error_status_aborts_pairing`, `test_unhandled_message_aborts_pairing`, `test_undecodable_message_aborts_pairing`; verify each passes.
+- [ ] 3.3 Add the tests for the spec's mistyped code: after `InvalidCode` the core is still in "code shown", has sent nothing, and the right code then pairs; verify the test fails against a core that leaves the state.
+- [ ] 3.4 Add property tests: any sequence of frames and ticks ends in paired or failed or waits, never panics, and never sends the secret before a code passed the check; verify with `cargo test --locked -p androidtv-remote core::pairing`.
+
+## 4. Session core with voice
+
+- [ ] 4.1 Implement the session state machine of design D5 in `src/core/session.rs`: negotiation, ready report, reports of power, app and volume, ping answers, the 10 s connect and 16 s idle deadlines, ignored messages, key and app-link requests, the end reasons of D7 (an error alert before "remote start" is `IdentityRejected`, afterwards `Lost`; a clean close with `close_notify` before "remote start" is `Unreachable`, not `IdentityRejected`); verify with table tests.
+- [ ] 4.2 Port from `test_remote.py` against the core: `test_configure_reports_device_info_and_negotiates_features`, `test_features_are_intersected_with_the_device`, `test_ime_can_be_disabled_by_the_client`, `test_missing_essential_feature_is_logged_as_an_error` (as a report), `test_unknown_feature_bits_do_not_break_negotiation`, `test_set_active_is_answered`, `test_ping_is_answered_with_the_same_value`, `test_remote_start_updates_is_on_and_resolves_the_future`, `test_ime_key_inject_updates_current_app`, `test_volume_level_updates_volume_info`, `test_remote_error_is_logged_as_an_error`, `test_unhandled_message_is_logged_and_ignored`, `test_undecodable_message_does_not_raise`, `test_send_key_command_accepts_ints_and_names`, `test_send_key_command_rejects_unknown_names` (key part), `test_send_launch_app_command`, `test_idle_disconnect_task_is_replaced_on_activity` (as: activity moves the deadline), `test_idle_disconnect_closes_the_connection`; verify each passes.
+- [ ] 4.3 Add the app-link rule of the spec delta (design D9) and port `test_androidtv_remote.py::test_send_launch_app_command_prefixes_only_app_ids` with its six cases, plus `1app:x` and `:x`; verify with `cargo test --locked -p androidtv-remote app_link`.
+- [ ] 4.4 Implement the voice transport of design D6 in `src/core/voice.rs` and the session core (start with a deadline, one session, audio split and filled, end, "voice begin" without a start ignored, the end of the connection ends the voice session); verify the spec scenarios "50000 bytes" (20480, 20480, 9040) and "Short audio" (3000 bytes become 8192) as tests.
+- [ ] 4.5 Port from `test_remote.py`: `test_start_voice_sends_search_then_voice_begin`, `test_start_voice_times_out_without_a_response`, `test_start_voice_rejects_a_second_session`, `test_start_voice_rejects_a_concurrent_session`, `test_losing_the_connection_clears_the_voice_session`, `test_end_voice_sends_the_end_message`, `test_voice_chunks_are_split_and_padded` (all seven sizes), `test_voice_chunk_payloads_carry_the_session_id`, `test_unexpected_voice_begin_is_ignored`; and from `test_voice_stream.py`: `test_send_chunk_forwards_to_the_protocol`, `test_end_sends_voice_end_once`, `test_send_chunk_after_end_is_refused`; verify each passes.
+- [ ] 4.6 Add property tests of the session core: arbitrary frames and ticks never panic, at most one voice session exists, every voice payload has 8192 to 20480 bytes, and no deadline is later than 16 s after the last activity; verify with `cargo test --locked -p androidtv-remote core::session`.
+
+## 5. Tokio layer
+
+- [ ] 5.1 Rewrite `src/pairing.rs` as a task around the pairing core (design D10): it reads while the code is shown, `finish` can be called again after `InvalidCode`, a closed connection ends it; move the existing pairing tests of `tests/fake_tv.rs` to it and add: a mistyped code followed by the right one pairs over one connection; the simulated TV closing while the code is shown makes `finish` return a closed connection. Port `test_pairing_requires_a_connection`, `test_connection_lost_while_pairing`, `test_finish_pairing_after_disconnect_raises`; verify with `cargo test --locked -p androidtv-remote --test fake_tv`.
+- [ ] 5.2 Rewrite `src/session.rs` as a task around the session core: one sleep at the core's deadline, the 10 s write limit, the command queue of 16, the `watch` state, `closed()` with the end reason, voice calls; move the existing session tests and add with the simulated TV and paused time: an undecodable message keeps the session; an alert after "remote start" ends it as `Lost`; an error alert before it is `IdentityRejected` and carries the alert; a TV that closes with `close_notify` before it is a connection failure; a TV that stops reading ends the session after 10 s; a full voice round trip (port `test_voice_round_trip_through_the_facade`); port `test_start_voice_requires_a_connection`, `test_send_voice_chunk_requires_a_connection`, `test_send_chunk_raises_when_the_connection_is_gone`, `test_commands_after_disconnect_raise`, `test_start_voice_after_disconnect_raises`, `test_cancelling_async_connect_closes_protocol_and_idle_task`; verify with `cargo test --locked -p androidtv-remote --test fake_tv`.
+- [ ] 5.3 Add the log test of design D11 (dev-dependency `tracing-subscriber`, MIT): capture the log at trace level while pairing and while sending audio with the simulated TV; it fails if the code, the secret in hex or bytes, the key PEM or the audio pattern appears; port `test_send_message_can_suppress_debug_logging` as part of it; verify the test fails when a message's `Debug` output is logged.
+- [ ] 5.4 Remove the old codec, `tokio-util` from the crate and the spike's session loop; update the crate documentation in `src/lib.rs` (core and layer, bounds, the parent); verify `cargo doc --no-deps -p androidtv-remote` builds without warnings and the test with the Python driver's identity (`an_identity_stored_by_the_python_driver_connects`) still passes.
+
+## 6. atv-probe
+
+- [ ] 6.1 Move `atv-probe` to the new API (design D16); verify `cargo build --locked -p atv-probe` and that `discover`, `tls`, `pair`, `connect`, `key` and `app` run against the simulated TV of a test or by hand with unchanged output.
+- [ ] 6.2 Print the received alert by name in `tls` when the remote service refuses the unknown identity; verify with a test against a simulated TV that rejects the certificate.
+- [ ] 6.3 Add `voice <host> <file>` (a WAV of PCM, 16-bit, 8 kHz, mono; another format is refused with a message that shows how to convert it) and print the time until "voice begin"; document it in `crates/atv-probe/README.md` with the commands to create such a file; verify with unit tests on WAV data the tests generate (the accepted format; stereo, 16 kHz, 8-bit, compressed and a truncated header refused) and a run against the simulated TV that checks the search key, "voice begin", the payload sizes and "voice end" in that order.
+- [ ] 6.4 Set the `atv-probe` version to 0.2.0; verify `atv-probe --version`.
+
+## 7. Parent tracking (ADR 0008)
+
+- [ ] 7.1 Add `[package.metadata.parent]` to the crate's `Cargo.toml` (package `androidtvremote2`, index `pypi`, repository, licence `Apache-2.0`, version `0.3.3`, commit `f95bfb4`) (design D12); verify `cargo metadata --format-version 1` shows the table.
+- [ ] 7.2 Write `crates/androidtv-remote/PARENT.md`: the parent, what was taken over, the ported and the not ported tests with reasons (design D15), and the deliberate differences with their dispositions; verify every test name in it matches the parent's tests at `v0.3.3`.
+- [ ] 7.3 Add `tools/parent-version.py` (MPL-2.0 header): without an option it checks the manifest and that every ported test named in `PARENT.md` exists in the crate; `--latest` fails when PyPI has a newer release; verify it passes on the tree, fails with a version set to `0.3.2`, and fails when a named test is renamed.
+- [ ] 7.4 Add `.github/workflows/parent-version.yml` with the triggers of design D13 (`--latest` on pull requests as a warning annotation only); verify the pull request runs it green and a manual run of `--latest` passes.
+- [ ] 7.5 Add the sync skill at `.agents/skills/parent-sync/SKILL.md` with the narrow `.gitignore` exception of design D14, and name it in `AGENTS.md`; verify `git check-ignore` keeps a generated `.agents/skills/openspec-x/` ignored and tracks the skill; verify by a dry run against `v0.3.2` to `v0.3.3` of the parent that it produces a sorted change list and no code change.
+- [ ] 7.6 After phase 5, run `python3 tools/parent-version.py` and verify every ported test named in `PARENT.md` is found.
+
+## 8. Device checks
+
+Run by a maintainer with `atv-probe` built from the pull request, on **NVIDIA SHIELD**, **onn**
+and **Chromecast with Google TV**, each with its Android TV / Google TV version noted in the pull
+request. Until then nothing in this change is verified on a real TV.
+
+- [ ] 8.1 `atv-probe tls` on each device: protocol, cipher suite, key size; and the alert the remote service sends for an unknown identity (feeds design D8).
+- [ ] 8.2 `atv-probe pair` on each device: the code is shown with the client name; a mistyped code is asked for again without a new code on the TV; the right code pairs.
+- [ ] 8.3 `atv-probe connect --cert --key` with an identity the Python driver paired, on each device that has one: connects without pairing.
+- [ ] 8.4 `atv-probe connect` on each device: manufacturer, model, granted features; standby with the TV's own remote reports off and the connection stays; an app change and a volume change are reported.
+- [ ] 8.5 `atv-probe key` short and `--long`, and `atv-probe app` with a link and with a package identifier (the market prefix of design D9) on each device.
+- [ ] 8.6 Disconnect the device from the network during `connect`: the session ends as lost after about 16 seconds.
+- [ ] 8.7 `atv-probe voice` with a WAV of a spoken search phrase (design D16) on SHIELD and Chromecast with Google TV (onn if it grants voice): the search runs, no voice search stays open afterwards; note the time until "voice begin", first attempt and second (input for D-VA-2 and S5).
+- [ ] 8.8 Clear the storage of "Android TV Remote Service" on one device and run `atv-probe connect`: the identity is reported as rejected, with the alert.
+
+## 9. Records
+
+- [ ] 9.1 `CHANGELOG.md`: an entry under "Unreleased" for `atv-probe` 0.2.0 (voice command, the alert in the TLS report); verify the entry follows Keep a Changelog.
+- [ ] 9.2 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the device results of phase 8 in the pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict` passes.
+
+## Workflow follow-up
+
+- Merge the implementation pull request after review and the device checks.
+- Archive the change (`openspec archive protocol-crate`) in its own pull request after that merge, naming the implementation pull request.
+- Tag `atv-probe-v0.2.0` only when the maintainers ask for it.
