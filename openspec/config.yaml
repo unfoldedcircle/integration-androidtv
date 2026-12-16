@@ -1,0 +1,101 @@
+schema: spec-driven-with-adr
+
+# Project context — injected into every artifact so authors (human or agent) share it.
+context: |
+  integration-androidtv is the Android TV integration driver for the Unfolded Circle Remote Two
+  and Remote 3. A driver is a WebSocket server that speaks the Integration API
+  (https://github.com/unfoldedcircle/core-api/tree/main/integration-api); the Remote is the
+  client. Towards the TV the driver speaks the Android TV Remote Service v2 protocol (pairing
+  and remote control over TLS with a client certificate) and, optionally, Google Cast for
+  now-playing information. License MPL-2.0; every source file carries the copyright header.
+
+  The driver is being migrated from Python to Rust. The roadmap, the decisions taken and the
+  research behind them are in docs/specs/rust-migration/ (PLAN.md, research.md); the decision
+  itself is ADR 0002.
+  - `main` holds the released Python driver (Python 3.11, `ucapi`, `androidtvremote2`,
+    `pychromecast`). It gets bug fixes and, at most, small additions. It is the reference for
+    what the driver does today, not for how the Rust driver is built.
+  - The long-lived `rust` branch holds the Rust driver: edition 2024, Tokio, the
+    `ucr-integration` SDK (https://github.com/unfoldedcircle/integration-rust-sdk) pinned to a
+    revision, `tracing` for logging. Actix is not used.
+  - The living specs in openspec/specs/ describe the product as the Rust driver implements
+    it, not an implementation. They live on the `rust` branch. Where the Python driver has a
+    defect or a weakness, a spec states the intended behaviour; it does not repeat the defect.
+
+  Users are owners of a Remote. An upgrade must not cost them their setup: entity identifiers
+  and existing pairings are a compatibility contract. The main function works without internet
+  access; anything that needs the internet is optional, off by default, cached, and fails soft.
+
+  The driver runs on the Remote (aarch64 Linux, battery powered, memory shared with the Remote's
+  own services and the UI, logging to the systemd journal). It must not busy-poll, must bound
+  every queue, buffer and retry, and must not crash because of what a TV, a Remote or the
+  network does.
+
+  When the SDK does not fit, the answer is a question to the maintainers or a change to the SDK,
+  recorded in the change's design. Never a local workaround.
+
+  New dependencies are ask-first: name each with its license in the proposal. No GPL or other
+  licenses incompatible with shipping on the Remote. No forked libraries in the tree.
+
+  Verification, identical to what CI runs.
+  Python (`main`): `python -m unittest discover tests`; `python -m pylint src`;
+  `python -m flake8 src --count --show-source --statistics`; `python -m isort src/. --check`;
+  `python -m black src --check --line-length 120`.
+  Rust (`rust` branch): `cargo fmt --all -- --check`; `cargo clippy --all-targets -- -D warnings`;
+  `cargo test`; `cargo deny check licenses sources`. Behaviour is verified with unit tests, with
+  a fake TV for the protocol, and with the SDK's Remote simulator for the driver; what can only
+  be verified on a physical device is listed as a device check with the device it was run on.
+
+  Never log secrets (pairing PINs, private keys, certificates, values of setup fields, tokens).
+
+  Where things live: durable architecture decisions in docs/adr/ (immutable — supersede, never
+  edit); behaviour in openspec/; guides in docs/. `CHANGELOG.md` gets an entry for every
+  user-visible change; commit messages follow Conventional Commits.
+
+# Per-artifact rules — appended to the matching artifact's instructions.
+rules:
+  proposal:
+    - Name the Integration API messages and the API version the change depends on.
+    - Name every new dependency with its license.
+    - State whether the change affects what an existing installation has stored (configuration,
+      pairing identities, entity identifiers) and how an upgrade keeps working.
+  design:
+    - Open with a Current State Analysis (CSA) measured against a named commit — concrete
+      `file:line` references for what exists today, not estimates. For migration changes, name
+      the Python code the change replaces.
+    - If the change touches a risky surface (pairing and identities, the TV connection and its
+      reconnect, standby and wake, task lifecycle and shutdown, voice audio, files written to the
+      config directory, the setup flow), include a Failure Mode Analysis under Risks /
+      Trade-offs, one line per mode in `[Risk] → Mitigation` form.
+    - State every bound the change introduces (queue sizes, timeouts, retries, message and image
+      sizes) and what happens when it is exceeded.
+    - List what the SDK does not provide for this change and how that is resolved (SDK issue,
+      maintainer decision); a workaround is not a resolution.
+    - Under Migration Plan, state the verification target (unit tests, fake TV, Remote
+      simulator, device checks with the devices).
+  specs:
+    - Requirements describe behaviour a user, a Remote or a TV can observe (entity states and
+      attributes, setup screens, messages on the wire, timings, files an upgrade must read); no
+      file paths of the source tree, no internal names, no programming language.
+    - A requirement taken over from the Python driver names its evidence (issue, pull request or
+      source location) in the change's traceability table, not in the requirement text.
+    - Add new behaviour as its own ADDED requirement instead of lengthening a MODIFIED one, so it
+      is checked against the 500-character limit the `specs` instruction of the schema describes.
+  tasks:
+    - Order phases by dependency and make them file-disjoint where possible, so independent
+      phases can run as parallel git-worktree agents. Call out cross-phase dependencies
+      explicitly.
+    - Every phase that adds or changes code lists its unit tests; a bug fix lists a test that
+      fails without the fix.
+    - List device checks separately from automated tests, with the device each must run on.
+    - Include the `CHANGELOG.md` entry as an explicit checkbox.
+
+operations:
+  apply:
+    guidance:
+      - Run the verification lines of the project context before marking a task done; report
+        failures verbatim rather than summarizing them.
+  archive:
+    guidance:
+      - Archive only after the implementing pull request has merged, and name the pull request
+        in the archive summary.

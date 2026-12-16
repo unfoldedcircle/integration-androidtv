@@ -1,0 +1,31 @@
+# Architecture Decision Records
+
+An **ADR** records _one_ architectural or engineering decision, its context, and its consequences —
+so the reasoning survives the people who were in the room. When a future reader asks "why on earth
+did we do it this way?", the answer is an ADR, not tribal memory.
+
+These are the project's **durable** decisions. They sit outside `openspec/` on purpose: a change is
+transient (it archives), a decision is not. The OpenSpec `spec-driven-with-adr` schema writes and
+reviews them here — its `adr` step walks the `Supersedes:` links before each change's design to know
+what is currently in force. See [docs/workflow.md](../workflow.md) and
+[openspec/README.md](../../openspec/README.md).
+
+## Conventions
+
+- **Path & naming:** `docs/adr/NNNN-short-kebab-slug.md`, `NNNN` zero-padded, monotonic, never
+  reused and never renamed after merge (they get linked).
+- **One decision per record.** If it needs two decisions, it needs two ADRs.
+- **Format:** title, a small status/date/supersedes header table, then Context / Decision /
+  Consequences.
+- **Immutable once accepted.** Don't edit a decided ADR's substance — record a **new** ADR whose
+  `Status` is "accepted, supersedes ADR-NNNN" and whose `Supersedes:` field names the prior one;
+  leave the old file frozen. ADRs are history.
+- **Keep it short.** An ADR is 10–20 minutes of writing. If it is taking an afternoon, it is
+  probably a change, not an ADR.
+
+## Index
+
+| ADR                                             | Title                                                               | Status   |
+| ----------------------------------------------- | ------------------------------------------------------------------- | -------- |
+| [0001](0001-adopt-openspec.md)                  | Adopt OpenSpec (`spec-driven-with-adr`) as the spec-driven workflow | Accepted |
+| [0002](0002-rewrite-in-rust-on-the-uc-sdk.md)   | Rewrite the driver in Rust on the `ucr-integration` SDK with Tokio  | Accepted |
