@@ -202,6 +202,7 @@ The time limit for the start is a parameter. Its default, 2 seconds, is the one 
 | `InvalidCode` | A code with a wrong form or check characters; the pairing stays open | Setup: ask again |
 | `Protocol` | The TV broke the protocol: corrupt framing, an unexpected pairing message | Retry / setup error |
 | `InvalidRequest` | Caller error: unknown key, voice busy, voice not granted, no such voice session | Command error |
+| `RequestTimedOut` | The TV did not answer a request in time, so far only a voice start without "voice begin"; the session stays open. Added while implementing: the table had no kind for a request that fails on a working connection | Voice: the error "timeout" (M5) |
 
 The variants keep their detail for logs and `atv-probe`. No error text contains a code, a secret
 or a key.
