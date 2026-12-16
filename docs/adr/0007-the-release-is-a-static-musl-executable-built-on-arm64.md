@@ -56,10 +56,10 @@ What the builds need:
 2. **It is built natively on a hosted arm64 Linux runner,** with the C compiler of a musl system
    (an Alpine container on the runner, or `musl-tools`). No `cross`, no toolchain download, no
    x86-64 emulation.
-3. **The release profile** is `lto = true`, `codegen-units = 1`, `strip = true`. `panic` is not set
-   to `abort`, because the SDK relies on unwinding to isolate panics. No `target-cpu` is set until
-   the maintainers confirm the CPU of every supported Remote: code built for `cortex-a55` uses
-   instructions that an older core does not have.
+3. **The release profile** is `lto = true`, `codegen-units = 1`, `strip = true`, built with
+   `-C target-cpu=cortex-a55`. Production builds for the Remote have used that CPU target from the
+   start (maintainers, 2026-12-16). `panic` is not set to `abort`, because the SDK relies on
+   unwinding to isolate panics.
 4. **The archive follows `packaging-release`:**
    - `bin/driver`, `driver.json`, `LICENSE` and `version.txt`, plus `config/` only for data files
      the driver ships as files;
@@ -68,8 +68,10 @@ What the builds need:
    - the driver identifier and name written into `driver.json` by the packaging (`androidtv_rs`
      and "Android TV (Rust preview)" until the cutover).
 5. **The firmware build is not changed by this.** It builds the built-in driver with its own
-   toolchain. The code stays portable Rust that also builds for `aarch64-unknown-linux-gnu`; the
-   spike showed this with the Buildroot toolchain.
+   toolchain. A custom archive built another way is fine as long as it is compatible, and better
+   if it needs no Buildroot toolchain (maintainers, 2026-12-16). The code stays portable Rust that
+   also builds for `aarch64-unknown-linux-gnu`; the spike showed this with the Buildroot
+   toolchain.
 
 ### Alternatives considered
 
@@ -108,6 +110,8 @@ What the builds need:
 ### Not verified
 
 - **On a Remote:** that the archive installs and starts, its memory and CPU, and the number of
-  Tokio worker threads, which follows the core count. Spike S2 runs the skeleton on a Remote; M1
+  Tokio worker threads, which follows the core count. The skeleton runs on a Remote in M3; M1
   confirms with a pre-release.
-- The CPU of each Remote model, and the glibc version of the firmware.
+- The musl builds of the spike were measured without `target-cpu`; the effect of `cortex-a55` on
+  size and memory is expected to be small and is measured in M1.
+- The glibc version of the firmware. It matters only for the fallback.
