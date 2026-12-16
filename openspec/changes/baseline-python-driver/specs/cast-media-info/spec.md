@@ -33,7 +33,9 @@ port.
 The driver SHALL open the Google Cast connection when the remote connection to the TV is
 established and again when the TV reports that it was switched on. It SHALL close the Google Cast
 connection when it disconnects from the TV. It SHALL re-establish a Google Cast connection that
-was lost while the remote connection is up.
+was lost while the remote connection is up, with the retry policy of `connection-lifecycle`. The
+Google Cast connection has the same owner as the remote connection, as `connection-lifecycle`
+defines.
 
 #### Scenario: TV switched on
 
@@ -73,8 +75,7 @@ that does not support Google Cast SHALL work as if the option were disabled.
 
 The driver SHALL report title, artist and album of the played media as `media_title`,
 `media_artist` and `media_album`, and its duration and position in whole seconds as
-`media_duration` and `media_position`. A value Google Cast no longer reports SHALL be cleared.
-While Google Cast reports no title, `media_title` SHALL be the name of the app Google Cast
+`media_duration` and `media_position`. While Google Cast reports no title, `media_title` SHALL be the name of the app Google Cast
 reports, as defined for the app name by the `media-player-entity` capability.
 
 #### Scenario: Song starts
@@ -87,6 +88,30 @@ reports, as defined for the app name by the `media-player-entity` capability.
 - **GIVEN** the entity shows an album
 - **WHEN** Google Cast reports the next item without an album
 - **THEN** `media_album` has no value
+
+### Requirement: Partial reports of Google Cast keep what is known
+
+A report of Google Cast that leaves out the media SHALL keep the media information that is known.
+A report of other media SHALL replace it: a value that report does not hold SHALL be cleared. The
+end of playback SHALL clear it, as the requirement on the playback state defines.
+
+#### Scenario: A report with the position only
+
+- **GIVEN** the entity shows title, artist and album of a song
+- **WHEN** Google Cast reports a new position without the media
+- **THEN** title, artist and album stay
+
+### Requirement: Only the current Google Cast session is reported
+
+The driver SHALL take media information only from the Google Cast session of the app that is
+running on the TV now. A report of an app or session that has ended SHALL be ignored, so that
+media information of the app before is not shown again.
+
+#### Scenario: A late report of the app before
+
+- **GIVEN** the user switched from one app to another
+- **WHEN** a report of the Google Cast session of the first app arrives afterwards
+- **THEN** it is ignored, and the entity keeps what it shows for the second app
 
 ### Requirement: The media type is taken from Google Cast
 
@@ -176,14 +201,21 @@ present, it SHALL be set to 480. Any other address SHALL be passed on unchanged.
 ### Requirement: Seeking uses Google Cast
 
 The command `seek` SHALL set the playback position, given in seconds as `media_position`, through
-Google Cast. Without a Google Cast connection to the TV the driver SHALL answer "service
-unavailable"; when Google Cast reports an error, "server error".
+Google Cast. Seeking SHALL NOT change the playback state: paused media stays paused. Without a
+Google Cast connection to the TV the driver SHALL answer "service unavailable"; when Google Cast
+reports an error, "server error".
 
 #### Scenario: Seek
 
 - **GIVEN** a Google Cast connection and a video that plays
 - **WHEN** the Remote sends `seek` with `media_position` 600
 - **THEN** playback continues at 10 minutes and the result is "ok"
+
+#### Scenario: Seek while paused
+
+- **GIVEN** a Google Cast connection and a paused video
+- **WHEN** the Remote sends `seek` with `media_position` 600
+- **THEN** the position is 10 minutes and the video stays paused
 
 #### Scenario: No Google Cast
 

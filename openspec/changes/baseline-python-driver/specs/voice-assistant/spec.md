@@ -58,7 +58,7 @@ other state.
 
 ### Requirement: Starting a session opens the voice search on the TV
 
-For the command `voice_start` with a session identifier above zero the driver SHALL answer "ok" at
+For the command `voice_start` with a session identifier the driver SHALL answer "ok" at
 once and then ask the TV to start a voice session. When the TV is ready, the driver SHALL send the
 Remote the event "ready" for that session, after which the Remote sends the audio.
 
@@ -70,20 +70,33 @@ Remote the event "ready" for that session, after which the Remote sends the audi
 
 ### Requirement: A start that cannot be served is rejected
 
-The driver SHALL answer `voice_start` with "bad request" when the parameters or the session
-identifier are missing or the identifier is not above zero, and with "service unavailable" when
-there is no connection to the TV. Any other command to the entity SHALL be answered "bad request".
+The driver SHALL answer `voice_start` without a session identifier with "bad request", a
+`voice_start` of another Remote while a session of the entity runs with "service unavailable",
+and any other command to the entity with "not implemented". When there is no connection to the
+TV, the start SHALL be answered "ok" and the session SHALL end at once with the error "service
+unavailable".
 
 #### Scenario: Not connected
 
 - **GIVEN** the driver is not connected to the TV
 - **WHEN** the Remote sends `voice_start`
-- **THEN** the result is "service unavailable"
+- **THEN** the result is "ok", followed by the error "service unavailable" for the session
 
 #### Scenario: No session identifier
 
 - **WHEN** the Remote sends `voice_start` without a session identifier
 - **THEN** the result is "bad request"
+
+#### Scenario: A second Remote
+
+- **GIVEN** a voice session of one Remote runs
+- **WHEN** a second Remote sends `voice_start` for the same entity
+- **THEN** the result is "service unavailable" and the running session continues
+
+#### Scenario: Another command
+
+- **WHEN** the Remote sends a command other than `voice_start` to the entity
+- **THEN** the result is "not implemented"
 
 ### Requirement: A TV that does not get ready ends the session with an error
 
@@ -113,16 +126,16 @@ driver SHALL end the voice session on the TV and send the Remote the error "inva
 - **WHEN** the Remote announces audio with 16000 Hz
 - **THEN** the session on the TV is ended and the Remote receives the error "invalid audio"
 
-### Requirement: Audio without a session is refused
+### Requirement: Audio without a session is ignored
 
-When the Remote sends audio for a session the driver has no voice session on the TV for, the
-driver SHALL send the Remote the error "service unavailable".
+Audio the Remote sends for a session that does not run SHALL be ignored and SHALL NOT reach the
+TV.
 
 #### Scenario: Start failed, audio arrives
 
 - **GIVEN** the start of session 7 ended with an error
 - **WHEN** the Remote sends audio for session 7
-- **THEN** the Remote receives the error "service unavailable"
+- **THEN** nothing is sent to the TV and no further event is sent for session 7
 
 ### Requirement: The audio is passed to the TV
 
@@ -153,14 +166,14 @@ in any other case.
 - **WHEN** no audio arrives any more and the session times out
 - **THEN** the voice session on the TV is ended and the Remote receives the error "timeout"
 
-### Requirement: A new start replaces a session that never got audio
+### Requirement: A new start of the same Remote replaces the running session
 
-When the Remote starts a session with an identifier for which the driver still holds a voice
-session without audio, the driver SHALL end the held session on the TV before it starts the new
-one. A TV SHALL NOT be left with an open voice session by a session the Remote gave up.
+When the Remote that started a running session sends `voice_start` for the same entity again, the
+driver SHALL end the running session, including the voice session on the TV, before it starts the
+new one. A TV SHALL NOT be left with an open voice session by a session the Remote gave up.
 
 #### Scenario: Start repeated
 
 - **GIVEN** session 7 was started and no audio followed
-- **WHEN** the Remote sends `voice_start` with session 7 again
-- **THEN** the first voice session on the TV is ended and a new one is started
+- **WHEN** the same Remote sends `voice_start` with session 8
+- **THEN** the voice session on the TV for session 7 is ended and a new one is started for session 8

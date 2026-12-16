@@ -42,15 +42,15 @@ capability: names the driver knows come first.
 ### Requirement: The icon of the app is shown while there is no artwork
 
 With the option enabled, `media_image_url` SHALL be the icon of the app in the foreground while
-there is no image of the played media. The icon SHALL be handed to the Remote as image data
-inside the attribute, as a PNG of 240 by 240 pixels, so that the Remote does not need access to
-the internet. Without an icon the image SHALL be the Android TV image of the driver.
+there is no image of the played media. The icon SHALL be served to the Remote by the driver, in
+the form and size the SDK chooses for artwork, so that the Remote does not need access to the
+internet. Without an icon the image SHALL be the Android TV image of the driver.
 
 #### Scenario: App with an icon
 
 - **GIVEN** a TV with the option and no media information
 - **WHEN** an app comes to the foreground whose icon was found
-- **THEN** `media_image_url` holds the icon as a PNG data address
+- **THEN** `media_image_url` shows the icon, served by the driver
 
 #### Scenario: App not in the store
 
@@ -61,8 +61,9 @@ the internet. Without an icon the image SHALL be the Android TV image of the dri
 ### Requirement: What was found is kept
 
 The driver SHALL keep the name and the icon of an app it found in its data directory and SHALL
-use them from then on without a request, also after a restart. What is kept SHALL NOT be part of
-the configuration and MAY be deleted at any time; the driver then looks the apps up again.
+use them from then on without a request, also after a restart. The kept icons SHALL stay within
+the size limit of the SDK's artwork cache. What is kept SHALL NOT be part of the configuration and
+MAY be deleted at any time; the driver then looks the apps up again.
 
 #### Scenario: Second time
 
@@ -97,14 +98,13 @@ it is repeated for the same app.
 
 ### Requirement: The Android TV image comes with the driver
 
-The driver SHALL bring an image that stands for Android TV and SHALL use it, as image data inside
-the attribute, wherever these specs name "the Android TV image of the driver". When the image
-cannot be read, the attribute SHALL be left empty and nothing else SHALL fail.
+The driver SHALL bring an image that stands for Android TV, built into it, and SHALL serve it to
+the Remote as it serves an icon wherever these specs name "the Android TV image of the driver".
 
 #### Scenario: Home screen
 
 - **WHEN** the home screen comes to the foreground
-- **THEN** `media_image_url` holds the Android TV image as a PNG data address
+- **THEN** `media_image_url` shows the Android TV image, served by the driver
 
 ### Requirement: Image data is not written to the log
 
@@ -114,5 +114,5 @@ logged, the data SHALL be replaced by a placeholder.
 #### Scenario: Debug log
 
 - **GIVEN** the log level is debug
-- **WHEN** an update with an icon as image data is sent to the Remote
+- **WHEN** an update with an image as image data is sent to the Remote
 - **THEN** the log line shows `data:***` in place of the image
