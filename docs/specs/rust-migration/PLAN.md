@@ -227,7 +227,7 @@ Then: release, with Python kept on a maintenance branch for one release cycle as
 | Area | Direction | Status |
 |---|---|---|
 | ATV Remote v2 client | Own crate. No published Rust crate covers pairing + remote + voice. | Confirm in S1 |
-| Protobuf | `prost`, generated code committed (no `protoc` at build time) | Proposal |
+| Protobuf | `prost` 0.14, the same crate and version as the SDK's model crate `uc_api` 0.24.0 (one protobuf stack in the tree; checked 2026-12-16). Generated code is committed, as in `uc_api`; it is generated with `prost-build` 0.14 from `protox` (pure Rust), so no `protoc` is needed. | Decided |
 | TLS | `tokio-rustls` with custom server-cert verifier; `x509-parser` for peer key and name/MAC | Confirm in S1 |
 | Crypto provider | Exactly one: `aws-lc-rs`. rustls deprecated its `ring` provider in 0.23.48, which supersedes the survey's recommendation in research §5. Cross-build of its C code is checked in S3. | Found in S1; ADR pending |
 | mDNS | Through the SDK's discovery API (`mdns-sd`, same daemon) | Confirm in S2 |

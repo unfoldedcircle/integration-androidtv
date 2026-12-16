@@ -199,7 +199,8 @@ alert SHALL be reported as a connection failure, not as a pairing problem.
 
 The client SHALL answer every ping request of the TV with a ping response that carries the value
 of the request. When nothing was received from the TV and nothing was sent to it for 16 seconds,
-the client SHALL treat the connection as lost and close it.
+the client SHALL treat the connection as lost and close it. Sending counts because a TV pings
+about every 5 seconds only while no command is sent.
 
 #### Scenario: Ping
 
