@@ -19,7 +19,7 @@ use androidtv_remote::proto::remote::{
     RemotePingRequest, RemoteSetActive, RemoteSetVolumeLevel, RemoteStart,
 };
 use androidtv_remote::session::{Features, Options, Session, Volume};
-use androidtv_remote::{DeviceCertificate, Error, Identity};
+use androidtv_remote::{DeviceCertificate, Error, ErrorKind, Identity};
 use futures_util::{SinkExt, StreamExt};
 use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_RSA_SHA256, RsaKeySize};
 use rustls::crypto::{
@@ -578,17 +578,15 @@ async fn the_session_ends_when_the_tv_closes_and_commands_then_fail() {
     let reason = tokio::time::timeout(TIMEOUT, session.closed())
         .await
         .expect("ends");
-    assert!(
-        matches!(
-            reason,
-            Error::ConnectionClosed | Error::Io(_) | Error::Tls(_)
-        ),
-        "{reason:?}"
-    );
+    // A session that was ready and ends is lost: its owner tries again at once (design D7).
+    assert_eq!(reason.kind(), ErrorKind::Lost, "{reason:?}");
     let result = session
         .key("HOME".parse::<KeyCode>().expect("key"), Direction::Short)
         .await;
-    assert!(matches!(result, Err(Error::ConnectionClosed)), "{result:?}");
+    assert!(
+        matches!(&result, Err(error) if error.kind() == ErrorKind::Lost),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]
@@ -635,10 +633,11 @@ async fn a_tv_that_never_becomes_ready_times_out() {
             ..Options::default()
         },
     );
-    tokio::select! {
-        () = serve => panic!("the client keeps the connection open"),
-        result = connect => assert!(matches!(result, Err(Error::Timeout(..))), "{result:?}"),
-    }
+    // The client gives up with a timeout and closes the connection: the TV's side ends too.
+    let ((), result) = tokio::time::timeout(TIMEOUT, async { tokio::join!(serve, connect) })
+        .await
+        .expect("the client closes the connection after giving up");
+    assert!(matches!(result, Err(Error::Timeout(..))), "{result:?}");
 }
 
 #[tokio::test]
