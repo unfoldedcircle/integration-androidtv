@@ -13,13 +13,14 @@ context: |
   research behind them are in docs/specs/rust-migration/ (PLAN.md, research.md); the decision
   itself is ADR 0002.
   - `main` holds the released Python driver (Python 3.11, `ucapi`, `androidtvremote2`,
-    `pychromecast`). It gets bug fixes and, at most, small additions; a change to behaviour
-    the specs describe comes with a spec delta, so the Rust driver follows.
+    `pychromecast`). It gets bug fixes and, at most, small additions. It is the reference for
+    what the driver does today, not for how the Rust driver is built.
   - The long-lived `rust` branch holds the Rust driver: edition 2024, Tokio, the
     `ucr-integration` SDK (https://github.com/unfoldedcircle/integration-rust-sdk) pinned to a
     revision, `tracing` for logging. Actix is not used.
-  - The living specs in openspec/specs/ describe the product, not an implementation: they hold
-    for both drivers unless a change says otherwise.
+  - The living specs in openspec/specs/ describe the product as the Rust driver implements
+    it, not an implementation. They live on the `rust` branch. Where the Python driver has a
+    defect or a weakness, a spec states the intended behaviour; it does not repeat the defect.
 
   Users are owners of a Remote. An upgrade must not cost them their setup: entity identifiers
   and existing pairings are a compatibility contract. The main function works without internet

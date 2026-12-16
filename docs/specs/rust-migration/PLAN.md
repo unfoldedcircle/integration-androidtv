@@ -52,8 +52,11 @@ migrate. I agree with the order, with four adjustments.
 - **Parity first, improvements second.** A migration change either reproduces a baseline
   requirement or carries an explicit spec delta. No silent behaviour change.
 - **Python stays releasable** until cutover. The intent is bug fixes only; small additions
-  may still happen if the migration takes long. Whatever changes specified behaviour on `main`
-  comes with a spec delta, which keeps the baseline current and tells the Rust side what to follow.
+  may still happen if the migration takes long. A fix on `main` that matters for the Rust driver
+  is recorded on `rust` as an issue or a disposition.
+- **The specs describe the rewrite, not the Python driver.** The baseline starts from what the
+  Python driver does; where that is a defect or a weakness, it states the intended behaviour and
+  a disposition records the difference (maintainer, 2026-12-16).
 - **Idiomatic Tokio:** one task per device owning its state, `mpsc` inbox with `oneshot`
   replies, `watch` for state, `CancellationToken`/`JoinSet` for lifetime, futures stay
   `Send`. No `Arc<Mutex<…>>` sprawl, no re-created actor framework, no globals.
@@ -265,8 +268,8 @@ Second round (2026-12-15):
 | # | Decision | Consequence for the plan |
 |---|---|---|
 | Q1b | Final release waits for a **tagged SDK release**. | Part of gate G2. |
-| Q2b | OpenSpec bootstrap and baseline specs land on **`main`**. | Stages 1–2 are PRs to `main`; the long-lived branch carries code and the migration changes. |
-| Q3b | **Park Python PR 155.** Python gets bug fixes; small additions are not ruled out (2026-12-15). | The state machine is implemented once, in Rust. Additions on `main` carry a spec delta. |
+| Q2b | ~~OpenSpec bootstrap and baseline specs land on `main`.~~ **Revised 2026-12-16: they land on `rust`.** | The specs describe the Rust driver, which `main` does not hold; on `main` they would contradict the code next to them, and archiving the baseline there would claim behaviour `main` never had. #198 and #199 were moved to `rust`. Specs, ADRs and plan reach `main` at the cutover. |
+| Q3b | **Park Python PR 155.** Python gets bug fixes; small additions are not ruled out (2026-12-15). | The state machine is implemented once, in Rust. (Until 2026-12-16: additions on `main` carry a spec delta; dropped with the revision of Q2b.) |
 | Q3c | If a state machine **crate** is used, it is the **same one the SDK uses** (`rust-fsm`, used there for the standard setup flow). | M3's design decides crate vs. plain `enum` + `match`. To check there: spec 001's transitions emit a *list* of intents per transition, which must map cleanly onto the crate's output model; if it does not, the choice comes back as a question. |
 | Q4 | **Full parity at the final release**; **alpha and beta releases** before it. | Alphas from M3/M4, betas once M5–M7 are in. |
 | Q4b | Google Cast: use an **existing Rust crate; which one is TBD**. | S4 compares the candidates (`oxicast`, `rust_cast`, `cast-sender`; research §5) on runtime fit, TLS backend, passive status listening and maintenance. Writing an own client is only the fallback if none is acceptable. |
@@ -283,14 +286,15 @@ Second round (2026-12-15):
   start** (PR #202), not at the cutover. The tree of the rewrite shows the rewrite; the Python
   code is read on `main`.
 - What both drivers share stays on `rust`: device profiles, `driver.json`, the user
-  documentation, the changelog, the licence, and `openspec/` once it is merged from `main`.
-- **Merging `main` into `rust`** brings specs, ADRs and shared files. A Python fix on `main`
+  documentation, the changelog and the licence. `openspec/`, `docs/adr/` and this plan live on
+  `rust` only (Q2b, revised 2026-12-16).
+- **Merging `main` into `rust`** brings shared files that changed on `main`. A Python fix on `main`
   then conflicts ("modified there, deleted here"); the resolution is always to keep the deletion.
 - **Cutover:** a maintenance branch (`python`) is taken off `main`, then `rust` is merged into
   `main` with every conflict resolved in favour of `rust`. `main` keeps one continuous history
   and every link to it keeps working.
 - Rejected: an orphan branch with a new history (loses history and blame of what is shared, and
-  specs could not be merged from `main`), and a new repository (loses issues and releases).
+  `main` could not be merged into it), and a new repository (loses issues and releases).
 
 ## 8. Open questions for refinement
 
@@ -331,8 +335,8 @@ musl), decided from S3 measurements.
 
 | Stage | State |
 |---|---|
-| 1 OpenSpec bootstrap | Draft PR #198 to `main` |
-| 2 Baseline specs | Draft PR #199, stacked on #198. All 7 batches are written: 15 capabilities, 167 requirements. Batches 1 and 2 are reviewed; batches 3 to 7 await review. |
+| 1 OpenSpec bootstrap | Draft PR #198 to `rust` (moved from `main` on 2026-12-16) |
+| 2 Baseline specs | Draft PR #199, stacked on #198. All 7 batches are written: 15 capabilities, 167 requirements. Batches 1 and 2 are reviewed; batches 3 to 7 are in review. `driver-setup` was aligned with the SDK's standard setup flow (2026-12-16). |
 | 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S2–S6 not started. |
 | — Python removed from `rust` | Merged (#202) |
 | 4 Migration changes | Blocked on gate G1 |
@@ -345,4 +349,4 @@ Pull requests stay drafts while the migration is in progress.
 |---|---|
 | **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail (disposition D-RP-1). CI builds the binaries for Linux, macOS and Windows; the tag `atv-probe-v0.1.0` publishes them as a pre-release. Outstanding: the call for testers. `atv-probe` pairs on its own; testers need nothing from an existing installation. |
 | Run `atv-probe` on SHIELD, onn and Chromecast | Expected to work; still needed for the existing-pairing check and the parallel-pairing check (Q14). Not possible at the moment. |
-| Baseline review | All dispositions are decided (2026-12-15) except D-RP-1 (rustls on older TVs), which waits for the device tests. Batches 1 and 2 are reviewed; the text of batches 3 to 7 is still to review. |
+| Baseline review | Open dispositions: D-RP-1 (rustls on older TVs), which waits for the device tests, and D-DS-15 (mark of a TV that needs pairing in the setup's device list; an SDK question). Batches 1 and 2 are reviewed; the text of batches 3 to 7 is in review. |

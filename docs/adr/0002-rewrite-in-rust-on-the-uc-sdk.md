@@ -46,8 +46,9 @@ Rewrite the driver in **Rust** on **`ucr-integration`**, with **Tokio** as the o
    The branch shares its history with `main`; the Python code is removed from it at the start.
    At the cutover `rust` is merged into `main`, and the Python driver continues on a
    maintenance branch.
-   `main` stays the Python driver. It gets bug fixes and, at most, small additions; a change
-   there to specified behaviour comes with a spec delta. Specs and ADRs land on `main`.
+   `main` stays the Python driver. It gets bug fixes and, at most, small additions. Specs, ADRs
+   and the migration plan live on `rust` with the code they describe, and reach `main` at the
+   cutover.
 7. **Pre-releases install next to the Python driver** under their own driver id and client name.
    The final release takes over the Python driver's id, configuration and pairings, and requires
    full feature parity.

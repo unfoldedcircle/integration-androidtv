@@ -48,8 +48,7 @@ reading the diff?" decides.
 ## The living specs
 
 `openspec/specs/` describes what the driver _does_, one capability per folder, in terms a user, a
-Remote or a TV can observe. It does not name a programming language: the same specs hold for the
-Python driver on `main` and the Rust driver on the `rust` branch. You do not hand-edit it; it
+Remote or a TV can observe. It does not name a programming language. You do not hand-edit it; it
 grows and changes when a change is archived.
 
 ## The migration to Rust
@@ -57,13 +56,16 @@ grows and changes when a change is archived.
 The driver is being rewritten in Rust ([ADR 0002](adr/0002-rewrite-in-rust-on-the-uc-sdk.md)).
 The roadmap is [docs/specs/rust-migration/PLAN.md](specs/rust-migration/PLAN.md).
 
-- **Specs and ADRs land on `main`**, code of the Rust driver on the long-lived `rust` branch.
-- The behaviour of the Python driver is captured first, as a baseline change that is archived
-  into the living specs. A migration change then only carries what it deliberately does
-  differently.
+- **Specs, ADRs and the code of the Rust driver live on the long-lived `rust` branch.** They
+  reach `main` when `rust` is merged into it at the cutover.
+- The specs describe how the Rust driver behaves, not how the Python driver is built. The
+  behaviour is captured first, as a baseline change that is archived into the living specs; it
+  starts from the Python driver, and where that has a defect or a weakness the baseline states
+  the intended behaviour and a disposition records the difference. A migration change then only
+  carries what it deliberately does differently from the baseline.
 - Until the Rust driver replaces the Python one, `main` gets bug fixes and, at most, small
-  additions. A change there to behaviour the specs describe comes with a spec delta, so the
-  Rust driver follows it.
+  additions. A fix there that matters for the Rust driver is recorded on `rust` as an issue or a
+  disposition.
 
 ## Applying a change
 
