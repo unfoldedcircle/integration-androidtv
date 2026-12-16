@@ -1,5 +1,5 @@
-# Checks the Rust workspace and builds atv-probe, the tool for testing a TV with the protocol
-# client (crates/atv-probe/README.md).
+# Builds atv-probe, the tool for testing a TV with the protocol client (crates/atv-probe/README.md).
+# The checks of the workspace run in ci.yml.
 #
 # Every run uploads the binaries as workflow artifacts. A tag `atv-probe-v<version>` also
 # publishes them as a pre-release, so testers can download them without a GitHub login.
@@ -44,36 +44,8 @@ defaults:
     shell: bash
 
 jobs:
-  check:
-    name: Format, lint, test
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # rustup installs the toolchain of rust-toolchain.toml on first use.
-      - name: Show the toolchain
-        run: cargo --version && rustc --version
-
-      - name: Format
-        run: cargo fmt --all -- --check
-
-      - name: Lint
-        run: cargo clippy --locked --all-targets -- -D warnings
-
-      - name: Test
-        run: cargo test --locked
-
-      - name: Generated protocol types are up to date
-        run: |
-          cargo run --locked -p protogen
-          git diff --exit-code -- crates/androidtv-remote/src/proto
-
   build:
     name: Build ${{ matrix.target }}
-    needs: check
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false

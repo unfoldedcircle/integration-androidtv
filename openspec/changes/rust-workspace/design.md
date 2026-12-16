@@ -103,9 +103,12 @@ drift.
 
 - **A tag `v<version>`**: the version is the tag without `v`. It must equal the driver crate's
   `Cargo.toml` version, else the build fails.
-- **Any other build**: the version is derived from `git describe` against the last tag `v*`, cut
-  to 20 characters as the Apple TV driver does: `<tag>g<hash>` after a pre-release tag. Without a
-  tag it is the crate version with `+g<hash>` cut to fit.
+- **Any other build**: the version is derived from `git describe` against the last tag of the
+  driver's own `major.minor` (`v0.20.*`), so the Python tags `v0.10.*` that `rust` shares with
+  `main` do not count. It is `<tag>g<hash>` after a pre-release tag and `<tag>-g<hash>` after a
+  release tag. Without such a tag the `Cargo.toml` version takes the place of the tag, also
+  without a `+`. The hash is cut so the version has at most 20 characters
+  (`tools/build-version.sh`).
 - **Every build** fails when the version has more than 20 characters (`packaging-release`).
 - The archive is named `uc-intg-androidtv-<version>-aarch64.tar.gz`.
 
@@ -113,16 +116,19 @@ The driver crate starts at `0.20.0-alpha.0`; the first tagged pre-release is `0.
 
 ### D5 The build runs on a hosted arm64 runner in an Alpine container
 
-The `build` job runs on `ubuntu-24.04-arm` in the container `rust:1.99.1-alpine`, which matches
-`rust-toolchain.toml`. It installs `build-base` and builds `--target aarch64-unknown-linux-musl
---release --locked`. Spike S3 built `aws-lc-sys` this way.
+The `build` job runs on the hosted runner `ubuntu-24.04-arm` and builds in `docker run
+rust:1.99.1-alpine` with `build-base`, `--target aarch64-unknown-linux-musl --release --locked`.
+Spike S3 built `aws-lc-sys` this way. It is not a container job: JavaScript actions such as
+checkout do not run reliably in an Alpine job container, so checkout, packaging and upload run on
+the runner itself. A step checks that the image tag matches `rust-toolchain.toml`.
 
 A packaging script `tools/package.sh` builds the archive from the executable:
 - `bin/driver`, the rewritten `driver.json`, `config/`, `LICENSE`;
 - `THIRD-PARTY-LICENSES.md` (D7) and `version.txt`;
 - the archive, plus `uc-intg-androidtv.hash` with its SHA-256.
 
-The same script runs locally.
+The same script runs locally, and it reads the archive back: identifier, version and the files
+the Remote needs.
 
 *Alternatives:*
 - *`musl-tools` directly on the Ubuntu runner*: not tried in the spike.
@@ -156,7 +162,8 @@ The same script runs locally.
 - The build generates `THIRD-PARTY-LICENSES.md` for the driver crate and the target
   `aarch64-unknown-linux-musl`.
 - The repository keeps the generated file, and CI fails when it is out of date, as with the
-  protocol types. That keeps the existing requirement ("the repository lists…") and the new one
+  protocol types. Some licence texts contain CRLF line ends; `.gitattributes` stores the file
+  with LF, so the comparison does not depend on a machine's `core.autocrlf`. That keeps the existing requirement ("the repository lists…") and the new one
   ("the archive holds the list") on one file.
 
 *Alternative:* only in the archive. Rejected: the repository requirement would be unmet.

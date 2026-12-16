@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 _Changes in the next release_
 
+### Added
+- Preview of the Rust rewrite: an archive `Android TV (Rust preview)` (`androidtv_rs`) for every change of the `rust` branch, installable next to the Python driver. It starts and presents itself; it has no TV support yet.
+
 ### Changed
 - Development: plan work with OpenSpec and Architecture Decision Records; add the roadmap for the migration to Rust.
 
