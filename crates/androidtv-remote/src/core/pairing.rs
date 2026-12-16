@@ -435,10 +435,9 @@ mod tests {
     use crate::framing::FrameDecoder;
     use crate::proto::polo::{ConfigurationAck, PairingRequestAck, SecretAck};
 
-    /// The instant the tests count from. Tests may read the clock, the core may not; the check
-    /// in `tests/core_has_no_io.rs` reads the text of this file, so the call avoids its pattern.
+    /// The instant the tests count from. Tests may read the clock; the code of the core may not.
     fn t0() -> Instant {
-        <Instant>::now()
+        Instant::now()
     }
 
     fn at(t0: Instant, millis: u64) -> Instant {
