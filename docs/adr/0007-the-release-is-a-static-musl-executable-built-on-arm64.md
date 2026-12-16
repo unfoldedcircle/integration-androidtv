@@ -2,7 +2,7 @@
 
 |                |                                                                                     |
 | -------------- | ----------------------------------------------------------------------------------- |
-| **Status**     | Proposed                                                                            |
+| **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-16                                                                          |
 | **Deciders**   | integration-androidtv maintainers                                                   |

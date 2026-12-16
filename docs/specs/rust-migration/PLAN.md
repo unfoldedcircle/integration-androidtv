@@ -316,7 +316,7 @@ From the review of the baseline (2026-12-15):
 | **The driver identifier is set by the build**: `driver.json` is rewritten by the packaging of the custom archive and by the firmware build; `androidtv` in the source is a development default. | The driver does not depend on its identifier (D-PK-3). The one-time import of the Python configuration (Q15) is therefore not tied to the identifier `androidtv`: M3 defines what triggers it, for the firmware build and for the custom archive. |
 | **No hosted macOS runners in CI.** | `atv-probe` is built for Linux and Windows (#204); the same holds for the driver's workflows in M1. |
 
-**Q8 toolchain:** from the S3 measurements (2026-12-16), ADR 0007 proposes a static `aarch64-unknown-linux-musl` executable built natively on a hosted arm64 runner; the Buildroot gnu toolchain stays the fallback.
+**Q8 toolchain:** from the S3 measurements (2026-12-16), ADR 0007 (accepted) decides a static `aarch64-unknown-linux-musl` executable built natively on a hosted arm64 runner; the Buildroot gnu toolchain stays the fallback.
 
 ## 9. Risks
 
@@ -337,7 +337,7 @@ From the review of the baseline (2026-12-15):
 |---|---|
 | 1 OpenSpec bootstrap | Draft PR #198 to `rust` (moved from `main` on 2026-12-16) |
 | 2 Baseline specs | Draft PR #199, stacked on #198. 15 capabilities, 186 requirements. All 7 batches revised with the maintainer on 2026-12-16: the specs state the rewrite, not the Python driver, and do not contradict the SDK (`b4295f0`). Approved by the maintainer on 2026-12-16; waiting for the merge. |
-| 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S1 ADRs 0005 (protocol crate) and 0006 (crypto provider) accepted 2026-12-16. S2: ADR 0003 accepted 2026-12-16 (one state machine without I/O per TV, the SDK's device lifecycle without its `Supervisor`); the skeleton and a run on a Remote verify it in M3. S4: ADR 0004 accepted 2026-12-16 (own passive Cast client, its own crate). S6: answered by the SDK's artwork (SDK ADR 0011; D-AM-7), no own ADR. S3: ADR 0007 proposed (static musl executable built on arm64; skeleton 7.8 MB, 3.9 MB memory idle against 53 MB for Python 0.10.1, measured in a container). S5 not started. |
+| 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S1 ADRs 0005 (protocol crate) and 0006 (crypto provider) accepted 2026-12-16. S2: ADR 0003 accepted 2026-12-16 (one state machine without I/O per TV, the SDK's device lifecycle without its `Supervisor`); the skeleton and a run on a Remote verify it in M3. S4: ADR 0004 accepted 2026-12-16 (own passive Cast client, its own crate). S6: answered by the SDK's artwork (SDK ADR 0011; D-AM-7), no own ADR. S3: ADR 0007 accepted 2026-12-16 (static musl executable built on arm64; skeleton 7.8 MB, 3.9 MB memory idle against 53 MB for Python 0.10.1, measured in a container). S5 not started. |
 | — Python removed from `rust` | Merged (#202) |
 | 4 Migration changes | Blocked on gate G1 |
 
