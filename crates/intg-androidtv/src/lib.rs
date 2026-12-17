@@ -9,6 +9,7 @@
 
 pub mod apps;
 pub mod device;
+pub mod entities;
 pub mod profiles;
 pub mod store;
 pub mod version;

@@ -26,6 +26,10 @@ const FILES: &[(&str, &[&str])] = &[
     ("src/device/retry.rs", &[]),
     ("src/device/sequencer.rs", &[]),
     (
+        "src/entities/state.rs",
+        &["use ucr_integration::entity::{MediaPlayerState, MediaPlayerUpdate};"],
+    ),
+    (
         "src/profiles.rs",
         &["use ucr_integration::entity::MediaPlayerFeature;"],
     ),
