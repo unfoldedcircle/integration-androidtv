@@ -1014,11 +1014,16 @@ async fn a_tv_that_stops_reading_ends_the_session_after_the_write_limit() {
     };
     let (id, ()) = tokio::join!(start, serve);
     let id = id.expect("voice starts");
-    // Audio far beyond what the socket buffers take: the writes stall.
-    tokio::time::pause();
-    let sent = session
-        .send_voice(id, bytes::Bytes::from(vec![0x55; 16 * 1024 * 1024]))
-        .await;
+    // Audio far beyond what the socket buffers take: the writes stall. The clock is paused only
+    // once they are stuck: a paused clock jumps to the next timer while the kernel still moves
+    // bytes in real time, so a write that started late could let the idle limit (16 s from the
+    // TV's last message) end the session before the write limit (10 s from the stuck write).
+    let send = session.send_voice(id, bytes::Bytes::from(vec![0x55; 16 * 1024 * 1024]));
+    let pause_when_stuck = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::pause();
+    };
+    let (sent, ()) = tokio::join!(send, pause_when_stuck);
     assert!(is_lost(&sent), "{sent:?}");
     let reason = session.closed().await;
     assert!(
