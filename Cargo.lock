@@ -693,6 +693,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "google-cast"
+version = "0.1.0"
+dependencies = [
+ "androidtv-remote",
+ "bytes",
+ "proptest",
+ "prost",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
