@@ -1265,7 +1265,15 @@ impl Machine {
 
     /// The search found the TV at this address: store it and try it at once.
     fn found(&mut self, address: String, now: Instant, out: &mut Vec<Effect>) {
-        self.stop_search(out);
+        self.search.requested = None;
+        if let Some(run) = self.search.running.take()
+            && !run.pending.is_empty()
+        {
+            // The reads of the other candidates are not needed anymore.
+            out.push(Effect::Stop {
+                generation: run.generation,
+            });
+        }
         self.target.address.clone_from(&address);
         out.push(Effect::Store(Store::Address(address.clone())));
         out.push(Effect::Notice(Notice::AddressFound { address }));
@@ -2343,5 +2351,1402 @@ mod tests {
             generation = connect_of(&tv.next()).expect("the next attempt");
         }
         assert_eq!(notices, 1);
+    }
+
+    // --- 4.1: a rejected identity (design D5) --------------------------------------------------
+
+    fn identify_of(effects: &[Effect]) -> Vec<(Generation, String)> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Identify {
+                    generation,
+                    address,
+                } => Some((*generation, address.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn search_of(effects: &[Effect]) -> Option<Generation> {
+        effects.iter().find_map(|effect| match effect {
+            Effect::Search { generation } => Some(*generation),
+            _ => None,
+        })
+    }
+
+    fn identified(generation: Generation, address: &str, identifier: Option<&str>) -> Event {
+        Event::Identified {
+            generation,
+            address: address.to_owned(),
+            identifier: identifier.map(str::to_owned),
+        }
+    }
+
+    fn mark(needs: bool) -> Effect {
+        Effect::Store(Store::NeedsPairing {
+            needs,
+            identity: FP,
+        })
+    }
+
+    impl Tv {
+        /// The attempt of this generation is rejected; returns the generation of the
+        /// verification.
+        fn reject(&mut self, generation: Generation) -> Generation {
+            let effects = self.fail(generation, ErrorKind::IdentityRejected);
+            let identify = identify_of(&effects);
+            assert_eq!(identify.len(), 1, "one verification: {effects:?}");
+            assert_eq!(identify[0].1, ADDRESS, "at the address of the attempt");
+            identify[0].0
+        }
+
+        /// The search that is due next; returns its generation.
+        fn next_search(&mut self) -> Generation {
+            for _ in 0..8 {
+                let effects = self.next();
+                if let Some(generation) = search_of(&effects) {
+                    return generation;
+                }
+                if let Some(generation) = connect_of(&effects) {
+                    self.fail(generation, ErrorKind::Unreachable);
+                }
+            }
+            panic!("no search follows");
+        }
+
+        fn is_stopped(&self) -> bool {
+            matches!(self.m.remote, Remote::Stopped)
+        }
+    }
+
+    /// "The pairing was removed on the TV" (both requirements): the certificate carries the
+    /// TV's own identifier, so the TV is marked and the attempts stop.
+    #[test]
+    fn the_pairing_was_removed_on_the_tv() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let verification = tv.reject(generation);
+        assert_eq!(tv.until_deadline(), Some(VERIFY_LIMIT));
+        tv.wait(ms(200));
+        assert_eq!(
+            tv.on(identified(verification, ADDRESS, Some(ID))),
+            [mark(true)]
+        );
+        assert!(tv.is_stopped());
+        assert_eq!(tv.m.deadline(), None, "it does not retry on its own");
+        tv.wait(secs(3600));
+        assert_eq!(tv.tick(), []);
+        // The identifier is compared without regard to case.
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let verification = tv.reject(generation);
+        let own = ID.to_ascii_lowercase();
+        assert_eq!(
+            tv.on(identified(verification, ADDRESS, Some(&own))),
+            [mark(true)]
+        );
+    }
+
+    /// The rejection is shown at once: unreachable, also while the certificate is read.
+    #[test]
+    fn a_rejection_makes_the_tv_unreachable_at_once() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let effects = tv.fail(generation, ErrorKind::IdentityRejected);
+        assert_eq!(links(&effects), [Link::Unreachable]);
+    }
+
+    /// "Also after a restart of the driver": the stored mark answers commands with "needs
+    /// pairing" before any attempt.
+    #[test]
+    fn the_mark_is_read_from_the_record() {
+        let mut tv = Tv::new(Target {
+            needs_pairing: true,
+            ..target()
+        });
+        assert_eq!(
+            tv.command(1),
+            [Effect::Answer {
+                id: CommandId(1),
+                rejection: Rejection::NeedsPairing
+            }]
+        );
+    }
+
+    /// "Rejected while reconnecting".
+    #[test]
+    fn rejected_while_reconnecting() {
+        let mut tv = Tv::new(target());
+        let generation = tv.connected();
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let generation = connect_of(&tv.next()).expect("the immediate attempt");
+        let verification = tv.reject(generation);
+        assert_eq!(
+            tv.on(identified(verification, ADDRESS, Some(ID))),
+            [mark(true)]
+        );
+        assert!(tv.is_stopped());
+        assert_eq!(tv.m.deadline(), None);
+    }
+
+    /// "Another try after wake-up": one attempt, also with a stored mark, and a stop again
+    /// without a second store of the mark.
+    #[test]
+    fn another_try_after_wake_up() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let verification = tv.reject(generation);
+        tv.on(identified(verification, ADDRESS, Some(ID)));
+        tv.release();
+        tv.wait(secs(60));
+        let generation = connect_of(&tv.wake()).expect("one attempt after the wake");
+        let verification = tv.reject(generation);
+        assert_eq!(tv.on(identified(verification, ADDRESS, Some(ID))), []);
+        assert!(tv.is_stopped());
+
+        // A wake while the TV is stopped, without a release in between.
+        tv.wait(secs(60));
+        assert!(connect_of(&tv.wake()).is_some());
+
+        // A TV imported with the mark is tried once when a Remote uses it.
+        let mut tv = Tv::new(Target {
+            needs_pairing: true,
+            ..target()
+        });
+        assert!(connect_of(&tv.wake()).is_some());
+    }
+
+    /// "The mark is removed": at the next success, and stored.
+    #[test]
+    fn the_mark_is_removed() {
+        let mut tv = Tv::new(Target {
+            needs_pairing: true,
+            ..target()
+        });
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert_eq!(
+            tv.succeed(generation),
+            [
+                Effect::Link(Link::Connected),
+                Effect::Present(Present::Connected(info())),
+                mark(false),
+            ]
+        );
+        // Not again at the next connection.
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let generation = connect_of(&tv.next()).expect("the immediate attempt");
+        assert!(!tv.succeed(generation).contains(&mark(false)));
+    }
+
+    /// "The link drops during the handshake": no mark, the attempt is retried.
+    #[test]
+    fn the_link_drops_during_the_handshake() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let effects = tv.fail(generation, ErrorKind::Unreachable);
+        assert!(identify_of(&effects).is_empty());
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Store(_)))
+        );
+        assert!(connect_of(&tv.next()).is_some());
+    }
+
+    /// "Two TVs swapped their addresses": another device answered, so the TV is not marked; the
+    /// search starts at once, finds the TV at the other address and connects.
+    #[test]
+    fn two_tvs_swapped_their_addresses() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let verification = tv.reject(generation);
+        tv.wait(ms(100));
+        let effects = tv.on(identified(verification, ADDRESS, Some("112233445566")));
+        assert!(!effects.contains(&mark(true)));
+        let search = search_of(&effects).expect("a search at once");
+        assert!(!tv.is_stopped());
+        let effects = tv.on(Event::SearchFinished {
+            generation: search,
+            addresses: vec![ADDRESS.to_owned(), OTHER.to_owned()],
+        });
+        assert_eq!(identify_of(&effects), [(search, OTHER.to_owned())]);
+        let effects = tv.on(identified(search, OTHER, Some(ID)));
+        let generation = connect_of(&effects).expect("an attempt at once");
+        assert_eq!(
+            effects,
+            [
+                Effect::Store(Store::Address(OTHER.to_owned())),
+                Effect::Link(Link::Connecting),
+                connect(generation, OTHER),
+            ]
+        );
+    }
+
+    /// A verification that does not end within 10 s counts as rejected.
+    #[test]
+    fn a_verification_that_times_out_counts_as_rejected() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let verification = tv.reject(generation);
+        let effects = tv.next();
+        assert_eq!(tv.at(), VERIFY_LIMIT);
+        assert_eq!(
+            effects,
+            [
+                Effect::Stop {
+                    generation: verification
+                },
+                mark(true)
+            ]
+        );
+        assert!(tv.is_stopped());
+        // A late answer changes nothing.
+        assert_eq!(tv.on(identified(verification, ADDRESS, Some("1122"))), []);
+    }
+
+    /// No answer from the pairing port counts as rejected too.
+    #[test]
+    fn an_unreadable_certificate_counts_as_rejected() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let verification = tv.reject(generation);
+        assert_eq!(tv.on(identified(verification, ADDRESS, None)), [mark(true)]);
+    }
+
+    /// A wake during the verification: the TV is marked, and one attempt follows.
+    #[test]
+    fn a_wake_during_the_verification_makes_one_attempt() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let verification = tv.reject(generation);
+        assert_eq!(tv.wake(), []);
+        tv.wait(ms(100));
+        let effects = tv.on(identified(verification, ADDRESS, Some(ID)));
+        assert!(effects.contains(&mark(true)));
+        let generation = connect_of(&effects).expect("one attempt");
+        let verification = tv.reject(generation);
+        tv.on(identified(verification, ADDRESS, Some(ID)));
+        assert!(tv.is_stopped());
+        assert_eq!(tv.m.deadline(), None);
+    }
+
+    /// A TV paired again while its old identity is verified is never marked (design D11).
+    #[test]
+    fn a_tv_paired_again_meanwhile_is_not_marked() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let verification = tv.reject(generation);
+        let paired_again = Target {
+            identity: Some(Fingerprint(8)),
+            ..target()
+        };
+        assert_eq!(tv.on(Event::Configured(paired_again)), []);
+        tv.wait(ms(100));
+        let effects = tv.on(identified(verification, ADDRESS, Some(ID)));
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Store(_)))
+        );
+        assert!(connect_of(&effects).is_some(), "the new identity at once");
+    }
+
+    /// A new identity for a stopped TV: at once.
+    #[test]
+    fn a_new_identity_ends_the_stop() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let verification = tv.reject(generation);
+        tv.on(identified(verification, ADDRESS, Some(ID)));
+        let paired_again = Target {
+            identity: Some(Fingerprint(8)),
+            ..target()
+        };
+        tv.wait(secs(5));
+        let generation =
+            connect_of(&tv.on(Event::Configured(paired_again))).expect("an attempt at once");
+        let effects = tv.succeed(generation);
+        assert!(
+            !effects.contains(&mark(false)),
+            "the new pairing has no mark"
+        );
+        // A new address alone does not.
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let verification = tv.reject(generation);
+        tv.on(identified(verification, ADDRESS, Some(ID)));
+        let moved = Target {
+            address: OTHER.to_owned(),
+            ..target()
+        };
+        assert_eq!(tv.on(Event::Configured(moved)), []);
+        assert!(tv.is_stopped());
+    }
+
+    // --- 4.2: the search for a new address (design D6) -----------------------------------------
+
+    /// "The router gave the TV a new address": after 30 s without success a search finds it,
+    /// stores the address and connects.
+    #[test]
+    fn the_router_gave_the_tv_a_new_address() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        tv.fail(generation, ErrorKind::Unreachable);
+        let search = tv.next_search();
+        assert_eq!(tv.at(), SEARCH_AFTER);
+        let effects = tv.on(Event::SearchFinished {
+            generation: search,
+            addresses: vec![OTHER.to_owned()],
+        });
+        assert_eq!(identify_of(&effects), [(search, OTHER.to_owned())]);
+        tv.wait(ms(300));
+        let effects = tv.on(identified(search, OTHER, Some(ID)));
+        assert!(effects.contains(&Effect::Store(Store::Address(OTHER.to_owned()))));
+        let generation = connect_of(&effects).expect("an attempt at once");
+        assert!(effects.contains(&connect(generation, OTHER)));
+        assert!(
+            tv.succeed(generation)
+                .contains(&Effect::Link(Link::Connected))
+        );
+        assert_eq!(tv.m.deadline(), None, "no further search");
+    }
+
+    /// "The network is not ready": a failed search is an empty result; the attempts go on and
+    /// the search is repeated 30 s after its start.
+    #[test]
+    fn the_network_is_not_ready() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        tv.fail(generation, ErrorKind::Unreachable);
+        let first = tv.next_search();
+        let started = tv.at();
+        assert_eq!(
+            tv.on(Event::SearchFinished {
+                generation: first,
+                addresses: Vec::new(),
+            }),
+            []
+        );
+        let second = tv.next_search();
+        assert!(second > first);
+        assert_eq!(tv.at(), started + SEARCH_INTERVAL);
+        // Attempts were made in between.
+        assert!(matches!(
+            tv.m.remote,
+            Remote::Waiting { .. } | Remote::Connecting(_)
+        ));
+    }
+
+    /// "Two TVs with the same name": only the certificate identifier counts.
+    #[test]
+    fn two_tvs_with_the_same_name() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        tv.fail(generation, ErrorKind::Unreachable);
+        let search = tv.next_search();
+        tv.on(Event::SearchFinished {
+            generation: search,
+            addresses: vec![OTHER.to_owned()],
+        });
+        let effects = tv.on(identified(search, OTHER, Some("112233445566")));
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Store(_)))
+        );
+        assert!(connect_of(&effects).is_none());
+        assert!(tv.m.search.running.is_none(), "the search is over");
+    }
+
+    /// "Found while waiting": the new address is tried without waiting for the rest of the
+    /// delay, and the delays start over.
+    #[test]
+    fn found_while_waiting() {
+        let mut tv = Tv::new(target());
+        tv.failing(8);
+        // The search runs while the machine waits 30 s.
+        let search = tv.m.search.running.as_ref().map(|run| run.generation);
+        let search = match search {
+            Some(search) => search,
+            None => tv.next_search(),
+        };
+        assert!(tv.attempt_in().is_some_and(|wait| wait > secs(5)));
+        tv.wait(secs(1));
+        tv.on(Event::SearchFinished {
+            generation: search,
+            addresses: vec![OTHER.to_owned()],
+        });
+        let effects = tv.on(identified(search, OTHER, Some(ID)));
+        let generation = connect_of(&effects).expect("an attempt at once");
+        tv.fail(generation, ErrorKind::Unreachable);
+        assert_eq!(tv.attempt_in(), Some(retry::INITIAL_DELAY));
+    }
+
+    /// "An address that was found is tried at once": an attempt that runs is completed first.
+    #[test]
+    fn found_during_an_attempt_is_tried_after_it() {
+        let mut tv = Tv::new(target());
+        tv.failing(7);
+        let search = tv.next_search();
+        let generation = tv.next_attempt();
+        tv.on(Event::SearchFinished {
+            generation: search,
+            addresses: vec![OTHER.to_owned()],
+        });
+        let effects = tv.on(identified(search, OTHER, Some(ID)));
+        assert!(
+            connect_of(&effects).is_none(),
+            "the attempt is completed first"
+        );
+        tv.wait(secs(2));
+        tv.fail(generation, ErrorKind::Unreachable);
+        assert_eq!(tv.until_deadline(), Some(MIN_GAP));
+        let effects = tv.next();
+        let generation = connect_of(&effects).expect("the new address at once");
+        assert!(effects.contains(&connect(generation, OTHER)));
+    }
+
+    /// A success stops the search, and its late results give no effect.
+    #[test]
+    fn a_success_stops_the_search() {
+        let mut tv = Tv::new(target());
+        tv.failing(7);
+        let search = tv.next_search();
+        let generation = tv.next_attempt();
+        let effects = tv.succeed(generation);
+        assert!(effects.contains(&Effect::Stop { generation: search }));
+        assert_eq!(
+            tv.on(Event::SearchFinished {
+                generation: search,
+                addresses: vec![OTHER.to_owned()],
+            }),
+            []
+        );
+        assert_eq!(tv.on(identified(search, OTHER, Some(ID))), []);
+    }
+
+    /// At most 8 candidates, without duplicates and without the current address; the TV found
+    /// among them stops the reads of the others.
+    #[test]
+    fn a_search_reads_at_most_eight_candidates() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        tv.fail(generation, ErrorKind::Unreachable);
+        let search = tv.next_search();
+        let mut addresses: Vec<String> =
+            (1..=12).map(|n| format!("192.168.1.{}", 100 + n)).collect();
+        addresses.insert(0, ADDRESS.to_owned());
+        addresses.insert(2, addresses[1].clone());
+        addresses.insert(3, String::new());
+        let effects = tv.on(Event::SearchFinished {
+            generation: search,
+            addresses,
+        });
+        let read: Vec<String> = identify_of(&effects).into_iter().map(|(_, a)| a).collect();
+        let expected: Vec<String> = (1..=8).map(|n| format!("192.168.1.{}", 100 + n)).collect();
+        assert_eq!(read, expected);
+        // An address that was not asked for is not taken.
+        assert_eq!(tv.on(identified(search, "192.168.1.112", Some(ID))), []);
+        let effects = tv.on(identified(search, "192.168.1.104", Some(ID)));
+        assert!(effects.contains(&Effect::Stop { generation: search }));
+        assert!(effects.contains(&Effect::Store(Store::Address("192.168.1.104".to_owned()))));
+    }
+
+    /// One search at a time: one that still runs at its next time is started anew.
+    #[test]
+    fn a_search_that_does_not_end_is_started_anew() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        tv.fail(generation, ErrorKind::Unreachable);
+        let first = tv.next_search();
+        let started = tv.at();
+        let mut effects = Vec::new();
+        while tv.at() < started + SEARCH_INTERVAL {
+            effects = tv.next();
+            if let Some(generation) = connect_of(&effects) {
+                tv.fail(generation, ErrorKind::Unreachable);
+            }
+        }
+        let second = search_of(&effects).expect("the next search");
+        assert!(effects.contains(&Effect::Stop { generation: first }));
+        let stop = effects
+            .iter()
+            .position(|effect| *effect == Effect::Stop { generation: first });
+        let start = effects
+            .iter()
+            .position(|effect| *effect == Effect::Search { generation: second });
+        assert!(stop < start);
+    }
+
+    /// No search while stopped, connected or not used.
+    #[test]
+    fn no_search_while_stopped_connected_or_idle() {
+        // Connected.
+        let mut tv = Tv::new(target());
+        tv.connected();
+        assert_eq!(tv.m.deadline(), None);
+        // Stopped after a rejection, also after 30 s of failures.
+        let mut tv = Tv::new(target());
+        tv.failing(7);
+        let generation = tv.next_attempt();
+        let verification = tv.reject(generation);
+        let effects = tv.on(identified(verification, ADDRESS, Some(ID)));
+        assert!(
+            effects
+                .iter()
+                .all(|effect| !matches!(effect, Effect::Search { .. })),
+            "{effects:?}"
+        );
+        assert_eq!(tv.m.deadline(), None);
+        // Not used.
+        let mut tv = Tv::new(target());
+        tv.failing(3);
+        tv.release();
+        assert_eq!(tv.m.deadline(), None);
+    }
+
+    /// A TV without an address is searched for at once.
+    #[test]
+    fn a_tv_without_an_address_is_searched_at_once() {
+        let mut tv = Tv::new(Target {
+            address: String::new(),
+            ..target()
+        });
+        let effects = tv.wake();
+        assert_eq!(links(&effects), [Link::Unreachable]);
+        let search = search_of(&effects).expect("a search at once");
+        assert!(connect_of(&effects).is_none());
+        tv.on(Event::SearchFinished {
+            generation: search,
+            addresses: vec![OTHER.to_owned()],
+        });
+        let effects = tv.on(identified(search, OTHER, Some(ID)));
+        assert!(connect_of(&effects).is_some());
+        // Not found: again after the interval.
+        let mut tv = Tv::new(Target {
+            address: String::new(),
+            ..target()
+        });
+        let search = search_of(&tv.wake()).expect("a search at once");
+        tv.on(Event::SearchFinished {
+            generation: search,
+            addresses: Vec::new(),
+        });
+        assert_eq!(tv.until_deadline(), Some(SEARCH_INTERVAL));
+        assert!(search_of(&tv.next()).is_some());
+    }
+
+    // --- 4.3: commands (design D9) ---------------------------------------------------------------
+
+    fn answer(id: u64, rejection: Rejection) -> Effect {
+        Effect::Answer {
+            id: CommandId(id),
+            rejection,
+        }
+    }
+
+    /// A command in each state of design D3.
+    #[test]
+    fn a_command_is_sent_only_on_a_ready_session() {
+        // Idle.
+        let mut tv = Tv::new(target());
+        assert_eq!(tv.command(1), [answer(1, Rejection::NotConnected)]);
+        // Connecting.
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert_eq!(tv.command(2), [answer(2, Rejection::NotConnected)]);
+        // Waiting.
+        tv.fail(generation, ErrorKind::Unreachable);
+        assert_eq!(tv.command(3), [answer(3, Rejection::NotConnected)]);
+        // Connected: on the session of this generation.
+        let generation = connect_of(&tv.next()).expect("the next attempt");
+        tv.succeed(generation);
+        assert_eq!(
+            tv.command(4),
+            [Effect::Execute {
+                generation,
+                id: CommandId(4)
+            }]
+        );
+        // Verifying: not yet marked.
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let generation = connect_of(&tv.next()).expect("the immediate attempt");
+        let verification = tv.reject(generation);
+        assert_eq!(tv.command(5), [answer(5, Rejection::NotConnected)]);
+        // Stopped.
+        tv.on(identified(verification, ADDRESS, Some(ID)));
+        assert_eq!(tv.command(6), [answer(6, Rejection::NeedsPairing)]);
+        // Marked and not connected: idle, connecting and waiting.
+        tv.release();
+        assert_eq!(tv.command(7), [answer(7, Rejection::NeedsPairing)]);
+        tv.wait(secs(60));
+        let generation = connect_of(&tv.wake()).expect("the attempt after the wake");
+        assert_eq!(tv.command(8), [answer(8, Rejection::NeedsPairing)]);
+        tv.fail(generation, ErrorKind::Unreachable);
+        assert_eq!(tv.command(9), [answer(9, Rejection::NeedsPairing)]);
+        // Connected again: the mark is removed.
+        let generation = tv.next_attempt();
+        tv.succeed(generation);
+        assert_eq!(
+            tv.command(10),
+            [Effect::Execute {
+                generation,
+                id: CommandId(10)
+            }]
+        );
+        // Without an identity.
+        let mut tv = Tv::new(Target {
+            identity: None,
+            ..target()
+        });
+        assert_eq!(tv.command(11), [answer(11, Rejection::NeedsPairing)]);
+    }
+
+    // --- 4.4: Google Cast (design D8) -----------------------------------------------------------
+
+    fn with_cast() -> Target {
+        Target {
+            cast: true,
+            ..target()
+        }
+    }
+
+    fn open_cast_of(effects: &[Effect]) -> Option<Generation> {
+        effects.iter().find_map(|effect| match effect {
+            Effect::OpenCast { generation, .. } => Some(*generation),
+            _ => None,
+        })
+    }
+
+    fn power(generation: Generation, on: bool) -> Event {
+        Event::Report {
+            generation,
+            report: Report {
+                power: Some(on),
+                ..Report::default()
+            },
+        }
+    }
+
+    impl Tv {
+        /// Connected with Google Cast opened; returns the generations of the session and of
+        /// Google Cast.
+        fn connected_with_cast(&mut self) -> (Generation, Generation) {
+            let generation = connect_of(&self.wake()).expect("an attempt");
+            let cast = open_cast_of(&self.succeed(generation)).expect("Google Cast");
+            (generation, cast)
+        }
+
+        fn cast_waits(&self) -> Option<Duration> {
+            match self.m.cast.state {
+                CastState::Waiting { until } => Some(until - self.now),
+                _ => None,
+            }
+        }
+    }
+
+    /// "Option disabled".
+    #[test]
+    fn no_google_cast_without_the_option() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert!(open_cast_of(&tv.succeed(generation)).is_none());
+        assert_eq!(tv.on(power(generation, true)).len(), 1, "only the report");
+    }
+
+    /// "Option enabled": opened to the same address when the remote connection is up.
+    #[test]
+    fn google_cast_opens_with_the_remote_connection() {
+        let mut tv = Tv::new(with_cast());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        let effects = tv.succeed(generation);
+        let cast = open_cast_of(&effects).expect("Google Cast");
+        assert!(cast > generation);
+        assert_eq!(
+            effects.last(),
+            Some(&Effect::OpenCast {
+                generation: cast,
+                address: ADDRESS.to_owned()
+            })
+        );
+        assert_eq!(tv.until_deadline(), Some(CAST_ATTEMPT_LIMIT));
+        assert_eq!(tv.on(Event::CastConnected { generation: cast }), []);
+        assert_eq!(tv.m.deadline(), None);
+    }
+
+    /// "TV switched on": after the TV closed Google Cast in standby, it is opened at once when
+    /// the TV reports that it is on.
+    #[test]
+    fn google_cast_reopens_when_the_tv_is_switched_on() {
+        let mut tv = Tv::new(with_cast());
+        let (generation, cast) = tv.connected_with_cast();
+        tv.on(Event::CastConnected { generation: cast });
+        tv.wait(secs(120));
+        tv.on(power(generation, false));
+        tv.wait(secs(1));
+        assert_eq!(tv.on(Event::CastEnded { generation: cast }), []);
+        assert_eq!(tv.m.deadline(), None, "asleep while the TV is off");
+        tv.wait(secs(600));
+        let effects = tv.on(power(generation, true));
+        let again = open_cast_of(&effects).expect("Google Cast at once");
+        assert!(again > cast);
+    }
+
+    /// A failed Google Cast attempt while the TV is off waits for "on"; a delay that runs is cut
+    /// short by it.
+    #[test]
+    fn google_cast_sleeps_while_the_tv_is_off() {
+        let mut tv = Tv::new(with_cast());
+        let (generation, cast) = tv.connected_with_cast();
+        tv.on(Event::CastEnded { generation: cast });
+        assert_eq!(tv.cast_waits(), Some(retry::INITIAL_DELAY));
+        tv.on(power(generation, false));
+        assert_eq!(tv.m.deadline(), None);
+        tv.wait(secs(5));
+        assert!(open_cast_of(&tv.on(power(generation, true))).is_some());
+    }
+
+    /// "Nobody needs the TV": Google Cast is closed with the remote connection.
+    #[test]
+    fn google_cast_is_closed_when_nobody_needs_the_tv() {
+        let mut tv = Tv::new(with_cast());
+        let (generation, cast) = tv.connected_with_cast();
+        tv.on(Event::CastConnected { generation: cast });
+        let effects = tv.release();
+        assert!(effects.contains(&Effect::Stop { generation: cast }));
+        assert!(effects.contains(&Effect::Stop { generation }));
+        assert_eq!(tv.on(Event::CastEnded { generation: cast }), []);
+        assert_eq!(tv.m.deadline(), None);
+        // Also at shutdown.
+        let mut tv = Tv::new(with_cast());
+        let (_, cast) = tv.connected_with_cast();
+        assert!(
+            tv.on(Event::Shutdown)
+                .contains(&Effect::Stop { generation: cast })
+        );
+    }
+
+    /// "Google Cast connection lost": opened again while the remote connection is up, with the
+    /// retry policy.
+    #[test]
+    fn a_lost_google_cast_connection_is_opened_again() {
+        // After a stable connection: at once.
+        let mut tv = Tv::new(with_cast());
+        let (_, cast) = tv.connected_with_cast();
+        tv.on(Event::CastConnected { generation: cast });
+        tv.wait(secs(60));
+        assert_eq!(tv.on(Event::CastEnded { generation: cast }), []);
+        assert_eq!(tv.until_deadline(), Some(MIN_GAP));
+        let again = open_cast_of(&tv.next()).expect("Google Cast again");
+        // After a short one: the delays grow.
+        tv.on(Event::CastConnected { generation: again });
+        tv.wait(secs(2));
+        tv.on(Event::CastEnded { generation: again });
+        assert_eq!(tv.cast_waits(), Some(retry::INITIAL_DELAY));
+        let third = open_cast_of(&tv.next()).expect("Google Cast again");
+        tv.on(Event::CastEnded { generation: third });
+        assert_eq!(tv.cast_waits(), Some(secs(1)));
+    }
+
+    /// "TV without Google Cast": the remote connection and the commands are not touched; the
+    /// attempts follow the delays.
+    #[test]
+    fn a_tv_without_google_cast() {
+        let mut tv = Tv::new(with_cast());
+        let (generation, mut cast) = tv.connected_with_cast();
+        let mut waits = Vec::new();
+        for id in 0..6 {
+            let effects = tv.on(Event::CastEnded { generation: cast });
+            assert!(links(&effects).is_empty(), "never a link: {effects:?}");
+            waits.push(tv.cast_waits().expect("a delay").as_millis());
+            assert_eq!(
+                tv.command(id),
+                [Effect::Execute {
+                    generation,
+                    id: CommandId(id)
+                }]
+            );
+            cast = open_cast_of(&tv.next()).expect("the next Google Cast attempt");
+        }
+        assert_eq!(waits, [500, 1000, 2000, 4000, 8000, 16000]);
+        assert_eq!(tv.m.link, Some(Link::Connected));
+    }
+
+    /// "Attempt limited in time".
+    #[test]
+    fn a_google_cast_attempt_is_limited_in_time() {
+        let mut tv = Tv::new(with_cast());
+        let (_, cast) = tv.connected_with_cast();
+        let effects = tv.next();
+        assert_eq!(tv.at(), CAST_ATTEMPT_LIMIT);
+        assert_eq!(effects, [Effect::Stop { generation: cast }]);
+        assert!(tv.cast_waits().is_some());
+        assert_eq!(tv.on(Event::CastConnected { generation: cast }), []);
+    }
+
+    /// "Google Cast while the remote connection is lost": closed with it, and opened again
+    /// after the remote connection is up.
+    #[test]
+    fn google_cast_while_the_remote_connection_is_lost() {
+        let mut tv = Tv::new(with_cast());
+        let (generation, cast) = tv.connected_with_cast();
+        tv.on(Event::CastConnected { generation: cast });
+        tv.wait(secs(60));
+        let effects = tv.end(generation, ErrorKind::Lost);
+        assert_eq!(effects.first(), Some(&Effect::Stop { generation: cast }));
+        let generation = connect_of(&tv.next()).expect("the immediate attempt");
+        assert!(open_cast_of(&tv.fail(generation, ErrorKind::Unreachable)).is_none());
+        let generation = connect_of(&tv.next()).expect("the next attempt");
+        let again = open_cast_of(&tv.succeed(generation)).expect("Google Cast again");
+        assert!(again > cast);
+        // A late event of the old Google Cast connection changes nothing.
+        assert_eq!(tv.on(Event::CastEnded { generation: cast }), []);
+    }
+
+    /// The option is followed while connected.
+    #[test]
+    fn the_option_opens_and_closes_google_cast() {
+        let mut tv = Tv::new(target());
+        tv.connected();
+        let effects = tv.on(Event::Configured(with_cast()));
+        let cast = open_cast_of(&effects).expect("Google Cast");
+        assert_eq!(
+            tv.on(Event::Configured(target())),
+            [Effect::Stop { generation: cast }]
+        );
+        assert_eq!(tv.m.deadline(), None);
+        // Not while the remote connection is down.
+        let mut tv = Tv::new(target());
+        tv.failing(1);
+        assert!(open_cast_of(&tv.on(Event::Configured(with_cast()))).is_none());
+    }
+
+    /// Commands that need Google Cast, and generations kept apart.
+    #[test]
+    fn google_cast_commands_and_generations() {
+        let mut tv = Tv::new(with_cast());
+        let (generation, cast) = tv.connected_with_cast();
+        let command = |id| Event::Command {
+            id: CommandId(id),
+            route: Route::Cast,
+        };
+        assert_eq!(
+            tv.on(command(1)),
+            [answer(1, Rejection::NotConnected)],
+            "Google Cast is not up yet"
+        );
+        tv.on(Event::CastConnected { generation: cast });
+        assert_eq!(
+            tv.on(command(2)),
+            [Effect::Execute {
+                generation: cast,
+                id: CommandId(2)
+            }]
+        );
+        // A remote event with the Google Cast generation and the other way round.
+        assert_eq!(tv.end(cast, ErrorKind::Lost), []);
+        assert_eq!(tv.on(Event::CastEnded { generation }), []);
+        assert_eq!(
+            tv.command(3),
+            [Effect::Execute {
+                generation,
+                id: CommandId(3)
+            }]
+        );
+    }
+
+    // --- 4.5: properties ---------------------------------------------------------------------
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        const KINDS: [ErrorKind; 6] = [
+            ErrorKind::IdentityRejected,
+            ErrorKind::Unreachable,
+            ErrorKind::Lost,
+            ErrorKind::Protocol,
+            ErrorKind::InvalidRequest,
+            ErrorKind::RequestTimedOut,
+        ];
+
+        const POOL: [&str; 4] = [ADDRESS, OTHER, "192.168.1.40", ""];
+
+        /// One step of the world around the machine. The numbers choose among what is live.
+        #[derive(Debug, Clone)]
+        enum Step {
+            Use {
+                wanted: bool,
+                woken: bool,
+            },
+            Configure {
+                identity: u8,
+                address: u8,
+                cast: bool,
+                marked: bool,
+                known: bool,
+            },
+            Succeed(usize),
+            Fail(usize, usize),
+            End(usize, usize),
+            Report(usize, Option<bool>),
+            Identify(usize, u8),
+            SearchDone(usize, Vec<u8>),
+            Command(bool),
+            CastConnected(usize),
+            CastEnded(usize),
+            Stale(usize, u8),
+            Mismatch(usize, u8),
+            Advance(u64),
+            Shutdown,
+        }
+
+        fn step() -> impl Strategy<Value = Step> {
+            prop_oneof![
+                3 => (any::<bool>(), any::<bool>())
+                    .prop_map(|(wanted, woken)| Step::Use { wanted, woken }),
+                1 => (0..4u8, 0..3u8, any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
+                    |(identity, address, cast, marked, known)| Step::Configure {
+                        identity,
+                        address,
+                        cast,
+                        marked,
+                        known,
+                    }
+                ),
+                3 => any::<usize>().prop_map(Step::Succeed),
+                4 => (any::<usize>(), 0..KINDS.len()).prop_map(|(i, k)| Step::Fail(i, k)),
+                2 => (any::<usize>(), 0..KINDS.len()).prop_map(|(i, k)| Step::End(i, k)),
+                2 => (any::<usize>(), proptest::option::of(any::<bool>()))
+                    .prop_map(|(i, on)| Step::Report(i, on)),
+                3 => (any::<usize>(), 0..3u8).prop_map(|(i, who)| Step::Identify(i, who)),
+                2 => (any::<usize>(), proptest::collection::vec(0..4u8, 0..5))
+                    .prop_map(|(i, list)| Step::SearchDone(i, list)),
+                1 => any::<bool>().prop_map(Step::Command),
+                2 => any::<usize>().prop_map(Step::CastConnected),
+                2 => any::<usize>().prop_map(Step::CastEnded),
+                2 => (any::<usize>(), 0..8u8).prop_map(|(i, kind)| Step::Stale(i, kind)),
+                1 => (any::<usize>(), 0..6u8).prop_map(|(i, kind)| Step::Mismatch(i, kind)),
+                3 => (0..120u64).prop_map(Step::Advance),
+                3 => (0..3_000u64).prop_map(Step::Advance),
+                2 => (0..40_000u64).prop_map(Step::Advance),
+                1 => Just(Step::Shutdown),
+            ]
+        }
+
+        fn pick<T: Clone>(items: impl IntoIterator<Item = T>, index: usize) -> Option<T> {
+            let items: Vec<T> = items.into_iter().collect();
+            if items.is_empty() {
+                None
+            } else {
+                Some(items[index % items.len()].clone())
+            }
+        }
+
+        /// The I/O the task would hold, by generation, and what the machine told so far.
+        #[derive(Default)]
+        struct World {
+            attempts: BTreeSet<Generation>,
+            sessions: BTreeSet<Generation>,
+            identifications: BTreeMap<Generation, Vec<String>>,
+            searches: BTreeSet<Generation>,
+            cast_attempts: BTreeSet<Generation>,
+            casts: BTreeSet<Generation>,
+            issued: BTreeSet<Generation>,
+            remote_end: Option<Instant>,
+            cast_end: Option<Instant>,
+            link: Option<Link>,
+            presented: bool,
+            wanted: bool,
+            /// The machine stopped after a rejection, and no wake or new identity came since.
+            blocked: bool,
+            ended: bool,
+        }
+
+        impl World {
+            fn is_live(&self, generation: Generation) -> bool {
+                self.attempts.contains(&generation)
+                    || self.sessions.contains(&generation)
+                    || self.identifications.contains_key(&generation)
+                    || self.searches.contains(&generation)
+                    || self.cast_attempts.contains(&generation)
+                    || self.casts.contains(&generation)
+            }
+
+            fn remote_live(&self) -> BTreeSet<Generation> {
+                self.attempts.union(&self.sessions).copied().collect()
+            }
+
+            fn cast_live(&self) -> BTreeSet<Generation> {
+                self.cast_attempts.union(&self.casts).copied().collect()
+            }
+
+            /// Checks the effects of one event against the invariants of the design's
+            /// verification target, and records what they started and stopped.
+            fn apply(&mut self, effects: &[Effect], now: Instant) -> Result<(), TestCaseError> {
+                for effect in effects {
+                    match effect {
+                        Effect::Link(link) => {
+                            prop_assert_ne!(self.link, Some(*link), "a link repeated");
+                            self.link = Some(*link);
+                        }
+                        Effect::Connect { generation, .. } => {
+                            prop_assert!(self.wanted, "an attempt while not wanted");
+                            prop_assert!(!self.blocked, "an attempt while stopped");
+                            prop_assert!(
+                                self.remote_live().is_empty(),
+                                "a second attempt or connection: {:?}",
+                                self.remote_live()
+                            );
+                            if let Some(end) = self.remote_end {
+                                prop_assert!(now >= end + MIN_GAP, "less than 50 ms apart");
+                            }
+                            prop_assert!(self.issued.insert(*generation), "a generation reused");
+                            self.attempts.insert(*generation);
+                        }
+                        Effect::Stop { generation } => {
+                            prop_assert!(self.is_live(*generation), "a stop of nothing");
+                            if self.attempts.remove(generation) | self.sessions.remove(generation) {
+                                self.remote_end = Some(now);
+                            }
+                            if self.cast_attempts.remove(generation) | self.casts.remove(generation)
+                            {
+                                self.cast_end = Some(now);
+                            }
+                            self.identifications.remove(generation);
+                            self.searches.remove(generation);
+                        }
+                        Effect::Identify {
+                            generation,
+                            address,
+                        } => {
+                            self.issued.insert(*generation);
+                            self.identifications
+                                .entry(*generation)
+                                .or_default()
+                                .push(address.clone());
+                        }
+                        Effect::Search { generation } => {
+                            prop_assert!(self.wanted, "a search while not wanted");
+                            prop_assert!(self.searches.is_empty(), "two searches at once");
+                            prop_assert!(self.issued.insert(*generation), "a generation reused");
+                            self.searches.insert(*generation);
+                        }
+                        Effect::Present(present) => match present {
+                            Present::Connected(_) => {
+                                prop_assert!(!self.presented, "connected twice");
+                                self.presented = true;
+                            }
+                            Present::Report(_) => prop_assert!(self.presented),
+                            Present::Ended | Present::Released => {
+                                prop_assert!(self.presented, "an end without a connection");
+                                self.presented = false;
+                            }
+                        },
+                        Effect::Execute { generation, .. } => prop_assert!(
+                            self.sessions.contains(generation) || self.casts.contains(generation)
+                        ),
+                        Effect::OpenCast { generation, .. } => {
+                            prop_assert!(!self.sessions.is_empty(), "Google Cast without remote");
+                            prop_assert!(self.cast_live().is_empty(), "two Google Cast attempts");
+                            if let Some(end) = self.cast_end {
+                                prop_assert!(now >= end + MIN_GAP, "Google Cast within 50 ms");
+                            }
+                            prop_assert!(self.issued.insert(*generation), "a generation reused");
+                            self.cast_attempts.insert(*generation);
+                        }
+                        Effect::Store(_) | Effect::Answer { .. } | Effect::Notice(_) => {}
+                    }
+                }
+                Ok(())
+            }
+
+            /// What must hold between two events.
+            fn check(&self, m: &Machine, now: Instant) -> Result<(), TestCaseError> {
+                prop_assert!(m.deadline().is_none_or(|deadline| deadline > now));
+                if self.ended {
+                    prop_assert!(m.deadline().is_none());
+                    return Ok(());
+                }
+                prop_assert!(self.remote_live().len() <= 1);
+                prop_assert!(self.cast_live().len() <= 1);
+                prop_assert!(self.searches.len() <= 1);
+                prop_assert!(
+                    self.cast_live().is_empty() || !self.sessions.is_empty(),
+                    "Google Cast without the remote connection"
+                );
+                prop_assert_eq!(
+                    self.presented,
+                    self.link == Some(Link::Connected),
+                    "Link(Connected) and Present(Connected) out of step"
+                );
+                if !self.wanted {
+                    prop_assert!(
+                        !self.is_any_live(),
+                        "I/O left after the release: {:?}",
+                        self.issued
+                            .iter()
+                            .filter(|g| self.is_live(**g))
+                            .collect::<Vec<_>>()
+                    );
+                }
+                Ok(())
+            }
+
+            fn is_any_live(&self) -> bool {
+                self.issued
+                    .iter()
+                    .any(|generation| self.is_live(*generation))
+            }
+        }
+
+        fn target_of(identity: u8, address: u8, cast: bool, marked: bool, known: bool) -> Target {
+            Target {
+                address: [String::new(), ADDRESS.to_owned(), OTHER.to_owned()]
+                    [usize::from(address) % 3]
+                    .clone(),
+                identifier: ID.to_owned(),
+                identity: match identity {
+                    0 => None,
+                    1 => Some(Fingerprint(8)),
+                    _ => Some(FP),
+                },
+                cast,
+                needs_pairing: marked,
+                manufacturer_known: known,
+            }
+        }
+
+        /// Turns a step into the event the task would hand in, and records it in the world.
+        /// `None` when nothing fits the step; `Some((event, true))` for an event that must give
+        /// no effect.
+        fn event_of(
+            step: Step,
+            world: &mut World,
+            m: &Machine,
+            now: Instant,
+        ) -> Option<(Event, bool)> {
+            let event = match step {
+                Step::Use { wanted, woken } => {
+                    if wanted && (woken || !world.wanted) {
+                        world.blocked = false;
+                    }
+                    world.wanted = wanted;
+                    Event::Use { wanted, woken }
+                }
+                Step::Configure {
+                    identity,
+                    address,
+                    cast,
+                    marked,
+                    known,
+                } => {
+                    let target = target_of(identity, address, cast, marked, known);
+                    if target.identity != m.target.identity {
+                        world.blocked = false;
+                    }
+                    Event::Configured(target)
+                }
+                Step::Succeed(index) => {
+                    let generation = pick(world.attempts.iter().copied(), index)?;
+                    world.attempts.remove(&generation);
+                    world.sessions.insert(generation);
+                    Event::AttemptSucceeded {
+                        generation,
+                        info: info(),
+                    }
+                }
+                Step::Fail(index, kind) => {
+                    let generation = pick(world.attempts.iter().copied(), index)?;
+                    world.attempts.remove(&generation);
+                    world.remote_end = Some(now);
+                    Event::AttemptFailed {
+                        generation,
+                        kind: KINDS[kind],
+                    }
+                }
+                Step::End(index, kind) => {
+                    let generation = pick(world.sessions.iter().copied(), index)?;
+                    world.sessions.remove(&generation);
+                    world.remote_end = Some(now);
+                    Event::ConnectionEnded {
+                        generation,
+                        kind: KINDS[kind],
+                    }
+                }
+                Step::Report(index, power) => Event::Report {
+                    generation: pick(world.sessions.iter().copied(), index)?,
+                    report: Report {
+                        power,
+                        ..Report::default()
+                    },
+                },
+                Step::Identify(index, who) => {
+                    let pending = world
+                        .identifications
+                        .iter()
+                        .flat_map(|(g, list)| list.iter().map(|a| (*g, a.clone())));
+                    let (generation, address) = pick(pending, index)?;
+                    let list = world.identifications.get_mut(&generation)?;
+                    list.retain(|a| *a != address);
+                    if list.is_empty() {
+                        world.identifications.remove(&generation);
+                    }
+                    let identifier = match who {
+                        0 => Some(ID.to_owned()),
+                        1 => Some("112233445566".to_owned()),
+                        _ => None,
+                    };
+                    Event::Identified {
+                        generation,
+                        address,
+                        identifier,
+                    }
+                }
+                Step::SearchDone(index, list) => {
+                    let generation = pick(world.searches.iter().copied(), index)?;
+                    world.searches.remove(&generation);
+                    Event::SearchFinished {
+                        generation,
+                        addresses: list
+                            .into_iter()
+                            .map(|n| POOL[usize::from(n) % POOL.len()].to_owned())
+                            .collect(),
+                    }
+                }
+                Step::Command(cast) => Event::Command {
+                    id: CommandId(1),
+                    route: if cast { Route::Cast } else { Route::Remote },
+                },
+                Step::CastConnected(index) => {
+                    let generation = pick(world.cast_attempts.iter().copied(), index)?;
+                    world.cast_attempts.remove(&generation);
+                    world.casts.insert(generation);
+                    Event::CastConnected { generation }
+                }
+                Step::CastEnded(index) => {
+                    let generation = pick(world.cast_live(), index)?;
+                    world.cast_attempts.remove(&generation);
+                    world.casts.remove(&generation);
+                    world.cast_end = Some(now);
+                    Event::CastEnded { generation }
+                }
+                Step::Stale(index, kind) => {
+                    let stale = world
+                        .issued
+                        .iter()
+                        .copied()
+                        .filter(|g| !world.is_live(*g))
+                        .chain([Generation(u64::MAX / 2)]);
+                    let generation = pick(stale, index)?;
+                    return Some((late(generation, kind), true));
+                }
+                Step::Mismatch(index, kind) => {
+                    // A live generation with an event of another part.
+                    let (generation, event) = match kind {
+                        0 => (pick(world.sessions.iter().copied(), index)?, 0),
+                        1 => (pick(world.cast_live(), index)?, 0),
+                        2 => (pick(world.attempts.iter().copied(), index)?, 2),
+                        3 => (pick(world.cast_live(), index)?, 3),
+                        4 => (pick(world.remote_live(), index)?, 6),
+                        _ => (pick(world.remote_live(), index)?, 7),
+                    };
+                    return Some((late(generation, event), true));
+                }
+                Step::Advance(_) => Event::Tick,
+                Step::Shutdown => Event::Shutdown,
+            };
+            Some((event, false))
+        }
+
+        /// An event of this generation, of one of the kinds that carry one.
+        fn late(generation: Generation, kind: u8) -> Event {
+            match kind {
+                0 => Event::AttemptSucceeded {
+                    generation,
+                    info: info(),
+                },
+                1 => Event::AttemptFailed {
+                    generation,
+                    kind: ErrorKind::IdentityRejected,
+                },
+                2 => Event::ConnectionEnded {
+                    generation,
+                    kind: ErrorKind::Lost,
+                },
+                3 => Event::Report {
+                    generation,
+                    report: Report {
+                        power: Some(true),
+                        ..Report::default()
+                    },
+                },
+                4 => identified(generation, OTHER, Some(ID)),
+                5 => Event::SearchFinished {
+                    generation,
+                    addresses: vec![OTHER.to_owned()],
+                },
+                6 => Event::CastConnected { generation },
+                _ => Event::CastEnded { generation },
+            }
+        }
+
+        /// A jitter from a seed, in `0.0..1.0`.
+        fn jitter_from(mut seed: u64) -> impl FnMut() -> f64 + Send + 'static {
+            move || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed >> 11) as f64 / (1_u64 << 53) as f64
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig {
+                cases: 10_000,
+                failure_persistence: None,
+                ..ProptestConfig::default()
+            })]
+
+            /// The invariants of the design's verification target over random sequences of
+            /// events and time steps.
+            #[test]
+            fn the_machine_keeps_its_invariants(
+                seed in 1..u64::MAX,
+                cast in any::<bool>(),
+                marked in proptest::bool::weighted(0.2),
+                steps in proptest::collection::vec(step(), 0..100),
+            ) {
+                let mut now = Instant::now();
+                let mut m = Machine::new(target_of(2, 1, cast, marked, true), jitter_from(seed));
+                let mut world = World::default();
+                for step in steps {
+                    if let Step::Advance(ms) = step {
+                        now += Duration::from_millis(ms);
+                    }
+                    let shutdown = matches!(step, Step::Shutdown);
+                    let Some((event, inert)) = event_of(step, &mut world, &m, now) else {
+                        continue;
+                    };
+                    let effects = m.on_event(event.clone(), now);
+                    if world.ended || inert {
+                        prop_assert_eq!(effects, Vec::new(), "{:?} gave effects", event);
+                    } else {
+                        world.apply(&effects, now)?;
+                    }
+                    if shutdown {
+                        world.ended = true;
+                    }
+                    if matches!(m.remote, Remote::Stopped) {
+                        world.blocked = true;
+                    }
+                    world.check(&m, now)?;
+                }
+            }
+        }
     }
 }
