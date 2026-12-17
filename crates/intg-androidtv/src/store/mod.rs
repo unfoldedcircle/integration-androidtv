@@ -120,8 +120,8 @@ impl TvStore {
     ///   and stored in one write. Nothing is stored when it cannot be read or has no TV.
     /// - Neither: no TV, nothing stored.
     ///
-    /// It also starts the deletion of the Python driver's files when the user removes the TVs
-    /// they belong to (design D14), for as long as the store exists.
+    /// It also starts the deletion of each Python file once no stored TV uses it any more
+    /// (design D14), for as long as the store exists.
     ///
     /// # Errors
     ///
@@ -143,7 +143,7 @@ impl TvStore {
                 set_aside(&path, file).await?
             }
         };
-        tokio::spawn(python::delete_with_removed_tvs(
+        tokio::spawn(python::delete_unused_files(
             config_dir.to_owned(),
             devices.clone(),
         ));

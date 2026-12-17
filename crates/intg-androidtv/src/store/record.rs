@@ -284,8 +284,12 @@ impl Tv {
         &mut self.options
     }
 
-    /// Sets or removes the identity.
+    /// Sets or removes the identity. Another identity than the stored one drops the names of
+    /// the Python files: the TV no longer uses them (design D14).
     pub fn set_identity(&mut self, identity: Option<StoredIdentity>) {
+        if self.identity != identity {
+            self.python_files.clear();
+        }
         self.identity = identity;
     }
 
@@ -314,8 +318,8 @@ impl Tv {
     /// - The mark: the setup's after a new pairing (another identity than the stored one),
     ///   else as the address.
     /// - Name, options, identity: the setup's.
-    /// - The names of the Python files: the stored ones; they belong to the TV, not to the
-    ///   setup.
+    /// - The names of the Python files: the stored ones while the setup's identity is the
+    ///   stored one, else the setup's; a new pairing does not use them (design D14).
     /// - Unknown members: the stored ones, with those of the setup over them.
     #[must_use]
     pub fn merge(before: Option<&Tv>, stored: &Tv, edited: Tv) -> Tv {
@@ -338,6 +342,11 @@ impl Tv {
         } else {
             stored.needs_pairing
         };
+        let python_files = if edited.identity == stored.identity {
+            stored.python_files.clone()
+        } else {
+            edited.python_files
+        };
         let mut unknown = stored.unknown.clone();
         unknown.extend(edited.unknown);
         Tv {
@@ -349,7 +358,7 @@ impl Tv {
             needs_pairing,
             options: edited.options,
             identity: edited.identity,
-            python_files: stored.python_files.clone(),
+            python_files,
             unknown,
         }
     }
@@ -797,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_keeps_unknown_members_and_python_files_of_the_stored_tv() {
+    fn merge_keeps_unknown_members_and_the_python_files_of_the_same_identity() {
         let mut stored = full();
         stored["later"] = json!(1);
         stored["both"] = json!("stored");
@@ -814,6 +823,33 @@ mod tests {
             merged.python_files(),
             ["androidtv_AABBCCDDEEFF_remote_cert.pem"]
         );
+    }
+
+    #[test]
+    fn a_new_identity_drops_the_python_files() {
+        let stored = read(full());
+        assert_eq!(stored.python_files().len(), 1);
+
+        // The same identity keeps them.
+        let mut same = stored.clone();
+        same.set_identity(Some(pkcs1()));
+        assert_eq!(same.python_files(), stored.python_files());
+        let merged = Tv::merge(Some(&stored), &stored, same);
+        assert_eq!(merged.python_files(), stored.python_files());
+
+        // A new pairing, also when the setup built the TV from the stored one.
+        let mut paired = stored.clone();
+        paired.set_identity(Some(pkcs8().clone()));
+        assert!(paired.python_files().is_empty());
+        let merged = Tv::merge(Some(&stored), &stored, paired);
+        assert!(merged.python_files().is_empty());
+        assert_eq!(merged.identity(), Some(pkcs8()));
+        let merged = Tv::merge(None, &stored, Tv::new("AABBCCDDEEFF"));
+        assert!(merged.python_files().is_empty());
+
+        let mut removed = stored.clone();
+        removed.set_identity(None);
+        assert!(removed.python_files().is_empty());
     }
 
     #[test]
