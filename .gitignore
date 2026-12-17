@@ -9,6 +9,9 @@ config.json
 # Identities are secrets and never committed. The exception is test data.
 *.pem
 !/crates/androidtv-remote/tests/data/*.pem
+# The invented configuration directories of the Python driver that the import is tested with.
+!/crates/intg-androidtv/tests/fixtures/python/*/config.json
+!/crates/intg-androidtv/tests/fixtures/python/*/*.pem
 
 ### Left over from the Python driver
 # A checkout that is switched between `main` and this branch keeps these untracked directories.

@@ -1,0 +1,1 @@
+[{"id": "0A1B2C3D4E02", "name": "Living room TV", "address": "192.0.2.21", "manufacturer": "NVIDIA", "model": "SHIELD Android TV", "auth_error": false}, {"id": "0A1B2C3D4E03", "name": "Bedroom TV", "address": "192.0.2.22", "manufacturer": "onn", "model": "4K Streaming Box", "auth_error": true}]

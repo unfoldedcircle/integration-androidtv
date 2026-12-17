@@ -558,3 +558,73 @@ Verification target:
 - **SDK issues**, filed: integration-rust-sdk#167 (a check of a backup before it is restored) and
   integration-rust-sdk#168 (the backup note does not say that a backup can hold credentials).
   Neither blocks M3b.
+
+## Deviations found while implementing
+
+Found while implementing tasks 1.2 to 6.3 (branch `impl/m3b`), against the SDK at `b4295f0`.
+
+**Does not fit, needs a decision:**
+
+- **The spec scenario "Reset" is not met by D14** (task 5.3 stays open). The SDK's reset is a
+  first setup that stores the newly paired TVs in place of all others in one write
+  (`setup/devices/runner.rs:826`, `:844`, `replace_merged`); the list never becomes empty and
+  the driver is not told that it was a reset. So after a reset the removed TVs' own identity
+  files are deleted (their `Removed`), but `config.json`, the shared pair and the files of a TV
+  paired again under its identifier stay until the last TV is removed. Ways out, for the
+  maintainers: (a) an SDK change that lets the driver know of a reset, (b) the rule "when no
+  imported TV is left" instead of "when the list is empty" (it deletes `config.json` while TVs
+  paired in the Rust driver remain, so the requirement's "only … when the user resets or removes
+  the last TV" changes), (c) narrowing the scenario to the last TV removed. The scenarios "A
+  removed TV" and "A TV added in the Rust driver", the last TV removed, foreign files and links,
+  and a file that cannot be deleted are implemented and tested.
+
+**Decided while implementing, within the design:**
+
+- **The backup tests use the Remote simulator, not `SetupScript`** (D13, task 6.3). `SetupScript`
+  records the ids of a page's fields but not their values, so the text of the backup page cannot
+  be read with it. `tests/backup.rs` runs the standard flow through `RemoteSimulator` and reads
+  `uc.config` from `driver_setup_change`, as the Remote gets it.
+- **Task 6.4 is not done.** The simulated TV is still a test file of the protocol crate
+  (`crates/androidtv-remote/tests/fake_tv.rs`), not usable from the driver crate without copying
+  it; M3a moves it into a crate. Until then the protocol crate's own test
+  `an_identity_stored_by_the_python_driver_connects` covers the PKCS#1 key form.
+- **Which files a TV records** (D6, D14): a TV's own identity files whenever they exist, also when
+  they do not load (the Python driver deleted them with the TV as well); the shared pair only for
+  the TV that takes it. `merge` takes `python_files` from the stored TV (D10 names no rule): they
+  belong to the TV, so a TV paired again in this driver still takes them along when it is
+  removed.
+- **Only names of the Python driver are deleted, only plain file names are read** (D6, D14).
+  `python_files` travels in a backup, so a restored text could name any file: a recorded name is
+  deleted only if it is `androidtv_<id>_remote_cert.pem`, `…_key.pem` or one of the shared pair,
+  without a directory. A TV identifier that would put a directory into an identity file name
+  reads no file at the import.
+- **Lenient reading of the own file** (D3): a member of the wrong type takes its default and is
+  not kept as an unknown member (it would be written twice); an `identity` without both texts is
+  absent; an empty `name` reads as the identifier, like a missing one. Only a missing `id`, or one
+  that is not a text, makes the file unreadable.
+- **The empty list after a set-aside is stored with `ConfigStore::store`** (D7). `DeviceStore`
+  writes nothing when the list does not change, and an empty store replaced by an empty list does
+  not change; `ConfigStore` is the SDK's own atomic write of the same file.
+- **The own file that can neither be read nor renamed stops the driver also when its content is
+  damaged** (`ConfigError::Format`), not only for `ConfigError::Io` (D5 table): storing the empty
+  list would replace the damaged file the set-aside was to keep.
+- **The deletion of D14 runs in a task that holds a clone of the device store** for as long as
+  the driver runs, to tell whether the list is empty after a removal. `DeviceChanges::next`
+  therefore never returns `None` while the driver runs.
+- **The tests capture the log with a minimal `tracing` subscriber** of their own, instead of a
+  dependency on `tracing-subscriber` for the driver crate.
+- **The CSA's references to the protocol crate moved**: `Identity::from_pem` is at
+  `crates/androidtv-remote/src/identity.rs:123` and `generate` at `:76`; since #216 `from_pem`
+  refuses a key that does not belong to its certificate (as Open Questions says). The references
+  into the SDK are unchanged.
+
+**The API of D9 as built.** The names and signatures of D9 are kept. Added: `Tv::new(id)`, the
+setters `set_name`, `set_address`, `set_manufacturer`, `set_model`, `set_needs_pairing`,
+`options_mut`, `set_identity`, and `Tv::python_files()`; `Options` with the public flags
+`cast_media_info`, `cast_volume`, `internet_metadata`, `voice` and `volume_step()` /
+`set_volume_step()` (outside 1–50 it becomes 10); `Changed::any()`; `DeviceInfo { manufacturer,
+model, voice: Option<bool> }`; `StoreError::path()`; the constants `FILE_NAME`,
+`DEFAULT_VOLUME_STEP`, `VOLUME_STEPS`. `IdentityError` is the protocol crate's `Error`. The
+`bool` of the in-place updates means "the stored TV changed" (false for an unknown identifier, an
+unchanged value, or an identity that is no longer stored). `Opened` is `#[non_exhaustive]`; a
+damaged Python list and a failed write of the import give `Opened::Empty`.
