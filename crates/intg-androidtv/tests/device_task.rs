@@ -1,4 +1,4 @@
-//! The task of a TV with the SDK's Remote simulator (design D10, D15 of the change
+//! The task of a TV with the SDK's test client `RemoteSimulator` (design D10, D15 of the change
 //! device-connection): against a network scripted in memory, with the clock paused only around
 //! the waits, and against the simulated TV over TLS.
 //!

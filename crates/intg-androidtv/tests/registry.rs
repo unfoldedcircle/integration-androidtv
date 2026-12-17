@@ -1,4 +1,4 @@
-//! The registry of the device tasks with the SDK's Remote simulator and a store in a directory
+//! The registry of the device tasks with the SDK's test client `RemoteSimulator` and a store in a directory
 //! of its own (design D12 of the change device-connection), and the driver as a program.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
