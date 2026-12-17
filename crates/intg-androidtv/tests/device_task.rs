@@ -10,9 +10,13 @@ mod support;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use androidtv_remote::keycode::Direction;
 use fake_tv::{Rejection, SimulatedTv, TvConfig};
-use intg_androidtv::device::commands::{self, CommandQueues};
+use intg_androidtv::device::commands::{
+    self, Command, CommandError, CommandQueues, DeviceCommands, Run, Step,
+};
 use intg_androidtv::device::network::{Network, TvNetwork};
+use intg_androidtv::device::registry::{Devices, STOP_LIMIT};
 use intg_androidtv::device::task::DeviceTask;
 use intg_androidtv::device::view::DeviceHooks;
 use intg_androidtv::store::{Tv, TvStore};
@@ -36,6 +40,7 @@ struct Tvs {
     store: TvStore,
     hooks: TestHooks,
     targets: HashMap<String, watch::Sender<Tv>>,
+    commands: HashMap<String, DeviceCommands>,
     _queues: Vec<CommandQueues>,
     _dir: TestDir,
 }
@@ -58,10 +63,12 @@ impl Tvs {
         let network = network(&driver);
         let hooks = TestHooks::default();
         let mut targets = HashMap::new();
+        let mut all_commands = HashMap::new();
         let mut queues = Vec::new();
         for tv in tvs {
             let device = driver.handle.add_device(tv.id()).await.expect("a device");
             let (commands, queue) = commands::channel();
+            all_commands.insert(tv.id().to_owned(), commands.clone());
             add_entities(&device, &tv, commands).await;
             let (target, target_rx) = watch::channel(tv.clone());
             let task = DeviceTask::new(
@@ -70,7 +77,7 @@ impl Tvs {
                 queue.open(),
                 store.clone(),
                 network.clone(),
-                hooks.view(&tv),
+                hooks.view(&tv.id().to_owned()),
             )
             .with_jitter(|| 0.0);
             tokio::spawn(task.run());
@@ -82,6 +89,7 @@ impl Tvs {
             store,
             hooks,
             targets,
+            commands: all_commands,
             _queues: queues,
             _dir: dir,
         }
@@ -89,6 +97,19 @@ impl Tvs {
 
     async fn remote(&self, ids: &[&str]) -> RemoteSimulator {
         remote(&self.driver, ids).await
+    }
+
+    /// Sends a command to the task of a TV; the result says when it was answered.
+    fn send(
+        &self,
+        id: &str,
+        command: Command,
+    ) -> tokio::task::JoinHandle<(Result<(), CommandError>, Instant)> {
+        let commands = self.commands[id].clone();
+        tokio::spawn(async move {
+            let result = commands.send(command).await;
+            (result, Instant::now())
+        })
     }
 
     fn stored(&self, id: &str) -> Tv {
@@ -514,5 +535,292 @@ async fn the_simulated_tv_that_rejects_the_identity_is_marked() {
     assert_eq!(record.pairing_requests, 0, "{record:?}");
     assert_eq!(push(&mut remote, &id).await, 409);
     assert_eq!(current(&mut remote, &id).await, "UNAVAILABLE");
+    tvs.driver.stop().await;
+}
+
+// The sequencer in the task (ADR 0009, design D7 of the change media-player).
+
+const LONG_PRESS: Duration = Duration::from_millis(800);
+
+fn press(key: &str, direction: Direction) -> Step {
+    Step::Send(Command::Key {
+        key: key.parse().expect("a key"),
+        direction,
+    })
+}
+
+/// A long press of `key` held for `hold`, as the planning makes it.
+fn long(key: &str, hold: Duration) -> Command {
+    Command::Run(Run::new(vec![
+        press(key, Direction::StartLong),
+        Step::Wait(hold),
+        press(key, Direction::EndLong),
+    ]))
+}
+
+fn one(key: &str, direction: Direction) -> Command {
+    Command::Run(Run::new(vec![press(key, direction)]))
+}
+
+const START_CENTER: &str = "key 23 START_LONG";
+const END_CENTER: &str = "key 23 END_LONG";
+const START_FF: &str = "key 90 START_LONG";
+const END_FF: &str = "key 90 END_LONG";
+
+/// A connected TV of the scripted network, used by a Remote.
+async fn connected(net: &ScriptedNetwork) -> (Tvs, RemoteSimulator) {
+    net.answer(A, Answer::Accept);
+    let tvs = Tvs::start(vec![tv(TV, A)], net).await;
+    let remote = tvs.remote(&[TV]).await;
+    net.wait_for(|r| r.open == 1).await;
+    (tvs, remote)
+}
+
+#[tokio::test]
+async fn a_long_press_is_its_start_and_its_end_800_ms_later_and_is_answered_after_the_end() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) = connected(&net).await;
+    tokio::time::pause();
+    let sent = tvs.send(TV, long("DPAD_CENTER", LONG_PRESS));
+    let record = net.wait_for(|r| r.at(END_CENTER).is_some()).await;
+    let (result, answered) = sent.await.expect("answered");
+    tokio::time::resume();
+    assert_eq!(result, Ok(()));
+    let (start, end) = (record.at(START_CENTER), record.at(END_CENTER));
+    let (Some(start), Some(end)) = (start, end) else {
+        panic!("{:?}", record.lines());
+    };
+    assert!(about(end - start, LONG_PRESS), "{:?}", end - start);
+    assert!(answered >= end);
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_second_command_waits_for_the_end_of_the_first() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) = connected(&net).await;
+    tokio::time::pause();
+    let first = tvs.send(TV, long("DPAD_CENTER", LONG_PRESS));
+    tokio::task::yield_now().await;
+    let second = tvs.send(TV, one("HOME", Direction::Short));
+    assert_eq!(second.await.expect("answered").0, Ok(()));
+    assert_eq!(first.await.expect("answered").0, Ok(()));
+    tokio::time::resume();
+    assert_eq!(
+        net.record().lines(),
+        [START_CENTER, END_CENTER, "key 3 SHORT"]
+    );
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn standby_during_a_long_press_ends_it_before_the_session_is_closed() {
+    let net = ScriptedNetwork::default();
+    let (tvs, mut remote) = connected(&net).await;
+    let sent = tvs.send(TV, long("DPAD_CENTER", Duration::from_secs(5)));
+    net.wait_for(|r| r.at(START_CENTER).is_some()).await;
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    net.wait_for(|r| r.open == 0).await;
+    assert_eq!(net.record().lines(), [START_CENTER, END_CENTER, "closed"]);
+    assert_eq!(
+        sent.await.expect("answered").0,
+        Err(CommandError::NotConnected)
+    );
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn standby_after_a_begin_ends_it_before_the_session_is_closed() {
+    let net = ScriptedNetwork::default();
+    let (tvs, mut remote) = connected(&net).await;
+    let begin = tvs.send(TV, one("MEDIA_FAST_FORWARD", Direction::StartLong));
+    assert_eq!(begin.await.expect("answered").0, Ok(()));
+    // Other commands pass while it is held.
+    let home = tvs.send(TV, one("HOME", Direction::Short));
+    assert_eq!(home.await.expect("answered").0, Ok(()));
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    net.wait_for(|r| r.open == 0).await;
+    assert_eq!(
+        net.record().lines(),
+        [START_FF, "key 3 SHORT", END_FF, "closed"]
+    );
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_removed_tv_ends_its_long_press_before_the_close_in_time() {
+    let net = ScriptedNetwork::default();
+    let (mut tvs, _remote) = connected(&net).await;
+    let _sent = tvs.send(TV, long("DPAD_CENTER", Duration::from_secs(5)));
+    net.wait_for(|r| r.at(START_CENTER).is_some()).await;
+    let removed = Instant::now();
+    // The registry drops the record of a removed TV: its task ends.
+    tvs.targets.remove(TV);
+    net.wait_within(STOP_LIMIT, |r| r.open == 0).await;
+    assert!(removed.elapsed() < STOP_LIMIT);
+    assert_eq!(net.record().lines(), [START_CENTER, END_CENTER, "closed"]);
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn stop_ends_a_begun_press_before_the_close_in_time() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Accept);
+    let dir = TestDir::new();
+    let (store, _) = TvStore::open(dir.path()).await.expect("a store");
+    store
+        .devices()
+        .replace(vec![tv(TV, A)])
+        .await
+        .expect("stored");
+    let driver = Driver::start().await;
+    let hooks = TestHooks::default();
+    let devices = Devices::start(driver.handle.clone(), store, hooks.clone(), net.clone());
+    let _remote = remote(&driver, &[TV]).await;
+    net.wait_for(|r| r.open == 1).await;
+    let begun = hooks
+        .commands(TV)
+        .send(one("MEDIA_FAST_FORWARD", Direction::StartLong))
+        .await;
+    assert_eq!(begun, Ok(()));
+
+    let stopped = Instant::now();
+    devices.stop().await;
+    assert!(stopped.elapsed() < STOP_LIMIT);
+    assert_eq!(net.record().lines(), [START_FF, END_FF, "closed"]);
+    driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_lost_connection_during_a_long_press_sends_nothing_more() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) = connected(&net).await;
+    let sent = tvs.send(TV, long("DPAD_CENTER", LONG_PRESS));
+    net.wait_for(|r| r.at(START_CENTER).is_some()).await;
+    net.session(0).end();
+    assert_eq!(
+        sent.await.expect("answered").0,
+        Err(CommandError::NotConnected)
+    );
+    net.wait_for(|r| r.attempts.len() == 2 && r.open == 1).await;
+    pass(Duration::from_secs(2)).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(net.record().lines(), [START_CENTER, "closed"]);
+    // A command on the new session is sent.
+    let home = tvs.send(TV, one("HOME", Direction::Short));
+    assert_eq!(home.await.expect("answered").0, Ok(()));
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_waiting_command_nobody_waits_for_is_not_sent() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) = connected(&net).await;
+    tokio::time::pause();
+    let first = tvs.send(TV, long("DPAD_CENTER", LONG_PRESS));
+    tokio::task::yield_now().await;
+    // The handler of the second stops waiting while the first is held, as after the SDK's
+    // deadline.
+    let commands = tvs.commands[TV].clone();
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(100),
+        commands.send(one("HOME", Direction::Short)),
+    )
+    .await;
+    assert!(dropped.is_err());
+    assert_eq!(first.await.expect("answered").0, Ok(()));
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::time::resume();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(net.record().lines(), [START_CENTER, END_CENTER]);
+    tvs.driver.stop().await;
+}
+
+// The sequencer against the simulated TV over TLS.
+
+/// The keys the simulated TV received, as `(code, direction)`.
+fn received(tv: &SimulatedTv) -> Vec<(i32, i32)> {
+    tv.record()
+        .keys
+        .iter()
+        .map(|press| (press.key_code, press.direction))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_directions_of_the_key_press_actions_reach_the_simulated_tv() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let id = tv.device_id();
+    let tvs = start_simulated(&tv).await;
+    let _remote = tvs.remote(&[&id]).await;
+    let wait = Duration::from_secs(5);
+    tokio::time::timeout(wait, tv.wait_for(|r| r.open == 1))
+        .await
+        .expect("connected");
+    let (short, start, end) = (
+        Direction::Short as i32,
+        Direction::StartLong as i32,
+        Direction::EndLong as i32,
+    );
+
+    let held = tvs.send(&id, long("DPAD_CENTER", Duration::from_millis(300)));
+    assert_eq!(held.await.expect("answered").0, Ok(()));
+    let double = Command::Run(Run::new(vec![
+        press("HOME", Direction::Short),
+        press("HOME", Direction::Short),
+    ]));
+    assert_eq!(tvs.send(&id, double).await.expect("answered").0, Ok(()));
+    for direction in [Direction::StartLong, Direction::EndLong] {
+        let command = one("MEDIA_FAST_FORWARD", direction);
+        assert_eq!(tvs.send(&id, command).await.expect("answered").0, Ok(()));
+    }
+    let link = Command::LaunchApp("netflix://".to_owned());
+    assert_eq!(tvs.send(&id, link).await.expect("answered").0, Ok(()));
+    let record = tokio::time::timeout(wait, tv.wait_for(|r| r.app_links.len() == 1))
+        .await
+        .expect("all arrived");
+    assert_eq!(
+        received(&tv),
+        [
+            (23, start),
+            (23, end),
+            (3, short),
+            (3, short),
+            (90, start),
+            (90, end)
+        ]
+    );
+    assert_eq!(record.app_links, ["netflix://"]);
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn the_simulated_tv_gets_the_end_of_a_begun_press_before_the_close() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let id = tv.device_id();
+    let tvs = start_simulated(&tv).await;
+    let mut remote = tvs.remote(&[&id]).await;
+    let wait = Duration::from_secs(5);
+    tokio::time::timeout(wait, tv.wait_for(|r| r.open == 1))
+        .await
+        .expect("connected");
+    let begin = one("MEDIA_FAST_FORWARD", Direction::StartLong);
+    assert_eq!(tvs.send(&id, begin).await.expect("answered").0, Ok(()));
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    tokio::time::timeout(wait, tv.wait_for(|r| r.open == 0))
+        .await
+        .expect("closed");
+    // What the TV received before the connection closed.
+    let (start, end) = (Direction::StartLong as i32, Direction::EndLong as i32);
+    assert_eq!(received(&tv), [(90, start), (90, end)]);
     tvs.driver.stop().await;
 }

@@ -9,11 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 _Changes in the next release_
 
 ### Added
-- Preview of the Rust rewrite: the driver connects to the configured TVs while a Remote uses them, and reconnects with one retry policy: at once after a wake, then with growing delays up to 30 seconds. It finds a TV at a new address by the identifier in its certificate, and marks a TV whose pairing was removed on the TV instead of retrying. The preview has no entities yet, so no Remote uses a TV.
+- Preview of the Rust rewrite: a media-player entity for each configured TV, with the identifier of the Python driver, so that activities, pages and button mappings keep working. It offers power (`on` and `off` only when needed, `toggle` always), the keys of the device's profile with short, long and double presses, the volume keys, apps by name, link or package, and the TV inputs. It shows the TV's state, the app in the foreground as source and title, the volume and mute, and the list of apps from the start. A long press is ended before the driver disconnects; a simple command of a profile with a name the Remote does not accept is left out and logged. Device profiles and the app list are files that ship with the driver.
+- Preview of the Rust rewrite: the driver connects to the configured TVs while a Remote uses them, and reconnects with one retry policy: at once after a wake, then with growing delays up to 30 seconds. It finds a TV at a new address by the identifier in its certificate, and marks a TV whose pairing was removed on the TV instead of retrying.
 - Preview of the Rust rewrite: the configured TVs are stored with their pairings in a file of the driver's own. On its first start in the configuration directory of the Python driver, it imports that driver's TVs and pairings once, without changing its files; each is deleted once no configured TV uses it any more. A damaged configuration is kept apart and the driver starts without TVs.
 - `atv-probe` 0.3.0: the `cast` command connects to the Google Cast receiver of a device (port 8009) without pairing, reports the TLS version and cipher suite, watches the receiver and media status, and can seek, set the volume and mute (`--seek`, `--volume`, `--mute`), for the device checks of the Google Cast client.
 - `atv-probe` 0.2.0: the `voice` command sends a spoken search from a WAV file and reports how long the TV takes to begin the voice session; `tls` names the TLS alert with which a TV refuses an unknown identity.
 - Preview of the Rust rewrite: an archive `Android TV (Preview)` (`androidtv_rs`) for every change of the `rust` branch, installable next to the Python driver. It starts and presents itself; it has no TV support yet.
+
+### Known issues
+- Preview of the Rust rewrite: Google Cast media information, setting the volume and seeking, app icons and the Android TV image come in later previews; `volume` and `seek` are answered "service unavailable".
+- Preview of the Rust rewrite: a TV whose volume range disappears while it is connected, for example when its sound moves to an AV receiver, keeps showing its last volume: the Integration API has no value for "no volume".
 
 ### Fixed
 - Protocol crate of the Rust rewrite: `Session::closed()` is cancel-safe. A wait for the end of a session that is dropped, for example in a `select!`, no longer loses why the session ended; every call returns the reason.

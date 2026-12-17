@@ -1,0 +1,225 @@
+{
+  "sources": [
+    {
+      "name": "YouTube",
+      "link": "https://www.youtube.com"
+    },
+    {
+      "name": "Prime Video",
+      "link": "https://app.primevideo.com"
+    },
+    {
+      "name": "Plex",
+      "link": "plex://"
+    },
+    {
+      "name": "Netflix",
+      "link": "netflix://"
+    },
+    {
+      "name": "HBO Max",
+      "link": "https://play.hbomax.com"
+    },
+    {
+      "name": "Max",
+      "link": "https://play.max.com"
+    },
+    {
+      "name": "Emby",
+      "link": "embyatv://tv.emby.embyatv/startapp"
+    },
+    {
+      "name": "Disney+",
+      "link": "https://www.disneyplus.com"
+    },
+    {
+      "name": "Apple TV",
+      "link": "https://tv.apple.com"
+    },
+    {
+      "name": "Spotify",
+      "link": "spotify://"
+    },
+    {
+      "name": "Ziggo",
+      "link": "ziggogo://"
+    },
+    {
+      "name": "Videoland",
+      "link": "videoland-v2://"
+    },
+    {
+      "name": "Steam Link",
+      "link": "steamlink://"
+    },
+    {
+      "name": "Waipu TV",
+      "link": "waipu://tv"
+    },
+    {
+      "name": "Magenta TV",
+      "link": "atv://de.telekom.magentatv"
+    },
+    {
+      "name": "Zattoo",
+      "link": "zattoo://zattoo.com"
+    },
+    {
+      "name": "Pluto TV",
+      "link": "https://pluto.tv/"
+    },
+    {
+      "name": "ARD Mediathek",
+      "link": "https://www.ardmediathek.de/"
+    },
+    {
+      "name": "ZDF Mediathek",
+      "link": "https://www.zdf.de/filme"
+    },
+    {
+      "name": "Kodi",
+      "link": "market://launch?id=org.xbmc.kodi"
+    },
+    {
+      "name": "1und1",
+      "link": "1und1tv://1und1.tv"
+    },
+    {
+      "name": "ARTE",
+      "link": "arte://display"
+    },
+    {
+      "name": "Google Play Store",
+      "link": "https://play.google.com/store/"
+    },
+    {
+      "name": "DVB-C/T/S",
+      "link": "market://launch?id=org.droidtv.playtv"
+    },
+    {
+      "name": "ATV Inputs",
+      "link": "market://launch?id=org.droidtv.channels"
+    },
+    {
+      "name": "ATV PlayFI",
+      "link": "market://launch?id=com.phorus.playfi.tv"
+    },
+    {
+      "name": "ATV Now on TV",
+      "link": "market://launch?id=org.droidtv.nettvrecommender"
+    },
+    {
+      "name": "ATV Media",
+      "link": "market://launch?id=org.droidtv.contentexplorer"
+    },
+    {
+      "name": "ATV Browser",
+      "link": "market://launch?id=com.vewd.core.browserui"
+    },
+    {
+      "name": "Quickline TV",
+      "link": "market://launch?id=ch.quickline.tv.uhd"
+    },
+    {
+      "name": "myCANAL",
+      "link": "market://launch?id=com.canal.android.canal"
+    }
+  ],
+  "packages": {
+    "com.google.android.backdrop": "Backdrop Daydream",
+    "com.google.android.apps.tv.dreamx": "Backdrop Daydream",
+    "com.android.systemui": "Android TV",
+    "com.google.android.tvlauncher": "Android TV",
+    "com.google.android.apps.tv.launcherx": "Android TV",
+    "com.spocky.projengmenu": "Projectivity Launcher",
+    "com.google.android.katniss": "Google app",
+    "com.google.android.gms": "Google Play services",
+    "com.android.vending": "Google Play Store",
+    "com.android.tv.settings": "Settings",
+    "com.spotify.tv.android": "Spotify",
+    "com.cbs.ca": "Paramount+",
+    "com.apple.android.music": "Apple Music",
+    "com.apple.atve.androidtv.appletv": "Apple TV",
+    "net.init7.tv": "TV7",
+    "com.zattoo.player": "Zattoo",
+    "com.swisscom.tv2": "Swisscom blue TV",
+    "ch.srgssr.playsuisse.tv": "Play Suisse",
+    "ch.srf.mobile.srfplayer": "Play SRF",
+    "com.nousguide.android.rbtv": "Red Bull TV",
+    "tv.arte.plus7": "ARTE",
+    "com.google.android.videos": "Google TV",
+    "tv.wuaki": "Rakuten TV",
+    "homedia.sky.sport": "SKY",
+    "com.teamsmart.videomanager.tv": "SmartTube",
+    "com.nathnetwork.supersmart": "SuperSmart",
+    "nl.rtl.videoland.v2": "Videoland",
+    "com.disney.disneyplus": "Disney+",
+    "com.netflix.ninja": "Netflix",
+    "org.jellyfin.androidtv": "Jellyfin",
+    "com.discovery.dplay": "discovery+",
+    "com.talpa.kijk": "KIJK",
+    "nl.newfaithnetwork.app": "New Faith Network",
+    "nl.uitzendinggemist": "NPO Start",
+    "com.valvesoftware.steamlink": "Steam Link",
+    "org.videolan.vlc": "VLC",
+    "com.ziggo.tv": "Ziggo",
+    "com.hbo.hbonow": "HBO Max",
+    "com.wbd.stream": "Max",
+    "de.swr.avp.ard.tv": "ARD Mediathek",
+    "com.zdf.android.mediathek": "ZDF Mediathek",
+    "de.exaring.waipu": "Waipu TV",
+    "de.telekom.magentatv.tv": "Magenta TV",
+    "tv.pluto.android": "Pluto TV",
+    "com.nvidia.ota": "System upgrade",
+    "org.droidtv.playtv": "DVB-C/T/S",
+    "ch.quickline.tv.uhd": "Quickline TV"
+  },
+  "name_parts": [
+    {
+      "part": "youtube",
+      "name": "YouTube"
+    },
+    {
+      "part": "videomanager",
+      "name": "YouTube"
+    },
+    {
+      "part": "amazonvideo",
+      "name": "Prime Video"
+    },
+    {
+      "part": "apple",
+      "name": "Apple TV"
+    },
+    {
+      "part": "plex",
+      "name": "Plex"
+    },
+    {
+      "part": "kodi",
+      "name": "Kodi"
+    },
+    {
+      "part": "emby",
+      "name": "Emby"
+    },
+    {
+      "part": "dune",
+      "name": "Dune HD"
+    },
+    {
+      "part": "einsundeins",
+      "name": "1und1"
+    }
+  ],
+  "home_screens": [
+    "com.android.systemui",
+    "com.google.android.tvlauncher",
+    "com.google.android.apps.tv.launcherx",
+    "com.spocky.projengmenu"
+  ],
+  "screensavers": [
+    "com.google.android.backdrop",
+    "com.google.android.apps.tv.dreamx"
+  ]
+}

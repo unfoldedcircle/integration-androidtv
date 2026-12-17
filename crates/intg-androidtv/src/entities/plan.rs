@@ -1,0 +1,211 @@
+//! The planning of a resolved command into a run for the sequencer (`command-mapping` "Key press
+//! actions", `power-and-volume`; design D6 of the change media-player). Pure: every step and
+//! every wait is planned before anything is sent, and the device task carries the run out (ADR
+//! 0009 item 5: no handler sleeps between key presses).
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+use std::time::Duration;
+
+use androidtv_remote::keycode::Direction;
+
+use super::resolve::{Power, Resolved};
+use super::state::PlayerState;
+use crate::apps::Target;
+use crate::device::commands::{Command, Run, Step};
+use crate::profiles::{Action, Mapping};
+
+/// How long a `LONG` action holds its key until the remote entity (M3d) makes it a setting of the
+/// TV: the 0.8 s of the Python driver.
+pub const LONG_PRESS_DEFAULT: Duration = Duration::from_millis(800);
+
+/// The run of a resolved command for a TV in `state`, with `long_press` for a `LONG` action.
+///
+/// `on` sends its key unless the TV last reported that it is on, `off` only when it did; `toggle`
+/// and the volume commands always. A command with nothing to send is a run of one
+/// [`Step::Check`], so that it is still answered "not connected" when the TV cannot be reached.
+#[must_use]
+pub fn plan(resolved: Resolved, state: &PlayerState, long_press: Duration) -> Run {
+    let on = state.power() == Some(true);
+    let steps = match resolved {
+        Resolved::Power(Power::On, _) if on => vec![Step::Check],
+        Resolved::Power(Power::Off, _) if !on => vec![Step::Check],
+        resolved => presses(resolved.mapping(), long_press),
+    };
+    Run::new(steps)
+}
+
+/// The steps of a key and its action.
+#[must_use]
+pub fn presses(mapping: Mapping, long_press: Duration) -> Vec<Step> {
+    let Mapping { key, action } = mapping;
+    let press = |direction| Step::Send(Command::Key { key, direction });
+    match action {
+        Action::Short => vec![press(Direction::Short)],
+        Action::DoubleClick => vec![press(Direction::Short), press(Direction::Short)],
+        Action::Long => vec![
+            press(Direction::StartLong),
+            Step::Wait(long_press),
+            press(Direction::EndLong),
+        ],
+        Action::Begin => vec![press(Direction::StartLong)],
+        Action::End => vec![press(Direction::EndLong)],
+    }
+}
+
+/// The run of `select_source` (`app-launching`): a link or package to open, or one short press of
+/// the key of a TV input.
+#[must_use]
+pub fn select_source(target: Target) -> Run {
+    let command = match target {
+        Target::LaunchApp(link) => Command::LaunchApp(link),
+        Target::Key(key) => Command::Key {
+            key,
+            direction: Direction::Short,
+        },
+    };
+    Run::new(vec![Step::Send(command)])
+}
+
+#[cfg(test)]
+mod tests {
+    use androidtv_remote::keycode::KeyCode;
+
+    use super::*;
+    use crate::apps::Apps;
+    use crate::device::machine::Report;
+    use crate::entities::resolve::{Volume, resolve};
+    use crate::profiles::{Profile, key_name};
+
+    fn key(name: &str) -> KeyCode {
+        key_name(name).expect("a key")
+    }
+
+    fn send(name: &str, direction: Direction) -> Step {
+        Step::Send(Command::Key {
+            key: key(name),
+            direction,
+        })
+    }
+
+    /// A state the TV reported: power on, off, or nothing yet.
+    fn state(power: Option<bool>) -> PlayerState {
+        let apps = Apps::built_in();
+        let mut state = PlayerState::new(apps.source_list());
+        if let Some(power) = power {
+            let report = Report {
+                power: Some(power),
+                ..Report::default()
+            };
+            state.report(&report, &apps);
+        }
+        state
+    }
+
+    fn mapping(name: &str, action: Action) -> Mapping {
+        Mapping {
+            key: key(name),
+            action,
+        }
+    }
+
+    #[test]
+    fn each_action_has_its_steps() {
+        let long = |wait| {
+            vec![
+                send("DPAD_CENTER", Direction::StartLong),
+                Step::Wait(wait),
+                send("DPAD_CENTER", Direction::EndLong),
+            ]
+        };
+        let center = |action| Resolved::Key(mapping("DPAD_CENTER", action));
+        let on = state(Some(true));
+        let steps = |resolved, long_press| plan(resolved, &on, long_press).steps().to_vec();
+        assert_eq!(
+            steps(center(Action::Short), LONG_PRESS_DEFAULT),
+            [send("DPAD_CENTER", Direction::Short)]
+        );
+        assert_eq!(
+            steps(center(Action::DoubleClick), LONG_PRESS_DEFAULT),
+            [
+                send("DPAD_CENTER", Direction::Short),
+                send("DPAD_CENTER", Direction::Short)
+            ]
+        );
+        assert_eq!(
+            steps(center(Action::Long), LONG_PRESS_DEFAULT),
+            long(Duration::from_millis(800))
+        );
+        assert_eq!(
+            steps(center(Action::Long), Duration::from_millis(1500)),
+            long(Duration::from_millis(1500))
+        );
+        assert_eq!(
+            steps(center(Action::Begin), LONG_PRESS_DEFAULT),
+            [send("DPAD_CENTER", Direction::StartLong)]
+        );
+        assert_eq!(
+            steps(center(Action::End), LONG_PRESS_DEFAULT),
+            [send("DPAD_CENTER", Direction::EndLong)]
+        );
+    }
+
+    #[test]
+    fn on_and_off_send_the_power_key_only_when_needed() {
+        let profile = Profile::built_in_default();
+        let power = [send("POWER", Direction::Short)];
+        let check = [Step::Check];
+        let rows: [(&str, Option<bool>, &[Step]); 9] = [
+            ("on", Some(true), &check),
+            ("on", Some(false), &power),
+            // Not reported yet: `on` sends the key, `off` nothing (D-PV-1).
+            ("on", None, &power),
+            ("off", Some(true), &power),
+            ("off", Some(false), &check),
+            ("off", None, &check),
+            ("toggle", Some(true), &power),
+            ("toggle", Some(false), &power),
+            ("toggle", None, &power),
+        ];
+        for (command, power, expected) in rows {
+            let resolved = resolve(&profile, command).expect("resolved");
+            let run = plan(resolved, &state(power), LONG_PRESS_DEFAULT);
+            assert_eq!(run.steps(), expected, "{command} with {power:?}");
+        }
+    }
+
+    #[test]
+    fn volume_keys_are_one_press_each() {
+        let profile = Profile::built_in_default();
+        for (command, kind, code) in [
+            ("volume_up", Volume::Up, "VOLUME_UP"),
+            ("volume_down", Volume::Down, "VOLUME_DOWN"),
+            ("mute_toggle", Volume::MuteToggle, "VOLUME_MUTE"),
+        ] {
+            let resolved = resolve(&profile, command).expect("resolved");
+            assert!(matches!(resolved, Resolved::Volume(k, _) if k == kind));
+            let run = plan(resolved, &state(Some(true)), LONG_PRESS_DEFAULT);
+            assert_eq!(run.steps(), [send(code, Direction::Short)]);
+        }
+    }
+
+    #[test]
+    fn sources_are_a_link_or_the_key_of_an_input() {
+        let apps = Apps::built_in();
+        assert_eq!(
+            select_source(apps.select("HDMI 2")).steps(),
+            [send("TV_INPUT_HDMI_2", Direction::Short)]
+        );
+        assert_eq!(
+            select_source(apps.select("Netflix")).steps(),
+            [Step::Send(Command::LaunchApp("netflix://".to_owned()))]
+        );
+        assert_eq!(
+            select_source(apps.select("org.jellyfin.androidtv")).steps(),
+            [Step::Send(Command::LaunchApp(
+                "org.jellyfin.androidtv".to_owned()
+            ))]
+        );
+    }
+}
