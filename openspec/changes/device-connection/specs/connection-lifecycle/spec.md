@@ -75,3 +75,33 @@ completed first.
 - **GIVEN** the driver waits 30 seconds for the next attempt to a TV that got a new address
 - **WHEN** the search finds the TV at the new address
 - **THEN** the driver connects to the new address without waiting for the rest of the delay
+
+### Requirement: A TV without a usable identity is not connected
+
+The driver SHALL make no connection attempt to a TV that has no stored identity, or one that
+cannot be used, until the TV is paired again. While a Remote uses such a TV, its entities SHALL
+be "unavailable", and its commands SHALL be answered with "conflict".
+
+#### Scenario: Imported without its identity
+
+- **GIVEN** a TV taken over from the Python driver without its identity files
+- **WHEN** a Remote uses it
+- **THEN** no connection attempt is made, its entities are "unavailable" and a command is answered with "conflict"
+
+#### Scenario: Paired again
+
+- **GIVEN** a used TV without a usable identity
+- **WHEN** the TV is paired again in the setup
+- **THEN** the driver connects to it at once
+
+### Requirement: A TV without an address is searched at once
+
+When a Remote uses a TV whose stored address is empty, the driver SHALL search the network for it
+at once, and then every 30 seconds, as for a TV with a new address. Its entities SHALL be
+"unavailable" until the TV is found and connected.
+
+#### Scenario: No address stored
+
+- **GIVEN** a configured TV without an address
+- **WHEN** a Remote starts to use it
+- **THEN** the driver searches at once, finds the TV by the identifier in its certificate, stores the address and connects
