@@ -34,7 +34,7 @@ identity, address or name of a real installation.
 
 ## 4. Keeping a damaged file apart
 
-- [ ] 4.1 Write `src/store/aside.rs`: rename to `devices.json.damaged-<YYYYMMDDTHHMMSSZ>` (design D7), a counter for an existing name, at most three kept, the oldest removed first. Verify with unit tests: the renamed file has the old content and mode; two set-asides in one second get two names; a fourth removes the oldest and keeps three; a rename that fails returns an error naming the file.
+- [x] 4.1 Write `src/store/aside.rs`: rename to `devices.json.damaged-<YYYYMMDDTHHMMSSZ>` (design D7), a counter for an existing name, at most three kept, the oldest removed first. Verify with unit tests: the renamed file has the old content and mode; two set-asides in one second get two names; a fourth removes the oldest and keeps three; a rename that fails returns an error naming the file.
 
 ## 5. The store
 

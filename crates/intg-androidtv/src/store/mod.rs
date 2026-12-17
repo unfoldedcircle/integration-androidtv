@@ -4,6 +4,13 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the store sets a damaged file aside from phase 5 of the change on"
+    )
+)]
 mod aside;
 #[expect(
     dead_code,
