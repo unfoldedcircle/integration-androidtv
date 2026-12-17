@@ -674,19 +674,14 @@ so; the rest stays within the design.
 
 **The network, the commands, the task and the registry (phases 5 to 8):**
 
-- **The network trait** (D1) returns a `Connection { info, requests, state, ended }`. `Requests`
-  is an associated type: the scripted network of the tests cannot build the protocol crate's.
+- **The network trait** (D1) returns a `Connection { info, requests, state, session }`. `Requests`
+  and `Session` are associated types: the scripted network of the tests cannot build the
+  protocol crate's.
   The identity is an `Arc<Identity>` and every argument is owned, so each future is `'static`
   and lives in a slot of the task. `search()` returns the addresses only: a failing search is
   logged at `debug` by the network and finds nothing (`device-discovery`), so there is no error
   for the task to map.
-- **`Session::closed` is not cancel-safe**: it takes the session's join handle, so a `select!`
-  that drops it loses the end. The production network moves the `Session` into one boxed future
-  that resolves with the end reason and is polled across iterations; dropping it closes the
-  connection. A `closed()` future dropped after its first poll leaves the session's task
-  detached; it then ends when the last request handle is gone (its queue closes) and closes TLS
-  within the crate's 1 s. The task drops the session's handles with the session, so this always
-  holds. A cancel-safe `closed()` in the protocol crate would remove the subtlety; not needed now.
+- **`Session::closed` was not cancel-safe**: fixed in the protocol crate; the task waits on it.
 - **`DeviceCommands` survives a restart of the task** (D9, D12): it reads the current queue from a
   `watch` the registry fills for each task it starts, so the clones the entities hold go on
   working. Between a panic and the restart a command gets `Stopped` (503), as after the fourth

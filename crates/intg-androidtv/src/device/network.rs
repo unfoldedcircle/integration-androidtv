@@ -11,7 +11,6 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,12 +32,8 @@ pub const IDENTIFY_LIMIT: Duration = Duration::from_secs(10);
 /// How long a search listens for the announcements of the TVs (`device-discovery`).
 pub const SEARCH_TIME: Duration = Duration::from_secs(10);
 
-/// The end of a connection: resolves with the reason once the session has ended. It owns the
-/// session; dropping it closes the connection.
-pub type Ended = Pin<Box<dyn Future<Output = Error> + Send>>;
-
 /// A ready connection to the remote service of a TV.
-pub struct Connection<R> {
+pub struct Connection<R, S> {
     /// What the TV told about itself, and the identifier in the certificate it presented.
     pub info: TvInfo,
     /// Sends key presses and app links on this connection. Clones do not keep it open.
@@ -46,11 +41,12 @@ pub struct Connection<R> {
     /// What the TV reports: power, foreground app, volume. What it reported while the
     /// connection started is the current value, not a change.
     pub state: watch::Receiver<State>,
-    /// Resolves when the connection has ended, with the reason.
-    pub ended: Ended,
+    /// The session: tells when the connection has ended and why. Dropping it closes the
+    /// connection.
+    pub session: S,
 }
 
-impl<R> std::fmt::Debug for Connection<R> {
+impl<R, S> std::fmt::Debug for Connection<R, S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
             .field("info", &self.info)
@@ -71,11 +67,20 @@ pub trait TvRequests: Clone + Send + Sync + 'static {
     fn launch_app(&self, app: String) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
+/// A ready session, as the task holds it.
+pub trait TvSession: Send + Sync + 'static {
+    /// Waits until the connection has ended and returns why. Cancel-safe: a wait that is
+    /// dropped loses nothing, and every call returns the same reason.
+    fn closed(&self) -> impl Future<Output = Error> + Send;
+}
+
 /// All I/O of the device task towards TVs. Each call returns a future that owns what it needs,
 /// so that the task can keep it in a slot and drop it to abort it.
 pub trait Network: Send + Sync + 'static {
     /// The requests of a connection.
     type Requests: TvRequests;
+    /// The session of a connection.
+    type Session: TvSession;
 
     /// Connects to the remote service at `address` with the `identity` and returns once the
     /// TV is ready for commands.
@@ -84,7 +89,7 @@ pub trait Network: Send + Sync + 'static {
         address: String,
         identity: Arc<Identity>,
         options: Options,
-    ) -> impl Future<Output = Result<Connection<Self::Requests>, Error>> + Send + 'static;
+    ) -> impl Future<Output = Result<Connection<Self::Requests, Self::Session>, Error>> + Send + 'static;
 
     /// Reads the identifier in the certificate of the device at `address` on the pairing port,
     /// within [`IDENTIFY_LIMIT`], and closes the connection again. No pairing is started.
@@ -112,6 +117,12 @@ impl TvRequests for Requests {
     fn launch_app(&self, app: String) -> impl Future<Output = Result<(), Error>> + Send {
         let requests = self.clone();
         async move { requests.launch_app(&app).await }
+    }
+}
+
+impl TvSession for Session {
+    fn closed(&self) -> impl Future<Output = Error> + Send {
+        Session::closed(self)
     }
 }
 
@@ -146,13 +157,14 @@ impl TvNetwork {
 
 impl Network for TvNetwork {
     type Requests = Requests;
+    type Session = Session;
 
     fn connect(
         &self,
         address: String,
         identity: Arc<Identity>,
         options: Options,
-    ) -> impl Future<Output = Result<Connection<Requests>, Error>> + Send + 'static {
+    ) -> impl Future<Output = Result<Connection<Requests, Session>, Error>> + Send + 'static {
         let port = self.remote_port;
         async move {
             let session = Session::connect(&address, port, &identity, options).await?;
@@ -169,12 +181,11 @@ impl Network for TvNetwork {
             };
             let requests = session.requests();
             let state = session.state();
-            let ended: Ended = Box::pin(async move { session.closed().await });
             Ok(Connection {
                 info,
                 requests,
                 state,
-                ended,
+                session,
             })
         }
     }
