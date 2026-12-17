@@ -30,7 +30,7 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 
 ## 2. The client name
 
-- [ ] 2.1 Add `src/setup/client_name.rs` (design D4): `UC_CLIENT_NAME` when set and not empty, else `/proc/sys/kernel/hostname` up to the first `.`, else `Unfolded Circle Remote`; the preview suffix ` (Preview)` after a host name, not after `UC_CLIENT_NAME`; a name that is not ASCII is an error naming `UC_CLIENT_NAME`; the environment and the file passed in, so tests need neither; verify with unit tests for each case, including `remote-3.local` → `remote-3 (Preview)` and `Kitchen Remote` unchanged.
+- [x] 2.1 Add `src/setup/client_name.rs` (design D4): `UC_CLIENT_NAME` when set and not empty, else `/proc/sys/kernel/hostname` up to the first `.`, else `Unfolded Circle Remote`; the preview suffix ` (Preview)` after a host name, not after `UC_CLIENT_NAME`; a name that is not ASCII is an error naming `UC_CLIENT_NAME`; the environment and the file passed in, so tests need neither; verify with unit tests for each case, including `remote-3.local` → `remote-3 (Preview)` and `Kitchen Remote` unchanged.
 
 ## 3. A simulated TV that pairs
 
