@@ -7,6 +7,9 @@
     "not_paired": "sin emparejar",
     "pair_again": "emparejar de nuevo: el televisor ha rechazado el emparejamiento"
   },
+  "entity": {
+    "remote": "Mando de {name}"
+  },
   "error": {
     "cancelled": "El emparejamiento se ha cancelado en el televisor.",
     "client_name": "El nombre del Remote no se puede mostrar en el televisor. Define UC_CLIENT_NAME con un nombre en letras latinas simples.",

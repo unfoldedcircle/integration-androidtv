@@ -1,6 +1,6 @@
 //! Helpers of the tests of the device task and the registry: a network scripted in memory, test
-//! entities through the hooks (design D15 of the change device-connection), and a driver with a
-//! Remote simulator.
+//! entities through the hooks (design D15 of the change device-connection), and a driver with
+//! the SDK's test client `RemoteSimulator`.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -545,7 +545,7 @@ pub struct Driver {
 
 impl Driver {
     /// A driver on a free local port. Its heartbeat is long, so that a test may let time pass
-    /// without the Remote simulator answering pings.
+    /// without the SDK's test client answering pings.
     pub async fn start() -> Self {
         let integration = Integration::builder(metadata().expect("metadata"))
             .listen(([127, 0, 0, 1], 0))

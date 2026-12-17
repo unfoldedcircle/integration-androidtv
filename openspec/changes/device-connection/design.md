@@ -89,7 +89,7 @@ devices, no store, no entities. Dependencies (`Cargo.toml:12-16`): `rustls`, `to
 **Goals:**
 
 - Every requirement of `connection-lifecycle` (with this change's delta) is decided by the machine
-  and covered by a test against the machine, or against the task with the Remote simulator.
+  and covered by a test against the machine, or against the task with the SDK's test client.
 - The invariants of ADR 0003 hold by construction and are property-tested.
 - M3c, M4, M5 and M6b get stable seams: commands, a view of what the TV reports, hooks for
   entities, Google Cast in the machine.
@@ -489,7 +489,7 @@ of D3 need the time, the jitter, the target and the generation, and emit a list 
 
 M3a ships no entity. Tests add their own through the hooks: a `Sensor` per TV (no commands) to
 make the device wanted by subscribing, and a `Button` whose press sends a key through
-`DeviceCommands`, so the Remote simulator sees the command results (200, 503, 409) and the
+`DeviceCommands`, so the SDK's test client sees the command results (200, 503, 409) and the
 entity states (`UNAVAILABLE` or the kept state). They exist only under `#[cfg(test)]` and in
 `tests/`.
 
@@ -544,7 +544,7 @@ identifier and address are logged, as the Python driver does.
   an open question of the SDK, which provides a fallback if it does not; M3a neither checks nor
   chooses the mechanism.
 - Nothing else: `wanted`/`woken`, `set_connection`, the device store with in-place updates,
-  discovery with a test provider, and the Remote simulator cover the rest. D-CL-1 (a command that
+  discovery with a test provider, and the SDK's test client cover the rest. D-CL-1 (a command that
   ends standby before the TV is connected) is answered 503 by the spec; the SDK makes the device
   wanted, so the driver connects.
 
@@ -563,10 +563,10 @@ shutdown, identities):
 - [A TV that drops every connection makes a tight loop] → A connection under 30 s is a failure
   (D4, spec delta); 50 ms minimum gap; property test.
 - [Standby during an attempt keeps trying] → `Use { wanted: false }` stops every generation;
-  task test with the simulator's `enter_standby` during an attempt.
+  task test with the test client's `enter_standby` during an attempt.
 - [Entities flicker on a short loss] → `Connecting` in the 50 ms after a stable connection; the
-  SDK keeps the states; simulator test that no `UNAVAILABLE` is sent.
-- [Stale states shown after a release of an unreachable TV] → `settled` (D7); simulator test.
+  SDK keeps the states; a test with the test client that no `UNAVAILABLE` is sent.
+- [Stale states shown after a release of an unreachable TV] → `settled` (D7); a test with the test client.
 - [A transient TLS failure marks the TV "needs pairing"] → Only `IdentityRejected` (M2 D8: an
   error alert before "remote start") leads to the mark; everything else is retried.
 - [A working TV is marked because another device took its address] → Verification (D5); task test
@@ -629,7 +629,7 @@ need M3b's record type merged (D11). The device checks run on the first build wi
   of an old generation gives no effect; no `Connect` while not wanted; no `Connect` in `Stopped`
   without a wake or a new identity; Google Cast only while the remote connection is up; after
   `Shutdown` nothing; `deadline()` never in the past after an event.
-- **The task with the scripted network and the Remote simulator, paused time around the waits:**
+- **The task with the scripted network and the SDK's test client, paused time around the waits:**
   connect at subscription; loss and immediate reconnect without `UNAVAILABLE`; loss soon after
   connecting; unreachable TV and the delays; standby during an attempt; standby while connected
   keeps the state; rejected identity → mark stored, no retry, one attempt after `exit_standby`;

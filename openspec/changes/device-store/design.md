@@ -566,7 +566,7 @@ Verification target:
 - **Fixture tests**: each historic form (D13), files unchanged, second start, all TVs removed,
   damaged own file, damaged Python file.
 - **SDK setup tests**: backup and restore round trips with `SetupScript` (D13).
-- **Remote simulator**: none needed in M3b; the driver has no entities yet. M3a and M3c drive
+- **The SDK's test client**: none needed in M3b; the driver has no entities yet. M3a and M3c drive
   the imported TVs through it.
 - **Device checks, later**: the upgrade of a Remote with the Python driver 0.10.1 and paired TVs
   (SHIELD, onn, Chromecast) to a release candidate under the real identifier, which is the RC
@@ -598,12 +598,12 @@ Found while implementing tasks 1.2 to 6.3 (branch `impl/m3b`), against the SDK a
   Python key file is deleted as soon as no configured TV uses it any more, `config.json` together
   with the last one. D14, the requirement "The files of the Python driver are kept while a TV uses
   them" and task 5.3 were rewritten to it; the scenarios "A removed TV", "A TV paired again",
-  "Reset" (through the SDK's real reset with the Remote simulator) and "A TV added in the Rust
+  "Reset" (through the SDK's real reset with the SDK's test client) and "A TV added in the Rust
   driver" are met and tested.
 
 **Decided while implementing, within the design:**
 
-- **The backup tests use the Remote simulator, not `SetupScript`** (D13, task 6.3). `SetupScript`
+- **The backup tests use the SDK's test client, not `SetupScript`** (D13, task 6.3). `SetupScript`
   records the ids of a page's fields but not their values, so the text of the backup page cannot
   be read with it. `tests/backup.rs` runs the standard flow through `RemoteSimulator` and reads
   `uc.config` from `driver_setup_change`, as the Remote gets it.

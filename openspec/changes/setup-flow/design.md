@@ -618,7 +618,7 @@ entries on the TV's list of paired remotes.
   - Unit tests: client name (env, host name, suffix, ASCII), settings form and values (ranges,
     expert only, voice left out), the attention texts, every catalog document of the driver
     parses (valid JSON and ICU MessageFormat), every key the code uses is in `en_US`.
-  - The Remote simulator runs a setup in `pl_PL` and `it_IT` and finds the driver's pages in that
+  - The SDK's test client runs a setup in `pl_PL` and `it_IT` and finds the driver's pages in that
     language, with no English text of the driver.
   - Setup tests with the SDK's `SetupScript` against a `SimulatedTv` that pairs and the SDK's
     test discovery provider: search, identification, nothing found, a TV that does not answer,

@@ -15,8 +15,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use crate::{Error, IdentityFiles, files};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a key is held for a long press, as the driver does.
-const LONG_PRESS: Duration = Duration::from_millis(800);
+/// How long `--long` holds a key, in milliseconds: the default long-press duration of the
+/// driver.
+pub(crate) const LONG_PRESS_MS: u64 = 800;
 /// How long to wait for a TV to react to an identity it does not know.
 const REJECTION_WAIT: Duration = Duration::from_secs(3);
 /// How often a mistyped pairing code may be entered again.
@@ -246,25 +247,52 @@ pub(crate) async fn connect(
 pub(crate) async fn key(
     host: &str,
     key: &str,
-    long: bool,
+    hold: Option<Duration>,
     identity: &IdentityFiles,
 ) -> Result<(), Error> {
     let code: KeyCode = key.parse()?;
     let session = open(host, identity, Options::default()).await?;
-    if long {
-        session.key(code, Direction::StartLong).await?;
-        tokio::time::sleep(LONG_PRESS).await;
-        session.key(code, Direction::EndLong).await?;
-    } else {
-        session.key(code, Direction::Short).await?;
+    let pressed = press(&session, code, hold).await?;
+    let name = code.name().unwrap_or("unnamed key code");
+    match pressed {
+        Pressed::Short => println!("sent {name} ({}) as a short press", code.value()),
+        Pressed::Held { start, end } => {
+            println!("sent {name} ({}) as a long press", code.value());
+            println!("  START_LONG sent at {:>6} ms", start.as_millis());
+            println!("  END_LONG   sent at {:>6} ms", end.as_millis());
+            println!("  held for          {:>6} ms", (end - start).as_millis());
+        }
     }
-    println!(
-        "sent {} ({}) as a {} press",
-        code.name().unwrap_or("unnamed key code"),
-        code.value(),
-        if long { "long" } else { "short" }
-    );
     Ok(())
+}
+
+/// How a key was sent, with the times since [`press`] began.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pressed {
+    /// One short press.
+    Short,
+    /// A native long press: when its start and its end were handed to the session.
+    Held { start: Duration, end: Duration },
+}
+
+/// Sends `code` on `session`: a short press without `hold`, else the start of a long press, the
+/// wait of `hold` and its end.
+pub(crate) async fn press(
+    session: &Session,
+    code: KeyCode,
+    hold: Option<Duration>,
+) -> Result<Pressed, Error> {
+    let Some(hold) = hold else {
+        session.key(code, Direction::Short).await?;
+        return Ok(Pressed::Short);
+    };
+    let began = tokio::time::Instant::now();
+    session.key(code, Direction::StartLong).await?;
+    let start = began.elapsed();
+    tokio::time::sleep(hold).await;
+    session.key(code, Direction::EndLong).await?;
+    let end = began.elapsed();
+    Ok(Pressed::Held { start, end })
 }
 
 pub(crate) async fn app(host: &str, app: &str, identity: &IdentityFiles) -> Result<(), Error> {
@@ -276,7 +304,100 @@ pub(crate) async fn app(host: &str, app: &str, identity: &IdentityFiles) -> Resu
 
 #[cfg(test)]
 mod tests {
-    use super::masked;
+    use androidtv_remote::Identity;
+    use fake_tv::{KeyPress, SimulatedTv, TvConfig};
+
+    use super::*;
+
+    async fn session(tv: &SimulatedTv) -> Session {
+        let identity = Identity::generate("atv-probe-test")
+            .expect("an identity")
+            .identity;
+        let options = Options {
+            timeout: Duration::from_secs(5),
+            ..Options::default()
+        };
+        Session::connect(tv.address(), tv.remote_port(), &identity, options)
+            .await
+            .expect("connects")
+    }
+
+    /// Waits until the TV has received `count` keys and returns them with the time each
+    /// arrived, measured from `since`.
+    async fn arrivals(
+        tv: &SimulatedTv,
+        count: usize,
+        since: tokio::time::Instant,
+    ) -> Vec<(KeyPress, Duration)> {
+        let mut seen = Vec::new();
+        while seen.len() < count {
+            let have = seen.len();
+            let record = tokio::time::timeout(
+                Duration::from_secs(5),
+                tv.wait_for(|record| record.keys.len() > have),
+            )
+            .await
+            .expect("the TV receives the key");
+            let at = since.elapsed();
+            seen.extend(record.keys[have..].iter().map(|key| (*key, at)));
+        }
+        seen
+    }
+
+    #[tokio::test]
+    async fn a_hold_is_the_start_and_the_end_of_a_long_press_the_hold_apart() {
+        let tv = SimulatedTv::start(TvConfig::default()).await;
+        let session = session(&tv).await;
+        let code: KeyCode = "VOLUME_DOWN".parse().expect("a key");
+        let hold = Duration::from_millis(400);
+        let since = tokio::time::Instant::now();
+        let (pressed, keys) =
+            tokio::join!(press(&session, code, Some(hold)), arrivals(&tv, 2, since));
+        let Ok(Pressed::Held { start, end }) = pressed else {
+            panic!("held: {pressed:?}");
+        };
+        assert!(end - start >= hold, "{start:?} {end:?}");
+        let [(first, started), (second, ended)] = keys[..] else {
+            panic!("two keys: {keys:?}");
+        };
+        let code = code.value();
+        assert_eq!(
+            first,
+            KeyPress {
+                key_code: code,
+                direction: Direction::StartLong as i32
+            }
+        );
+        assert_eq!(
+            second,
+            KeyPress {
+                key_code: code,
+                direction: Direction::EndLong as i32
+            }
+        );
+        let apart = ended - started;
+        assert!(
+            apart >= hold - Duration::from_millis(50) && apart < hold + Duration::from_millis(500),
+            "the TV saw them {apart:?} apart"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_hold_the_key_is_one_short_press() {
+        let tv = SimulatedTv::start(TvConfig::default()).await;
+        let session = session(&tv).await;
+        let code: KeyCode = "HOME".parse().expect("a key");
+        let since = tokio::time::Instant::now();
+        let (pressed, keys) = tokio::join!(press(&session, code, None), arrivals(&tv, 1, since));
+        assert_eq!(pressed.expect("sent"), Pressed::Short);
+        assert_eq!(
+            keys[0].0,
+            KeyPress {
+                key_code: 3,
+                direction: Direction::Short as i32
+            }
+        );
+    }
 
     #[test]
     fn a_mac_address_keeps_its_vendor_part_only() {

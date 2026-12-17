@@ -14,8 +14,8 @@ No ADR is superseded; all eight are in force.
   implementation is merged.
 - docs/adr/0002-rewrite-in-rust-on-the-uc-sdk.md - the entity is built on the SDK's `remote`
   kind; runs live in the TV's task, reached through its channel (design D7); what the SDK lacks
-  (press-and-hold: SDK #170; texts per language on pages) is raised, not worked around (design
-  D9, D11).
+  (press-and-hold: SDK #170) is raised, not worked around (design D9); pages have no
+  translations by the maintainers' decision (design D11).
 - docs/adr/0003-one-sans-io-state-machine-owns-the-connections-of-a-tv.md - applied: the
   sequencer is a pure part owned by the device task, next to the machine and the reducer; every
   key still passes the machine's gate (item 1); the task routes and executes and holds no policy

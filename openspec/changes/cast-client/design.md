@@ -524,7 +524,7 @@ plan the Cast connection effect against the trait of D13 meanwhile.
   receiver, a stalled write, closing; and one run over real TLS with a self-signed certificate
   (`rcgen`) and the protocol crate's configuration without identity.
 - The ported parent tests, each with its origin; the log test.
-- No Remote simulator: the crate has no SDK.
+- No SDK test client: the crate has no SDK.
 - **Device checks by the maintainers** with `atv-probe cast` on NVIDIA SHIELD, onn and Chromecast
   with Google TV (listed in `tasks.md`). **Nothing in M6a is verified on a device** until they
   run, including the open questions of ADR 0004: which apps report media when started from the

@@ -7,6 +7,9 @@
     "not_paired": "niet gekoppeld",
     "pair_again": "opnieuw koppelen: de tv heeft de koppeling geweigerd"
   },
+  "entity": {
+    "remote": "{name} afstandsbediening"
+  },
   "error": {
     "cancelled": "De koppeling is op de tv geannuleerd.",
     "client_name": "De naam van de Remote kan niet op de tv worden getoond. Stel UC_CLIENT_NAME in op een naam met gewone Latijnse letters.",

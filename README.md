@@ -25,6 +25,10 @@ development.
 - Multiple Android TV devices are supported with version 0.5.0 and newer.
 - A [media-player entity](https://unfoldedcircle.github.io/core-api/entities/entity_media_player.html)
   is exposed per Android TV device to the Remote.
+- A [remote entity](https://unfoldedcircle.github.io/core-api/entities/entity_remote.html) is exposed per Android TV
+  device by the preview of the Rust rewrite: the keys of the TV as simple commands, repeat, delay and hold, a held
+  button as one long press, and a proposed button mapping and pages.
+  See [the remote entity](docs/command_mapping.md#remote-entity) for its command names.
 - A [voice-assistant entity](https://unfoldedcircle.github.io/core-api/entities/entity_voice_assistant.html)
   is exposed per Android TV device to the Remote if the voice-command feature is enabled in the device configuration and
   the Android TV device supports voice commands.

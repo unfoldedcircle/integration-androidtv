@@ -358,3 +358,42 @@ async fn a_tv_that_needs_the_user_is_marked_on_the_device_page() {
     );
     setup.abort().await.expect("aborted");
 }
+
+/// The long-press duration of a TV (design D15 of the change remote-entity): kept through a
+/// backup and a restore; outside 500 to 3000, or missing, it is restored as 800.
+#[tokio::test]
+async fn the_long_press_duration_is_kept_through_a_backup_and_a_restore() {
+    let dir = TestDir::new();
+    let (store, mut remote) = driver(&dir).await;
+    let mut tvs = two_tvs();
+    tvs[0].options_mut().set_long_press_ms(1500);
+    store.devices().replace(tvs.clone()).await.expect("stored");
+    let stored: Value = serde_json::from_str(&dir.read(FILE_NAME)).expect("JSON");
+    assert_eq!(stored[0]["long_press_ms"], 1500);
+
+    let backup = take_backup(&mut remote).await;
+    let parsed: Value = serde_json::from_str(&backup).expect("JSON");
+    assert_eq!(parsed[0]["long_press_ms"], 1500);
+    store.devices().clear().await.expect("cleared");
+    restore(&mut remote, &backup).await.expect("restored");
+    let restored = store.get("AABBCCDDEEFF").expect("restored");
+    assert_eq!(restored.options().long_press_ms(), 1500);
+    assert_eq!(
+        store
+            .get("0A1B2C3D4E07")
+            .expect("restored")
+            .options()
+            .long_press_ms(),
+        800
+    );
+
+    let mut edited = parsed;
+    edited[0]["long_press_ms"] = json!(4000);
+    edited[1]["long_press_ms"] = json!(100);
+    restore(&mut remote, &edited.to_string())
+        .await
+        .expect("restored");
+    for tv in store.all() {
+        assert_eq!(tv.options().long_press_ms(), 800, "{}", tv.id());
+    }
+}

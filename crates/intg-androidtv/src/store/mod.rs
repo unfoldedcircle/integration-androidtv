@@ -26,7 +26,8 @@ use ucr_integration::config::{ConfigError, ConfigStore, DeviceChanges, DeviceSto
 
 pub use checks::{Attention, BackupProblem, BackupRefused, check_backup};
 pub use record::{
-    Changed, DEFAULT_VOLUME_STEP, IdentityError, Options, StoredIdentity, Tv, VOLUME_STEPS,
+    Changed, DEFAULT_LONG_PRESS_MS, DEFAULT_VOLUME_STEP, IdentityError, LONG_PRESS_MS, Options,
+    StoredIdentity, Tv, VOLUME_STEPS,
 };
 
 /// The driver's own file in the configuration directory.

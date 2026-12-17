@@ -7,6 +7,9 @@
     "not_paired": "ikke parret",
     "pair_again": "par igen: tv'et afviste parringen"
   },
+  "entity": {
+    "remote": "{name} fjernbetjening"
+  },
   "error": {
     "cancelled": "Parringen blev annulleret på tv'et.",
     "client_name": "Navnet på Remote kan ikke vises på tv'et. Sæt UC_CLIENT_NAME til et navn med almindelige latinske bogstaver.",
