@@ -1,0 +1,223 @@
+//! The one seam between the device task and the network (design D1 of the change
+//! device-connection): connecting to the remote service of a TV, reading the identifier in the
+//! certificate of the device at an address, and searching the network for Android TVs.
+//!
+//! The task uses only the [`Network`] trait, so its tests run against a scripted network in
+//! memory with paused time. [`TvNetwork`] is the production implementation on the protocol crate
+//! and the SDK's discovery. Nothing here retries, waits for a next attempt or decides anything:
+//! each call is one piece of I/O with its own time limit, and its result goes back to the task.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use androidtv_remote::keycode::{Direction, KeyCode};
+use androidtv_remote::session::{Options, Requests, Session, State};
+use androidtv_remote::{
+    DeviceCertificate, Error, Identity, MDNS_SERVICE_TYPE, PAIRING_PORT, REMOTE_PORT, tls,
+};
+use tokio::sync::watch;
+use tracing::debug;
+use ucr_integration::discovery::{Discovery, MdnsQuery};
+
+use super::machine::TvInfo;
+
+/// How long the certificate at an address may take to be read: TCP and the TLS handshake on the
+/// pairing port.
+pub const IDENTIFY_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long a search listens for the announcements of the TVs (`device-discovery`).
+pub const SEARCH_TIME: Duration = Duration::from_secs(10);
+
+/// The end of a connection: resolves with the reason once the session has ended. It owns the
+/// session; dropping it closes the connection.
+pub type Ended = Pin<Box<dyn Future<Output = Error> + Send>>;
+
+/// A ready connection to the remote service of a TV.
+pub struct Connection<R> {
+    /// What the TV told about itself, and the identifier in the certificate it presented.
+    pub info: TvInfo,
+    /// Sends key presses and app links on this connection. Clones do not keep it open.
+    pub requests: R,
+    /// What the TV reports: power, foreground app, volume. What it reported while the
+    /// connection started is the current value, not a change.
+    pub state: watch::Receiver<State>,
+    /// Resolves when the connection has ended, with the reason.
+    pub ended: Ended,
+}
+
+impl<R> std::fmt::Debug for Connection<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Connection")
+            .field("info", &self.info)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Requests on a ready connection: what a command of an entity sends.
+pub trait TvRequests: Clone + Send + Sync + 'static {
+    /// Sends a key press.
+    fn key(
+        &self,
+        key: KeyCode,
+        direction: Direction,
+    ) -> impl Future<Output = Result<(), Error>> + Send;
+
+    /// Asks the TV to open an app by a link or a package name.
+    fn launch_app(&self, app: String) -> impl Future<Output = Result<(), Error>> + Send;
+}
+
+/// All I/O of the device task towards TVs. Each call returns a future that owns what it needs,
+/// so that the task can keep it in a slot and drop it to abort it.
+pub trait Network: Send + Sync + 'static {
+    /// The requests of a connection.
+    type Requests: TvRequests;
+
+    /// Connects to the remote service at `address` with the `identity` and returns once the
+    /// TV is ready for commands.
+    fn connect(
+        &self,
+        address: String,
+        identity: Arc<Identity>,
+        options: Options,
+    ) -> impl Future<Output = Result<Connection<Self::Requests>, Error>> + Send + 'static;
+
+    /// Reads the identifier in the certificate of the device at `address` on the pairing port,
+    /// within [`IDENTIFY_LIMIT`], and closes the connection again. No pairing is started.
+    fn identify(
+        &self,
+        address: String,
+        identity: Arc<Identity>,
+    ) -> impl Future<Output = Result<String, Error>> + Send + 'static;
+
+    /// Searches the network for Android TVs and returns one address per TV found. A search that
+    /// fails is logged and finds nothing (`device-discovery` "A failing search is an empty
+    /// result").
+    fn search(&self) -> impl Future<Output = Vec<String>> + Send + 'static;
+}
+
+impl TvRequests for Requests {
+    fn key(
+        &self,
+        key: KeyCode,
+        direction: Direction,
+    ) -> impl Future<Output = Result<(), Error>> + Send {
+        Requests::key(self, key, direction)
+    }
+
+    fn launch_app(&self, app: String) -> impl Future<Output = Result<(), Error>> + Send {
+        let requests = self.clone();
+        async move { requests.launch_app(&app).await }
+    }
+}
+
+/// The network of the driver: the protocol crate towards the TVs, and the SDK's discovery.
+#[derive(Debug, Clone)]
+pub struct TvNetwork {
+    discovery: Discovery,
+    remote_port: u16,
+    pairing_port: u16,
+}
+
+impl TvNetwork {
+    /// The network with the SDK's discovery and the ports of a real TV:
+    /// [`REMOTE_PORT`] and [`PAIRING_PORT`].
+    #[must_use]
+    pub fn new(discovery: Discovery) -> Self {
+        Self {
+            discovery,
+            remote_port: REMOTE_PORT,
+            pairing_port: PAIRING_PORT,
+        }
+    }
+
+    /// The same network with other ports, for a simulated TV.
+    #[must_use]
+    pub fn with_ports(mut self, remote_port: u16, pairing_port: u16) -> Self {
+        self.remote_port = remote_port;
+        self.pairing_port = pairing_port;
+        self
+    }
+}
+
+impl Network for TvNetwork {
+    type Requests = Requests;
+
+    fn connect(
+        &self,
+        address: String,
+        identity: Arc<Identity>,
+        options: Options,
+    ) -> impl Future<Output = Result<Connection<Requests>, Error>> + Send + 'static {
+        let port = self.remote_port;
+        async move {
+            let session = Session::connect(&address, port, &identity, options).await?;
+            let device = &session.info().device;
+            // The identifier is only compared with the stored one; a certificate that cannot
+            // be read leaves it unknown.
+            let identifier = DeviceCertificate::parse(&session.info().tls.certificate)
+                .ok()
+                .map(|certificate| certificate.device_id());
+            let info = TvInfo {
+                manufacturer: device.manufacturer.clone(),
+                model: device.model.clone(),
+                identifier,
+            };
+            let requests = session.requests();
+            let state = session.state();
+            let ended: Ended = Box::pin(async move {
+                let mut session = session;
+                session.closed().await
+            });
+            Ok(Connection {
+                info,
+                requests,
+                state,
+                ended,
+            })
+        }
+    }
+
+    fn identify(
+        &self,
+        address: String,
+        identity: Arc<Identity>,
+    ) -> impl Future<Output = Result<String, Error>> + Send + 'static {
+        let port = self.pairing_port;
+        async move {
+            // The handshake alone presents the certificate; the connection is dropped after it,
+            // before any message of a pairing.
+            let connection = tls::connect(&address, port, &identity, IDENTIFY_LIMIT).await?;
+            let certificate = DeviceCertificate::parse(&connection.info.certificate)?;
+            Ok(certificate.device_id())
+        }
+    }
+
+    fn search(&self) -> impl Future<Output = Vec<String>> + Send + 'static {
+        let discovery = self.discovery.clone();
+        async move {
+            let query = MdnsQuery::new(MDNS_SERVICE_TYPE);
+            let services = match discovery.find(query, SEARCH_TIME).await {
+                Ok(services) => services,
+                Err(error) => {
+                    debug!(%error, "the search for Android TVs failed: nothing found");
+                    return Vec::new();
+                }
+            };
+            let mut addresses: Vec<String> = Vec::new();
+            for service in services {
+                // One address per TV, IPv4 preferred; a TV announced without one is skipped.
+                if let Some(address) = service.ip_address().map(|ip| ip.to_string())
+                    && !addresses.contains(&address)
+                {
+                    addresses.push(address);
+                }
+            }
+            addresses
+        }
+    }
+}

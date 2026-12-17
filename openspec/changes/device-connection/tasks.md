@@ -48,7 +48,7 @@ relative to `crates/intg-androidtv/` unless stated.
 
 ## 5. The network seam
 
-- [ ] 5.1 Create `src/device/network.rs` with the trait of design D1 (`connect`, `identify`, `search`) and the production implementation on the protocol crate (remote port 6466 for `connect`, pairing port 6467 for `identify`, the certificate's `device_id`) and the SDK's discovery (`_androidtvremote2._tcp`, 10 s, one address per service, IPv4 preferred); verify in `tests/network.rs` against `fake-tv`: `connect` returns the device info, the request handle and the state reports; `identify` returns the identifier of the certificate and does not start a pairing; a rejection returns `IdentityRejected`; and with an `MdnsProvider` given to the SDK builder, `search` returns the IPv4 address of each service once and an empty result when the provider fails.
+- [x] 5.1 Create `src/device/network.rs` with the trait of design D1 (`connect`, `identify`, `search`) and the production implementation on the protocol crate (remote port 6466 for `connect`, pairing port 6467 for `identify`, the certificate's `device_id`) and the SDK's discovery (`_androidtvremote2._tcp`, 10 s, one address per service, IPv4 preferred); verify in `tests/network.rs` against `fake-tv`: `connect` returns the device info, the request handle and the state reports; `identify` returns the identifier of the certificate and does not start a pairing; a rejection returns `IdentityRejected`; and with an `MdnsProvider` given to the SDK builder, `search` returns the IPv4 address of each service once and an empty result when the provider fails.
 
 ## 6. Commands and the view
 

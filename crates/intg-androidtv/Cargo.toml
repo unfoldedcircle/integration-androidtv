@@ -21,6 +21,7 @@ tracing = { workspace = true }
 ucr-integration = { workspace = true, features = ["journald"] }
 
 [dev-dependencies]
+fake-tv = { workspace = true }
 proptest = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "test-util"] }
 ucr-integration = { workspace = true, features = ["journald", "testing"] }

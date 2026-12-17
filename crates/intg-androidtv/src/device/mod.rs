@@ -4,4 +4,5 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 pub mod machine;
+pub mod network;
 pub mod retry;
