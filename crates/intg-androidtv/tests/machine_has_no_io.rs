@@ -25,6 +25,7 @@ const FILES: &[(&str, &[&str])] = &[
     ),
     ("src/device/retry.rs", &[]),
     ("src/device/sequencer.rs", &[]),
+    ("src/entities/cast.rs", &[]),
     ("src/entities/plan.rs", &[]),
     ("src/entities/resolve.rs", &[]),
     (

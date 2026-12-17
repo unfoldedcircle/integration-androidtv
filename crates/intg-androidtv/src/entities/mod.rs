@@ -9,6 +9,7 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+pub mod cast;
 pub mod media_player;
 pub mod plan;
 pub mod resolve;
@@ -163,6 +164,7 @@ impl DeviceHooks for MediaPlayers {
             state: entities.state.borrow().clone(),
             published: entities.state.clone(),
             apps: self.apps.clone(),
+            config: entities.config.subscribe(),
         }
     }
 }

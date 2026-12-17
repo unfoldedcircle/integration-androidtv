@@ -129,8 +129,14 @@ pub struct Report {
 pub enum Route {
     /// The remote service: keys, app links.
     Remote,
-    /// Google Cast (added by M6b): seek, volume of the receiver.
+    /// Google Cast: seek.
     Cast,
+    /// Google Cast while it can change the volume (design D3 of the change cast-media-info):
+    /// `volume`.
+    CastVolume,
+    /// Google Cast while it can change the volume, else the remote service: a volume step and
+    /// the mute toggle with "Google Cast volume".
+    CastVolumeOrKey,
 }
 
 /// What happened, for [`Machine::on_event`].
@@ -207,6 +213,15 @@ pub enum Event {
         /// The generation of the Google Cast attempt.
         generation: Generation,
     },
+    /// The Google Cast connection of this generation reported a new snapshot; the snapshot stays
+    /// in the task (design D3 of the change cast-media-info).
+    CastReport {
+        /// The generation of the Google Cast connection.
+        generation: Generation,
+        /// Whether Google Cast can change the volume now: it reports a level, and its control
+        /// type is not `fixed`.
+        volume: bool,
+    },
     /// The deadline passed.
     Tick,
     /// The task ends. Every later event gives no effect.
@@ -259,6 +274,14 @@ pub enum Present {
     Ended,
     /// The session was closed because nobody uses the TV, or the task ends.
     Released,
+    /// The Google Cast connection of this generation reported a snapshot (design D3 of the
+    /// change cast-media-info).
+    Cast {
+        /// The generation of the Google Cast connection.
+        generation: Generation,
+    },
+    /// Google Cast ended and is not re-opened at once: what it showed is cleared.
+    CastLost,
 }
 
 /// Why a command is answered at once instead of sent.
@@ -339,6 +362,21 @@ pub enum Notice {
     AddressFound {
         /// The new address.
         address: String,
+    },
+    /// Google Cast is connected (info).
+    CastConnected,
+    /// A Google Cast attempt failed: the first in a row (info), or a further one (debug), so
+    /// that a TV without Google Cast fills no log.
+    CastFailed {
+        /// Whether it is the first failure since Google Cast was connected.
+        first: bool,
+        /// Whether it took longer than [`CAST_ATTEMPT_LIMIT`].
+        timed_out: bool,
+    },
+    /// An established Google Cast connection ended (info).
+    CastLost {
+        /// Whether it was up long enough to be opened again at once.
+        stable: bool,
     },
 }
 
@@ -489,6 +527,13 @@ struct Cast {
     last_end: Option<Instant>,
     /// The TV reported that it is off, on the current remote connection.
     tv_off: bool,
+    /// Whether the connected Google Cast can change the volume now (design D3 of the change
+    /// cast-media-info).
+    volume: bool,
+    /// Whether the view was given a snapshot since it was last told that Google Cast is lost.
+    shown: bool,
+    /// Whether attempts failed since Google Cast was last connected, for the log.
+    failing: bool,
 }
 
 impl Default for Cast {
@@ -498,6 +543,9 @@ impl Default for Cast {
             failed: 0,
             last_end: None,
             tv_off: false,
+            volume: false,
+            shown: false,
+            failing: false,
         }
     }
 }
@@ -609,8 +657,13 @@ impl Machine {
                 addresses,
             } => self.on_search_finished(generation, addresses, &mut out),
             Event::Command { id, route } => self.on_command(id, route, &mut out),
-            Event::CastConnected { generation } => self.on_cast_connected(generation, now),
+            Event::CastConnected { generation } => {
+                self.on_cast_connected(generation, now, &mut out);
+            }
             Event::CastEnded { generation } => self.on_cast_ended(generation, now, &mut out),
+            Event::CastReport { generation, volume } => {
+                self.on_cast_report(generation, volume, &mut out);
+            }
             Event::Tick => {}
             Event::Shutdown => {
                 self.shutdown(now, &mut out);
@@ -861,6 +914,7 @@ impl Machine {
                 self.start_cast(now, out);
             } else {
                 self.stop_cast(now, out);
+                self.cast_lost(out);
             }
         }
     }
@@ -1065,11 +1119,24 @@ impl Machine {
         }
     }
 
+    /// Decides where a command goes (design D3 of the change cast-media-info): a volume step
+    /// with "Google Cast volume" goes to Google Cast while it can change the volume, and to the
+    /// remote service otherwise, at the moment it is sent.
     fn on_command(&mut self, id: CommandId, route: Route, out: &mut Vec<Effect>) {
-        let generation = match (route, &self.remote, &self.cast.state) {
-            (Route::Remote, Remote::Connected { generation, .. }, _)
-            | (Route::Cast, _, CastState::Connected { generation, .. }) => Some(*generation),
+        let remote = match &self.remote {
+            Remote::Connected { generation, .. } => Some(*generation),
             _ => None,
+        };
+        let cast = match self.cast.state {
+            CastState::Connected { generation, .. } => Some(generation),
+            _ => None,
+        };
+        let volume = cast.filter(|_| self.cast.volume);
+        let generation = match route {
+            Route::Remote => remote,
+            Route::Cast => cast,
+            Route::CastVolume => volume,
+            Route::CastVolumeOrKey => volume.or(remote),
         };
         let effect = match generation {
             Some(generation) => Effect::Execute { generation, id },
@@ -1349,6 +1416,25 @@ impl Machine {
         }
         self.cast.state = CastState::Off;
         self.cast.failed = 0;
+        self.cast.volume = false;
+    }
+
+    /// Google Cast ended and is not re-opened at once: the view clears what it showed, once
+    /// (design D3, D10 of the change cast-media-info).
+    fn cast_lost(&mut self, out: &mut Vec<Effect>) {
+        if self.cast.shown {
+            self.cast.shown = false;
+            out.push(Effect::Present(Present::CastLost));
+        }
+    }
+
+    /// A Google Cast attempt failed: logged at the first failure in a row.
+    fn cast_attempt_failed(&mut self, timed_out: bool, out: &mut Vec<Effect>) {
+        out.push(Effect::Notice(Notice::CastFailed {
+            first: !self.cast.failing,
+            timed_out,
+        }));
+        self.cast.failing = true;
     }
 
     /// The TV reported whether it is on.
@@ -1385,7 +1471,7 @@ impl Machine {
         self.policy.delay(failed, sample)
     }
 
-    fn on_cast_connected(&mut self, generation: Generation, now: Instant) {
+    fn on_cast_connected(&mut self, generation: Generation, now: Instant, out: &mut Vec<Effect>) {
         if let CastState::Connecting {
             generation: current,
             ..
@@ -1396,9 +1482,31 @@ impl Machine {
                 generation,
                 since: now,
             };
+            self.cast.volume = false;
+            self.cast.failing = false;
+            out.push(Effect::Notice(Notice::CastConnected));
         }
     }
 
+    /// A snapshot of the connected Google Cast: the view shows it, and the routes of the volume
+    /// commands follow whether Google Cast can change the volume (design D3 of the change
+    /// cast-media-info).
+    fn on_cast_report(&mut self, generation: Generation, volume: bool, out: &mut Vec<Effect>) {
+        if let CastState::Connected {
+            generation: current,
+            ..
+        } = self.cast.state
+            && current == generation
+        {
+            self.cast.volume = volume;
+            self.cast.shown = true;
+            out.push(Effect::Present(Present::Cast { generation }));
+        }
+    }
+
+    /// The end of an attempt or a connection. A stable connection is opened again at once and
+    /// the view keeps what it shows; everything else clears it (design D3 of the change
+    /// cast-media-info).
     fn on_cast_ended(&mut self, generation: Generation, now: Instant, out: &mut Vec<Effect>) {
         match self.cast.state {
             CastState::Connecting {
@@ -1406,22 +1514,29 @@ impl Machine {
                 started,
             } if current == generation => {
                 self.cast.last_end = Some(now);
+                self.cast_attempt_failed(false, out);
                 self.cast_failed(started, now);
+                self.cast_lost(out);
             }
             CastState::Connected {
                 generation: current,
                 since,
             } if current == generation => {
                 self.cast.last_end = Some(now);
-                if self.policy.is_stable(now.duration_since(since)) {
+                self.cast.volume = false;
+                let stable = self.policy.is_stable(now.duration_since(since));
+                out.push(Effect::Notice(Notice::CastLost { stable }));
+                if stable {
                     self.cast.failed = 0;
                     if self.cast.tv_off {
                         self.cast.state = CastState::Asleep;
+                        self.cast_lost(out);
                     } else {
                         self.open_cast(now, out);
                     }
                 } else {
                     self.cast_failed(now, now);
+                    self.cast_lost(out);
                 }
             }
             _ => {}
@@ -1436,7 +1551,9 @@ impl Machine {
             } if now >= started + CAST_ATTEMPT_LIMIT => {
                 out.push(Effect::Stop { generation });
                 self.cast.last_end = Some(now);
+                self.cast_attempt_failed(true, out);
                 self.cast_failed(started, now);
+                self.cast_lost(out);
             }
             CastState::Waiting { until } if now >= until => self.open_cast(now, out),
             _ => {}
@@ -3287,6 +3404,260 @@ mod tests {
         );
     }
 
+    // --- cast-media-info 3.1: snapshots, routes, CastLost and notices --------------------------
+
+    fn report_of(generation: Generation, volume: bool) -> Event {
+        Event::CastReport { generation, volume }
+    }
+
+    fn cast_command(id: u64, route: Route) -> Event {
+        Event::Command {
+            id: CommandId(id),
+            route,
+        }
+    }
+
+    impl Tv {
+        /// Connected with Google Cast connected; returns the generations of the session and of
+        /// Google Cast.
+        fn cast_up(&mut self) -> (Generation, Generation) {
+            let (generation, cast) = self.connected_with_cast();
+            self.on(Event::CastConnected { generation: cast });
+            (generation, cast)
+        }
+
+        /// Connected with Google Cast connected and a snapshot shown.
+        fn cast_shown(&mut self) -> (Generation, Generation) {
+            let (generation, cast) = self.cast_up();
+            self.on(report_of(cast, true));
+            (generation, cast)
+        }
+    }
+
+    #[test]
+    fn a_snapshot_is_presented_and_one_of_another_generation_gives_nothing() {
+        let mut tv = Tv::new(with_cast());
+        let (generation, cast) = tv.connected_with_cast();
+        assert_eq!(tv.on(report_of(cast, true)), [], "not connected yet");
+        tv.on(Event::CastConnected { generation: cast });
+        assert_eq!(
+            tv.on(report_of(cast, false)),
+            [Effect::Present(Present::Cast { generation: cast })]
+        );
+        assert_eq!(
+            tv.on(report_of(generation, true)),
+            [],
+            "the remote generation"
+        );
+        tv.wait(secs(60));
+        tv.on(Event::CastEnded { generation: cast });
+        let again = open_cast_of(&tv.next()).expect("opened again");
+        tv.on(Event::CastConnected { generation: again });
+        assert_eq!(tv.on(report_of(cast, true)), [], "the old connection");
+    }
+
+    #[test]
+    fn google_cast_lost_after_a_failed_attempt_and_an_unstable_end() {
+        // An unstable end: cleared at once.
+        let mut tv = Tv::new(with_cast());
+        let (_, cast) = tv.cast_shown();
+        tv.wait(secs(2));
+        assert_eq!(
+            tv.on(Event::CastEnded { generation: cast }),
+            [Effect::Present(Present::CastLost)]
+        );
+        // The attempt after it fails: nothing more to clear.
+        let again = open_cast_of(&tv.next()).expect("the next attempt");
+        assert_eq!(tv.on(Event::CastEnded { generation: again }), []);
+
+        // A stable end: kept through the immediate attempt, cleared when that fails.
+        let mut tv = Tv::new(with_cast());
+        let (_, cast) = tv.cast_shown();
+        tv.wait(secs(300));
+        assert_eq!(tv.on(Event::CastEnded { generation: cast }), []);
+        let again = open_cast_of(&tv.next()).expect("the immediate attempt");
+        assert_eq!(
+            tv.on(Event::CastEnded { generation: again }),
+            [Effect::Present(Present::CastLost)]
+        );
+        // Once only while the attempts keep failing.
+        for _ in 0..4 {
+            let next = open_cast_of(&tv.next()).expect("the next attempt");
+            assert_eq!(tv.on(Event::CastEnded { generation: next }), []);
+        }
+
+        // A stable end whose immediate attempt succeeds: never cleared.
+        let mut tv = Tv::new(with_cast());
+        let (_, cast) = tv.cast_shown();
+        tv.wait(secs(300));
+        tv.on(Event::CastEnded { generation: cast });
+        let again = open_cast_of(&tv.next()).expect("the immediate attempt");
+        assert_eq!(tv.on(Event::CastConnected { generation: again }), []);
+        assert_eq!(
+            tv.on(report_of(again, true)),
+            [Effect::Present(Present::Cast { generation: again })]
+        );
+
+        // An attempt that takes too long.
+        let mut tv = Tv::new(with_cast());
+        let (_, cast) = tv.cast_shown();
+        tv.wait(secs(300));
+        tv.on(Event::CastEnded { generation: cast });
+        let again = open_cast_of(&tv.next()).expect("the immediate attempt");
+        assert_eq!(
+            tv.next(),
+            [
+                Effect::Stop { generation: again },
+                Effect::Present(Present::CastLost)
+            ]
+        );
+    }
+
+    #[test]
+    fn google_cast_lost_when_the_tv_is_off_or_the_option_is_turned_off() {
+        // The TV off: its receiver closes, Google Cast sleeps.
+        let mut tv = Tv::new(with_cast());
+        let (generation, cast) = tv.cast_shown();
+        tv.wait(secs(300));
+        tv.on(power(generation, false));
+        assert_eq!(
+            tv.on(Event::CastEnded { generation: cast }),
+            [Effect::Present(Present::CastLost)]
+        );
+        // The option turned off.
+        let mut tv = Tv::new(with_cast());
+        let (_, cast) = tv.cast_shown();
+        assert_eq!(
+            tv.on(Event::Configured(target())),
+            [
+                Effect::Stop { generation: cast },
+                Effect::Present(Present::CastLost)
+            ]
+        );
+        // The remote connection ends: the entity keeps what it shows (D-MP-5).
+        let mut tv = Tv::new(with_cast());
+        let (generation, cast) = tv.cast_shown();
+        tv.wait(secs(60));
+        let effects = tv.end(generation, ErrorKind::Lost);
+        assert!(effects.contains(&Effect::Stop { generation: cast }));
+        assert!(
+            !effects.contains(&Effect::Present(Present::CastLost)),
+            "{effects:?}"
+        );
+        // The next remote connection opens Google Cast; its failure decides.
+        let generation = connect_of(&tv.next()).expect("the immediate attempt");
+        let again = open_cast_of(&tv.succeed(generation)).expect("Google Cast again");
+        assert_eq!(
+            tv.on(Event::CastEnded { generation: again }),
+            [Effect::Present(Present::CastLost)]
+        );
+    }
+
+    #[test]
+    fn a_volume_step_goes_where_the_volume_can_be_changed() {
+        let mut tv = Tv::new(with_cast());
+        // Neither connection: rejected.
+        assert_eq!(
+            tv.on(cast_command(1, Route::CastVolumeOrKey)),
+            [answer(1, Rejection::NotConnected)]
+        );
+        let (generation, cast) = tv.cast_up();
+        // Google Cast without a level or with `fixed`: the key.
+        tv.on(report_of(cast, false));
+        assert_eq!(
+            tv.on(cast_command(2, Route::CastVolumeOrKey)),
+            [Effect::Execute {
+                generation,
+                id: CommandId(2)
+            }]
+        );
+        assert_eq!(
+            tv.on(cast_command(3, Route::CastVolume)),
+            [answer(3, Rejection::NotConnected)]
+        );
+        // Google Cast that can change it.
+        tv.on(report_of(cast, true));
+        for (id, route) in [(4, Route::CastVolumeOrKey), (5, Route::CastVolume)] {
+            assert_eq!(
+                tv.on(cast_command(id, route)),
+                [Effect::Execute {
+                    generation: cast,
+                    id: CommandId(id)
+                }]
+            );
+        }
+        // Google Cast lost: the key again, and `volume` is rejected.
+        tv.wait(secs(2));
+        tv.on(Event::CastEnded { generation: cast });
+        assert_eq!(
+            tv.on(cast_command(6, Route::CastVolumeOrKey)),
+            [Effect::Execute {
+                generation,
+                id: CommandId(6)
+            }]
+        );
+        assert_eq!(
+            tv.on(cast_command(7, Route::CastVolume)),
+            [answer(7, Rejection::NotConnected)]
+        );
+        // A new connection starts without the volume until it reports.
+        let again = open_cast_of(&tv.next()).expect("the next attempt");
+        tv.on(Event::CastConnected { generation: again });
+        assert_eq!(
+            tv.on(cast_command(8, Route::CastVolume)),
+            [answer(8, Rejection::NotConnected)]
+        );
+    }
+
+    #[test]
+    fn the_first_failed_google_cast_attempt_is_a_notice_and_the_next_ones_are_quiet() {
+        let mut tv = Tv::new(with_cast());
+        let (_, mut cast) = tv.connected_with_cast();
+        let mut notices = Vec::new();
+        for _ in 0..3 {
+            let effects = tv.m.on_event(Event::CastEnded { generation: cast }, tv.now);
+            notices.extend(effects.into_iter().filter_map(|effect| match effect {
+                Effect::Notice(notice @ Notice::CastFailed { .. }) => Some(notice),
+                _ => None,
+            }));
+            cast = open_cast_of(&tv.next()).expect("the next attempt");
+        }
+        let failed = |first| Notice::CastFailed {
+            first,
+            timed_out: false,
+        };
+        assert_eq!(notices, [failed(true), failed(false), failed(false)]);
+        // Connected, then lost and failing: the first failure is a notice again.
+        let effects =
+            tv.m.on_event(Event::CastConnected { generation: cast }, tv.now);
+        assert_eq!(effects, [Effect::Notice(Notice::CastConnected)]);
+        tv.wait(secs(2));
+        let effects = tv.m.on_event(Event::CastEnded { generation: cast }, tv.now);
+        assert_eq!(
+            effects,
+            [Effect::Notice(Notice::CastLost { stable: false })]
+        );
+        let again = open_cast_of(&tv.next()).expect("the next attempt");
+        let effects =
+            tv.m.on_event(Event::CastEnded { generation: again }, tv.now);
+        assert!(
+            effects.contains(&Effect::Notice(failed(true))),
+            "{effects:?}"
+        );
+        // An attempt that takes too long says so.
+        let again = open_cast_of(&tv.next()).expect("the next attempt");
+        tv.now += CAST_ATTEMPT_LIMIT;
+        let effects = tv.m.on_event(Event::Tick, tv.now);
+        assert!(
+            effects.contains(&Effect::Notice(Notice::CastFailed {
+                first: false,
+                timed_out: true
+            })),
+            "{effects:?}"
+        );
+        assert!(effects.contains(&Effect::Stop { generation: again }));
+    }
+
     // --- 4.5: properties ---------------------------------------------------------------------
 
     mod properties {
@@ -3325,9 +3696,10 @@ mod tests {
             Report(usize, Option<bool>),
             Identify(usize, u8),
             SearchDone(usize, Vec<u8>),
-            Command(bool),
+            Command(u8),
             CastConnected(usize),
             CastEnded(usize),
+            CastReport(usize, bool),
             Stale(usize, u8),
             Mismatch(usize, u8),
             Advance(u64),
@@ -3355,11 +3727,12 @@ mod tests {
                 3 => (any::<usize>(), 0..3u8).prop_map(|(i, who)| Step::Identify(i, who)),
                 2 => (any::<usize>(), proptest::collection::vec(0..4u8, 0..5))
                     .prop_map(|(i, list)| Step::SearchDone(i, list)),
-                1 => any::<bool>().prop_map(Step::Command),
+                2 => (0..4u8).prop_map(Step::Command),
                 2 => any::<usize>().prop_map(Step::CastConnected),
                 2 => any::<usize>().prop_map(Step::CastEnded),
-                2 => (any::<usize>(), 0..8u8).prop_map(|(i, kind)| Step::Stale(i, kind)),
-                1 => (any::<usize>(), 0..6u8).prop_map(|(i, kind)| Step::Mismatch(i, kind)),
+                2 => (any::<usize>(), any::<bool>()).prop_map(|(i, v)| Step::CastReport(i, v)),
+                2 => (any::<usize>(), 0..9u8).prop_map(|(i, kind)| Step::Stale(i, kind)),
+                1 => (any::<usize>(), 0..7u8).prop_map(|(i, kind)| Step::Mismatch(i, kind)),
                 3 => (0..120u64).prop_map(Step::Advance),
                 3 => (0..3_000u64).prop_map(Step::Advance),
                 2 => (0..40_000u64).prop_map(Step::Advance),
@@ -3385,6 +3758,13 @@ mod tests {
             searches: BTreeSet<Generation>,
             cast_attempts: BTreeSet<Generation>,
             casts: BTreeSet<Generation>,
+            /// The connected Google Cast generations that reported that they can change the
+            /// volume, as last reported.
+            volume: BTreeSet<Generation>,
+            /// The route of the command handed in last.
+            route: Option<Route>,
+            /// The view was given a snapshot since it was last told that Google Cast is lost.
+            cast_shown: bool,
             issued: BTreeSet<Generation>,
             remote_end: Option<Instant>,
             cast_end: Option<Instant>,
@@ -3478,10 +3858,35 @@ mod tests {
                                 prop_assert!(self.presented, "an end without a connection");
                                 self.presented = false;
                             }
+                            Present::Cast { generation } => {
+                                prop_assert!(self.casts.contains(generation), "a stale snapshot");
+                                self.cast_shown = true;
+                            }
+                            Present::CastLost => {
+                                prop_assert!(
+                                    self.cast_shown,
+                                    "CastLost twice, or before a snapshot"
+                                );
+                                self.cast_shown = false;
+                            }
                         },
-                        Effect::Execute { generation, .. } => prop_assert!(
-                            self.sessions.contains(generation) || self.casts.contains(generation)
-                        ),
+                        Effect::Execute { generation, .. } => {
+                            // Every command goes to a current generation its route allows.
+                            let session = self.sessions.contains(generation);
+                            let cast = self.casts.contains(generation);
+                            let volume = self.volume.contains(generation);
+                            let any_volume = self.casts.iter().any(|g| self.volume.contains(g));
+                            match self.route {
+                                Some(Route::Remote) => prop_assert!(session),
+                                Some(Route::Cast) => prop_assert!(cast),
+                                Some(Route::CastVolume) => prop_assert!(cast && volume),
+                                Some(Route::CastVolumeOrKey) => prop_assert!(
+                                    (cast && volume) || (session && !any_volume),
+                                    "a volume step on the wrong connection"
+                                ),
+                                None => prop_assert!(false, "an execution without a command"),
+                            }
+                        }
                         Effect::OpenCast { generation, .. } => {
                             prop_assert!(!self.sessions.is_empty(), "Google Cast without remote");
                             prop_assert!(self.cast_live().is_empty(), "two Google Cast attempts");
@@ -3653,10 +4058,19 @@ mod tests {
                             .collect(),
                     }
                 }
-                Step::Command(cast) => Event::Command {
-                    id: CommandId(1),
-                    route: if cast { Route::Cast } else { Route::Remote },
-                },
+                Step::Command(route) => {
+                    let route = [
+                        Route::Remote,
+                        Route::Cast,
+                        Route::CastVolume,
+                        Route::CastVolumeOrKey,
+                    ][usize::from(route) % 4];
+                    world.route = Some(route);
+                    Event::Command {
+                        id: CommandId(1),
+                        route,
+                    }
+                }
                 Step::CastConnected(index) => {
                     let generation = pick(world.cast_attempts.iter().copied(), index)?;
                     world.cast_attempts.remove(&generation);
@@ -3669,6 +4083,15 @@ mod tests {
                     world.casts.remove(&generation);
                     world.cast_end = Some(now);
                     Event::CastEnded { generation }
+                }
+                Step::CastReport(index, volume) => {
+                    let generation = pick(world.casts.iter().copied(), index)?;
+                    if volume {
+                        world.volume.insert(generation);
+                    } else {
+                        world.volume.remove(&generation);
+                    }
+                    Event::CastReport { generation, volume }
                 }
                 Step::Stale(index, kind) => {
                     let stale = world
@@ -3688,7 +4111,8 @@ mod tests {
                         2 => (pick(world.attempts.iter().copied(), index)?, 2),
                         3 => (pick(world.cast_live(), index)?, 3),
                         4 => (pick(world.remote_live(), index)?, 6),
-                        _ => (pick(world.remote_live(), index)?, 7),
+                        5 => (pick(world.remote_live(), index)?, 7),
+                        _ => (pick(world.remote_live(), index)?, 8),
                     };
                     return Some((late(generation, event), true));
                 }
@@ -3726,7 +4150,11 @@ mod tests {
                     addresses: vec![OTHER.to_owned()],
                 },
                 6 => Event::CastConnected { generation },
-                _ => Event::CastEnded { generation },
+                7 => Event::CastEnded { generation },
+                _ => Event::CastReport {
+                    generation,
+                    volume: true,
+                },
             }
         }
 

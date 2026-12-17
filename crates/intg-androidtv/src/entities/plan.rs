@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use androidtv_remote::keycode::Direction;
 
-use super::resolve::{Power, Resolved};
+use super::resolve::{Power, Resolved, Volume};
 use super::state::PlayerState;
 use crate::apps::Target;
-use crate::device::commands::{Command, Run, Step};
+use crate::device::commands::{Command, Run, Step, VolumeChange};
 use crate::profiles::{Action, Mapping};
 
 /// How long a `LONG` action holds its key until the remote entity (M3d) makes it a setting of the
@@ -34,6 +34,34 @@ pub fn plan(resolved: Resolved, state: &PlayerState, long_press: Duration) -> Ru
         resolved => presses(resolved.mapping(), long_press),
     };
     Run::new(steps)
+}
+
+/// The run of a resolved command for a TV with "Google Cast volume" (design D5 of the change
+/// cast-media-info): `cast_volume` is the TV's volume step in percent while the option is
+/// enabled, `None` without it. With it, a volume step or the mute toggle is one
+/// [`Command::Volume`], which goes through Google Cast while Google Cast can change the volume and
+/// is one short press of the command's key otherwise; the machine decides when it is sent.
+/// Everything else is [`plan`].
+#[must_use]
+pub fn plan_for(
+    resolved: Resolved,
+    state: &PlayerState,
+    long_press: Duration,
+    cast_volume: Option<u8>,
+) -> Run {
+    if let (Resolved::Volume(volume, mapping), Some(step)) = (resolved, cast_volume) {
+        let change = match volume {
+            Volume::Up => VolumeChange::Up(step),
+            Volume::Down => VolumeChange::Down(step),
+            Volume::MuteToggle => VolumeChange::MuteToggle,
+        };
+        let command = Command::Volume {
+            change,
+            key: mapping.key,
+        };
+        return Run::new(vec![Step::Send(command)]);
+    }
+    plan(resolved, state, long_press)
 }
 
 /// The steps of a key and its action.
@@ -188,6 +216,34 @@ mod tests {
             let run = plan(resolved, &state(Some(true)), LONG_PRESS_DEFAULT);
             assert_eq!(run.steps(), [send(code, Direction::Short)]);
         }
+    }
+
+    #[test]
+    fn volume_commands_with_google_cast_volume_are_one_step_with_the_step_of_the_tv() {
+        let profile = Profile::built_in_default();
+        let on = state(Some(true));
+        for (command, change, code) in [
+            ("volume_up", VolumeChange::Up(5), "VOLUME_UP"),
+            ("volume_down", VolumeChange::Down(5), "VOLUME_DOWN"),
+            ("mute_toggle", VolumeChange::MuteToggle, "VOLUME_MUTE"),
+        ] {
+            let resolved = resolve(&profile, command).expect("resolved");
+            let run = plan_for(resolved, &on, LONG_PRESS_DEFAULT, Some(5));
+            let volume = Command::Volume {
+                change,
+                key: key(code),
+            };
+            assert_eq!(run.steps(), [Step::Send(volume)], "{command}");
+            // Without the option: the key.
+            let run = plan_for(resolved, &on, LONG_PRESS_DEFAULT, None);
+            assert_eq!(run.steps(), [send(code, Direction::Short)], "{command}");
+        }
+        // Other commands are planned as without the option.
+        let home = resolve(&profile, "home").expect("resolved");
+        assert_eq!(
+            plan_for(home, &on, LONG_PRESS_DEFAULT, Some(5)),
+            plan(home, &on, LONG_PRESS_DEFAULT)
+        );
     }
 
     #[test]

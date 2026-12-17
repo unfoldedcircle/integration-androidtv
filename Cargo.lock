@@ -547,9 +547,11 @@ version = "0.1.0"
 dependencies = [
  "androidtv-remote",
  "bytes",
+ "google-cast",
  "prost",
  "rcgen",
  "rustls",
+ "serde_json",
  "sha2",
  "tokio",
  "tokio-rustls",
@@ -1314,6 +1316,7 @@ version = "0.20.0-alpha.0"
 dependencies = [
  "androidtv-remote",
  "fake-tv",
+ "google-cast",
  "proptest",
  "rustls",
  "serde",

@@ -237,7 +237,12 @@ impl Sequencer {
                     }
                     self.hand_over(Payload::Command(command), Some((key, direction)), out);
                 }
-                Some(Step::Send(command @ Command::LaunchApp(_))) => {
+                Some(Step::Send(
+                    command @ (Command::LaunchApp(_)
+                    | Command::Seek(_)
+                    | Command::SetVolume(_)
+                    | Command::Volume { .. }),
+                )) => {
                     self.hand_over(Payload::Command(command), None, out);
                 }
                 Some(Step::Send(Command::Run(_))) => {

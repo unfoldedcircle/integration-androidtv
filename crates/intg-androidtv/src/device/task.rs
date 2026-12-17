@@ -9,9 +9,10 @@
 //! a step can be sent are the machine's; the order and timing of the steps are the sequencer's.
 //!
 //! Its inputs: the stored TV, the SDK's `wanted` and `woken`, the attempt, the reports and the
-//! end of the session, the identifications and the search, the commands of the entities, the
-//! results of the steps, the replies nobody waits for, and the deadlines of the machine and the
-//! sequencer. It ends when the registry closes the stored TV's channel, when the SDK stops the
+//! end of the session, the Google Cast attempt with the snapshots and the end of its session
+//! (design D2 of the change cast-media-info), the identifications and the search, the commands of
+//! the entities, the results of the steps, the replies nobody waits for, and the deadlines of the
+//! machine and the sequencer. It ends when the registry closes the stored TV's channel, when the SDK stops the
 //! device, or when the SDK cannot be told the connection any more.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
@@ -21,13 +22,16 @@ use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::hash::BuildHasher;
+use std::net::IpAddr;
 use std::pin::{Pin, pin};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
+use androidtv_remote::keycode::Direction;
 use androidtv_remote::session::{Options, State};
 use androidtv_remote::{Error, ErrorKind, Identity};
+use google_cast::api::{CastConnector, CastSession, CastState};
 use tokio::sync::{oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
@@ -43,6 +47,7 @@ use super::network::{Connection, Network, TvRequests, TvSession};
 use super::retry;
 use super::sequencer::{self, Payload, ReplyId, Sequencer, StepId};
 use super::view::TvView;
+use crate::entities::cast::{self, CastRequest};
 use crate::store::{DeviceInfo, StoredIdentity, Tv, TvStore};
 
 /// How long a write into the stored TV may take. A write that fails or takes longer is logged;
@@ -53,9 +58,17 @@ pub const STORE_LIMIT: Duration = Duration::from_secs(5);
 /// purpose (ADR 0009 item 4); the session is closed then anyway.
 pub const RELEASE_LIMIT: Duration = Duration::from_secs(1);
 
+/// How long one Google Cast command may take before it is answered "server error" (design D4 of
+/// the change cast-media-info): below the SDK's command limit of 10 s, so that a Remote gets this
+/// answer and not the SDK's.
+pub const CAST_COMMAND_LIMIT: Duration = Duration::from_secs(5);
+
 /// The identities the task remembers, to tell the store which one an attempt used: the current
 /// one and the one before.
 const KNOWN_IDENTITIES: usize = 2;
+
+/// The session of the Google Cast connector of a network.
+type CastOf<N> = <<N as Network>::Cast as CastConnector>::Session;
 
 /// The task of one TV. Build it with [`DeviceTask::new`] and [`run`](DeviceTask::run) it.
 pub struct DeviceTask<N: Network, V: TvView> {
@@ -160,7 +173,7 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
 }
 
 /// What the task learned, before it becomes an event.
-enum Input<R, S> {
+enum Input<R, S, C> {
     /// The stored TV changed.
     Target,
     /// The SDK's `wanted` or `woken`.
@@ -171,6 +184,12 @@ enum Input<R, S> {
     Report(Generation),
     /// The session of this generation ended.
     Ended(Generation, Error),
+    /// The Google Cast attempt of this generation returned.
+    CastAttempt(Generation, Result<C, google_cast::Error>),
+    /// The Google Cast session of this generation has a new snapshot.
+    CastReport(Generation),
+    /// The Google Cast session of this generation ended.
+    CastEnded(Generation, google_cast::Error),
     /// An identification or the search returned.
     Found(Found),
     /// A command of an entity.
@@ -205,6 +224,20 @@ enum Found {
 /// A boxed attempt, dropped to abort it.
 type Attempt<R, S> = Pin<Box<dyn Future<Output = Result<Connection<R, S>, Error>> + Send>>;
 
+/// A boxed Google Cast attempt, dropped to abort it.
+type CastAttempt<C> = Pin<Box<dyn Future<Output = Result<C, google_cast::Error>> + Send>>;
+
+/// The Google Cast session of a generation.
+struct CastLive<C> {
+    generation: Generation,
+    /// Shared with the command in flight on it.
+    session: Arc<C>,
+    state: watch::Receiver<CastState>,
+    /// The snapshot the machine was told of last: what the view shows and the commands start
+    /// from.
+    snapshot: CastState,
+}
+
 /// The session of a generation.
 struct Live<R, S> {
     generation: Generation,
@@ -230,20 +263,27 @@ struct Spawned {
 type Sent = (StepId, Result<(), CommandError>);
 
 /// The I/O of the task, keyed by generation.
-struct Io<R, S> {
+struct Io<R, S, C> {
     attempt: Option<(Generation, Attempt<R, S>)>,
     session: Option<Live<R, S>>,
+    cast_attempt: Option<(Generation, CastAttempt<C>)>,
+    cast: Option<CastLive<C>>,
+    /// Why the last Google Cast attempt or session ended, for the log.
+    cast_end: Option<String>,
     lookups: JoinSet<Found>,
     looking: HashMap<tokio::task::Id, Spawned>,
     sending: JoinSet<Sent>,
     sent: HashMap<tokio::task::Id, Spawned>,
 }
 
-impl<R, S> Default for Io<R, S> {
+impl<R, S, C> Default for Io<R, S, C> {
     fn default() -> Self {
         Self {
             attempt: None,
             session: None,
+            cast_attempt: None,
+            cast: None,
+            cast_end: None,
             lookups: JoinSet::new(),
             looking: HashMap::new(),
             sending: JoinSet::new(),
@@ -252,8 +292,10 @@ impl<R, S> Default for Io<R, S> {
     }
 }
 
-impl<R, S> Io<R, S> {
-    /// Ends every piece of I/O of the generation.
+impl<R, S, C: CastSession> Io<R, S, C> {
+    /// Ends every piece of I/O of the generation. A Google Cast session is closed in a task of
+    /// its own, bounded by the client's close limit, so that a receiver that does not answer
+    /// holds nothing (design D2 of the change cast-media-info).
     fn stop(&mut self, generation: Generation) {
         if self
             .attempt
@@ -261,6 +303,21 @@ impl<R, S> Io<R, S> {
             .is_some_and(|(current, _)| *current == generation)
         {
             self.attempt = None;
+        }
+        if self
+            .cast_attempt
+            .as_ref()
+            .is_some_and(|(current, _)| *current == generation)
+        {
+            self.cast_attempt = None;
+        }
+        if self
+            .cast
+            .as_ref()
+            .is_some_and(|live| live.generation == generation)
+            && let Some(live) = self.cast.take()
+        {
+            close_cast(live.session);
         }
         if self
             .session
@@ -322,8 +379,9 @@ impl Identities {
             address: tv.address().to_owned(),
             identifier: tv.id().to_owned(),
             identity,
-            // Google Cast is executed from M6b on (design D8); until then it is off.
-            cast: false,
+            // Google Cast follows the option "Google Cast media information" (design D2 of the
+            // change cast-media-info).
+            cast: tv.options().cast_media_info,
             needs_pairing: tv.needs_pairing(),
             manufacturer_known: !tv.manufacturer().is_empty(),
         }
@@ -366,7 +424,7 @@ struct Runner<N: Network, V: TvView> {
     changed: Wanted,
     /// Waits for a wake.
     woken: Wanted,
-    io: Io<N::Requests, N::Session>,
+    io: Io<N::Requests, N::Session, CastOf<N>>,
     sequencer: Sequencer,
     /// What the sequencer returned and the task has not done yet.
     follow: Vec<sequencer::Effect>,
@@ -449,7 +507,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
     }
 
     /// Waits for the next input.
-    async fn next(&mut self) -> Input<N::Requests, N::Session> {
+    async fn next(&mut self) -> Input<N::Requests, N::Session, CastOf<N>> {
         let Self {
             machine,
             sequencer,
@@ -493,6 +551,17 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 Heard::Ended(generation, reason) => {
                     io.session = None;
                     Input::Ended(generation, reason)
+                }
+            },
+            (generation, result) = attempt_cast(&mut io.cast_attempt) => {
+                io.cast_attempt = None;
+                Input::CastAttempt(generation, result)
+            },
+            heard = heard_cast(&mut io.cast) => match heard {
+                Heard::Report(generation) => Input::CastReport(generation),
+                Heard::Ended(generation, reason) => {
+                    io.cast = None;
+                    Input::CastEnded(generation, reason)
                 }
             },
             Some(joined) = io.lookups.join_next_with_id(), if !io.lookups.is_empty() => {
@@ -540,7 +609,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
     }
 
     /// The event of an input, after the I/O it needs.
-    fn event(&mut self, input: Input<N::Requests, N::Session>) -> Option<Event> {
+    fn event(&mut self, input: Input<N::Requests, N::Session, CastOf<N>>) -> Option<Event> {
         match input {
             Input::Target => {
                 let tv = self.target.borrow_and_update().clone();
@@ -593,6 +662,39 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     generation,
                     kind: reason.kind(),
                 })
+            }
+            Input::CastAttempt(generation, Ok(session)) => {
+                let mut state = session.state();
+                // The status the receiver sent while the session started is its first snapshot.
+                state.mark_changed();
+                let snapshot = state.borrow().clone();
+                self.io.cast = Some(CastLive {
+                    generation,
+                    session: Arc::new(session),
+                    state,
+                    snapshot,
+                });
+                Some(Event::CastConnected { generation })
+            }
+            Input::CastAttempt(generation, Err(failed)) => {
+                debug!(tv = %self.id, error = %failed, "the Google Cast attempt failed");
+                self.io.cast_end = Some(failed.to_string());
+                Some(Event::CastEnded { generation })
+            }
+            Input::CastReport(generation) => {
+                let live = self
+                    .io
+                    .cast
+                    .as_mut()
+                    .filter(|live| live.generation == generation)?;
+                live.snapshot = live.state.borrow_and_update().clone();
+                let volume = cast::can_set_volume(&live.snapshot);
+                Some(Event::CastReport { generation, volume })
+            }
+            Input::CastEnded(generation, reason) => {
+                debug!(tv = %self.id, reason = %reason, "the Google Cast session ended");
+                self.io.cast_end = Some(reason.to_string());
+                Some(Event::CastEnded { generation })
             }
             Input::Found(Found::Identified {
                 generation,
@@ -726,6 +828,17 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 Present::Report(report) => self.view.report(&report),
                 Present::Ended => self.view.ended(),
                 Present::Released => self.view.released(),
+                Present::Cast { generation } => {
+                    if let Some(live) = self
+                        .io
+                        .cast
+                        .as_ref()
+                        .filter(|live| live.generation == generation)
+                    {
+                        self.view.cast(&live.snapshot);
+                    }
+                }
+                Present::CastLost => self.view.cast_lost(),
             },
             Effect::Execute { generation, id } => self.send(generation, id),
             Effect::Answer { id, rejection } => {
@@ -737,10 +850,17 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     self.step_done(step, Err(answer));
                 }
             }
-            Effect::OpenCast { generation, .. } => {
-                // The Google Cast client comes with M6b (design D8); this build passes the option
-                // as off, so the machine never asks for it.
-                debug!(tv = %self.id, %generation, "Google Cast is not part of this build");
+            Effect::OpenCast {
+                generation,
+                address,
+            } => {
+                debug!(tv = %self.id, %generation, address, "connecting Google Cast");
+                let connector = self.network.cast().clone();
+                let attempt: CastAttempt<CastOf<N>> = Box::pin(async move {
+                    let ip = resolve(&address).await?;
+                    connector.connect(ip).await
+                });
+                self.io.cast_attempt = Some((generation, attempt));
             }
             Effect::Notice(notice) => self.notice(notice),
         }
@@ -753,12 +873,21 @@ impl<N: Network, V: TvView> Runner<N, V> {
         self.follow.extend(self.sequencer.sent(step, result, now));
     }
 
-    /// Sends the step on the session of the generation. A check sends nothing: the machine let
-    /// it pass.
+    /// Sends the step on the session of the generation: the remote session or the Google Cast
+    /// session. A check sends nothing: the machine let it pass.
     fn send(&mut self, generation: Generation, id: CommandId) {
         let Some((step, payload)) = self.pending.remove(&id) else {
             return;
         };
+        if self
+            .io
+            .cast
+            .as_ref()
+            .is_some_and(|live| live.generation == generation)
+        {
+            self.send_cast(generation, step, payload);
+            return;
+        }
         let Some(live) = self
             .io
             .session
@@ -780,6 +909,42 @@ impl<N: Network, V: TvView> Runner<N, V> {
             .io
             .sending
             .spawn(async move { (step, send(&requests, command).await) });
+        self.io.sent.insert(
+            abort.id(),
+            Spawned {
+                generation,
+                address: None,
+                step: Some(step),
+                abort,
+            },
+        );
+    }
+
+    /// Sends the step on the Google Cast session of the generation (design D4 of the change
+    /// cast-media-info): the request is computed from the snapshot of that session now, and
+    /// bounded by [`CAST_COMMAND_LIMIT`].
+    fn send_cast(&mut self, generation: Generation, step: StepId, payload: Payload) {
+        let Some(live) = self.io.cast.as_ref() else {
+            self.step_done(step, Err(CommandError::NotConnected));
+            return;
+        };
+        let request = match &payload {
+            Payload::Command(command) => cast::request(command, &live.snapshot),
+            Payload::Check => None,
+        };
+        let Some(request) = request else {
+            // The machine sends only Google Cast commands, and a step only while Google Cast
+            // reports a level: a step without one cannot be computed.
+            self.step_done(step, Err(CommandError::NotConnected));
+            return;
+        };
+        let session = live.session.clone();
+        let tv = self.id.clone();
+        let abort = self.io.sending.spawn(async move {
+            let result = send_cast(&*session, request).await;
+            debug!(tv, ?request, ?result, "Google Cast command");
+            (step, result)
+        });
         self.io.sent.insert(
             abort.id(),
             Spawned {
@@ -950,6 +1115,23 @@ impl<N: Network, V: TvView> Runner<N, V> {
             Notice::AddressFound { address } => {
                 info!(tv, address, "the TV was found at a new address");
             }
+            Notice::CastConnected => info!(tv, "Google Cast is connected"),
+            Notice::CastFailed { first, timed_out } => {
+                let reason = if timed_out {
+                    "the attempt took too long"
+                } else {
+                    self.io.cast_end.as_deref().unwrap_or("unknown")
+                };
+                if first {
+                    info!(tv, reason, "Google Cast cannot be reached");
+                } else {
+                    debug!(tv, reason, "Google Cast cannot be reached");
+                }
+            }
+            Notice::CastLost { stable } => {
+                let reason = self.io.cast_end.as_deref().unwrap_or("unknown");
+                info!(tv, reason, stable, "the Google Cast connection was lost");
+            }
         }
     }
 }
@@ -983,6 +1165,10 @@ async fn send<R: TvRequests>(requests: &R, command: Command) -> Result<(), Comma
     let sent = match command {
         Command::Key { key, direction } => requests.key(key, direction).await,
         Command::LaunchApp(app) => requests.launch_app(app).await,
+        // The fallback of a volume command (design D3 of the change cast-media-info).
+        Command::Volume { key, .. } => requests.key(key, Direction::Short).await,
+        // The machine sends them on Google Cast only.
+        Command::Seek(_) | Command::SetVolume(_) => return Err(CommandError::NotConnected),
         // The sequencer never sends a run as a step.
         Command::Run(_) => return Err(CommandError::Failed(ErrorKind::InvalidRequest)),
     };
@@ -991,6 +1177,56 @@ async fn send<R: TvRequests>(requests: &R, command: Command) -> Result<(), Comma
         ErrorKind::Lost => CommandError::NotConnected,
         kind => CommandError::Failed(kind),
     })
+}
+
+/// Sends a request on a Google Cast session, at most [`CAST_COMMAND_LIMIT`] (design D4 of the
+/// change cast-media-info).
+async fn send_cast<C: CastSession>(session: &C, request: CastRequest) -> Result<(), CommandError> {
+    let sent = tokio::time::timeout(CAST_COMMAND_LIMIT, async {
+        match request {
+            CastRequest::Seek(position) => session.seek(position).await,
+            CastRequest::SetVolume(level) => session.set_volume(level).await,
+            CastRequest::SetMuted(muted) => session.set_muted(muted).await,
+        }
+    })
+    .await;
+    match sent {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(failed)) => Err(CommandError::Cast(failed.kind())),
+        Err(_) => Err(CommandError::Cast(google_cast::ErrorKind::Timeout)),
+    }
+}
+
+/// Closes a Google Cast session in a task of its own, at most the client's close limit. The
+/// command in flight on it was aborted with its generation; if it still holds the session, the
+/// session is dropped instead, which closes it without waiting.
+fn close_cast<C: CastSession>(session: Arc<C>) {
+    tokio::spawn(async move {
+        if let Ok(session) = Arc::try_unwrap(session) {
+            let _ = tokio::time::timeout(google_cast::CLOSE_TIMEOUT, session.close()).await;
+        }
+    });
+}
+
+/// The IP address of the remote connection's address: the address itself, or the first address
+/// a host name resolves to (design D1 of the change cast-media-info).
+async fn resolve(address: &str) -> Result<IpAddr, google_cast::Error> {
+    if let Ok(ip) = address.parse::<IpAddr>() {
+        return Ok(ip);
+    }
+    let unresolved = || {
+        google_cast::Error::Io(Arc::new(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "the address of the TV resolves to nothing",
+        )))
+    };
+    let mut found = tokio::net::lookup_host((address, google_cast::PORT))
+        .await
+        .map_err(|failed| google_cast::Error::Io(Arc::new(failed)))?;
+    found
+        .next()
+        .map(|socket| socket.ip())
+        .ok_or_else(unresolved)
 }
 
 /// The first reply nobody waits for anymore; waits forever while every reply is awaited.
@@ -1027,11 +1263,37 @@ async fn attempt<R, S>(
 }
 
 /// What the session of a generation did.
-enum Heard {
+enum Heard<E = Error> {
     /// It reported a change.
     Report(Generation),
     /// It ended for this reason.
-    Ended(Generation, Error),
+    Ended(Generation, E),
+}
+
+/// The result of the Google Cast attempt in the slot; waits forever without one.
+async fn attempt_cast<C>(
+    slot: &mut Option<(Generation, CastAttempt<C>)>,
+) -> (Generation, Result<C, google_cast::Error>) {
+    match slot {
+        Some((generation, attempt)) => (*generation, attempt.await),
+        None => std::future::pending().await,
+    }
+}
+
+/// The next snapshot or the end of the Google Cast session, snapshots first; waits forever
+/// without one.
+async fn heard_cast<C: CastSession>(slot: &mut Option<CastLive<C>>) -> Heard<google_cast::Error> {
+    let Some(live) = slot else {
+        return std::future::pending().await;
+    };
+    let generation = live.generation;
+    let session = live.session.clone();
+    tokio::select! {
+        biased;
+        // An error: the client's task has ended, and its end follows.
+        Ok(()) = live.state.changed() => Heard::Report(generation),
+        reason = session.closed() => Heard::Ended(generation, reason),
+    }
 }
 
 /// The next report or the end of the session, reports first; waits forever without one.
@@ -1120,9 +1382,60 @@ mod tests {
         }
     }
 
+    /// A Google Cast that connects at once with an empty snapshot.
+    #[derive(Clone, Default)]
+    struct StubCast;
+
+    /// A Google Cast session that lasts until the task drops it.
+    struct StubCastSession(watch::Sender<CastState>);
+
+    impl CastSession for StubCastSession {
+        fn state(&self) -> watch::Receiver<CastState> {
+            self.0.subscribe()
+        }
+
+        async fn seek(&self, _: f64) -> Result<(), google_cast::Error> {
+            Ok(())
+        }
+
+        async fn set_volume(&self, _: f64) -> Result<(), google_cast::Error> {
+            Ok(())
+        }
+
+        async fn set_muted(&self, _: bool) -> Result<(), google_cast::Error> {
+            Ok(())
+        }
+
+        async fn refresh(&self) -> Result<(), google_cast::Error> {
+            Ok(())
+        }
+
+        async fn closed(&self) -> google_cast::Error {
+            std::future::pending().await
+        }
+
+        async fn close(self) {}
+    }
+
+    impl CastConnector for StubCast {
+        type Session = StubCastSession;
+
+        fn connect(
+            &self,
+            _: IpAddr,
+        ) -> impl Future<Output = Result<StubCastSession, google_cast::Error>> + Send {
+            std::future::ready(Ok(StubCastSession(watch::channel(CastState::default()).0)))
+        }
+    }
+
     impl Network for Stub {
         type Requests = StubRequests;
         type Session = StubSession;
+        type Cast = StubCast;
+
+        fn cast(&self) -> &StubCast {
+            &StubCast
+        }
 
         fn connect(
             &self,
@@ -1184,6 +1497,14 @@ mod tests {
 
         fn released(&mut self) {
             self.0.push("released");
+        }
+
+        fn cast(&mut self, _: &CastState) {
+            self.0.push("cast");
+        }
+
+        fn cast_lost(&mut self) {
+            self.0.push("cast lost");
         }
     }
 
@@ -1333,8 +1654,8 @@ mod tests {
     async fn every_effect_is_executed() {
         let identity = generated();
         let mut setup = setup(&identity).await;
-        let [first, second, third, fourth] = generations(&identity, 4)[..] else {
-            panic!("four generations");
+        let [first, second, third, fourth, fifth] = generations(&identity, 5)[..] else {
+            panic!("five generations");
         };
         let fingerprint = setup.runner.last_target.identity.expect("an identity");
         let runner = &mut setup.runner;
@@ -1492,15 +1813,33 @@ mod tests {
             Err(CommandError::NeedsPairing)
         );
 
-        // Google Cast is not part of this build, and a notice is a line.
+        // Google Cast: an attempt that connects, its snapshot shown and cleared, and its stop.
         run(
             runner,
             Effect::OpenCast {
-                generation: fourth,
+                generation: fifth,
                 address: "192.0.2.1".to_owned(),
             },
         )
         .await;
+        assert!(runner.io.cast_attempt.is_some());
+        let connected = loop {
+            match runner.next().await {
+                input @ Input::CastAttempt(..) => break runner.event(input),
+                Input::Report(_) | Input::Nothing => {}
+                _ => panic!("the Google Cast attempt"),
+            }
+        };
+        assert_eq!(connected, Some(Event::CastConnected { generation: fifth }));
+        for present in [Present::Cast { generation: fifth }, Present::CastLost] {
+            run(runner, Effect::Present(present)).await;
+        }
+        assert_eq!(setup.viewed.take(), ["cast", "cast lost"]);
+        let runner = &mut setup.runner;
+        run(runner, Effect::Stop { generation: fifth }).await;
+        assert!(runner.io.cast.is_none());
+
+        // A notice is a line.
         run(runner, Effect::Notice(Notice::Searching)).await;
 
         // The session is closed by its stop.

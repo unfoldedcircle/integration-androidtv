@@ -6,8 +6,9 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use google_cast::api::CastState;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{debug, info};
@@ -16,11 +17,12 @@ use ucr_integration::entity::{
     MediaPlayerDeviceClass, MediaPlayerFeature,
 };
 
-use super::plan::{plan, select_source};
+use super::cast::Moment;
+use super::plan::{plan_for, select_source};
 use super::resolve::resolve;
 use super::state::PlayerState;
 use crate::apps::Apps;
-use crate::device::commands::{Command, DeviceCommands};
+use crate::device::commands::{Command, DeviceCommands, Run, Step};
 use crate::device::machine::{Report, TvInfo};
 use crate::device::view::TvView;
 use crate::profiles::Profile;
@@ -98,15 +100,23 @@ pub struct MediaPlayerHandler {
 }
 
 impl MediaPlayerHandler {
-    /// The run of a command, or why there is none.
+    /// The run of a command, or why there is none. `volume` and `seek` go through Google Cast
+    /// and follow their option: without it they are answered "service unavailable" at once
+    /// (design D5 of the change cast-media-info; the SDK checked their values).
     fn run(&self, command: MediaPlayerCommand) -> Result<Command, CommandError> {
         let name = command.name();
+        let options = self.config.borrow().options;
         let run = match command {
             MediaPlayerCommand::SelectSource(source) => select_source(self.apps.select(&source)),
-            // M6b routes them through Google Cast.
+            MediaPlayerCommand::Volume(volume) if options.cast_volume => {
+                Run::new(vec![Step::Send(Command::SetVolume(volume))])
+            }
+            MediaPlayerCommand::Seek { position, .. } if options.cast_media_info => {
+                Run::new(vec![Step::Send(Command::Seek(position))])
+            }
             MediaPlayerCommand::Volume(_) | MediaPlayerCommand::Seek { .. } => {
                 return Err(CommandError::ServiceUnavailable(format!(
-                    "{name} needs a Google Cast connection"
+                    "{name} needs its Google Cast option"
                 )));
             }
             _ => {
@@ -114,7 +124,8 @@ impl MediaPlayerHandler {
                 let resolved = resolve(&config.profile, &name)
                     .ok_or_else(|| CommandError::BadRequest(format!("unknown command {name}")))?;
                 let state = self.state.borrow().clone();
-                let run = plan(resolved, &state, config.long_press);
+                let cast_volume = options.cast_volume.then(|| options.volume_step());
+                let run = plan_for(resolved, &state, config.long_press, cast_volume);
                 debug!(tv = %self.id, command = ?name, steps = ?run.steps(), "planned");
                 run
             }
@@ -147,13 +158,33 @@ pub struct MediaPlayerView {
     pub(crate) state: PlayerState,
     pub(crate) published: watch::Sender<PlayerState>,
     pub(crate) apps: Arc<Apps>,
+    /// The configuration of the entities: whether "Google Cast volume" applies, read at each
+    /// report and snapshot (design D9 of the change cast-media-info).
+    pub(crate) config: watch::Receiver<Arc<EntityConfig>>,
+}
+
+impl MediaPlayerView {
+    /// The moment of a report or snapshot: the clock the Cast client stamps its status with, so
+    /// that tests with paused time are exact, and the wall clock.
+    fn now() -> Moment {
+        Moment {
+            instant: tokio::time::Instant::now().into_std(),
+            wall: SystemTime::now(),
+        }
+    }
+
+    fn follow_options(&mut self) {
+        let cast_volume = self.config.borrow().options.cast_volume;
+        self.state.set_cast_volume(cast_volume);
+    }
 }
 
 impl TvView for MediaPlayerView {
     fn connected(&mut self, _: &TvInfo) {}
 
     fn report(&mut self, report: &Report) {
-        self.state.report(report, &self.apps);
+        self.follow_options();
+        self.state.report_at(report, &self.apps, Self::now());
         debug!(tv = %self.id, ?report, state = ?self.state.state, "a report is applied");
         self.published.send_replace(self.state.clone());
     }
@@ -162,6 +193,25 @@ impl TvView for MediaPlayerView {
     fn ended(&mut self) {}
 
     fn released(&mut self) {}
+
+    fn cast(&mut self, state: &CastState) {
+        self.follow_options();
+        self.state.cast(state, &self.apps, Self::now());
+        // The image is not logged: its address can carry a token.
+        debug!(
+            tv = %self.id,
+            state = ?self.state.state,
+            title = ?self.state.title,
+            "a Google Cast snapshot is applied"
+        );
+        self.published.send_replace(self.state.clone());
+    }
+
+    fn cast_lost(&mut self) {
+        self.state.cast_lost(&self.apps);
+        debug!(tv = %self.id, state = ?self.state.state, "Google Cast is cleared");
+        self.published.send_replace(self.state.clone());
+    }
 }
 
 /// Starts the updater of the entity: each new snapshot becomes an update of the SDK, in order and
@@ -189,7 +239,7 @@ mod tests {
     use ucr_integration::Integration;
 
     use super::*;
-    use crate::device::commands::{self, CommandError as DeviceError, Run, Step};
+    use crate::device::commands::{self, CommandError as DeviceError, VolumeChange};
     use crate::entities::plan::LONG_PRESS_DEFAULT;
     use crate::profiles::parse;
 
@@ -322,13 +372,14 @@ mod tests {
         assert!(features(&shield, &Options::default()).contains(&MediaPlayerFeature::VolumeUpDown));
     }
 
-    /// A handler on a queue the test answers.
-    fn handler(
+    /// A handler of a TV with these options on a queue the test answers.
+    fn handler_with(
         profile: Profile,
         power: Option<bool>,
+        options: Options,
     ) -> (MediaPlayerHandler, commands::CommandQueues) {
         let (commands, queues) = commands::channel();
-        let (_, config) = watch::channel(Arc::new(config(profile, Options::default())));
+        let (_, config) = watch::channel(Arc::new(config(profile, options)));
         let apps = Apps::built_in();
         let mut state = PlayerState::new(apps.source_list());
         if let Some(power) = power {
@@ -356,7 +407,17 @@ mod tests {
         command: MediaPlayerCommand,
         answer: Result<(), DeviceError>,
     ) -> (Result<(), CommandError>, Vec<Command>) {
-        let (handler, queues) = handler(profile, Some(true));
+        command_with(profile, Options::default(), command, answer).await
+    }
+
+    /// As [`command`], for a TV with these options.
+    async fn command_with(
+        profile: Profile,
+        options: Options,
+        command: MediaPlayerCommand,
+        answer: Result<(), DeviceError>,
+    ) -> (Result<(), CommandError>, Vec<Command>) {
+        let (handler, queues) = handler_with(profile, Some(true), options);
         let mut rx = queues.open();
         let task = tokio::spawn(async move {
             let mut received = Vec::new();
@@ -417,20 +478,117 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn volume_and_seek_need_google_cast() {
-        let seek = MediaPlayerCommand::from_name(
+    fn seek(position: u32) -> MediaPlayerCommand {
+        MediaPlayerCommand::from_name(
             "seek",
-            serde_json::json!({"media_position": 10})
+            serde_json::json!({ "media_position": position })
                 .as_object()
                 .cloned()
                 .unwrap_or_default(),
         )
-        .expect("a seek");
-        for cmd in [MediaPlayerCommand::Volume(30), seek] {
-            let (result, sent) = command(Profile::built_in_default(), cmd, Ok(())).await;
-            assert_eq!(result.expect_err("refused").status(), 503);
-            assert!(sent.is_empty());
+        .expect("a seek")
+    }
+
+    fn one(command: Command) -> Vec<Command> {
+        vec![Command::Run(Run::new(vec![Step::Send(command)]))]
+    }
+
+    /// Each Google Cast command with each combination of the two options (design D5 of the
+    /// change cast-media-info): `seek` and `volume` follow their option and answer 503 without
+    /// it; the volume keys go through Google Cast with "Google Cast volume".
+    #[tokio::test]
+    async fn the_google_cast_commands_follow_their_options() {
+        let key = |name: &str| {
+            name.parse::<androidtv_remote::keycode::KeyCode>()
+                .expect("a key")
+        };
+        let press = |name: &str| {
+            one(Command::Key {
+                key: key(name),
+                direction: Direction::Short,
+            })
+        };
+        let volume = |change, name: &str| {
+            one(Command::Volume {
+                change,
+                key: key(name),
+            })
+        };
+        for (media_info, cast_volume) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let mut options = options(media_info, cast_volume);
+            options.set_volume_step(5);
+            let run = |cmd| async move {
+                command_with(Profile::built_in_default(), options, cmd, Ok(())).await
+            };
+            let combination = format!("media info {media_info}, volume {cast_volume}");
+
+            let (result, sent) = run(seek(600)).await;
+            if media_info {
+                assert_eq!(
+                    (result, sent),
+                    (Ok(()), one(Command::Seek(600))),
+                    "{combination}"
+                );
+            } else {
+                assert_eq!(result.expect_err("refused").status(), 503, "{combination}");
+                assert!(sent.is_empty(), "{combination}");
+            }
+
+            let (result, sent) = run(MediaPlayerCommand::Volume(30)).await;
+            if cast_volume {
+                assert_eq!((result, sent), (Ok(()), one(Command::SetVolume(30))));
+            } else {
+                assert_eq!(result.expect_err("refused").status(), 503, "{combination}");
+                assert!(sent.is_empty(), "{combination}");
+            }
+
+            for (cmd, change, name) in [
+                (
+                    MediaPlayerCommand::VolumeUp,
+                    VolumeChange::Up(5),
+                    "VOLUME_UP",
+                ),
+                (
+                    MediaPlayerCommand::VolumeDown,
+                    VolumeChange::Down(5),
+                    "VOLUME_DOWN",
+                ),
+                (
+                    MediaPlayerCommand::MuteToggle,
+                    VolumeChange::MuteToggle,
+                    "VOLUME_MUTE",
+                ),
+            ] {
+                let (result, sent) = run(cmd).await;
+                assert_eq!(result, Ok(()), "{combination}");
+                let expected = if cast_volume {
+                    volume(change, name)
+                } else {
+                    press(name)
+                };
+                assert_eq!(sent, expected, "{combination}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_google_cast_command_has_its_status() {
+        for (error, status) in [
+            (DeviceError::Cast(google_cast::ErrorKind::Refused), 500),
+            (DeviceError::Cast(google_cast::ErrorKind::Timeout), 500),
+            (DeviceError::Cast(google_cast::ErrorKind::Lost), 503),
+            (DeviceError::NotConnected, 503),
+        ] {
+            let (result, _) = command_with(
+                Profile::built_in_default(),
+                options(true, true),
+                seek(10),
+                Err(error),
+            )
+            .await;
+            assert_eq!(result.expect_err("an error").status(), status, "{error:?}");
         }
     }
 
@@ -477,11 +635,16 @@ mod tests {
         let apps = Arc::new(Apps::built_in());
         let initial = PlayerState::new(apps.source_list());
         let (published, mut snapshot) = watch::channel(initial.clone());
+        let (_, config) = watch::channel(Arc::new(config(
+            Profile::built_in_default(),
+            Options::default(),
+        )));
         let mut view = MediaPlayerView {
             id: "tv".to_owned(),
             state: initial,
             published,
             apps,
+            config,
         };
         view.connected(&TvInfo::default());
         view.report(&Report {
@@ -495,5 +658,58 @@ mod tests {
         view.ended();
         view.released();
         assert!(!snapshot.has_changed().expect("open"));
+    }
+
+    /// A change of "Google Cast volume" in the record changes what the view shows for `volume`
+    /// at the next report (task 6.4 of the change cast-media-info).
+    #[tokio::test]
+    async fn the_view_follows_the_option_google_cast_volume() {
+        use google_cast::api::{CastState, ControlType, ReceiverStatus, Volume as CastVolume};
+
+        let apps = Arc::new(Apps::built_in());
+        let initial = PlayerState::new(apps.source_list());
+        let (published, snapshot) = watch::channel(initial.clone());
+        let entity = |options| Arc::new(config(Profile::built_in_default(), options));
+        let (record, config) = watch::channel(entity(Options::default()));
+        let mut view = MediaPlayerView {
+            id: "tv".to_owned(),
+            state: initial,
+            published,
+            apps,
+            config,
+        };
+        let volume = |level, max| Report {
+            volume: Some(androidtv_remote::session::Volume {
+                level,
+                max,
+                muted: false,
+            }),
+            ..Report::default()
+        };
+        view.report(&volume(10, 25));
+        let cast = CastState {
+            receiver: Some(ReceiverStatus {
+                volume: CastVolume {
+                    level: Some(0.3),
+                    muted: Some(false),
+                    control_type: Some(ControlType::Attenuation),
+                    step_interval: None,
+                },
+                ..ReceiverStatus::default()
+            }),
+            media: None,
+        };
+        view.cast(&cast);
+        assert_eq!(snapshot.borrow().volume_percent, Some(40));
+        record.send_replace(entity(options(true, true)));
+        view.report(&volume(10, 25));
+        assert_eq!(snapshot.borrow().volume_percent, Some(30));
+        record.send_replace(entity(options(true, false)));
+        view.report(&volume(10, 25));
+        assert_eq!(snapshot.borrow().volume_percent, Some(40));
+        // Google Cast lost: the remote connection's volume.
+        record.send_replace(entity(options(true, true)));
+        view.cast_lost();
+        assert_eq!(snapshot.borrow().volume_percent, Some(40));
     }
 }

@@ -17,6 +17,8 @@ use androidtv_remote::pairing::Pairing;
 use androidtv_remote::session::{Options, Requests, Session};
 use androidtv_remote::{DeviceCertificate, Error, Identity};
 use fake_tv::SimulatedTv;
+
+use super::devices::FakeCast;
 use intg_androidtv::device::network::{Connection, Network, TvNetwork};
 use intg_androidtv::setup::search::{Announced, DeviceRead, PairingNetwork, SetupNetwork};
 use intg_androidtv::setup::{TvSetup, texts};
@@ -268,10 +270,12 @@ impl MdnsProvider for FixedMdns {
 
 /// The routed network for the device tasks: the TVs the setup stored at a documentation address
 /// are connected at their simulated TV.
+/// Its Google Cast refuses every attempt.
 #[derive(Debug, Clone)]
 pub struct RoutedDevices {
     routed: Routed,
     discovery: Discovery,
+    cast: FakeCast,
 }
 
 impl Routed {
@@ -280,6 +284,7 @@ impl Routed {
         RoutedDevices {
             routed: self.clone(),
             discovery,
+            cast: FakeCast::default(),
         }
     }
 }
@@ -299,6 +304,11 @@ impl RoutedDevices {
 impl Network for RoutedDevices {
     type Requests = Requests;
     type Session = Session;
+    type Cast = FakeCast;
+
+    fn cast(&self) -> &FakeCast {
+        &self.cast
+    }
 
     fn connect(
         &self,
