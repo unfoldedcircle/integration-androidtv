@@ -574,13 +574,13 @@ A unit test builds the entity for every shipped profile and checks that the SDK 
 (`ui::check`).
 
 *Alternatives:* English page and button names, as Apple TV. Rejected: against `driver-runtime`,
-and the API cannot carry translations; whether it should is a question to the maintainers. No
+and the API cannot carry translations (the maintainers' rule since 2026-12-17: pages have none). No
 pages: the Remote then builds pages from the simple-command names it knows. Possible, but it
 would not lay out the digits or the functions without a physical button.
 
-*Decided 2026-12-17:* the page name `Android TV` is a product name and is not translated, and
-`123` needs no translation. The buttons stay icons without words, so no text on the pages needs a
-language.
+*Decided 2026-12-17:* the pages of the Remote's UI have no translations: their texts are not
+asked for in every language, and the API is not to take texts per language there. The page name
+`Android TV` is a product name, and `123` needs none. The buttons stay icons, as above.
 
 ### D12 `atv-probe key --hold <ms>`
 
@@ -669,9 +669,8 @@ profiles (D-CM-10), and the report is about a device whose profile is shared wit
   and drops `press`. Resolved by integration-rust-sdk#170 (`Hold`, `Release`, a typed stop for a
   `stop_send` without a hold, opt-in per entity, stop conditions in the SDK). **M3d's
   implementation starts only when #170 is in the SDK** (D9).
-- **Texts per language for page names and items**: the API has one text (D11). Question to the
-  maintainers whether the API should take language texts there; until then the pages have no
-  words.
+- **Texts per language for page names and items**: the API has one text (D11). Answered
+  2026-12-17: the pages of the Remote's UI have no translations; the API stays as it is.
 - **A result after the answer**: a failure after the first press cannot be reported to the
   Remote; it is logged (D14). The API draft accepts this for long commands.
 - Everything else is there: the entity kind, typed commands, the checks of mapping and pages, the
