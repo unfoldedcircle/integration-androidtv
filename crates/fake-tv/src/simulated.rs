@@ -123,6 +123,8 @@ struct Pairing {
     mode: PairingMode,
     /// The next secret is answered with an error status.
     refuse_next: bool,
+    /// The next code is dismissed as soon as it is shown.
+    dismiss_next: bool,
     /// The code shown now.
     shown: Option<String>,
     /// The random part of the next code.
@@ -353,10 +355,24 @@ impl SimulatedTv {
         self.pairing().shown.clone()
     }
 
+    /// The code the TV will show at the next pairing of the client with this key, for a test
+    /// that has to know it before the pairing starts.
+    #[must_use]
+    pub fn next_code(&self, client: &RsaPublicKey) -> String {
+        let nonce = self.pairing().nonce.to_be_bytes();
+        code_and_secret(client, &self.shared.key, nonce).0
+    }
+
     /// The next secret a client sends is answered with an error status, as a TV that refuses
     /// the code, and the connection is closed.
     pub fn refuse_next_code(&self) {
         self.pairing().refuse_next = true;
+    }
+
+    /// The next code shown is dismissed at once: the TV closes the connection right after it
+    /// showed the code, as a user who dismisses the pairing dialog before the code is entered.
+    pub fn dismiss_next_code(&self) {
+        self.pairing().dismiss_next = true;
     }
 
     /// Closes the open pairing connections, as a user who dismisses the pairing dialog.
@@ -770,7 +786,19 @@ async fn serve_pairing(
         } else {
             continue;
         };
+        let shows_code = answer.configuration_ack.is_some();
         if wire.send(polo(Status::Ok, answer)).await.is_err() {
+            break;
+        }
+        let dismissed = shows_code
+            && std::mem::take(
+                &mut shared
+                    .pairing
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .dismiss_next,
+            );
+        if dismissed {
             break;
         }
     }
@@ -789,15 +817,22 @@ fn show_code(shared: &Shared, client: &[u8]) -> Option<Vec<u8>> {
         .unwrap_or_else(PoisonError::into_inner);
     let nonce = pairing.nonce.to_be_bytes();
     pairing.nonce = pairing.nonce.wrapping_add(0x0101);
+    let (code, secret) = code_and_secret(&client, &shared.key, nonce);
+    pairing.shown = Some(code);
+    Some(secret)
+}
+
+/// The code a TV shows for the two keys and the random part `nonce`, and the secret of it.
+fn code_and_secret(client: &RsaPublicKey, tv: &RsaPublicKey, nonce: [u8; 2]) -> (String, Vec<u8>) {
     let secret = Sha256::new()
         .chain_update(&client.modulus)
         .chain_update(&client.exponent)
-        .chain_update(&shared.key.modulus)
-        .chain_update(&shared.key.exponent)
+        .chain_update(&tv.modulus)
+        .chain_update(&tv.exponent)
         .chain_update(nonce)
         .finalize();
-    pairing.shown = Some(format!("{:02X}{:02X}{:02X}", secret[0], nonce[0], nonce[1]));
-    Some(secret.to_vec())
+    let code = format!("{:02X}{:02X}{:02X}", secret[0], nonce[0], nonce[1]);
+    (code, secret.to_vec())
 }
 
 /// Closes a connection with a TLS close, or drops it if the client does not take it in time.

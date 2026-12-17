@@ -284,10 +284,12 @@ async fn a_tv_in_pairing_mode_pairs_with_the_code_it_shows() {
     tv.reject(Some(Rejection::CertificateUnknown));
     assert!(connect(&tv, &identity).await.is_err());
 
+    let predicted = tv.next_code(identity.public_key());
     let mut pairing = start_pairing(&tv, &identity)
         .await
         .expect("the code is shown");
     let code = tv.shown_code().expect("a code on the screen");
+    assert_eq!(code, predicted);
     assert!(pairing.check_code(&code).is_ok(), "{code}");
     let device = pairing.finish(&code).await.expect("paired");
     assert_eq!(device.device_id(), tv.device_id());
@@ -359,4 +361,24 @@ async fn dropping_a_pairing_closes_its_connection() {
     tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.pairing_open == 0))
         .await
         .expect("closed");
+}
+
+#[tokio::test]
+async fn a_code_dismissed_at_once_ends_the_pairing() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    tv.set_pairing(PairingMode::Pairs);
+    tv.dismiss_next_code();
+    let identity = identity();
+    let code = tv.next_code(identity.public_key());
+    let mut pairing = start_pairing(&tv, &identity)
+        .await
+        .expect("the code is shown");
+    tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.pairing_open == 0))
+        .await
+        .expect("dismissed");
+    let dismissed = pairing.finish(&code).await;
+    assert!(
+        matches!(dismissed, Err(Error::ConnectionClosed)),
+        "{dismissed:?}"
+    );
 }

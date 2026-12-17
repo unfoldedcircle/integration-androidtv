@@ -1,0 +1,260 @@
+//! Helpers of the tests of the setup: a network that routes documentation addresses to simulated
+//! TVs on the loopback interface, identities generated once per test program, and an mDNS
+//! provider with a fixed list for the SDK's discovery.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
+
+use androidtv_remote::identity::GeneratedIdentity;
+use androidtv_remote::pairing::Pairing;
+use androidtv_remote::{DeviceCertificate, Error, Identity};
+use fake_tv::SimulatedTv;
+use intg_androidtv::setup::search::{Announced, DeviceRead, PairingNetwork, SetupNetwork};
+use intg_androidtv::setup::{TvSetup, texts};
+use intg_androidtv::store::TvStore;
+use ucr_integration::discovery::{
+    Discovery, DiscoveryError, MdnsEvents, MdnsProvider, MdnsService,
+};
+
+/// The client name of the tests.
+pub const CLIENT_NAME: &str = "test-remote (Preview)";
+
+/// The PEM text of a few identities, generated once per test program: generating one takes a
+/// while.
+fn pool() -> &'static [(String, String)] {
+    static POOL: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        (0..3)
+            .map(|_| {
+                let generated = Identity::generate(CLIENT_NAME).expect("an identity");
+                (generated.certificate_pem, generated.key_pem)
+            })
+            .collect()
+    })
+}
+
+/// The identity `n` of the pool, as a new one.
+pub fn pooled(n: usize) -> GeneratedIdentity {
+    let (certificate, key) = &pool()[n % pool().len()];
+    GeneratedIdentity {
+        identity: Identity::from_pem(certificate.as_bytes(), key.as_bytes()).expect("loads"),
+        certificate_pem: certificate.clone(),
+        key_pem: key.clone(),
+    }
+}
+
+/// What an address of the [`Routed`] network is.
+#[derive(Debug, Clone, Copy)]
+enum Route {
+    /// A simulated TV with its ports.
+    Tv { remote: u16, pairing: u16 },
+    /// Takes the connection and never answers.
+    Hang,
+}
+
+#[derive(Debug, Default)]
+struct Inner {
+    routes: Mutex<HashMap<String, Route>>,
+    announced: Mutex<Vec<Announced>>,
+    identities: AtomicUsize,
+    fail_reading: AtomicBool,
+    searches: AtomicUsize,
+}
+
+/// A network for the setup: documentation addresses lead to simulated TVs, to nothing that
+/// answers, or are refused; the search announces what the test says.
+#[derive(Debug, Clone, Default)]
+pub struct Routed(Arc<Inner>);
+
+impl Routed {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `address` leads to the simulated TV.
+    pub fn route(&self, address: &str, tv: &SimulatedTv) {
+        let route = Route::Tv {
+            remote: tv.remote_port(),
+            pairing: tv.pairing_port(),
+        };
+        self.routes().insert(address.to_owned(), route);
+    }
+
+    /// At `address` a TV takes the connection and never answers.
+    pub fn hang(&self, address: &str) {
+        self.routes().insert(address.to_owned(), Route::Hang);
+    }
+
+    /// The search finds a TV with this instance name at `address`.
+    pub fn announce(&self, name: &str, address: &str) {
+        let mut announced = self
+            .0
+            .announced
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        announced.push(Announced {
+            name: name.to_owned(),
+            address: address.to_owned(),
+        });
+    }
+
+    /// Reading a TV after the pairing fails.
+    pub fn fail_reading(&self) {
+        self.0.fail_reading.store(true, Ordering::SeqCst);
+    }
+
+    /// The identity the next generation returns.
+    pub fn next_identity(&self) -> GeneratedIdentity {
+        pooled(self.0.identities.load(Ordering::SeqCst))
+    }
+
+    /// How many searches were made.
+    pub fn searches(&self) -> usize {
+        self.0.searches.load(Ordering::SeqCst)
+    }
+
+    fn routes(&self) -> std::sync::MutexGuard<'_, HashMap<String, Route>> {
+        self.0.routes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where `address` leads: a network to the simulated TV, `None` to hang, or a refusal.
+    fn at(&self, address: &str) -> Result<Option<SetupNetwork>, Error> {
+        match self.routes().get(address) {
+            Some(Route::Tv { remote, pairing }) => {
+                Ok(Some(SetupNetwork::new().with_ports(*remote, *pairing)))
+            }
+            Some(Route::Hang) => Ok(None),
+            None => Err(Error::Io(Arc::new(std::io::Error::from(
+                std::io::ErrorKind::ConnectionRefused,
+            )))),
+        }
+    }
+}
+
+/// The loopback address of every simulated TV.
+const LOOPBACK: &str = "127.0.0.1";
+
+impl PairingNetwork for Routed {
+    fn search(
+        &self,
+        _discovery: Discovery,
+    ) -> impl Future<Output = Vec<Announced>> + Send + 'static {
+        self.0.searches.fetch_add(1, Ordering::SeqCst);
+        let announced = self
+            .0
+            .announced
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        async move { announced }
+    }
+
+    fn identify(
+        &self,
+        address: String,
+        identity: Arc<GeneratedIdentity>,
+        limit: Duration,
+    ) -> impl Future<Output = Result<DeviceCertificate, Error>> + Send + 'static {
+        let at = self.at(&address);
+        async move {
+            match at? {
+                Some(network) => network.identify(LOOPBACK.to_owned(), identity, limit).await,
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    fn start_pairing(
+        &self,
+        address: String,
+        identity: Arc<GeneratedIdentity>,
+        client_name: String,
+        limit: Duration,
+    ) -> impl Future<Output = Result<Pairing, Error>> + Send + 'static {
+        let at = self.at(&address);
+        async move {
+            match at? {
+                Some(network) => {
+                    network
+                        .start_pairing(LOOPBACK.to_owned(), identity, client_name, limit)
+                        .await
+                }
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    fn read_device(
+        &self,
+        address: String,
+        identity: Arc<GeneratedIdentity>,
+    ) -> impl Future<Output = Result<DeviceRead, Error>> + Send + 'static {
+        let at = if self.0.fail_reading.load(Ordering::SeqCst) {
+            Err(Error::ConnectionClosed)
+        } else {
+            self.at(&address)
+        };
+        async move {
+            match at? {
+                Some(network) => network.read_device(LOOPBACK.to_owned(), identity).await,
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    fn generate_identity(
+        &self,
+        _client_name: String,
+    ) -> impl Future<Output = Result<GeneratedIdentity, Error>> + Send + 'static {
+        let n = self.0.identities.fetch_add(1, Ordering::SeqCst);
+        async move { Ok(pooled(n)) }
+    }
+}
+
+/// The setup of the driver on the routed network, with the TVs of `store`.
+pub fn tv_setup(network: &Routed, store: &TvStore) -> TvSetup<Routed> {
+    TvSetup::new(
+        network.clone(),
+        texts::catalog().expect("the catalog"),
+        Ok(CLIENT_NAME.to_owned()),
+        store.devices().clone(),
+    )
+}
+
+/// An mDNS provider that reports a fixed list of services and then nothing more.
+#[derive(Debug, Clone, Default)]
+pub struct FixedMdns(pub Vec<MdnsService>);
+
+impl FixedMdns {
+    /// An Android TV announced with its instance name and addresses.
+    pub fn tv(mut self, name: &str, addresses: &[&str]) -> Self {
+        let service = addresses.iter().fold(
+            MdnsService::new(name, "_androidtvremote2._tcp").with_host("tv.local", 6466),
+            |service, address| service.with_address(address.parse::<IpAddr>().expect("an address")),
+        );
+        self.0.push(service);
+        self
+    }
+}
+
+impl MdnsProvider for FixedMdns {
+    fn browse(&self, _service_type: &str, events: MdnsEvents) -> Result<(), DiscoveryError> {
+        let services = self.0.clone();
+        tokio::spawn(async move {
+            for service in services {
+                if !events.found(service).await {
+                    return;
+                }
+            }
+            events.closed().await;
+        });
+        Ok(())
+    }
+}
