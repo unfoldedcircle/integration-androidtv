@@ -1298,6 +1298,7 @@ name = "intg-androidtv"
 version = "0.20.0-alpha.0"
 dependencies = [
  "androidtv-remote",
+ "proptest",
  "rustls",
  "serde",
  "serde_json",

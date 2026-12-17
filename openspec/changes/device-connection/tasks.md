@@ -22,7 +22,7 @@ relative to `crates/intg-androidtv/` unless stated.
 
 ## 0. Start on M2
 
-- [ ] 0.1 Start from `rust` after M2 (#216) is merged; add to `crates/intg-androidtv/Cargo.toml` `androidtv-remote` (workspace), `tokio` features `sync` and `time`, and as development dependencies `proptest` (workspace, MIT OR Apache-2.0) and `tokio`'s `test-util`; verify `cargo build --locked -p intg-androidtv` passes and `cargo tree -p intg-androidtv -e normal` lists no new crate outside the workspace and the SDK.
+- [x] 0.1 Start from `rust` after M2 (#216) is merged; add to `crates/intg-androidtv/Cargo.toml` `androidtv-remote` (workspace), `tokio` features `sync` and `time`, and as development dependencies `proptest` (workspace, MIT OR Apache-2.0) and `tokio`'s `test-util`; verify `cargo build --locked -p intg-androidtv` passes and `cargo tree -p intg-androidtv -e normal` lists no new crate outside the workspace and the SDK.
 
 ## 1. A request handle on the session (protocol crate)
 
