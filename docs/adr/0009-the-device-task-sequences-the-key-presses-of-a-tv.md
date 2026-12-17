@@ -2,7 +2,7 @@
 
 |                |                                                                                     |
 | -------------- | ----------------------------------------------------------------------------------- |
-| **Status**     | Proposed (accepted with the merge of the `remote-entity` plan)                      |
+| **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-17                                                                          |
 | **Deciders**   | integration-androidtv maintainers                                                   |
@@ -42,10 +42,12 @@ Three things make it unsafe to let an entity's command handler carry out such a 
    executes; it holds no policy. Each step still passes the machine's gate, which decides "sent",
    "not connected" or "needs pairing" (ADR 0003 item 1).
 3. **One run at a time per TV, in arrival order.** A run is answered when its first step was
-   handed over or when its last was, as the entity asks. Two exceptions to the order: a
-   `send_cmd` identical to the active one replaces what is left of it, at its pace (the old
-   repeat mode of a held button); and any command that arrives during a held button ends the
-   hold first, so that nothing waits behind a hold of unknown length.
+   handed over or when its last was, as the entity asks; the Integration API asks for the first
+   for a `send_cmd` with `repeat` over 2. Exceptions to the order, each from the API's rules: a
+   `send_cmd` identical to the active one resets its remaining repetitions, at its pace; a
+   `stop_send` without a held button ends what is left of the entity's active run; and any
+   command that arrives during a held button ends the hold first, so that nothing waits behind a
+   hold of unknown length.
 4. **A started long press is ended by the device task, never by a handler.** The end is sent
    when a planned hold time is over, at a `Release`, when another command ends a hold, and
    whenever the task closes a session on purpose (no Remote uses the TV, the TV is removed,
@@ -75,14 +77,15 @@ Three things make it unsafe to let an entity's command handler carry out such a 
 - No path leaves a key held while the connection is open; this is a property test of the
   sequencer and the task.
 - A held button no longer makes the TV act on for seconds: identical commands replace each other.
-- Both ways a Remote holds a button fit one structure: the old repeat mode (identical `send_cmd`
-  replacing each other) and the SDK's `Hold`/`Release`. A driver built before #170 gains the
-  second without changing the first.
+- Both ways a Remote holds a button fit one structure: the API's repeat mode (identical
+  `send_cmd` resetting each other, ended by `stop_send`), which the activity screen sends, and
+  the SDK's `Hold`/`Release` from the remote screen and page buttons.
 - Timing is tested without a network or sleeps, with tables of events and times.
 
 **Negative / costs**
 
-- A command is answered "ok" when its first press was sent; a later failure is only logged.
+- A long repetition is answered "ok" when its first press was sent; a later failure is only
+  logged.
 - A command of the media-player entity can wait behind a remote run, up to its bound (8 s).
 - The device task of M3a gains an input and a step in its `Stop` executor; M3c's `LONG` should
   move to a run to get the same guarantee.

@@ -35,15 +35,16 @@ No ADR is superseded; all eight are in force.
 
 - docs/adr/0009-the-device-task-sequences-the-key-presses-of-a-tv.md - every command of a TV
   passes one pure sequencer in its device task; one run at a time in arrival order, an identical
-  `send_cmd` replaces the rest of the active one, a command during a held button ends the hold
-  first; the SDK's `Hold`/`Release` (integration-rust-sdk#170) are inputs of the same sequencer;
-  a started long press is ended by the task, never by a handler. Proposed.
+  `send_cmd` resets the rest of the active one and a `stop_send` without a hold ends it (the
+  API's repeat mode), a command during a held button ends the hold first; the SDK's `Hold`/`Release` (integration-rust-sdk#170) are inputs of the same sequencer;
+  a started long press is ended by the task, never by a handler. Accepted by the maintainers
+  on 2026-12-17.
 
 ## Notes
 
 ADR 0009 binds beyond this change: M3c's `LONG` and `DOUBLE_CLICK` actions (recommended to become
 runs), M5's voice commands (they pass the same sequencer as a run of one step), and press-and-hold
-through the SDK's `Hold` and `Release` (#170), in this change or its follow-up.
+through the SDK's `Hold` and `Release` (#170), a prerequisite of this change's implementation.
 
 Its number assumes no other open plan claims 0009 first; at
 the time of writing none does (`gh pr list`, 2026-12-17).

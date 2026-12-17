@@ -76,15 +76,16 @@ state. It SHALL change when the state of the media-player entity changes, and on
 ### Requirement: The remote entity offers the keys of the TV as simple commands
 
 The simple commands of the remote entity SHALL be the names of the media-player commands of the
-built-in mapping of the `command-mapping` capability in upper case, `DIGIT_0` to `DIGIT_9`, and
-the simple commands of the device profile of the TV. The commands `on`, `off` and `toggle` SHALL
+built-in mapping of the `command-mapping` capability in upper case, `DIGIT_0` to `DIGIT_9`,
+`CURSOR_ENTER_LONG`, `HOME_LONG`, `BACK_LONG`, and the simple commands of the device profile of
+the TV. The commands `on`, `off` and `toggle` SHALL
 NOT be simple commands.
 
 #### Scenario: SHIELD
 
 - **GIVEN** a TV that uses the NVIDIA SHIELD profile
 - **WHEN** the Remote asks for the available entities
-- **THEN** the simple commands of its remote entity include `CURSOR_UP`, `PLAY_PAUSE`, `VOLUME_UP`, `DIGIT_5`, `APPS` and `APP_SWITCHER`
+- **THEN** the simple commands of its remote entity include `CURSOR_UP`, `PLAY_PAUSE`, `VOLUME_UP`, `DIGIT_5`, `CURSOR_ENTER_LONG`, `APPS` and `APP_SWITCHER`
 
 #### Scenario: Default profile
 
@@ -96,8 +97,9 @@ NOT be simple commands.
 
 The driver SHALL resolve a command name of `send_cmd` and `send_cmd_sequence` in this order: an
 entry of the profile with exactly that name; a media-player command of that name in any case,
-carried out as that command of the media-player entity; a `KEYCODE_` name; a key code number.
-A name that none of these resolves SHALL be answered "bad request".
+carried out as that command; a name ending in `_LONG` whose rest resolves to one short key press,
+as a long press of that key; a `KEYCODE_` name; a key code number. Any other name SHALL be
+answered "bad request".
 
 #### Scenario: The profile entry of a media-player command applies
 
@@ -115,6 +117,12 @@ A name that none of these resolves SHALL be answered "bad request".
 - **GIVEN** a TV with the options "Google Cast media information" and "Google Cast volume" and a Google Cast connection
 - **WHEN** the Remote sends `send_cmd` with `command: "VOLUME_UP"`
 - **THEN** the volume is raised through Google Cast by the volume step, as for `volume_up` of the media-player entity
+
+#### Scenario: A long variant of a key
+
+- **GIVEN** a TV that uses the NVIDIA SHIELD profile, which has no entry `CURSOR_ENTER_LONG`
+- **WHEN** the Remote sends `send_cmd` with `command: "CURSOR_ENTER_LONG"`
+- **THEN** a long press of `KEYCODE_DPAD_CENTER` of the long-press duration of the TV is sent
 
 #### Scenario: Key code number
 
@@ -177,7 +185,32 @@ presses. For a command that resolves to anything else, the driver SHALL carry it
 
 - **GIVEN** the profile maps `HOME_LONG` to key `HOME` with action `LONG`
 - **WHEN** the Remote sends `send_cmd` with `command: "HOME_LONG"` and `hold: 3000`
-- **THEN** a long press of `KEYCODE_HOME` of 0.8 seconds is sent
+- **THEN** a long press of `KEYCODE_HOME` of the long-press duration of the TV is sent
+
+### Requirement: A long press the driver times lasts the long-press duration of the TV
+
+Whenever the driver decides how long a key is held, for a profile command with the action
+`LONG`, a name ending in `_LONG` and the long presses of the proposed button mapping, it SHALL
+hold the key for the long-press duration of the TV. A `hold` time the Remote gives, and a button
+the user holds, SHALL last as given or as held.
+
+#### Scenario: Default
+
+- **GIVEN** a TV whose long-press duration was never changed
+- **WHEN** the Remote sends `send_cmd` with `command: "HOME_LONG"`
+- **THEN** the end of the long press of `KEYCODE_HOME` is sent 0.8 seconds after its start
+
+#### Scenario: Changed duration
+
+- **GIVEN** the user set the long-press duration of the TV to 1500 milliseconds
+- **WHEN** the user then presses the button mapped to `CURSOR_ENTER_LONG`
+- **THEN** the end of the long press of `KEYCODE_DPAD_CENTER` is sent 1.5 seconds after its start, without a restart of the driver
+
+#### Scenario: A hold given by the Remote
+
+- **GIVEN** the long-press duration of the TV is 1500 milliseconds
+- **WHEN** the Remote sends `send_cmd` with `command: "CURSOR_ENTER"` and `hold: 2000`
+- **THEN** the key is held for 2 seconds
 
 ### Requirement: A remote command is bounded
 
@@ -200,18 +233,24 @@ times and pauses add up to more than 8 seconds.
 - **WHEN** the Remote sends `send_cmd_sequence` with 30 names and `repeat: 4` and `delay: 0`
 - **THEN** the result is "bad request" and nothing is sent
 
-### Requirement: A remote command is answered when it has started
+### Requirement: A long repetition is answered when it has started
 
-The driver SHALL answer `send_cmd` and `send_cmd_sequence` with "ok" once the first key press
-of the command was handed to the connection to the TV, and carry out the rest afterwards. It
-SHALL answer "service unavailable" and "conflict" as the `command-mapping` capability defines
-when the first key press cannot be sent. A failure after the first press SHALL end the command.
+The driver SHALL answer a `send_cmd` with a `repeat` over 2 with "ok" once its first key press was
+handed to the connection to the TV, and carry out the rest afterwards; any other remote command
+once its last key press was handed over. It SHALL answer "service unavailable" and "conflict" as
+`command-mapping` defines when the first press cannot be sent. A later failure SHALL end the
+command.
 
 #### Scenario: Long command
 
 - **GIVEN** a connected TV
 - **WHEN** the Remote sends `send_cmd` with `command: "CURSOR_DOWN"`, `repeat: 10` and `delay: 500`
 - **THEN** the result "ok" arrives before the second press is sent
+
+#### Scenario: Sequence
+
+- **WHEN** the Remote sends `send_cmd_sequence` with `sequence: ["HOME", "CURSOR_DOWN"]`
+- **THEN** the result "ok" arrives after `KEYCODE_DPAD_DOWN` was sent
 
 #### Scenario: Not connected
 
@@ -287,8 +326,7 @@ nothing more of it, also not after the connection is back.
 ### Requirement: The remote entity proposes a button mapping
 
 The remote entity SHALL propose the button mapping of the table below for the physical buttons
-of the Remote. It SHALL NOT map the voice button. A "held" command is sent with a hold time of
-one second.
+of the Remote. It SHALL NOT map the voice button.
 
 #### Scenario: Buttons
 
@@ -298,9 +336,9 @@ one second.
 | Button | Short press | Long press |
 |---|---|---|
 | `BACK` | `BACK` | — |
-| `HOME` | `HOME` | `HOME` held |
+| `HOME` | `HOME` | `HOME_LONG` |
 | `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT` | `CURSOR_UP`, `CURSOR_DOWN`, `CURSOR_LEFT`, `CURSOR_RIGHT` | — |
-| `DPAD_MIDDLE` | `CURSOR_ENTER` | `CURSOR_ENTER` held |
+| `DPAD_MIDDLE` | `CURSOR_ENTER` | `CURSOR_ENTER_LONG` |
 | `VOLUME_UP`, `VOLUME_DOWN` | `VOLUME_UP`, `VOLUME_DOWN` | — |
 | `MUTE` | `MUTE_TOGGLE` | — |
 | `CHANNEL_UP`, `CHANNEL_DOWN` | `CHANNEL_UP`, `CHANNEL_DOWN` | — |

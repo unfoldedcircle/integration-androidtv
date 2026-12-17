@@ -183,7 +183,7 @@ follows M3c.
 | **M3a** `device-connection` | The device task with the connection state machine of ADR 0003 on the SDK's device lifecycle: connecting and retrying, the end reasons of the protocol crate, the mark "needs pairing", the search for a new address, the availability of the entities | `connection-lifecycle` (none if parity) |
 | **M3b** `device-store` | The stored TVs with their client identities (D-DC-1) in the SDK's device store; the one-time import of `config.json` and the PEM files, the files left unchanged; a damaged configuration kept apart (D-DC-8) | `device-configuration` (none if parity) |
 | **M3c** `media-player` | The media-player entity, profiles and command mapping, power, key volume, app launching and sources | `media-player-entity`, `command-mapping`, `power-and-volume`, `app-launching` (none if parity) |
-| **M3d** `remote-entity` | A remote entity per TV next to the media-player entity (decided 2026-12-17): the TV's keys as simple commands through M3c's command mapping, repeat and delay, `hold` and a held button (press-and-hold through the SDK's `Hold`/`Release`, integration-rust-sdk#170) as the protocol's native long press (#91), a default button mapping and pages; the commands of a TV sequenced in its device task (PR 90, #98) | `remote-entity` ADDED |
+| **M3d** `remote-entity` | A remote entity per TV next to the media-player entity (decided 2026-12-17); **its implementation waits for integration-rust-sdk#170** (press-and-hold for remote entities, decided 2026-12-17): the TV's keys as simple commands through M3c's command mapping, repeat and delay as the API's repeat mode, `hold` and a held button (`Hold`/`Release`) as the protocol's native long press (#91), an expert option for the long-press duration (#165), a default button mapping and pages; the commands of a TV sequenced in its device task (ADR 0009; PR 90, #98) | `remote-entity` ADDED; `command-mapping`, `driver-setup`, `device-configuration` MODIFIED |
 | **M4** `setup-flow` | Discovery, manual address, PIN pairing, reconfigure, per-device options, auth-error re-pairing, translations via SDK catalog (#9) | `driver-setup` MODIFIED; backup/restore ADDED (does not exist today) |
 | **M5** `voice` | Voice-assistant entity and transport | per S5 |
 | **M6a** `cast-client` | The own passive Google Cast client of ADR 0004 as a crate of its own, with its parent `pychromecast` (ADR 0008) | new protocol capability if needed |
@@ -259,7 +259,7 @@ Then: release, with Python kept on a maintenance branch for one release cycle as
 | Every foreground app reported as PLAYING; raw un-normalised key volume | Decide per item in Stage 2; both are user-visible |
 | Command before wake (#108) | Decide in S2 |
 | Setup strings not translatable (#9) | Fix in M4 via SDK catalog |
-| ADB (#49, PR 77), user-editable app list (#50), text input (#163) | Out of scope for the migration; backlog after cutover. The remote entity and press-and-hold (PR 90, #91, #98) were taken into the migration on 2026-12-17 as M3d; press-and-hold of a held button depends on integration-rust-sdk#170. |
+| ADB (#49, PR 77), user-editable app list (#50), text input (#163) | Out of scope for the migration; backlog after cutover. The remote entity and press-and-hold (PR 90, #91, #98) were taken into the migration on 2026-12-17 as M3d; its implementation waits for integration-rust-sdk#170. |
 | HDMI input "test function" | Keep as is or drop; decide in Stage 2 |
 
 ## 8a. Decisions taken (2026-12-15)

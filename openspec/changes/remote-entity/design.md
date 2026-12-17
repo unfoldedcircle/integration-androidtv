@@ -11,7 +11,8 @@ See proposal.md for why. Constraints:
   direction and never retries). Nothing here reopens them; ADR 0009 (new, `adr.md`) records the
   one durable decision of this change.
 - **Living specs.** `command-mapping` (resolution order, built-in mapping, key press actions,
-  results), `power-and-volume` (on/off only when needed, Google Cast volume and its fallback),
+  results; its `LONG` action changes, delta), `driver-setup` and `device-configuration` (the new
+  option, deltas), `power-and-volume` (on/off only when needed, Google Cast volume and its fallback),
   `connection-lifecycle` (availability of every entity of a TV; the connection closes when no
   Remote uses the TV), `media-player-entity` (the state the remote entity follows),
   `driver-runtime` (texts for users in every language).
@@ -19,7 +20,8 @@ See proposal.md for why. Constraints:
   mapping and pages, the per-device command lane, the 10 s command deadline.
 - **The plans on `rust`.** M3a `device-connection` (#220, being implemented): `DeviceCommands`,
   `Command::{Key, LaunchApp}` (`#[non_exhaustive]`), the device task, `DeviceHooks`, `TvView`.
-  M3b `device-store` (#218): the stored TV, whose members are only ever added with a default
+  M3b `device-store` (#218): the stored TV, which gains the member `long_press_ms` (D15); its
+  members are only ever added with a default
   (its D3). M3c `media-player` has no plan yet; what this change needs from it is in D4.
 
 ### Current State Analysis
@@ -144,8 +146,19 @@ What does not fit:
   (#170) are the only source of a hold of unknown length.
 - Starting apps or selecting inputs by remote commands (the media-player entity has them).
 - Changing what the media-player entity does, beyond its commands now being ordered with the
-  remote's (D7).
+  remote's (D7) and its `LONG` action taking the TV's long-press duration (D15).
 - A per-profile choice between a native long press and repeated short presses (Open Questions).
+
+### Decisions of the maintainers (2026-12-17)
+
+| # | Decision | Status |
+|---|---|---|
+| 1 | The remote entity is always offered, without a setup option (D2) | Decided |
+| 2 | M3d is implemented after SDK #170, with one path for held buttons (`Hold`/`Release`); a `send_cmd` with `repeat` follows the API's repeat mode (quick answer over 2, reset by an identical `send_cmd`, ended by `stop_send`) (D6, D7, D9) | Decided; wording **to confirm** |
+| 3 | Bounds of 50 names, 100 presses and 8 s, refused rather than clamped; 200 ms default pause (D6) | Decided |
+| 4 | Default mapping and pages (D10, D11), plus an expert option per TV for the long-press duration (D15) | Decided |
+| 5 | No app launching or input selection by remote commands | Decided |
+| 6 | ADR 0009 accepted | Decided |
 
 ## Decisions
 
@@ -176,8 +189,8 @@ and the Python driver's helpers use.
 
 The remote entity is offered for every TV, new and imported, without an option. Adding it on the
 Remote is the user's choice already: an available entity costs nothing until it is configured.
-No member is added to the stored TV, so backups, the import and the setup are unchanged, and M4
-needs nothing from this change.
+No member is added to the stored TV for it, and the setup has no field for it. (The long-press
+duration of D15 is a separate option of the TV, not a switch for the entity.)
 
 *Alternatives:* an option in the advanced setup, on by default. Rejected: a setup field, a stored
 member and its default for imported TVs, for a choice the Remote already offers. An option off by
@@ -202,8 +215,12 @@ entity's state is about power; the Remote shows `ON` with the power switch on.
 ### D4 One command resolution, shared with M3c
 
 A command name of the remote entity is resolved as the spec states: the profile's entry of that
-exact name; a media-player command of that name in any case, as that command; `KEYCODE_…`; a
-number. Step two is what makes `CONTEXT_MENU` on a Chromecast the long press of `DPAD_CENTER`
+exact name; a media-player command of that name in any case, as that command; a name ending in
+`_LONG` whose rest resolves to one short key press, as a long press of the TV's long-press
+duration (D15); `KEYCODE_…`; a number. Step three gives every key a long variant
+(`CURSOR_ENTER_LONG` on a SHIELD, whose profile has none) without a profile entry for each; a
+profile entry of the same name wins (step one), and its `LONG` action has the same duration. Step
+two is what makes `CONTEXT_MENU` on a Chromecast the long press of `DPAD_CENTER`
 the profile defines for `context_menu`; the built-in mapping alone (case-insensitive) would send
 `KEYCODE_TV_MEDIA_CONTEXT_MENU`.
 
@@ -215,14 +232,17 @@ the profile defines for `context_menu`; the built-in mapping alone (case-insensi
    `mute_toggle`). The media-player handler resolves its (lower-case) command names with it; the
    remote handler resolves upper-case names with step one then step two.
 2. **Planning of a resolved command into steps** (D6): a key action becomes its key presses and
-   waits (`LONG` = start, 0.8 s, end; `DOUBLE_CLICK` = two short presses); power and volume become
+   waits (`LONG` = start, the TV's long-press duration, end; `DOUBLE_CLICK` = two short presses); power and volume become
    what `power-and-volume` says for the TV's current view (power key or nothing; volume key or,
    from M6b, a Google Cast request). The remote's planner calls it per name.
 3. **The names of the built-in mapping**, for the simple commands (D5).
 4. **The profile of a TV** known to both entities, and both entities added and redefined by the
    same hooks (`DeviceHooks::added`, `updated`; M3b's `entities` and `device_info` flags).
 5. **The media-player state** from the reducer, for D3.
-6. Recommended, not required: M3c sends `LONG` and `DOUBLE_CLICK` as one run through the
+6. **The long-press duration** (D15): M3c takes it from the stored TV (through the hooks' record,
+   updated on M3b's `entities` flag) and uses it for every `LONG` action of the media-player
+   entity, instead of the fixed 0.8 s; the `command-mapping` delta of this change states it.
+7. Recommended, not required: M3c sends `LONG` and `DOUBLE_CLICK` as one run through the
    sequencer (D7) with the answer "when done", so that a started long press is released by the
    task even if the handler is dropped; the media-player behaviour stays as specified (answered
    after the end, D-CM-5).
@@ -235,7 +255,8 @@ apply to the remote.
 
 The upper-case names of the built-in mapping (`PLAY_PAUSE` … `SUBTITLE`, `CURSOR_UP` …
 `GUIDE`, `CHANNEL_UP` … `FUNCTION_BLUE`, `VOLUME_UP`, `VOLUME_DOWN`, `MUTE_TOGGLE`), `DIGIT_0` to
-`DIGIT_9`, then the profile's simple commands, without duplicates, in this order. Not `ON`,
+`DIGIT_9`, `CURSOR_ENTER_LONG`, `HOME_LONG`, `BACK_LONG` (the long presses users ask for, #23,
+#165, and the default mapping's, D10), then the profile's simple commands, without duplicates, in this order. Not `ON`,
 `OFF`, `TOGGLE`: the API asks for the entity commands instead. The list is the same for every
 TV of a profile; it does not follow the profile's media-player features, since a key the TV
 ignores does no harm and a fixed list is what a user expects in the Remote's editor.
@@ -256,7 +277,7 @@ pure planner (`entities/remote/plan.rs`):
 ```rust
 pub struct Run {
     pub steps: Vec<Step>,          // in order
-    pub answer: AnswerWhen,        // Started for the remote entity; Done for M3c's LONG
+    pub answer: AnswerWhen,        // Started or Done, see below
     pub same: Option<SameKey>,     // the command name and hold of a `send_cmd`, for D7
 }
 pub enum Step { Send(Command), Wait(Duration) }   // Command is M3a's, Key with a direction
@@ -265,23 +286,36 @@ pub enum Step { Send(Command), Wait(Duration) }   // Command is M3a's, Key with 
 - Every name is resolved (D4); one that is not → `CommandError::BadRequest`, nothing sent.
 - A name resolved to one short key press with `hold` > 0 → `Key(StartLong)`, `Wait(hold)`,
   `Key(EndLong)` (D8). Anything else ignores `hold`.
+- A long press whose length the driver decides — a profile `LONG` action, a `<name>_LONG` name
+  (D4), the long presses of the default mapping (D10) — waits the TV's **long-press duration**
+  (D15) between `StartLong` and `EndLong`.
 - Between two commands (repetitions, and the names of a sequence): `Wait(delay)`, with the
   Remote's delay, or **200 ms** when it gives none (`delay: None`; the API leaves it to the
   driver). An explicit `delay: 0` means no wait.
+- **Answer.** A `send_cmd` with `repeat` > 2 is `AnswerWhen::Started`: answered when its first
+  press was handed over. Every other run is `Done`: answered after its last press. This is the
+  Integration API's rule for the repeat mode, not this driver's: "The integration driver should
+  acknowledge the `send_cmd` request quickly when it contains a `repeat_count > 2`" (core-api
+  `doc/entities/entity_remote.md`, "Repeat Mode", branch `feat/remote-press-and-hold`); the SDK
+  states the same (integration-rust-sdk#21, #95).
 - **Bounds**, checked on the plan: at most 50 names in a sequence, at most 100 key presses
   (`Send` steps), and the `Wait` steps add up to at most **8 s**. Over a bound →
   `BadRequest` with the bound in the message, nothing sent.
 
-Why these numbers: 8 s keeps a command that waits behind a run (D7) within the SDK's 10 s
-deadline, counted from its arrival, with 2 s to spare; it also bounds a hold. 100 presses is the
-SDK's repeat limit for one command. 50 names is more than a sequence typed in the Remote's
-editor holds; a longer one belongs in a macro of the Remote, as the maintainer said in PR 90.
-200 ms is slower than an Android key repeat (50 ms) and faster than a user presses, so a repeated
-volume key is not flooded into a slow HDMI-CEC chain (problem 1); it is a device check (`tasks.md` phase 7).
+Why these numbers: 8 s keeps a `Done` run, and a command that waits behind a `Started` one (D7),
+within the SDK's 10 s deadline, counted from the arrival, with 2 s to spare; it also bounds a
+`hold`. 100 presses is the SDK's repeat limit for one command. 50 names is more than a sequence
+typed in the Remote's editor holds; a longer one belongs in a macro of the Remote, as the
+maintainer said in PR 90. 200 ms is slower than an Android key repeat (50 ms) and faster than a
+user presses, so a repeated volume key is not flooded into a slow HDMI-CEC chain (problem 1); it
+is a device check (`tasks.md` phase 7). Bounds and pause: approved by the maintainers on
+2026-12-17.
 
 *Alternatives:* clamp to the bounds instead of refusing. Rejected: a silently shortened macro is
 harder to find than an error the Remote shows. A default delay of 0, as the Python driver did.
-Rejected: back-to-back presses are what made the volume run on (problem 1).
+Rejected: back-to-back presses are what made the volume run on (problem 1). Answering every run
+at its first press (the first version of this plan). Rejected: the API asks it only for long
+repetitions; a short sequence answered when done keeps its errors visible to the Remote.
 
 ### D7 The sequencer: one run at a time per TV, in the device task
 
@@ -291,8 +325,8 @@ task next to M3a's machine and M3c's reducer (ADR 0003's pattern; ADR 0009 makes
 - **Inputs:** `submit(run, reply_id, now)` (a plain `Key` or `LaunchApp` of the media player is a
   run of one step, answered when sent); `sent(step_id, result, now)`; `tick(now)`;
   `abandoned(reply_id)` (the handler stopped waiting: the SDK's 408); `connection_ended()`;
-  and, with SDK #170 (D9), `hold(steps, reply_id, now)` for a held button and
-  `release(entity)` for its end or for a `stop_send` while a `send_cmd` still repeats.
+  `hold(steps, reply_id, now)` for a held button (D9); `release(entity)` for the end of a hold
+  and for a `stop_send` without a hold (D9).
 - **Effects:** `Send { step_id, command }`, which the task passes to the machine as
   `Command { id }` (the machine still decides "sent", 503 or 409, as in M3a's D9);
   `Answer { reply_id, result }`; `deadline()` for the next `Wait` to end.
@@ -301,34 +335,39 @@ task next to M3a's machine and M3c's reducer (ADR 0003's pattern; ADR 0009 makes
 - **Answer.** A run with `AnswerWhen::Started` is answered after its first `Send` was handed
   over; with `Done`, after its last. A failed `Send` ends the run and, if not answered yet,
   answers it with that error.
-- **Replace.** A submitted run with the same `SameKey` as the active run (a `send_cmd` of the
-  same name and hold, as a held button sends) drops what is left of the active run, which was
-  answered already, and becomes the active run; its first step is due when the dropped run's
-  next step was due, so the pace stays at the delay and a burst cannot happen. A held key of the
-  dropped run is released first. Only an identical `send_cmd` replaces; any other command waits.
-- **Holds** (D9). A held button is a run whose `StartLong` has no planned end: it is answered
-  when the `StartLong` was handed over and stays active until `release`, which sends its
-  `EndLong`. Unlike a planned run, a hold does not keep later commands waiting: any other command
-  of the TV that arrives during a hold, from any entity, ends it first (`EndLong`, then the
-  command). A hold is not bounded by the 8 s of D6; the SDK's keep-alive limit (300 ms without a
-  follow-up) bounds it after the user lets go, and the SDK delivers exactly one `Release` per
-  `Hold`. A held command that is not one short key press is carried out once as a planned run,
-  and its `release` sends nothing.
+- **Reset of the repeats (the API's rule).** A submitted run with the same `SameKey` as the
+  active run (a `send_cmd` of the same name and hold) drops what is left of the active run and
+  becomes the active run; its first step is due when the dropped run's next step was due, so the
+  pace stays at the delay and a burst cannot happen. A held key of the dropped run is released
+  first. The API asks for it: "The repeat count should automatically be reset in the integration
+  driver if a new `send_cmd` request for the same `command` is received, while the previous
+  command is not yet finished repeating" (core-api `entity_remote.md`, "Repeat Mode"). It is what
+  keeps a held button of the activity screen, which sends `send_cmd` with `repeat: 4` again and
+  again until the UI sends `press` there too (remote-ui#69 item 2), from changing the volume for
+  seconds after the release. Any other command waits.
+- **Holds.** A held button (D9) is a run whose `StartLong` has no planned end: answered when the
+  `StartLong` was handed over, active until `release`, which sends its `EndLong`. A hold does not
+  keep later commands waiting: any other command of the TV that arrives during a hold, from any
+  entity, ends it first (`EndLong`, then the command). A hold has no driver limit; the SDK's
+  keep-alive limit (300 ms without a follow-up) ends it after the user lets go, and the SDK
+  delivers exactly one `Release` per `Hold`. A held command that is not one short key press is
+  carried out once as a planned run, and its `release` sends nothing.
+- **Stop.** `release(entity)` while a run of that entity is active and no hold runs (a
+  `stop_send` from the activity screen) drops what is left of that run: nothing more of it is
+  sent. With nothing running it does nothing.
 - **End.** `connection_ended` ends the active run: nothing more is sent, nothing is kept for the
-  next connection. An abandoned waiting run is removed without being sent. `release(entity)`
-  while a `send_cmd` of that entity still repeats drops the rest of it (the activity screen's
-  held button, with `stop_send` advertised).
-- **Release.** The sequencer knows whether its active run has sent `StartLong` without the
-  matching `EndLong`. M3a's executor of the `Stop` effect for the session's generation (taken
-  when no Remote uses the TV, when the TV is removed, at shutdown) first asks the sequencer for
-  `release()`, sends the `EndLong` on that session, waits at most 1 s, then closes the session.
-  When the connection is already lost there is nothing to send to.
+  next connection. An abandoned waiting run is removed without being sent.
+- **Release at stop.** The sequencer knows whether its active run has sent `StartLong` without
+  the matching `EndLong`. M3a's executor of the `Stop` effect for the session's generation
+  (taken when no Remote uses the TV, when the TV is removed, at shutdown) first asks the
+  sequencer for `release()`, sends the `EndLong` on that session, waits at most 1 s, then closes
+  the session. When the connection is already lost there is nothing to send to.
 
 **What M3a gains** (files of M3a, changed after it is merged):
 
-- `Command::Run(Run)` in `device/commands.rs` (`Command` is `#[non_exhaustive]`), with `Run`,
-  `Step`, `AnswerWhen` and `SameKey`; with SDK #170 also `Command::Hold(Run)` and
-  `Command::Release(EntityId)`.
+- `Command::Run(Run)`, `Command::Hold(Run)` and `Command::Release(EntityId)` in
+  `device/commands.rs` (`Command` is `#[non_exhaustive]`), with `Run`, `Step`, `AnswerWhen` and
+  `SameKey`.
 - `device/sequencer.rs`, the pure sequencer, no Tokio, no SDK (the same import test as the
   machine).
 - `device/task.rs`: commands go to the sequencer, its `Send` effects to the machine, its
@@ -336,23 +375,17 @@ task next to M3a's machine and M3c's reducer (ADR 0003's pattern; ADR 0009 makes
   (`oneshot::Sender::closed`) and turned into `abandoned`; the `Stop` executor releases first.
   The task still branches on nothing: it routes events and executes effects.
 
-**Why answer at the start, and why order.** The SDK runs the commands of a device one at a time
-and drops a handler after 10 s. If the handler waited for the whole run, a held button's next
-`send_cmd` would queue behind it and every queued one would be carried out in full: the volume
-after-run of PR 90. Answering at the start frees the device's lane at once, which lets the next
-identical `send_cmd` reach the sequencer and replace. This is what the maintainers' draft of the
-API asks of drivers ("acknowledge the `send_cmd` request quickly when it contains a
-`repeat_count > 2`", "the repeat count should automatically be reset … if a new `send_cmd`
-request for the same `command` is received", core-api `feat/remote-press-and-hold`,
-`doc/entities/entity_remote.md`). Keeping every other command in order keeps activities and
-macros, which send their next step when the answer arrives, from cutting a run short.
+**Why order.** The SDK runs the commands of a device one at a time and drops a handler after
+10 s. Activities and macros send their next step when the answer arrives; an answered long
+repetition must therefore not be cut by that next step, so other commands wait behind it (at
+most 8 s, D6). A held button is the exception, because its length is unknown and a user who
+presses another key has let go of it.
 
 *Alternatives:*
 
 - **The handler carries out the run** with `DeviceCommands::send` per step and sleeps. Rejected:
-  a hold of more than 10 s is cut by the SDK and its end is never sent; a handler dropped
-  between `StartLong` and `EndLong` leaves a key held; queued held-button commands cause the
-  after-run.
+  a handler dropped between `StartLong` and `EndLong` leaves a key held; a long repetition would
+  hold the device's lane, so the next identical `send_cmd` could not reset it.
 - **A new command of any kind stops the run** (the Apple TV Rust rewrite). Rejected: an activity
   that sends `VOLUME_DOWN` with `repeat: 10` and then `HOME` would get one volume step.
 - **`repeat: 4` read as 1** (both Apple TV integrations). Rejected: a magic number of today's
@@ -363,20 +396,19 @@ macros, which send their next step when the answer arrives, from cutting a run s
 
 ### D8 `hold` is the protocol's native long press (#91), and what it does for #98
 
-A hold is `START_LONG`, the hold time, `END_LONG` on the same session: a real long press, with
+A `hold` is `START_LONG`, the hold time, `END_LONG` on the same session: a real long press, with
 the TV's own long-press behaviour (context menus, the "hold OK" of #23), independent of the
 Remote's repeat rate. It applies to commands that resolve to one short press; a profile action
 (`LONG`, `DOUBLE_CLICK`, `BEGIN`, `END`) keeps its meaning, and power and Google Cast volume
 cannot be held.
 
 **#98** (seek on a Philips TV accelerates when the TV's own remote holds fast-forward): if the
-TV treats `START_LONG` as a held key with key repeats, `send_cmd FAST_FORWARD` with `hold: 3000`
-seeks faster as it would with the TV's remote, and so does a `FAST_FORWARD` held on the remote
-screen once the press-and-hold of D9 is in. That is the TV's behaviour and is not known; it is a
-device check (`tasks.md` phase 7) with a Philips TV if a community tester has one, and with the
-SHIELD and Chromecast in YouTube. On the activity screen a held button still sends repeated
-`send_cmd` without `press` (D9), so a held fast-forward there stays a series of short presses.
-This change does not claim #98 fixed.
+TV treats `START_LONG` as a held key with key repeats, a `FAST_FORWARD` held on the remote screen
+(D9), or sent with `hold: 3000`, seeks faster as with the TV's remote. That is the TV's behaviour
+and is not known; it is a device check (`tasks.md` phase 7) with a Philips TV if a community
+tester has one, and with the SHIELD and Chromecast in YouTube. On the activity screen a held
+button stays repeated `send_cmd` without `press` until the UI changes (remote-ui#69 item 2), so a
+held fast-forward there is a series of short presses. This change does not claim #98 fixed.
 
 **The SHIELD after-run** (problem 2) is checked first with `atv-probe key --hold` (D12) against
 the protocol crate, which sends `END_LONG` when asked, without a library in between. If the TV
@@ -386,9 +418,12 @@ itself keeps going after `END_LONG`, the options are an Open Question.
 the TV's long-press behaviour cannot be reached with (#23, #91), and it is what the user can
 already do with `repeat` and `delay`.
 
-### D9 Press-and-hold on the SDK's `Hold` and `Release` (SDK #170)
+### D9 Press-and-hold on the SDK's `Hold`, `Release` and `Stop` (SDK #170): a prerequisite
 
-**What the Remote sends** (checked in the code, comment on integration-rust-sdk#170):
+**M3d is implemented after integration-rust-sdk#170 is available in the SDK** (decided by the
+maintainers on 2026-12-17): one implementation, no fallback path for held buttons.
+
+**What the Remote sends** (checked in the code, comment on #170):
 
 - Core 0.88.2 forwards `send_cmd` with `press: true` (with `delay` and `hold` removed) and
   `stop_send` **only to a remote entity that has the `stop_send` feature**; otherwise it removes
@@ -397,12 +432,13 @@ already do with `repeat` and `delay`.
   held **page buttons**, not on the **activity screen**; it sends `stop_send` **without
   parameters** at every release of a held simple command.
 
-**What the SDK will offer** (#170, proposed by the maintainers): `RemoteCommand::Hold { command }`
-once per held button, the keep-alive requests answered by the SDK; `RemoteCommand::Release {
-command, reason }` exactly once per `Hold`, with the reasons `Released`, `KeepAliveTimeout`
-(300 ms), `RemoteGone` (WebSocket closed, standby), `Replaced` (another command on the entity),
-`Shutdown`. A driver opts in per entity; the entity then advertises `stop_send`, and `stop_send`
-skips the device's command queue.
+**What the SDK offers with #170:** `RemoteCommand::Hold { command }` once per held button, the
+keep-alive requests answered by the SDK; `RemoteCommand::Release { command, reason }` exactly
+once per `Hold`, with the reasons `Released`, `KeepAliveTimeout` (300 ms), `RemoteGone`
+(WebSocket closed, standby), `Replaced` (another command on the entity), `Shutdown`; and, for a
+`stop_send` while no `Hold` runs, a typed stop such as `RemoteCommand::Stop { command:
+Option<String> }` (second comment on #170). A driver opts in per entity; the entity then
+advertises `stop_send`, which skips the device's command queue.
 
 **How the driver uses it:**
 
@@ -410,43 +446,34 @@ skips the device's command queue.
   one short key press becomes `Command::Hold` with `StartLong`; anything else becomes a planned
   run carried out once. The handler answers when the `StartLong` was handed over (503 or 409 as
   for any command; the SDK still sends the `Release`, which then finds nothing held).
-- `Release` of any reason → `Command::Release(entity)` → the sequencer sends `EndLong` (D7).
-  The reason is logged at `debug`; it changes nothing in what is sent.
+- `Release` of any reason → `Command::Release(entity)` → the sequencer sends `EndLong` (D7). The
+  reason is logged at `debug`; it changes nothing in what is sent.
+- `Stop` → `Command::Release(entity)` as well: the sequencer drops what is left of the entity's
+  running `send_cmd` (D7, "Stop") and the handler answers "ok", also when nothing runs.
 - The device task keeps its own guarantees: it ends a held key before it closes a session, and a
-  command of the TV's other entities ends a hold first (D7). The SDK's `Replaced` covers only the
+  command of the TV's other entities ends a hold first (D7); the SDK's `Replaced` covers only the
   same entity.
-- The fixed `hold` of `send_cmd` (D8) stays as it is, for macros and mapped long presses.
-- **The activity screen** keeps sending `send_cmd` with `repeat: 4` and no `press`. With
-  `stop_send` advertised, its release reaches the SDK too; the remaining repeats of that
-  `send_cmd` are the driver's, since the driver answered at the first press (D7), so the SDK must
-  pass that release on (`release(entity)` in D7). Whether #170's `Release` (or another variant)
-  is delivered for a `stop_send` with no `Hold` running is a question on #170. Until it is
-  answered, the replacement rule of D7 bounds the after-run there (≤ 0.8 s with the 200 ms pause).
-- **The 8 s bound** (D6) stays for planned runs only: it keeps a command that waits behind a run
-  within the SDK's 10 s deadline. A hold does not keep commands waiting (D7) and has the SDK's
-  keep-alive as its bound, so it gets no driver limit; a user may hold fast-forward for a minute.
+- A `send_cmd` with `repeat` keeps the API's repeat-mode rules (D6, D7): macros, activities and
+  the activity screen until the UI sends `press` there.
+- **The 8 s bound** (D6) is for planned runs only. A hold keeps no command waiting (D7) and is
+  bounded by the SDK's keep-alive, so it gets no driver limit; a user may hold fast-forward for a
+  minute.
 
-**What ships if #170 is not available when M3d is implemented:** the entity does not advertise
-`stop_send`; the core strips `press` and answers `stop_send` itself. Held buttons on every screen
-arrive as the old repeat mode: repeated `send_cmd` with `repeat: 4`, handled by the replacement
-rule of D7 (after-run ≤ 0.8 s); `hold` of `send_cmd` is the native long press. The requirements
-of the spec that need #170 ("A held button holds the key on the TV", "A hold ends when nobody
-keeps it", "A held command that is not one key is sent once", "A release stops a repeated
-command"; marked in `traceability.md`) and `tasks.md` phase 6 move into a follow-up change, and
-the spec delta of this change is reduced accordingly in the implementation pull request.
-
-*Alternatives:* guess holds from the `repeat: 4` stream in the driver (PR 90, both Apple TV
-integrations). Rejected: a macro step with `repeat: 4` is legitimate, and a second timer owner
-next to the SDK's keep-alive. Parse `press` and `stop_send` in the driver without the SDK.
-Rejected: the SDK owns the command parsing and the stop conditions; it would be a workaround.
+*Alternatives:* a fallback for an SDK without #170 (the old repeat mode only, the hold
+requirements in a follow-up change; the previous version of this plan). Rejected by the
+maintainers: two implementations for one feature. Guess holds from the `repeat: 4` stream in the
+driver (PR 90, both Apple TV integrations). Rejected: a macro step with `repeat: 4` is legitimate,
+and it would be a second timer owner next to the SDK's keep-alive. Parse `press` and `stop_send`
+in the driver. Rejected: the SDK owns the command parsing and the stop conditions; it would be a
+workaround.
 
 ### D10 Default button mapping
 
 As the spec's table. Reasons for the choices that are not one to one:
 
-- `HOME` and `DPAD_MIDDLE` long → the same command held 1 s (`UiCommand::send(..).hold(1s)`):
-  Android's long-press threshold is 0.5 s; 1 s is a clear long press. This is what the profiles'
-  `HOME_LONG` and `CURSOR_ENTER_LONG` (0.8 s) do, now native and available on every TV.
+- `HOME` and `DPAD_MIDDLE` long → `HOME_LONG` and `CURSOR_ENTER_LONG`, a native long press of
+  the TV's long-press duration (D15). Not a `hold` in the mapping: the Remote stores the mapping
+  once, so a fixed time there could not follow the option.
 - `PREV`/`NEXT` short → `PREVIOUS`/`NEXT`, long → `REWIND`/`FAST_FORWARD` (one press each), as the
   media player's previous/next and the seek keys of the TV's own remote.
 - `MENU` → `CONTEXT_MENU`, which each profile maps to what the device uses (PR 90, Apple TV).
@@ -501,6 +528,7 @@ answer #98 and the after-run question without the driver (PLAN Q9b).
   not in M3c's reducer).
 - `crates/atv-probe/src/main.rs`, `src/commands.rs` — D12.
 - The catalog key for "Remote" in the driver's catalog (M4's), or in `src/` texts until it exists.
+- M3b's record (`store/record.rs`): the member `long_press_ms` (D15).
 
 ### D14 Logging
 
@@ -508,6 +536,39 @@ answer #98 and the after-run question without the driver (PLAN Q9b).
 release at stop. `info`: a run refused by a bound, with the bound. `warn`: a run ended by a
 failure after its answer (the press that failed and how many were not sent). Command names come
 from the Remote and are logged through the SDK's text escaping; nothing secret is involved.
+
+### D15 The long-press duration, an expert option per TV
+
+Decided by the maintainers on 2026-12-17, after a report of a device that did not recognise the
+driver's long press (#165, a long press of OK on a Google TV Streamer).
+
+- **What it is.** The time between `START_LONG` and `END_LONG` whenever the driver decides the
+  length of a long press: a profile `LONG` action (media player and remote), a `<name>_LONG`
+  name, the long presses of the default mapping. Not a `hold` the Remote gives, and not a held
+  button (`Hold` … `Release`), which lasts as long as the user holds it.
+- **Default 800 ms**: the Python driver's `LONG_PRESS_DELAY` of 0.8 s (`src/tv.py:74`, used at
+  `:950` on `main`), so nothing changes for a TV that works today.
+- **Range 500–3000 ms, whole milliseconds.** Android takes a key held past the long-press timeout
+  as a long press; its default is 500 ms, so a shorter value cannot be a long press on a TV with
+  default settings. Android's "touch & hold delay" accessibility setting goes up to 1.5 s, and a
+  TV's own remote is not held longer than a few seconds for a long press; 3000 ms covers both
+  with a margin and stays far below the 8 s bound of D6.
+- **Stored** as a new member of M3b's record, `long_press_ms`, a whole number, default 800. By
+  M3b's rules (its D3) the member is only added, an unknown member is kept, a backup carries it,
+  and a record without it reads 800. A value outside 500–3000 in the own file, a backup or a
+  restore reads as 800, as `volume_step` does outside 1–50. The Python import sets 800 (the
+  Python driver has no such option). `Tv::changed` reports it under `entities`, so the entities
+  get the new value without a restart.
+- **The setup** shows it in the advanced (expert) setup with the other options of a TV, not
+  marked as a preview feature, and refuses a value outside the range on the same page. The page
+  and its texts are M4's (the `driver-setup` delta states the requirement).
+- **Who uses it.** The planners of the remote entity (D6) and of the media player (M3c, D4
+  item 6) read it from the TV's record when they plan a run; the sequencer only executes `Wait`.
+
+*Alternatives:* a longer fixed default (1 s). Rejected: it changes every TV for one report, and a
+device that needs 1.5 s would still fail. A per-profile value. Rejected: users cannot change
+profiles (D-CM-10), and the report is about a device whose profile is shared with others. A
+`hold` in the default mapping. Rejected: fixed when the Remote stores the mapping (D10).
 
 ### Bounds
 
@@ -517,8 +578,9 @@ from the Remote and are logged through the SDK's text escaping; nothing secret i
 | Key presses per command | 100 (the SDK's repeat limit) | 400, nothing sent |
 | Waits per command (holds and pauses) | 8 s | 400, nothing sent |
 | Default pause | 200 ms | — |
+| Long-press duration (D15) | 500–3000 ms, default 800 | refused by the setup; read as 800 from a file or backup |
 | `hold` of `send_cmd` | at most 8 s by the bound above; the SDK cuts at 10 s first | 400 |
-| A held button (#170) | no driver limit; the SDK's keep-alive ends it 300 ms after the last follow-up | `Release { KeepAliveTimeout }` → `END_LONG` |
+| A held button | no driver limit; the SDK's keep-alive ends it 300 ms after the last follow-up | `Release { KeepAliveTimeout }` → `END_LONG` |
 | Active runs per TV | 1 | — |
 | Waiting runs per TV | 8 (M3a's queue) | 503 `Busy` |
 | Release at stop | 1 s for the `END_LONG` write | the session is closed anyway |
@@ -528,10 +590,9 @@ from the Remote and are logged through the SDK's text escaping; nothing secret i
 
 - **Press-and-hold** (`press: true`, `stop_send`): the core and the UI already send it to an
   entity with the `stop_send` feature (D9), but the SDK at `b4295f0` answers `stop_send` with 501
-  and drops `press`. Resolved by integration-rust-sdk#170 (`Hold`, `Release`, opt-in per
-  entity, stop conditions in the SDK); M3d depends on it for the hold requirements (D9 says what
-  ships without it). Open on #170: a `stop_send` while no `Hold` runs must reach the driver,
-  because the remaining repeats of an answered `send_cmd` are the driver's (D7, D9).
+  and drops `press`. Resolved by integration-rust-sdk#170 (`Hold`, `Release`, a typed stop for a
+  `stop_send` without a hold, opt-in per entity, stop conditions in the SDK). **M3d's
+  implementation starts only when #170 is in the SDK** (D9).
 - **Texts per language for page names and items**: the API has one text (D11). Question to the
   maintainers whether the API should take language texts there; until then the pages have no
   words.
@@ -560,8 +621,11 @@ Failure Mode Analysis (the TV connection, standby, task lifecycle and shutdown a
   is followed by its `EndLong`; with nothing held, nothing is sent.
 - [Another entity's command during a hold] → The hold is ended first (D7); the media player never
   waits behind a held button.
-- [#170 is not done when M3d is implemented] → The old repeat mode with the replacement rule
-  ships; the hold requirements move to a follow-up change (D9).
+- [#170 is late] → M3d waits for it (D9); phases 1 (`atv-probe`) and 2–4 (sequencer, planner)
+  do not need it and can be done before.
+- [The long-press duration does not suit a TV] → The user changes it per TV in the expert setup
+  (D15); the device checks record the value each test device needs.
+- [A stored or restored duration outside the range] → Read as 800 (D15), as `volume_step`.
 - [The connection is lost during a hold] → Nothing can be sent; what the TV does with a long
   press whose session ended is a device check (`tasks.md` phase 7). Nothing is replayed after the reconnect.
 - [The device task panics during a run] → M3a restarts it (3 per 10 min); the session closes with
@@ -581,28 +645,36 @@ Failure Mode Analysis (the TV connection, standby, task lifecycle and shutdown a
 - [A button or page refers to a command the entity does not have] → The SDK refuses the entity;
   a unit test builds it for every shipped profile.
 - [The Remote rejects a mapping of a button it lacks] → Device check on Remote Two and Remote 3.
-- Trade-off: "ok" means the first press was handed over, not the whole command (spec); later
-  failures are logged only.
-- Trade-off: two identical `send_cmd` steps of one macro, sent back to back, replace each other
-  (D7); a macro that needs both uses one command with a larger `repeat`.
+- Trade-off: for a `send_cmd` with `repeat` over 2, "ok" means the first press was handed over,
+  not the whole command (the API's rule, D6); later failures are logged only.
+- Trade-off: two identical `send_cmd` steps of one macro with `repeat` over 2, sent back to back,
+  reset each other (the API's rule, D7); a macro that needs both uses one command with a larger
+  `repeat`.
 - Trade-off: every command of the TV now passes the sequencer; a media-player command can wait up
   to 8 s behind a remote run.
 
 ## Migration Plan
 
-Nothing stored changes (D2). Rollback is reverting the pull request: the remote entity becomes
-unavailable on Remotes that configured it; the media-player entity is unaffected.
+The stored TV gains one member, `long_press_ms` (D15), added with a default by M3b's rules; an
+upgrade reads 800 for every TV, a backup carries it, an older Rust driver keeps it as an unknown
+member. Rollback is reverting the pull request: the remote entity becomes unavailable on Remotes
+that configured it, the media-player entity is unaffected, and the member is kept unread.
 
-Order: M3a merged (the device task); phase 1 (`atv-probe`) can start at once, the sequencer
-(phases 2–3) after M3a, the planner and the entity (phases 4–5) after M3c's resolution exists,
-press-and-hold (phase 6) after SDK #170 is released and the SDK pin is bumped. M4 is not needed; the entity's name is English only until M4's catalog exists.
+Order: **the implementation of M3d starts when SDK #170 is in the SDK** (D9) and M3a and M3c are
+merged. Phase 1 (`atv-probe`) can be done at once; the sequencer and the planner (phases 2–4)
+need only M3a and M3c and can be prepared before #170; the entity (phase 6) needs the SDK pin with
+#170. M4 shows the long-press duration on the expert page (D15) and the catalog text for "Remote";
+whichever of M3d and M4 lands second wires the field; until then the stored default is used and
+the name is English.
 
 **Verification target:**
 
-- **Unit tests** of the planner (D6): the resolution order with a Chromecast profile; holds;
+- **Unit tests** of the planner (D6): the resolution order with a Chromecast profile; `_LONG`
+  names; the long-press duration of the TV for `LONG`, `_LONG` and the mapping; holds;
   default and explicit delays; each bound at its value and one over; an unknown name in a
   sequence. Of the definition: simple commands per shipped profile; mapping and pages accepted by
-  the SDK for every shipped profile.
+  the SDK for every shipped profile. Of the record (D15): default 800, kept through a backup,
+  a value outside 500–3000 read as 800.
 - **Unit and property tests** of the sequencer (D7) with tables of events and times: order;
   answer at the start and at the end; replacement keeps the pace; release before stop; nothing
   after `connection_ended`; abandoned runs not sent; the queue bound. Properties: never two steps
@@ -617,9 +689,10 @@ press-and-hold (phase 6) after SDK #170 is released and the SDK pin is bumped. M
   repeated hold and a release at stop.
 - **The Remote simulator:** the entity in `available_entities` with its options; `send_cmd` and
   `send_cmd_sequence` results 200, 400, 409, 503; the state follows the media-player entity.
-  With #170: `send_cmd` with `press: true` and its keep-alives give one `START_LONG`; `stop_send`
+  `send_cmd` with `press: true` and its keep-alives give one `START_LONG`; `stop_send`
   without parameters, 300 ms of silence, a disconnect of the simulator and `enter_standby` each
-  give one `END_LONG`; `stop_send` with nothing held is 200. Without #170: `stop_send` is 501.
+  give one `END_LONG`; `stop_send` without a hold stops a running `send_cmd` and is 200 also with
+  nothing running.
 - **Device checks** (`tasks.md` phase 7): NVIDIA SHIELD, onn, Chromecast with Google TV; a Philips
   TV only through a community tester. Listed there, not claimed here.
 
@@ -629,8 +702,6 @@ press-and-hold (phase 6) after SDK #170 is released and the SDK pin is bumped. M
   press and document it per device, or add a profile member that sends holds of chosen keys (the
   volume keys) as repeated short presses. The second is a spec delta of `command-mapping` in a
   follow-up change; nothing in this change depends on the answer.
-- **SDK #170** (D9): when it is released, and whether a `stop_send` with no `Hold` running is
-  passed to the driver. The first decides which of the two paths of D9 ships with M3d; the
-  second only whether the activity screen's after-run is cut at the release or bounded by the
-  replacement rule.
+- **The exact names of #170's types** (`Hold`, `Release`, the typed stop): D9 uses the names of
+  the proposal; the implementation follows what the SDK releases, without a change of behaviour.
 - **Page texts per language** (D11): only matters if the maintainers want words on the pages.
