@@ -7,4 +7,5 @@
 
 pub mod client_name;
 pub mod locales;
+pub mod settings;
 pub mod texts;

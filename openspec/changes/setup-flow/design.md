@@ -283,6 +283,16 @@ each label from the catalog:
 shows the page again and stores nothing (`driver-setup` "Options are off unless the user enables
 them"). The Remote's own `min`/`max` on the number field refuse most of it before.
 
+**As implemented (part 1).** M3b's record has no member `long_press_ms` yet (M3d is not
+implemented): M3d's implementation adds the field to this page, after `voice`, with the keys
+`settings.long_press` and `settings.long_press_range` that the catalogs already have (task 4.2).
+The page opens with a note, `settings.preview`, that says what the "Preview:" before a label
+means; each label of a preview option carries the word in its own text, so that every language
+places it as it needs. Whether a TV supports voice is not stored: the setup keeps what the
+reading after a pairing reported while the driver runs, so the page leaves `voice` out for a TV
+paired or paired again since the start; after a restart the option is offered again, and M3b's
+`complete_device_info` turns it off at the next connection of a TV without voice.
+
 *Alternatives:* a second page for the long-press duration. Rejected: one page per TV is what the
 user expects, and the SDK shows each page as its own step.
 

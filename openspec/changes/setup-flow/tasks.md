@@ -38,8 +38,8 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 
 ## 4. The settings page
 
-- [ ] 4.1 Add `src/setup/settings.rs` (design D7): the form only when `SettingsContext::expert()`, the fields in the order of D7 with the values of the TV, "Preview:" labels from the catalog, `voice` left out for a TV that reported no voice support, `volume_step` 1–50; `apply_settings` parses each field and returns `InvalidInput` naming the field for a value out of range; verify with unit tests: no form in a normal setup, the form of a new TV has the defaults (all off, 10), the form of a configured TV has its values, 70 and 0 for the volume step are refused, unchecked boxes are stored as off.
-- [ ] 4.2 If M3b's record has M3d's `long_press_ms`: add the field `long_press_ms` (500–3000, default 800, not a preview) after `voice`; verify with unit tests that 800 is shown for a new TV and 4000 is refused. Otherwise note in `design.md` D7 that M3d's implementation adds it.
+- [x] 4.1 Add `src/setup/settings.rs` (design D7): the form only when `SettingsContext::expert()`, the fields in the order of D7 with the values of the TV, "Preview:" labels from the catalog, `voice` left out for a TV that reported no voice support, `volume_step` 1–50; `apply_settings` parses each field and returns `InvalidInput` naming the field for a value out of range; verify with unit tests: no form in a normal setup, the form of a new TV has the defaults (all off, 10), the form of a configured TV has its values, 70 and 0 for the volume step are refused, unchecked boxes are stored as off.
+- [x] 4.2 If M3b's record has M3d's `long_press_ms`: add the field `long_press_ms` (500–3000, default 800, not a preview) after `voice`; verify with unit tests that 800 is shown for a new TV and 4000 is refused. Otherwise note in `design.md` D7 that M3d's implementation adds it. *(Not in the record: noted in D7.)*
 
 ## 5. Search and pairing
 

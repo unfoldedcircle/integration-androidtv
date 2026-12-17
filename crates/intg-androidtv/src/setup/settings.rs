@@ -1,0 +1,306 @@
+//! The settings page of a TV (design D7 of the change setup-flow): the options, only in the
+//! advanced setup, and their values. Pure: no I/O.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+use ucr_integration::i18n::Catalog;
+use ucr_integration::setup::{Field, Form, InputValues, SettingsContext, SetupError};
+
+use super::texts::keys;
+use crate::store::{Tv, VOLUME_STEPS};
+
+/// The ids of the fields of the settings page.
+pub mod field {
+    /// The note about the options marked as preview.
+    pub const PREVIEW: &str = "preview";
+    /// Media information from Google Cast.
+    pub const CAST_MEDIA_INFO: &str = "cast_media_info";
+    /// The volume through Google Cast.
+    pub const CAST_VOLUME: &str = "cast_volume";
+    /// The volume step of the volume through Google Cast.
+    pub const VOLUME_STEP: &str = "volume_step";
+    /// App names and icons from the internet.
+    pub const INTERNET_METADATA: &str = "internet_metadata";
+    /// Voice commands.
+    pub const VOICE: &str = "voice";
+}
+
+/// The value of an option on the settings page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Value {
+    /// A checkbox, ticked or not.
+    Checkbox(bool),
+    /// A whole number, from the first to the second bound.
+    Number(u8, u8, u8),
+}
+
+/// An option of the settings page: the id of its field, the key of its label and its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Setting {
+    /// The id of the field.
+    pub id: &'static str,
+    /// The key of its label in the catalog.
+    pub label: &'static str,
+    /// The value the page shows.
+    pub value: Value,
+}
+
+/// The options of `tv` in the order of the page (design D7). `voice_supported` is `false` for a
+/// TV that reported no voice support: its voice option is left out.
+#[must_use]
+pub fn settings(tv: &Tv, voice_supported: bool) -> Vec<Setting> {
+    let options = tv.options();
+    let setting = |id, label, value| Setting { id, label, value };
+    let mut settings = vec![
+        setting(
+            field::CAST_MEDIA_INFO,
+            keys::SETTINGS_CAST_MEDIA_INFO,
+            Value::Checkbox(options.cast_media_info),
+        ),
+        setting(
+            field::CAST_VOLUME,
+            keys::SETTINGS_CAST_VOLUME,
+            Value::Checkbox(options.cast_volume),
+        ),
+        setting(
+            field::VOLUME_STEP,
+            keys::SETTINGS_VOLUME_STEP,
+            Value::Number(
+                options.volume_step(),
+                *VOLUME_STEPS.start(),
+                *VOLUME_STEPS.end(),
+            ),
+        ),
+        setting(
+            field::INTERNET_METADATA,
+            keys::SETTINGS_INTERNET_METADATA,
+            Value::Checkbox(options.internet_metadata),
+        ),
+    ];
+    if voice_supported {
+        settings.push(setting(
+            field::VOICE,
+            keys::SETTINGS_VOICE,
+            Value::Checkbox(options.voice),
+        ));
+    }
+    settings
+}
+
+/// The form of the settings page for `tv`: only in the advanced setup
+/// ([`SettingsContext::expert`]), a note about the options marked as preview, then
+/// [`settings`].
+#[must_use]
+pub fn form(
+    texts: &Catalog,
+    tv: &Tv,
+    voice_supported: bool,
+    ctx: &SettingsContext,
+) -> Option<Form> {
+    if !ctx.expert() {
+        return None;
+    }
+    let preview = Field::label(
+        field::PREVIEW,
+        texts.text(keys::SETTINGS_TITLE),
+        texts.text(keys::SETTINGS_PREVIEW),
+    );
+    let form = Form::new(texts.text(keys::SETTINGS_TITLE)).field(preview);
+    let form = settings(tv, voice_supported)
+        .into_iter()
+        .fold(form, |form, setting| {
+            let label = texts.text(setting.label);
+            match setting.value {
+                Value::Checkbox(checked) => form.field(Field::checkbox(setting.id, label, checked)),
+                Value::Number(value, min, max) => form.field(
+                    Field::number(setting.id, label, value)
+                        .min(min)
+                        .max(max)
+                        .steps(1)
+                        .decimals(0),
+                ),
+            }
+        });
+    Some(form)
+}
+
+/// The TV with the values of its settings page. A checkbox that is not ticked is off; the voice
+/// option keeps its value when the page did not show it (`voice_supported` is `false`).
+///
+/// # Errors
+///
+/// [`SetupError`] of the kind `InvalidInput` that names the field for a volume step that is
+/// missing, not a whole number, or outside 1 to 50: the SDK shows the page again and stores
+/// nothing.
+pub fn apply(
+    texts: &Catalog,
+    mut tv: Tv,
+    input: &InputValues,
+    voice_supported: bool,
+) -> Result<Tv, SetupError> {
+    let volume_step = volume_step(input)
+        .ok_or_else(|| SetupError::invalid_input(texts.text(keys::SETTINGS_VOLUME_STEP_RANGE)))?;
+    let options = tv.options_mut();
+    options.cast_media_info = input.checked(field::CAST_MEDIA_INFO);
+    options.cast_volume = input.checked(field::CAST_VOLUME);
+    options.internet_metadata = input.checked(field::INTERNET_METADATA);
+    if voice_supported {
+        options.voice = input.checked(field::VOICE);
+    }
+    options.set_volume_step(volume_step);
+    Ok(tv)
+}
+
+/// The volume step of the page: a whole number from 1 to 50, also written as `10.0`.
+fn volume_step(input: &InputValues) -> Option<u8> {
+    let value: f64 = input.get(field::VOLUME_STEP)?.trim().parse().ok()?;
+    if value.fract() != 0.0 || !(0.0..=255.0).contains(&value) {
+        return None;
+    }
+    // A whole number from 0 to 255, checked above.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let step = value as u8;
+    VOLUME_STEPS.contains(&step).then_some(step)
+}
+
+#[cfg(test)]
+mod tests {
+    use ucr_integration::setup::{SetupErrorKind, SetupScript};
+
+    use super::*;
+    use crate::setup::texts::catalog;
+
+    fn values(pairs: &[(&str, &str)]) -> InputValues {
+        pairs.iter().copied().collect()
+    }
+
+    fn expert() -> SettingsContext {
+        SettingsContext::new(true, true)
+    }
+
+    fn value(tv: &Tv, voice_supported: bool, id: &str) -> Option<Value> {
+        let settings = settings(tv, voice_supported);
+        settings.iter().find(|s| s.id == id).map(|s| s.value)
+    }
+
+    #[test]
+    fn no_form_in_a_normal_setup() {
+        let texts = catalog().expect("a catalog");
+        let tv = Tv::new("AABBCCDDEEFF");
+        assert!(form(&texts, &tv, true, &SettingsContext::new(true, false)).is_none());
+        assert!(form(&texts, &tv, true, &SettingsContext::new(false, false)).is_none());
+        assert!(form(&texts, &tv, true, &SettingsContext::new(false, true)).is_some());
+    }
+
+    #[tokio::test]
+    async fn the_page_has_the_fields_in_the_order_of_the_design() {
+        let texts = catalog().expect("a catalog");
+        let form = form(&texts, &Tv::new("AABBCCDDEEFF"), true, &expert()).expect("a form");
+        let script = SetupScript::new().answer("TV options", [(field::VOLUME_STEP, "10")]);
+        script.ui().ask(form).await.expect("answered");
+        let shown = script.shown();
+        assert_eq!(
+            shown[0].fields(),
+            [
+                field::PREVIEW,
+                field::CAST_MEDIA_INFO,
+                field::CAST_VOLUME,
+                field::VOLUME_STEP,
+                field::INTERNET_METADATA,
+                field::VOICE
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_tv_has_the_defaults() {
+        let tv = Tv::new("AABBCCDDEEFF");
+        for checkbox in [
+            field::CAST_MEDIA_INFO,
+            field::CAST_VOLUME,
+            field::INTERNET_METADATA,
+            field::VOICE,
+        ] {
+            assert_eq!(
+                value(&tv, true, checkbox),
+                Some(Value::Checkbox(false)),
+                "{checkbox}"
+            );
+        }
+        assert_eq!(
+            value(&tv, true, field::VOLUME_STEP),
+            Some(Value::Number(10, 1, 50))
+        );
+    }
+
+    #[test]
+    fn a_configured_tv_has_its_values_and_voice_is_left_out_without_support() {
+        let mut tv = Tv::new("AABBCCDDEEFF");
+        tv.options_mut().cast_volume = true;
+        tv.options_mut().set_volume_step(25);
+        tv.options_mut().voice = true;
+        assert_eq!(
+            value(&tv, true, field::CAST_VOLUME),
+            Some(Value::Checkbox(true))
+        );
+        assert_eq!(
+            value(&tv, true, field::VOLUME_STEP),
+            Some(Value::Number(25, 1, 50))
+        );
+        assert_eq!(value(&tv, true, field::VOICE), Some(Value::Checkbox(true)));
+        assert_eq!(value(&tv, false, field::VOICE), None);
+    }
+
+    #[test]
+    fn the_values_are_stored_and_unchecked_boxes_are_off() {
+        let texts = catalog().expect("a catalog");
+        let mut tv = Tv::new("AABBCCDDEEFF");
+        tv.options_mut().internet_metadata = true;
+        let input = values(&[
+            (field::CAST_MEDIA_INFO, "true"),
+            (field::CAST_VOLUME, "false"),
+            (field::VOLUME_STEP, "5"),
+            (field::INTERNET_METADATA, "false"),
+            (field::VOICE, "true"),
+        ]);
+        let tv = apply(&texts, tv, &input, true).expect("valid");
+        let options = tv.options();
+        assert!(options.cast_media_info);
+        assert!(!options.cast_volume);
+        assert!(!options.internet_metadata);
+        assert!(options.voice);
+        assert_eq!(options.volume_step(), 5);
+        // A decimal form of a whole number; a box without a value is off.
+        let input = values(&[(field::VOLUME_STEP, "50.0")]);
+        let tv = apply(&texts, tv, &input, true).expect("valid");
+        assert_eq!(tv.options().volume_step(), 50);
+        assert!(!tv.options().voice, "an unchecked box is off");
+    }
+
+    #[test]
+    fn a_volume_step_out_of_range_is_refused_naming_the_field() {
+        let texts = catalog().expect("a catalog");
+        for step in ["70", "0", "-1", "7.5", "ten", ""] {
+            let input = values(&[(field::VOLUME_STEP, step)]);
+            let error =
+                apply(&texts, Tv::new("AABBCCDDEEFF"), &input, true).expect_err("out of range");
+            assert_eq!(error.kind(), SetupErrorKind::InvalidInput, "{step}");
+            let message = error
+                .message()
+                .and_then(|m| m.get("en"))
+                .unwrap_or_default();
+            assert!(message.contains("volume step"), "{message}");
+        }
+    }
+
+    #[test]
+    fn voice_keeps_its_value_when_the_page_did_not_show_it() {
+        let texts = catalog().expect("a catalog");
+        let mut tv = Tv::new("AABBCCDDEEFF");
+        tv.options_mut().voice = true;
+        let input = values(&[(field::VOLUME_STEP, "10")]);
+        let tv = apply(&texts, tv, &input, false).expect("valid");
+        assert!(tv.options().voice);
+    }
+}
