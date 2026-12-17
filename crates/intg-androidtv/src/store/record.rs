@@ -289,6 +289,11 @@ impl Tv {
         self.identity = identity;
     }
 
+    /// Records the Python driver's files that belong to the TV.
+    pub(crate) fn set_python_files(&mut self, files: Vec<String>) {
+        self.python_files = files;
+    }
+
     /// What changed from `old` to this version of the TV.
     #[must_use]
     pub fn changed(&self, old: &Tv) -> Changed {
