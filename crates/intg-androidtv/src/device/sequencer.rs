@@ -6,6 +6,10 @@
 //! and the wait before it is over. It keeps the keys whose long press it started and did not end
 //! yet, so that the task can end them before it closes the connection on purpose.
 //!
+//! The remote entity adds (design D7 of the change remote-entity): runs answered at their start,
+//! a run that replaces one with its [`SameKey`], [held buttons](Sequencer::hold) that the next
+//! command ends first, and [releases](Sequencer::release_entity); an early end ends long presses.
+//!
 //! It is pure, like the machine: the device task hands it the runs, the results of the steps it
 //! sent and the current time, and executes the [`Effect`]s it returns in order; it sleeps until
 //! [`Sequencer::deadline`] to hand it a [`tick`](Sequencer::tick). Each step to send still passes
@@ -20,7 +24,7 @@ use std::time::Instant;
 use androidtv_remote::ErrorKind;
 use androidtv_remote::keycode::{Direction, KeyCode};
 
-use super::commands::{AnswerWhen, Command, CommandError, QUEUE, Run, Step};
+use super::commands::{AnswerWhen, Command, CommandError, EntityId, QUEUE, Run, SameKey, Step};
 
 /// The number the task gives the reply of a run; the reply itself stays in the task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -67,6 +71,25 @@ struct Active {
     steps: VecDeque<Step>,
     /// The end of a wait the next step waits for.
     due: Option<Instant>,
+    answer: AnswerWhen,
+    /// Whether the run was answered: a run answered at its start goes on.
+    answered: bool,
+    entity: Option<EntityId>,
+    same: Option<SameKey>,
+    /// A held button: the run stays active after its last step until it is released.
+    hold: bool,
+    /// The keys whose long press this run started and did not end.
+    started: Vec<KeyCode>,
+}
+
+/// A run that waits.
+#[derive(Debug)]
+struct Waiting {
+    reply: ReplyId,
+    run: Run,
+    hold: bool,
+    /// Whether the run was answered already: when it replaced another (see `enqueue`).
+    answered: bool,
 }
 
 /// The step that was handed over and has no result yet.
@@ -80,7 +103,7 @@ struct InFlight {
 /// The sequencer of one TV. See the [module](self).
 #[derive(Debug, Default)]
 pub struct Sequencer {
-    waiting: VecDeque<(ReplyId, Run)>,
+    waiting: VecDeque<Waiting>,
     active: Option<Active>,
     in_flight: Option<InFlight>,
     /// The keys whose long press was started and not ended, one entry per key.
@@ -96,21 +119,133 @@ impl Sequencer {
     }
 
     /// A run arrived. It is carried out at once when no other run is, else it waits; with
-    /// [`QUEUE`] runs waiting it is answered [`CommandError::Busy`].
+    /// [`QUEUE`] runs waiting it is answered [`CommandError::Busy`]. A held button that is
+    /// active is ended first. A run with the [`SameKey`] of a run of its entity, active or
+    /// waiting, replaces what is left of that one and follows the active one at its pace; if it
+    /// is answered at its start, it is answered at once, so that the SDK passes the next
+    /// identical command on while this one waits for its turn.
     pub fn submit(&mut self, reply: ReplyId, run: Run, now: Instant) -> Vec<Effect> {
+        self.enqueue(reply, run, false, now)
+    }
+
+    /// A held button (design D9 of the change remote-entity): `run` starts the long press of its
+    /// key and is answered when the start was handed to the TV, or when that failed. The key stays
+    /// held until [`release_entity`](Self::release_entity) of the run's entity, the next run of
+    /// the TV, or the end of the connection.
+    pub fn hold(&mut self, reply: ReplyId, run: Run, now: Instant) -> Vec<Effect> {
+        let run = run.answered(AnswerWhen::Started);
+        self.enqueue(reply, run, true, now)
+    }
+
+    /// The release of an entity's held button, or a stop of the entity (design D9 of the change
+    /// remote-entity). A held button of the entity is ended: its long press ends, or, while it
+    /// still waits, it is dropped unsent and answered. Without a held button, nothing more of the
+    /// entity's active run, and of a run that replaced it, is sent but the ends of the long
+    /// presses it started. The release is answered at once, also when nothing runs.
+    pub fn release_entity(
+        &mut self,
+        reply: ReplyId,
+        entity: &EntityId,
+        now: Instant,
+    ) -> Vec<Effect> {
         let mut out = Vec::new();
+        // A waiting hold of the entity, and a waiting run of it that was answered because it
+        // replaced the active one: both belong to what the release ends.
+        let of_entity = |waiting: &Waiting| {
+            (waiting.hold || waiting.answered) && waiting.run.entity() == Some(entity)
+        };
+        while let Some(index) = self.waiting.iter().position(of_entity) {
+            if let Some(dropped) = self.waiting.remove(index)
+                && !dropped.answered
+            {
+                out.push(Effect::Answer {
+                    reply: dropped.reply,
+                    result: Ok(()),
+                });
+            }
+        }
+        if let Some(active) = self
+            .active
+            .as_mut()
+            .filter(|active| active.entity.as_ref() == Some(entity))
+        {
+            if active.hold {
+                active.end_hold();
+            } else {
+                active.cut(false);
+            }
+        }
+        out.push(Effect::Answer {
+            reply,
+            result: Ok(()),
+        });
+        self.advance(now, &mut out);
+        out
+    }
+
+    fn enqueue(&mut self, reply: ReplyId, run: Run, hold: bool, now: Instant) -> Vec<Effect> {
+        let mut out = Vec::new();
+        let replaces = !hold && self.replace(&run, &mut out);
         if self.active.is_none() && self.waiting.is_empty() {
-            self.active = Some(Active::new(reply, run));
+            self.active = Some(Active::new(reply, run, hold, false));
         } else if self.waiting.len() >= QUEUE {
             out.push(Effect::Answer {
                 reply,
                 result: Err(CommandError::Busy),
             });
         } else {
-            self.waiting.push_back((reply, run));
+            let answered = replaces && run.answer == AnswerWhen::Started;
+            if answered {
+                out.push(Effect::Answer {
+                    reply,
+                    result: Ok(()),
+                });
+            }
+            self.waiting.push_back(Waiting {
+                reply,
+                run,
+                hold,
+                answered,
+            });
         }
         self.advance(now, &mut out);
         out
+    }
+
+    /// The API's repeat mode: the same command again resets its repetitions. What is left of the
+    /// runs of the entity with the key of `run` is dropped: the active one keeps only the ends of
+    /// its long presses, a waiting one is removed and answered if it was not. Whether `run`
+    /// replaces one.
+    fn replace(&mut self, run: &Run, out: &mut Vec<Effect>) -> bool {
+        if run.same.is_none() {
+            return false;
+        }
+        let same = |other: &Run| other.same == run.same && other.entity == run.entity;
+        let mut replaced = false;
+        while let Some(index) = self
+            .waiting
+            .iter()
+            .position(|waiting| !waiting.hold && same(&waiting.run))
+        {
+            if let Some(dropped) = self.waiting.remove(index) {
+                replaced = true;
+                if !dropped.answered {
+                    out.push(Effect::Answer {
+                        reply: dropped.reply,
+                        result: Ok(()),
+                    });
+                }
+            }
+        }
+        if let Some(active) = self.active.as_mut()
+            && !active.hold
+            && active.same == run.same
+            && active.entity == run.entity
+        {
+            active.cut(true);
+            replaced = true;
+        }
+        replaced
     }
 
     /// The result of a step: handed to the TV, or why not. A failed step ends its run, which is
@@ -131,13 +266,29 @@ impl Sequencer {
             // The long press did not start.
             self.held.retain(|held| *held != key);
         }
-        if let Err(error) = result
-            && let Some(active) = self.active.take()
-        {
-            out.push(Effect::Answer {
-                reply: active.reply,
-                result: Err(error),
-            });
+        match result {
+            Err(error) => {
+                if let Some(active) = self.active.take()
+                    && !active.answered
+                {
+                    out.push(Effect::Answer {
+                        reply: active.reply,
+                        result: Err(error),
+                    });
+                }
+            }
+            Ok(()) => {
+                if let Some(active) = self.active.as_mut()
+                    && active.answer == AnswerWhen::Started
+                    && !active.answered
+                {
+                    active.answered = true;
+                    out.push(Effect::Answer {
+                        reply: active.reply,
+                        result: Ok(()),
+                    });
+                }
+            }
         }
         self.advance(now, &mut out);
         out
@@ -153,17 +304,19 @@ impl Sequencer {
     /// Nobody waits for the reply of the run anymore: a waiting run is dropped unsent. The
     /// active run goes on, so that a long press it started is ended.
     pub fn abandoned(&mut self, reply: ReplyId) {
-        self.waiting.retain(|(waiting, _)| *waiting != reply);
+        self.waiting.retain(|waiting| waiting.reply != reply);
     }
 
     /// The connection the steps were sent on ended. Nothing more of the active run is sent; it is
-    /// answered [`CommandError::NotConnected`]. The keys it held are forgotten: there is nothing
-    /// to send their end to. The next run starts.
+    /// answered [`CommandError::NotConnected`] unless it was answered already. The keys it held
+    /// are forgotten: there is nothing to send their end to. The next run starts.
     pub fn connection_ended(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         self.in_flight = None;
         self.held.clear();
-        if let Some(active) = self.active.take() {
+        if let Some(active) = self.active.take()
+            && !active.answered
+        {
             out.push(Effect::Answer {
                 reply: active.reply,
                 result: Err(CommandError::NotConnected),
@@ -195,6 +348,16 @@ impl Sequencer {
         self.active.as_ref().and_then(|active| active.due)
     }
 
+    /// For the step in flight `step` of a run that was answered already: how many steps of the
+    /// run are left after it. `None` for another step, or a run not answered yet. For the log of a
+    /// failure the Remote is not told of.
+    #[must_use]
+    pub fn left_after_answer(&self, step: StepId) -> Option<usize> {
+        self.in_flight.filter(|in_flight| in_flight.step == step)?;
+        let active = self.active.as_ref().filter(|active| active.answered)?;
+        Some(active.steps.len())
+    }
+
     /// The keys held now, for tests and logs.
     #[must_use]
     pub fn held(&self) -> &[KeyCode] {
@@ -206,13 +369,22 @@ impl Sequencer {
         while self.in_flight.is_none() {
             let Some(active) = self.active.as_mut() else {
                 match self.waiting.pop_front() {
-                    Some((reply, run)) => {
-                        self.active = Some(Active::new(reply, run));
+                    Some(Waiting {
+                        reply,
+                        run,
+                        hold,
+                        answered,
+                    }) => {
+                        self.active = Some(Active::new(reply, run, hold, answered));
                         continue;
                     }
                     None => return,
                 }
             };
+            if active.hold && active.steps.is_empty() && !self.waiting.is_empty() {
+                // A held button keeps no command waiting: its long press ends first.
+                active.end_hold();
+            }
             if let Some(due) = active.due {
                 if due > now {
                     return;
@@ -220,19 +392,32 @@ impl Sequencer {
                 active.due = None;
             }
             match active.steps.pop_front() {
+                None if active.hold => return,
                 None => {
-                    out.push(Effect::Answer {
-                        reply: active.reply,
-                        result: Ok(()),
-                    });
+                    if !active.answered {
+                        out.push(Effect::Answer {
+                            reply: active.reply,
+                            result: Ok(()),
+                        });
+                    }
                     self.active = None;
                 }
                 Some(Step::Wait(wait)) => active.due = Some(now + wait),
                 Some(Step::Check) => self.hand_over(Payload::Check, None, out),
                 Some(Step::Send(command @ Command::Key { key, direction })) => {
                     match direction {
-                        Direction::StartLong if !self.held.contains(&key) => self.held.push(key),
-                        Direction::EndLong => self.held.retain(|held| *held != key),
+                        Direction::StartLong => {
+                            if !active.started.contains(&key) {
+                                active.started.push(key);
+                            }
+                            if !self.held.contains(&key) {
+                                self.held.push(key);
+                            }
+                        }
+                        Direction::EndLong => {
+                            active.started.retain(|held| *held != key);
+                            self.held.retain(|held| *held != key);
+                        }
                         _ => {}
                     }
                     self.hand_over(Payload::Command(command), Some((key, direction)), out);
@@ -245,12 +430,14 @@ impl Sequencer {
                 )) => {
                     self.hand_over(Payload::Command(command), None, out);
                 }
-                Some(Step::Send(Command::Run(_))) => {
-                    // A run is not a step; the planning never makes one.
-                    out.push(Effect::Answer {
-                        reply: active.reply,
-                        result: Err(CommandError::Failed(ErrorKind::InvalidRequest)),
-                    });
+                Some(Step::Send(Command::Run(_) | Command::Hold(_) | Command::Release(_))) => {
+                    // Not a step; the planning never makes one.
+                    if !active.answered {
+                        out.push(Effect::Answer {
+                            reply: active.reply,
+                            result: Err(CommandError::Failed(ErrorKind::InvalidRequest)),
+                        });
+                    }
                     self.active = None;
                 }
             }
@@ -271,16 +458,63 @@ impl Sequencer {
 }
 
 impl Active {
-    fn new(reply: ReplyId, run: Run) -> Self {
-        let Run { steps, answer } = run;
-        match answer {
-            AnswerWhen::Done => {}
-        }
+    fn new(reply: ReplyId, run: Run, hold: bool, answered: bool) -> Self {
+        let Run {
+            steps,
+            answer,
+            entity,
+            same,
+        } = run;
         Self {
             reply,
             steps: steps.into(),
             due: None,
+            answer,
+            answered,
+            entity,
+            same,
+            hold,
+            started: Vec::new(),
         }
+    }
+
+    /// The ends of the long presses the run started and did not end.
+    fn ends(&self) -> impl Iterator<Item = Step> + '_ {
+        self.started.iter().map(|key| {
+            Step::Send(Command::Key {
+                key: *key,
+                direction: Direction::EndLong,
+            })
+        })
+    }
+
+    /// Nothing more of the run is sent but the ends of its long presses, which are sent at once.
+    /// Without a long press to end and with `keep_pace`, the wait before its next step stays, the
+    /// one it is in or the one that follows the step in flight, so that a run that replaces it
+    /// keeps its pace.
+    fn cut(&mut self, keep_pace: bool) {
+        let pause: Vec<Step> = self
+            .steps
+            .iter()
+            .take_while(|step| matches!(step, Step::Wait(_)))
+            .cloned()
+            .collect();
+        if !self.started.is_empty() {
+            self.steps = self.ends().collect();
+            self.due = None;
+        } else if keep_pace {
+            self.steps = pause.into();
+        } else {
+            self.steps.clear();
+            self.due = None;
+        }
+    }
+
+    /// The held button ends: the end of its long press is its last step.
+    fn end_hold(&mut self) {
+        self.hold = false;
+        let ends: Vec<Step> = self.ends().collect();
+        self.steps.extend(ends);
     }
 }
 
@@ -656,6 +890,424 @@ mod tests {
         assert_eq!(bench.answers, [(ReplyId(1), Ok(()))]);
     }
 
+    // The additions of the change remote-entity (its design D7, D9).
+
+    fn entity(name: &str) -> EntityId {
+        EntityId(name.to_owned())
+    }
+
+    /// `repeat` short presses of `name`, `delay` apart: a planned `send_cmd` of the remote entity.
+    fn repeated(name: &str, repeat: usize, delay: Duration) -> Run {
+        let mut steps = Vec::new();
+        for n in 0..repeat {
+            if n > 0 {
+                steps.push(Step::Wait(delay));
+            }
+            steps.push(short(name));
+        }
+        let answer = if repeat > 2 {
+            AnswerWhen::Started
+        } else {
+            AnswerWhen::Done
+        };
+        Run::new(steps)
+            .answered(answer)
+            .of(entity("remote"))
+            .replaced_by(SameKey {
+                command: name.to_owned(),
+                hold: Duration::ZERO,
+            })
+    }
+
+    fn held(name: &str) -> Run {
+        Run::new(vec![press(name, Direction::StartLong)]).of(entity("remote"))
+    }
+
+    impl Bench {
+        fn hold(&mut self, reply: u64, run: Run) {
+            let effects = self.seq.hold(ReplyId(reply), run, self.now);
+            self.take(effects);
+        }
+
+        fn release(&mut self, reply: u64, name: &str) {
+            let effects = self
+                .seq
+                .release_entity(ReplyId(reply), &entity(name), self.now);
+            self.take(effects);
+        }
+
+        /// Hands over the step in flight, if any.
+        fn hand_over(&mut self) {
+            if self.sending.is_some() {
+                self.result(Ok(()));
+            }
+        }
+
+        fn answer_of(&self, reply: u64) -> Option<Result<(), CommandError>> {
+            self.answers
+                .iter()
+                .find(|(answered, _)| answered.0 == reply)
+                .map(|(_, result)| *result)
+        }
+    }
+
+    #[test]
+    fn a_started_run_is_answered_after_its_first_step_and_goes_on() {
+        let mut bench = Bench::new();
+        bench.submit(1, repeated("VOLUME_DOWN", 5, MS(200)));
+        assert!(bench.answers.is_empty(), "not before the hand-over");
+        bench.result(Ok(()));
+        assert_eq!(bench.answers, [(ReplyId(1), Ok(()))]);
+        bench.settle();
+        assert_eq!(bench.keys().len(), 5);
+        assert_eq!(bench.answers.len(), 1, "answered once");
+        // A done run is answered after its last step.
+        bench.submit(2, repeated("VOLUME_UP", 2, MS(200)));
+        bench.result(Ok(()));
+        assert_eq!(bench.answer_of(2), None);
+        bench.settle();
+        assert_eq!(bench.answer_of(2), Some(Ok(())));
+    }
+
+    #[test]
+    fn a_later_failure_of_a_started_run_ends_it_without_a_second_answer() {
+        let mut bench = Bench::new();
+        bench.submit(1, repeated("VOLUME_DOWN", 5, MS(200)));
+        bench.result(Ok(()));
+        bench.pass(MS(200));
+        bench.result(Err(CommandError::NotConnected));
+        bench.settle();
+        assert_eq!(bench.answers, [(ReplyId(1), Ok(()))]);
+        assert_eq!(bench.keys().len(), 2, "nothing after the failure");
+        // A first step that fails answers the run with the error.
+        bench.submit(2, repeated("VOLUME_DOWN", 5, MS(200)));
+        bench.result(Err(CommandError::NeedsPairing));
+        assert_eq!(bench.answer_of(2), Some(Err(CommandError::NeedsPairing)));
+    }
+
+    #[test]
+    fn another_command_waits_behind_a_started_run() {
+        let mut bench = Bench::new();
+        bench.submit(1, repeated("VOLUME_DOWN", 5, MS(200)));
+        bench.result(Ok(()));
+        bench.submit(2, Run::new(vec![short("DPAD_UP")]));
+        bench.settle();
+        let codes: Vec<i32> = bench.keys().iter().map(|(_, code, _)| *code).collect();
+        assert_eq!(codes, [25, 25, 25, 25, 25, 19]);
+        assert_eq!(bench.keys()[5].0, MS(800), "after the fifth press");
+    }
+
+    #[test]
+    fn the_same_command_again_replaces_what_is_left_at_its_pace() {
+        let mut bench = Bench::new();
+        bench.submit(1, repeated("VOLUME_DOWN", 4, MS(200)));
+        bench.result(Ok(()));
+        bench.pass(MS(200));
+        bench.result(Ok(()));
+        bench.pass(MS(50));
+        // The same command again, 250 ms after the first.
+        bench.submit(2, repeated("VOLUME_DOWN", 4, MS(200)));
+        assert_eq!(bench.sent.len(), 2, "no burst");
+        bench.settle();
+        let times: Vec<Duration> = bench.keys().iter().map(|(at, _, _)| *at).collect();
+        // Two of the first, then the four of the second from the next due time on.
+        assert_eq!(times, [MS(0), MS(200), MS(400), MS(600), MS(800), MS(1000)]);
+        assert_eq!(bench.answer_of(1), Some(Ok(())));
+        assert_eq!(bench.answer_of(2), Some(Ok(())));
+    }
+
+    #[test]
+    fn identical_commands_faster_than_the_pace_end_soon_after_the_last() {
+        let mut bench = Bench::new();
+        // A held button of the activity screen: the same `send_cmd` every 100 ms; the SDK passes
+        // the next one on when the one before is answered.
+        for reply in 0..5 {
+            bench.submit(reply, repeated("VOLUME_DOWN", 4, MS(200)));
+            bench.hand_over();
+            assert_eq!(bench.answer_of(reply), Some(Ok(())), "run {reply} answered");
+            bench.pass(MS(100));
+        }
+        bench.settle();
+        let times: Vec<Duration> = bench.keys().iter().map(|(at, _, _)| *at).collect();
+        // The pace stays, and nothing comes later than 0.8 s after the last command (400 ms).
+        for pair in times.windows(2) {
+            assert!(pair[1] - pair[0] >= MS(200), "{times:?}");
+        }
+        assert!(
+            times.last().is_some_and(|last| *last <= MS(1200)),
+            "{times:?}"
+        );
+        assert_eq!(bench.answers.len(), 5, "each answered once");
+    }
+
+    #[test]
+    fn a_replaced_run_releases_its_held_key_first() {
+        let mut bench = Bench::new();
+        let hold = |reply| {
+            let run = Run::new(vec![
+                press("DPAD_RIGHT", Direction::StartLong),
+                Step::Wait(MS(500)),
+                press("DPAD_RIGHT", Direction::EndLong),
+                Step::Wait(MS(300)),
+                press("DPAD_RIGHT", Direction::StartLong),
+                Step::Wait(MS(500)),
+                press("DPAD_RIGHT", Direction::EndLong),
+            ])
+            .of(entity("remote"))
+            .replaced_by(SameKey {
+                command: "CURSOR_RIGHT".to_owned(),
+                hold: MS(500),
+            });
+            (reply, run)
+        };
+        let (reply, run) = hold(1);
+        bench.submit(reply, run);
+        bench.result(Ok(()));
+        bench.pass(MS(100));
+        let (reply, run) = hold(2);
+        bench.submit(reply, run);
+        // The end of the first long press goes out at once, before the next start.
+        assert_eq!(
+            bench.keys().last(),
+            Some(&(MS(100), 22, Direction::EndLong))
+        );
+        bench.settle();
+        let directions: Vec<Direction> = bench.keys().iter().map(|(_, _, d)| *d).collect();
+        assert_eq!(
+            directions,
+            [
+                Direction::StartLong,
+                Direction::EndLong,
+                Direction::StartLong,
+                Direction::EndLong,
+                Direction::StartLong,
+                Direction::EndLong
+            ]
+        );
+        assert!(bench.seq.held().is_empty());
+    }
+
+    #[test]
+    fn another_command_or_hold_does_not_replace() {
+        let mut bench = Bench::new();
+        bench.submit(1, repeated("VOLUME_DOWN", 4, MS(200)));
+        bench.result(Ok(()));
+        bench.submit(2, repeated("VOLUME_UP", 1, MS(200)));
+        // Another entity with the same command name.
+        bench.submit(3, repeated("VOLUME_DOWN", 1, MS(200)).of(entity("other")));
+        bench.settle();
+        let codes: Vec<i32> = bench.keys().iter().map(|(_, code, _)| *code).collect();
+        assert_eq!(codes, [25, 25, 25, 25, 24, 25]);
+    }
+
+    #[test]
+    fn a_hold_lasts_until_its_release() {
+        let mut bench = Bench::new();
+        bench.hold(1, held("DPAD_CENTER"));
+        assert!(bench.answers.is_empty());
+        bench.result(Ok(()));
+        assert_eq!(bench.answers, [(ReplyId(1), Ok(()))]);
+        bench.pass(Duration::from_secs(20));
+        bench.settle();
+        assert_eq!(bench.keys().len(), 1, "held, no driver limit");
+        assert_eq!(bench.seq.held(), [key("DPAD_CENTER")]);
+        bench.release(2, "remote");
+        assert_eq!(bench.answer_of(2), Some(Ok(())));
+        bench.result(Ok(()));
+        assert_eq!(
+            bench.keys(),
+            [
+                (Duration::ZERO, 23, Direction::StartLong),
+                (Duration::from_secs(20), 23, Direction::EndLong)
+            ]
+        );
+        assert!(bench.seq.held().is_empty());
+        assert_eq!(bench.answers.len(), 2);
+    }
+
+    #[test]
+    fn another_command_during_a_hold_ends_it_first() {
+        let mut bench = Bench::new();
+        bench.hold(1, held("VOLUME_DOWN"));
+        bench.result(Ok(()));
+        bench.pass(MS(700));
+        // A key of the media player.
+        bench.submit(2, Run::new(vec![short("DPAD_UP")]));
+        bench.settle();
+        assert_eq!(
+            bench.keys(),
+            [
+                (Duration::ZERO, 25, Direction::StartLong),
+                (MS(700), 25, Direction::EndLong),
+                (MS(700), 19, Direction::Short)
+            ]
+        );
+        // Its release afterwards finds nothing held.
+        bench.release(3, "remote");
+        bench.settle();
+        assert_eq!(bench.keys().len(), 3);
+        assert_eq!(bench.answer_of(3), Some(Ok(())));
+    }
+
+    #[test]
+    fn a_command_that_arrives_while_the_start_is_in_flight_follows_the_end() {
+        let mut bench = Bench::new();
+        bench.hold(1, held("VOLUME_DOWN"));
+        bench.submit(2, Run::new(vec![short("DPAD_UP")]));
+        bench.settle();
+        let directions: Vec<(i32, Direction)> =
+            bench.keys().iter().map(|(_, k, d)| (*k, *d)).collect();
+        assert_eq!(
+            directions,
+            [
+                (25, Direction::StartLong),
+                (25, Direction::EndLong),
+                (19, Direction::Short)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_release_before_the_start_was_sent_drops_the_hold() {
+        let mut bench = Bench::new();
+        bench.submit(1, Run::new(vec![short("HOME")]));
+        bench.hold(2, held("DPAD_CENTER"));
+        bench.release(3, "remote");
+        assert_eq!(bench.answer_of(2), Some(Ok(())), "dropped, answered");
+        bench.settle();
+        let codes: Vec<i32> = bench.keys().iter().map(|(_, code, _)| *code).collect();
+        assert_eq!(codes, [3], "the hold is never sent");
+        assert_eq!(bench.answers.len(), 3);
+    }
+
+    #[test]
+    fn a_failed_hold_holds_nothing_and_its_release_sends_nothing() {
+        let mut bench = Bench::new();
+        bench.hold(1, held("DPAD_CENTER"));
+        bench.result(Err(CommandError::NotConnected));
+        assert_eq!(bench.answer_of(1), Some(Err(CommandError::NotConnected)));
+        bench.release(2, "remote");
+        bench.settle();
+        assert_eq!(bench.keys().len(), 1);
+        assert!(bench.seq.held().is_empty());
+    }
+
+    #[test]
+    fn a_release_without_a_hold_ends_the_rest_of_the_entity_run() {
+        let mut bench = Bench::new();
+        bench.submit(1, repeated("VOLUME_DOWN", 10, MS(200)));
+        bench.result(Ok(()));
+        bench.pass(MS(200));
+        bench.result(Ok(()));
+        bench.submit(2, Run::new(vec![short("DPAD_UP")]));
+        bench.release(3, "remote");
+        assert_eq!(bench.answer_of(3), Some(Ok(())));
+        bench.settle();
+        let keys = bench.keys();
+        let codes: Vec<i32> = keys.iter().map(|(_, code, _)| *code).collect();
+        assert_eq!(codes, [25, 25, 19], "nothing more of the run");
+        assert_eq!(keys[2].0, MS(200), "the next command at once");
+        // Of another entity, or with nothing running: nothing changes, and it is answered.
+        bench.submit(4, repeated("VOLUME_DOWN", 3, MS(200)));
+        bench.release(5, "other");
+        bench.settle();
+        assert_eq!(bench.keys().len(), 6);
+        bench.release(6, "remote");
+        assert_eq!(bench.answer_of(6), Some(Ok(())));
+        assert_eq!(bench.keys().len(), 6);
+    }
+
+    #[test]
+    fn a_release_also_ends_the_run_that_replaced_the_active_one() {
+        let mut bench = Bench::new();
+        bench.submit(1, repeated("VOLUME_DOWN", 4, MS(200)));
+        bench.result(Ok(()));
+        bench.pass(MS(100));
+        bench.submit(2, repeated("VOLUME_DOWN", 4, MS(200)));
+        assert_eq!(bench.answer_of(2), Some(Ok(())), "answered as it replaces");
+        // A sequence of a macro waits, unanswered, behind them.
+        bench.submit(3, Run::new(vec![short("HOME")]).of(entity("remote")));
+        bench.release(4, "remote");
+        bench.settle();
+        let codes: Vec<i32> = bench.keys().iter().map(|(_, code, _)| *code).collect();
+        assert_eq!(codes, [25, 3], "nothing more of the repetition");
+        assert_eq!(bench.answers.len(), 4, "each answered once");
+    }
+
+    #[test]
+    fn a_stopped_run_ends_its_long_press() {
+        let mut bench = Bench::new();
+        let run = Run::new(vec![
+            press("DPAD_CENTER", Direction::StartLong),
+            Step::Wait(Duration::from_secs(5)),
+            press("DPAD_CENTER", Direction::EndLong),
+        ])
+        .of(entity("remote"));
+        bench.submit(1, run);
+        bench.result(Ok(()));
+        bench.pass(Duration::from_secs(1));
+        bench.release(2, "remote");
+        bench.hand_over();
+        assert_eq!(
+            bench.keys(),
+            [
+                (Duration::ZERO, 23, Direction::StartLong),
+                (Duration::from_secs(1), 23, Direction::EndLong)
+            ]
+        );
+        bench.settle();
+        assert_eq!(bench.answer_of(1), Some(Ok(())));
+        assert!(bench.seq.held().is_empty());
+    }
+
+    #[test]
+    fn a_failure_after_the_answer_is_known_for_the_log() {
+        let mut bench = Bench::new();
+        bench.submit(1, repeated("VOLUME_DOWN", 3, MS(200)));
+        let (first, _) = bench.sending.clone().expect("in flight");
+        assert_eq!(bench.seq.left_after_answer(first), None, "not answered yet");
+        bench.result(Ok(()));
+        bench.pass(MS(200));
+        let (second, _) = bench.sending.clone().expect("in flight");
+        assert_eq!(bench.seq.left_after_answer(second), Some(2));
+        assert_eq!(bench.seq.left_after_answer(first), None, "not in flight");
+    }
+
+    #[test]
+    fn the_end_of_the_connection_does_not_answer_a_started_run_twice() {
+        let mut bench = Bench::new();
+        bench.submit(1, repeated("VOLUME_DOWN", 5, MS(200)));
+        bench.result(Ok(()));
+        let effects = bench.seq.connection_ended(bench.now);
+        bench.take(effects);
+        bench.settle();
+        assert_eq!(bench.answers, [(ReplyId(1), Ok(()))]);
+        assert_eq!(bench.keys().len(), 1, "nothing after the end");
+        // A hold too: nothing is sent at its release on the next connection.
+        bench.hold(2, held("DPAD_CENTER"));
+        bench.result(Ok(()));
+        let effects = bench.seq.connection_ended(bench.now);
+        bench.take(effects);
+        bench.release(3, "remote");
+        bench.settle();
+        assert_eq!(bench.keys().len(), 2);
+        assert_eq!(bench.answers.len(), 3);
+    }
+
+    #[test]
+    fn release_at_stop_ends_a_hold() {
+        let mut bench = Bench::new();
+        bench.hold(1, held("DPAD_CENTER"));
+        bench.result(Ok(()));
+        assert_eq!(
+            bench.seq.release(),
+            [Command::Key {
+                key: key("DPAD_CENTER"),
+                direction: Direction::EndLong
+            }]
+        );
+    }
+
     mod properties {
         use proptest::prelude::*;
 
@@ -878,6 +1530,320 @@ mod tests {
                 }
                 for run in 0..runs as u64 {
                     let count = model.answered.get(&run).copied().unwrap_or_default();
+                    if abandoned.contains(&run) {
+                        prop_assert!(count <= 1);
+                    } else {
+                        prop_assert_eq!(count, 1, "run {} answered {} times", run, count);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The properties of the remote entity's runs (tasks 2.3 of the change remote-entity): holds,
+    /// releases, replacements and runs answered at their start, among planned runs.
+    mod remote_properties {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        /// The longest a planned run waits in total, as the planner of the remote entity bounds it.
+        const MOST_WAITED: Duration = Duration::from_secs(8);
+        /// The longest a time step of the harness lasts: the tick a wait may overrun.
+        const TICK: u64 = 1000;
+
+        fn run_key(run: usize) -> KeyCode {
+            // `KEYCODE_A` and on, one key per run, so that a step tells its run.
+            let letter = char::from(b'A' + u8::try_from(run % 26).expect("a letter"));
+            key(&letter.to_string())
+        }
+
+        fn entity_of(second: bool) -> EntityId {
+            entity(if second { "remote.b" } else { "remote.a" })
+        }
+
+        #[derive(Debug, Clone)]
+        enum Kind {
+            Short,
+            Long(u64),
+            Wait(u64),
+            Check,
+        }
+
+        #[derive(Debug, Clone)]
+        enum Event {
+            /// A planned run: its steps, its entity, a same key, answered at the start.
+            Submit(Vec<Kind>, bool, Option<u8>, bool),
+            /// A held button of an entity.
+            Hold(bool),
+            /// The release of an entity, with or without a held button.
+            Release(bool),
+            /// The step in flight fails.
+            Fail,
+            Pass(u64),
+            Abandon(usize),
+            End,
+        }
+
+        fn kind() -> impl Strategy<Value = Kind> {
+            prop_oneof![
+                3 => Just(Kind::Short),
+                2 => (0..2000u64).prop_map(Kind::Long),
+                2 => (0..500u64).prop_map(Kind::Wait),
+                1 => Just(Kind::Check),
+            ]
+        }
+
+        fn event() -> impl Strategy<Value = Event> {
+            prop_oneof![
+                4 => (
+                    proptest::collection::vec(kind(), 0..4),
+                    any::<bool>(),
+                    proptest::option::of(0..2u8),
+                    any::<bool>(),
+                )
+                    .prop_map(|(kinds, second, same, started)| {
+                        Event::Submit(kinds, second, same, started)
+                    }),
+                2 => any::<bool>().prop_map(Event::Hold),
+                2 => any::<bool>().prop_map(Event::Release),
+                1 => Just(Event::Fail),
+                4 => (0..TICK).prop_map(Event::Pass),
+                1 => (0..26usize).prop_map(Event::Abandon),
+                1 => Just(Event::End),
+            ]
+        }
+
+        fn steps(key: KeyCode, kinds: &[Kind]) -> Vec<Step> {
+            let send = |direction| Step::Send(Command::Key { key, direction });
+            kinds
+                .iter()
+                .flat_map(|kind| match kind {
+                    Kind::Short => vec![send(Direction::Short)],
+                    Kind::Long(ms) => vec![
+                        send(Direction::StartLong),
+                        Step::Wait(MS(*ms)),
+                        send(Direction::EndLong),
+                    ],
+                    Kind::Wait(ms) => vec![Step::Wait(MS(*ms))],
+                    Kind::Check => vec![Step::Check],
+                })
+                .collect()
+        }
+
+        /// The harness: hands every step over at once unless told that it fails, and checks
+        /// what the sequencer sends.
+        struct Harness {
+            seq: Sequencer,
+            now: Instant,
+            in_flight: Option<StepId>,
+            /// The runs by their key: whether a run is a held button.
+            holds: HashSet<i32>,
+            /// The long presses started and not ended, with when they started.
+            open: HashMap<i32, Instant>,
+            /// The keys of runs whose connection ended while they were active.
+            cut: HashSet<i32>,
+            answered: HashMap<u64, usize>,
+            runs: usize,
+            replies: u64,
+        }
+
+        impl Harness {
+            fn new() -> Self {
+                Self {
+                    seq: Sequencer::new(),
+                    now: Instant::now(),
+                    in_flight: None,
+                    holds: HashSet::new(),
+                    open: HashMap::new(),
+                    cut: HashSet::new(),
+                    answered: HashMap::new(),
+                    runs: 0,
+                    replies: 1000,
+                }
+            }
+
+            fn take(&mut self, effects: Vec<Effect>) -> Result<(), TestCaseError> {
+                for effect in effects {
+                    match effect {
+                        Effect::Send { step, payload } => {
+                            prop_assert!(self.in_flight.is_none(), "two steps in flight");
+                            if let Payload::Command(Command::Key { key, direction }) = payload {
+                                let code = key.value();
+                                prop_assert!(
+                                    !self.cut.contains(&code),
+                                    "a step of a run whose connection ended"
+                                );
+                                match direction {
+                                    Direction::StartLong => {
+                                        self.open.insert(code, self.now);
+                                    }
+                                    Direction::EndLong => {
+                                        if let Some(since) = self.open.remove(&code)
+                                            && !self.holds.contains(&code)
+                                        {
+                                            let held = self.now - since;
+                                            prop_assert!(
+                                                held <= MOST_WAITED + MS(TICK),
+                                                "a planned key held {:?}",
+                                                held
+                                            );
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            self.in_flight = Some(step);
+                        }
+                        Effect::Answer { reply, .. } => {
+                            *self.answered.entry(reply.0).or_default() += 1;
+                        }
+                    }
+                }
+                Ok(())
+            }
+
+            /// Hands the step in flight over, and every one that follows without a wait.
+            fn hand_over(&mut self) -> Result<(), TestCaseError> {
+                while let Some(step) = self.in_flight.take() {
+                    let effects = self.seq.sent(step, Ok(()), self.now);
+                    self.take(effects)?;
+                }
+                Ok(())
+            }
+
+            fn next_reply(&mut self) -> ReplyId {
+                self.replies += 1;
+                ReplyId(self.replies)
+            }
+
+            fn play(&mut self, event: Event) -> Result<(), TestCaseError> {
+                match event {
+                    Event::Submit(kinds, second, same, started) if self.runs < 26 => {
+                        let key = run_key(self.runs);
+                        let mut run = Run::new(steps(key, &kinds)).of(entity_of(second));
+                        if let Some(same) = same {
+                            run = run.replaced_by(SameKey {
+                                command: format!("C{same}"),
+                                hold: Duration::ZERO,
+                            });
+                        }
+                        if started {
+                            run = run.answered(AnswerWhen::Started);
+                        }
+                        let effects = self.seq.submit(ReplyId(self.runs as u64), run, self.now);
+                        self.runs += 1;
+                        self.take(effects)?;
+                    }
+                    Event::Hold(second) if self.runs < 26 => {
+                        let key = run_key(self.runs);
+                        self.holds.insert(key.value());
+                        let run = Run::new(vec![Step::Send(Command::Key {
+                            key,
+                            direction: Direction::StartLong,
+                        })])
+                        .of(entity_of(second));
+                        let effects = self.seq.hold(ReplyId(self.runs as u64), run, self.now);
+                        self.runs += 1;
+                        self.take(effects)?;
+                    }
+                    Event::Submit(..) | Event::Hold(_) => {}
+                    Event::Release(second) => {
+                        let reply = self.next_reply();
+                        let effects = self.seq.release_entity(reply, &entity_of(second), self.now);
+                        self.take(effects)?;
+                    }
+                    Event::Fail => {
+                        if let Some(step) = self.in_flight.take() {
+                            let effects =
+                                self.seq
+                                    .sent(step, Err(CommandError::NotConnected), self.now);
+                            // A long press whose start failed did not start.
+                            self.open.retain(|code, _| {
+                                self.seq.held().iter().any(|k| k.value() == *code)
+                            });
+                            self.take(effects)?;
+                        }
+                    }
+                    Event::Pass(ms) => {
+                        self.hand_over()?;
+                        // Not past the deadline by more than one tick.
+                        self.now += MS(ms);
+                        let effects = self.seq.tick(self.now);
+                        self.take(effects)?;
+                    }
+                    Event::Abandon(run) => self.seq.abandoned(ReplyId(run as u64)),
+                    Event::End => {
+                        if let Some(active) = &self.seq.active {
+                            // The keys of the active run: the run's key, also for a cut run
+                            // whose only step left is the end of its long press.
+                            for code in active.started.iter().map(|key| key.value()) {
+                                self.cut.insert(code);
+                            }
+                            if let Ok(run) = usize::try_from(active.reply.0)
+                                && run < 26
+                            {
+                                self.cut.insert(run_key(run).value());
+                            }
+                        }
+                        self.in_flight = None;
+                        self.open.clear();
+                        let effects = self.seq.connection_ended(self.now);
+                        self.take(effects)?;
+                    }
+                }
+                if let Some(deadline) = self.seq.deadline() {
+                    prop_assert!(deadline > self.now, "a deadline in the past");
+                }
+                Ok(())
+            }
+
+            /// Releases both entities and lets everything run out.
+            fn finish(&mut self) -> Result<(), TestCaseError> {
+                for second in [false, true] {
+                    self.play(Event::Release(second))?;
+                }
+                for _ in 0..500 {
+                    self.hand_over()?;
+                    let Some(deadline) = self.seq.deadline() else {
+                        break;
+                    };
+                    self.now = deadline;
+                    let effects = self.seq.tick(self.now);
+                    self.take(effects)?;
+                }
+                Ok(())
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig {
+                cases: 512,
+                failure_persistence: None,
+                ..ProptestConfig::default()
+            })]
+
+            #[test]
+            fn every_long_press_ends_and_every_run_is_answered_once(
+                events in proptest::collection::vec(event(), 0..80)
+            ) {
+                let mut harness = Harness::new();
+                let mut abandoned = HashSet::new();
+                for event in events {
+                    if let Event::Abandon(run) = &event {
+                        abandoned.insert(*run as u64);
+                    }
+                    harness.play(event)?;
+                }
+                harness.finish()?;
+                // Every long press and every hold was ended by its end, its release, another
+                // command or the end of the connection: nothing is held.
+                prop_assert!(harness.open.is_empty(), "held: {:?}", harness.open);
+                prop_assert!(harness.seq.held().is_empty());
+                prop_assert!(harness.seq.active.is_none() && harness.seq.waiting.is_empty());
+                prop_assert!(harness.answered.values().all(|count| *count == 1), "{:?}", harness.answered);
+                for run in 0..harness.runs as u64 {
+                    let count = harness.answered.get(&run).copied().unwrap_or_default();
                     if abandoned.contains(&run) {
                         prop_assert!(count <= 1);
                     } else {

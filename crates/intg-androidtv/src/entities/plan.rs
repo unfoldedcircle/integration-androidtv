@@ -16,8 +16,8 @@ use crate::apps::Target;
 use crate::device::commands::{Command, Run, Step, VolumeChange};
 use crate::profiles::{Action, Mapping};
 
-/// How long a `LONG` action holds its key until the remote entity (M3d) makes it a setting of the
-/// TV: the 0.8 s of the Python driver.
+/// The default long-press duration of a TV, the 0.8 s of the Python driver; each TV has its own
+/// (design D15 of the change remote-entity).
 pub const LONG_PRESS_DEFAULT: Duration = Duration::from_millis(800);
 
 /// The run of a resolved command for a TV in `state`, with `long_press` for a `LONG` action.

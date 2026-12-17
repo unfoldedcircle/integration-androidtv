@@ -7,6 +7,9 @@
     "not_paired": "non associato",
     "pair_again": "da associare di nuovo: il televisore ha rifiutato l'associazione"
   },
+  "entity": {
+    "remote": "Telecomando {name}"
+  },
   "error": {
     "cancelled": "L'associazione è stata annullata sul televisore.",
     "client_name": "Il nome del Remote non può essere mostrato sul televisore. Imposta UC_CLIENT_NAME su un nome in semplici lettere latine.",

@@ -7,6 +7,9 @@
     "not_paired": "non appairé",
     "pair_again": "à appairer de nouveau : le téléviseur a refusé l'appairage"
   },
+  "entity": {
+    "remote": "Télécommande {name}"
+  },
   "error": {
     "cancelled": "L'appairage a été annulé sur le téléviseur.",
     "client_name": "Le nom de la Remote ne peut pas être affiché sur le téléviseur. Définissez UC_CLIENT_NAME avec un nom en lettres latines simples.",

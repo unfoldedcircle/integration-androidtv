@@ -1,8 +1,8 @@
 //! The entities of a TV (design D11 of the change media-player): the hooks of the registry that
 //! add, redefine and remove them, and what each TV's entities share with its device task.
 //!
-//! A TV has one media-player entity ([`media_player`]); the remote entity of M3d and the voice
-//! entity of M5 join it in [`TvEntities`]. The command resolution ([`resolve`]), the planning of a
+//! A TV has one media-player entity ([`media_player`]) and one remote entity ([`remote`]); the
+//! voice entity of M5 joins them in [`TvEntities`]. The command resolution ([`resolve`]), the planning of a
 //! command into a run ([`plan`]) and the reducer of the TV's reports ([`state`]) are pure and
 //! shared by them.
 //!
@@ -12,6 +12,7 @@
 pub mod cast;
 pub mod media_player;
 pub mod plan;
+pub mod remote;
 pub mod resolve;
 pub mod state;
 
@@ -20,16 +21,18 @@ use std::sync::Arc;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{error, info};
-use ucr_integration::DeviceHandle;
-use ucr_integration::entity::{EntityHandle, MediaPlayer};
+use ucr_integration::entity::{EntityHandle, MediaPlayer, Remote};
+use ucr_integration::i18n::{Args, Catalog};
+use ucr_integration::{DeviceHandle, Text};
 
 use self::media_player::{EntityConfig, MediaPlayerHandler, MediaPlayerView, definition, updater};
-use self::plan::LONG_PRESS_DEFAULT;
+use self::remote::RemoteHandler;
 use self::state::PlayerState;
 use crate::apps::Apps;
-use crate::device::commands::DeviceCommands;
+use crate::device::commands::{DeviceCommands, EntityId};
 use crate::device::view::DeviceHooks;
 use crate::profiles::Profiles;
+use crate::setup::texts::{self, keys};
 use crate::store::Tv;
 
 /// The hooks of the driver: a media-player entity for every TV, with the profiles and the app
@@ -38,15 +41,34 @@ use crate::store::Tv;
 pub struct MediaPlayers {
     profiles: Arc<Profiles>,
     apps: Arc<Apps>,
+    /// The driver's texts, for the name of the remote entity; `None` if they cannot be read.
+    texts: Option<Arc<Catalog>>,
 }
 
 impl MediaPlayers {
     /// Hooks with these profiles and app tables.
     #[must_use]
     pub fn new(profiles: Profiles, apps: Apps) -> Self {
+        // A unit test reads every catalog document, so that a release cannot carry a broken one.
+        let texts = texts::catalog()
+            .inspect_err(
+                |failed| error!(error = %failed, "the texts cannot be read: English names"),
+            )
+            .ok()
+            .map(Arc::new);
         Self {
             profiles: Arc::new(profiles),
             apps: Arc::new(apps),
+            texts,
+        }
+    }
+
+    /// The name of the remote entity of a TV named `name`, in every language of the catalog
+    /// (design D1 of the change remote-entity).
+    fn remote_name(&self, name: &str) -> Text {
+        match &self.texts {
+            Some(texts) => texts.format(keys::ENTITY_REMOTE, &Args::new().with("name", name)),
+            None => Text::en(format!("{name} Remote")),
         }
     }
 
@@ -56,9 +78,14 @@ impl MediaPlayers {
             name: tv.name().to_owned(),
             profile: self.profiles.select(tv.manufacturer(), tv.model()),
             options: *tv.options(),
-            long_press: LONG_PRESS_DEFAULT,
+            long_press: long_press(tv),
         }
     }
+}
+
+/// The long-press duration of `tv` (design D15 of the change remote-entity).
+fn long_press(tv: &Tv) -> std::time::Duration {
+    std::time::Duration::from_millis(u64::from(tv.options().long_press_ms()))
 }
 
 /// What the hooks keep for one TV.
@@ -71,6 +98,9 @@ pub struct TvEntities {
     /// The state the view publishes, for the updater, the handler and M3d's remote entity.
     state: watch::Sender<PlayerState>,
     updater: Option<JoinHandle<()>>,
+    /// The remote entity; `None` if the SDK refused it.
+    remote: Option<EntityHandle<Remote>>,
+    remote_updater: Option<JoinHandle<()>>,
 }
 
 impl TvEntities {
@@ -87,6 +117,61 @@ impl TvEntities {
     }
 }
 
+impl MediaPlayers {
+    /// Adds the remote entity of a TV, with the state of its media player (the change
+    /// remote-entity).
+    async fn add_remote(
+        &self,
+        device: &DeviceHandle,
+        id: &str,
+        config: &watch::Sender<Arc<EntityConfig>>,
+        state: &watch::Sender<PlayerState>,
+        handler: RemoteHandler,
+    ) -> (Option<EntityHandle<Remote>>, Option<JoinHandle<()>>) {
+        let config = config.borrow().clone();
+        let shown = remote::remote_state(state.borrow().state);
+        let entity =
+            remote::definition(id, self.remote_name(&config.name), &config).with_attributes(shown);
+        match device.add_entity(entity, handler).await {
+            Ok(entity) => {
+                let updater = remote::updater(id.to_owned(), entity.clone(), state.subscribe());
+                (Some(entity), Some(updater))
+            }
+            Err(failed) => {
+                error!(tv = %id, error = %failed, "the remote entity of the TV cannot be added");
+                (None, None)
+            }
+        }
+    }
+
+    /// Redefines the remote entity of a TV when its name or its profile changed.
+    async fn redefine_remote(
+        &self,
+        entities: &TvEntities,
+        before: &EntityConfig,
+        config: &EntityConfig,
+        tv: &Tv,
+    ) {
+        let Some(entity) = &entities.remote else {
+            return;
+        };
+        let defined = |config: &EntityConfig| {
+            remote::definition(&entities.id, self.remote_name(&config.name), config)
+        };
+        let redefine = defined(config);
+        if redefine.definition() == defined(before).definition() {
+            return;
+        }
+        if let Err(failed) = entity.redefine(redefine).await {
+            error!(
+                tv = %tv.id(),
+                error = %failed,
+                "the remote entity of the TV cannot be redefined: the old definition stays"
+            );
+        }
+    }
+}
+
 impl DeviceHooks for MediaPlayers {
     type View = MediaPlayerView;
     type Entities = TvEntities;
@@ -99,6 +184,13 @@ impl DeviceHooks for MediaPlayers {
         let entity = definition(&id, &config).with_attributes(initial.update());
         let (config, config_rx) = watch::channel(config);
         let (state, state_rx) = watch::channel(initial);
+        let remote_handler = RemoteHandler {
+            id: id.clone(),
+            entity: EntityId(remote::entity_id(&id)),
+            commands: commands.clone(),
+            config: config_rx.clone(),
+            state: state_rx.clone(),
+        };
         let handler = MediaPlayerHandler {
             id: id.clone(),
             commands,
@@ -116,12 +208,17 @@ impl DeviceHooks for MediaPlayers {
                 (None, None)
             }
         };
+        let (remote, remote_updater) = self
+            .add_remote(device, &id, &config, &state, remote_handler)
+            .await;
         TvEntities {
             id,
             player,
             config,
             state,
             updater,
+            remote,
+            remote_updater,
         }
     }
 
@@ -137,6 +234,7 @@ impl DeviceHooks for MediaPlayers {
         }
         let redefine = definition(&entities.id, &config);
         let changed = redefine.definition() != definition(&entities.id, &before).definition();
+        self.redefine_remote(entities, &before, &config, new).await;
         entities.config.send_replace(config);
         if !changed {
             return;
@@ -154,6 +252,9 @@ impl DeviceHooks for MediaPlayers {
 
     async fn removed(&self, entities: TvEntities, _: &DeviceHandle, _: &Tv) {
         if let Some(updater) = entities.updater {
+            updater.abort();
+        }
+        if let Some(updater) = entities.remote_updater {
             updater.abort();
         }
     }
@@ -251,5 +352,47 @@ mod tests {
             json!(["APPS", "APP_SWITCHER"])
         );
         hooks.removed(entities, &device, &tv).await;
+    }
+
+    #[test]
+    fn a_long_action_lasts_the_long_press_duration_of_the_tv() {
+        use androidtv_remote::keycode::Direction;
+
+        use crate::device::commands::{Command, Step};
+        use crate::entities::plan::plan;
+        use crate::entities::resolve::resolve;
+
+        let hooks = MediaPlayers::new(
+            Profiles::new(vec![shipped("Google_Chromecast.json")]),
+            Apps::built_in(),
+        );
+        let mut tv = Tv::new("0A1B2C3D4E01");
+        tv.set_manufacturer("Google");
+        tv.set_model("Chromecast");
+        let wait_of = |tv: &Tv| {
+            let config = hooks.config(tv);
+            let resolved = resolve(&config.profile, "context_menu").expect("resolved");
+            let state = PlayerState::new(Vec::<String>::new());
+            plan(resolved, &state, config.long_press).steps().to_vec()
+        };
+        let center = |direction| {
+            Step::Send(Command::Key {
+                key: "DPAD_CENTER".parse().expect("a key"),
+                direction,
+            })
+        };
+        assert_eq!(
+            wait_of(&tv)[1],
+            Step::Wait(std::time::Duration::from_millis(800))
+        );
+        tv.options_mut().set_long_press_ms(1500);
+        assert_eq!(
+            wait_of(&tv),
+            [
+                center(Direction::StartLong),
+                Step::Wait(std::time::Duration::from_millis(1500)),
+                center(Direction::EndLong)
+            ]
+        );
     }
 }

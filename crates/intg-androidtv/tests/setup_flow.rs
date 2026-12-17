@@ -309,7 +309,8 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
             "cast_volume",
             "volume_step",
             "internet_metadata",
-            "voice"
+            "voice",
+            "long_press"
         ]
     );
     // Out of range: the page again with the message.
@@ -322,8 +323,23 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
         again.error_message(),
         Some("The volume step is a whole number from 1 to 50.")
     );
+    // The long-press duration too (the change remote-entity).
     setup
-        .answer(json!({ "cast_volume": "true", "volume_step": "5", "voice": "true" }))
+        .answer(json!({ "volume_step": "5", "long_press": "4000" }))
+        .await
+        .expect("answered");
+    let again = page(&mut setup, "TV options").await;
+    assert_eq!(
+        again.error_message(),
+        Some("The long-press duration is a whole number from 500 to 3000.")
+    );
+    setup
+        .answer(json!({
+            "cast_volume": "true",
+            "volume_step": "5",
+            "voice": "true",
+            "long_press": "1500"
+        }))
         .await
         .expect("answered");
     assert_eq!(result(&mut setup).await, SetupResult::Completed);
@@ -331,6 +347,7 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
     let options = *running.get(LIVING).options();
     assert!(options.cast_volume && options.voice && !options.cast_media_info);
     assert_eq!(options.volume_step(), 5);
+    assert_eq!(options.long_press_ms(), 1500);
     running.stop().await;
 }
 

@@ -39,6 +39,8 @@ pub mod keys {
     pub const ATTENTION_NOT_PAIRED: &str = "attention.not_paired";
     /// The reason of a TV that rejected its pairing on the device page.
     pub const ATTENTION_PAIR_AGAIN: &str = "attention.pair_again";
+    /// The name of the remote entity of a TV: `{name}` (the change remote-entity).
+    pub const ENTITY_REMOTE: &str = "entity.remote";
     /// The user dismissed the pairing dialog on the TV.
     pub const ERROR_CANCELLED: &str = "error.cancelled";
     /// The client name cannot be in a certificate.
@@ -112,6 +114,7 @@ pub mod keys {
         ADDRESS_NO_ANSWER,
         ATTENTION_NOT_PAIRED,
         ATTENTION_PAIR_AGAIN,
+        ENTITY_REMOTE,
         ERROR_CANCELLED,
         ERROR_CLIENT_NAME,
         ERROR_NOT_FOUND,

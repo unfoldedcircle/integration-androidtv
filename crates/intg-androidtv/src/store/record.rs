@@ -21,6 +21,13 @@ pub const DEFAULT_VOLUME_STEP: u8 = 10;
 /// The volume steps a TV can have.
 pub const VOLUME_STEPS: RangeInclusive<u8> = 1..=50;
 
+/// The long-press duration of a TV that has none, or one outside [`LONG_PRESS_MS`], in
+/// milliseconds: the 0.8 s of the Python driver (design D15 of the change remote-entity).
+pub const DEFAULT_LONG_PRESS_MS: u16 = 800;
+
+/// The long-press durations a TV can have, in milliseconds.
+pub const LONG_PRESS_MS: RangeInclusive<u16> = 500..=3000;
+
 /// Why a stored identity cannot be used: the error of the protocol crate, which names the part
 /// that failed and never quotes the PEM text.
 pub type IdentityError = androidtv_remote::Error;
@@ -85,6 +92,7 @@ pub struct Options {
     pub internet_metadata: bool,
     /// Voice commands.
     pub voice: bool,
+    long_press_ms: u16,
 }
 
 impl Default for Options {
@@ -95,6 +103,7 @@ impl Default for Options {
             volume_step: DEFAULT_VOLUME_STEP,
             internet_metadata: false,
             voice: false,
+            long_press_ms: DEFAULT_LONG_PRESS_MS,
         }
     }
 }
@@ -112,6 +121,22 @@ impl Options {
             step
         } else {
             DEFAULT_VOLUME_STEP
+        };
+    }
+
+    /// How long a long press lasts whose length the driver decides, in milliseconds, from 500 to
+    /// 3000.
+    #[must_use]
+    pub fn long_press_ms(&self) -> u16 {
+        self.long_press_ms
+    }
+
+    /// Sets the long-press duration. One outside 500 to 3000 becomes [`DEFAULT_LONG_PRESS_MS`].
+    pub fn set_long_press_ms(&mut self, millis: u16) {
+        self.long_press_ms = if LONG_PRESS_MS.contains(&millis) {
+            millis
+        } else {
+            DEFAULT_LONG_PRESS_MS
         };
     }
 }
@@ -453,6 +478,30 @@ pub(crate) fn take_volume_step(object: &mut Map<String, Value>, name: &str) -> M
     })
 }
 
+/// Takes a long-press duration: a whole number from 500 to 3000, also written as a decimal number
+/// such as `800.0`. Another number or another type is invalid.
+pub(crate) fn take_long_press_ms(object: &mut Map<String, Value>, name: &str) -> Member<u16> {
+    take(object, name, |value| {
+        let number = value.as_number()?;
+        let whole = match number.as_u64() {
+            Some(whole) => whole,
+            None => {
+                let decimal = number.as_f64()?;
+                if decimal.fract() != 0.0 || !(0.0..=65_535.0).contains(&decimal) {
+                    return None;
+                }
+                // A whole number from 0 to 65535, checked above.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let whole = decimal as u64;
+                whole
+            }
+        };
+        u16::try_from(whole)
+            .ok()
+            .filter(|millis| LONG_PRESS_MS.contains(millis))
+    })
+}
+
 /// The members of the stored form, in the order they are written.
 mod member {
     pub const ID: &str = "id";
@@ -466,6 +515,7 @@ mod member {
     pub const VOLUME_STEP: &str = "volume_step";
     pub const INTERNET_METADATA: &str = "internet_metadata";
     pub const VOICE: &str = "voice";
+    pub const LONG_PRESS_MS: &str = "long_press_ms";
     pub const IDENTITY: &str = "identity";
     pub const PYTHON_FILES: &str = "python_files";
 }
@@ -484,6 +534,7 @@ struct StoredForm<'a> {
     volume_step: u8,
     internet_metadata: bool,
     voice: bool,
+    long_press_ms: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     identity: Option<&'a StoredIdentity>,
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
@@ -506,6 +557,7 @@ impl Serialize for Tv {
             volume_step: self.options.volume_step,
             internet_metadata: self.options.internet_metadata,
             voice: self.options.voice,
+            long_press_ms: self.options.long_press_ms,
             identity: self.identity.as_ref(),
             python_files: &self.python_files,
             unknown: &self.unknown,
@@ -542,6 +594,8 @@ impl Tv {
             volume_step: take_volume_step(object, member::VOLUME_STEP).or(DEFAULT_VOLUME_STEP),
             internet_metadata: take_bool(object, member::INTERNET_METADATA).or(false),
             voice: take_bool(object, member::VOICE).or(false),
+            long_press_ms: take_long_press_ms(object, member::LONG_PRESS_MS)
+                .or(DEFAULT_LONG_PRESS_MS),
         };
         tv.identity = match take(object, member::IDENTITY, StoredIdentity::from_value) {
             Member::Valid(identity) => Some(identity),
@@ -604,6 +658,7 @@ mod tests {
             "volume_step": 5,
             "internet_metadata": true,
             "voice": true,
+            "long_press_ms": 1500,
             "identity": { "certificate": PKCS1_CERTIFICATE, "key": PKCS1_KEY },
             "python_files": ["androidtv_AABBCCDDEEFF_remote_cert.pem"]
         })
@@ -690,6 +745,53 @@ mod tests {
         assert_eq!(options.volume_step(), 10);
         options.set_volume_step(50);
         assert_eq!(options.volume_step(), 50);
+    }
+
+    #[test]
+    fn a_record_without_a_long_press_duration_reads_800() {
+        let tv = read(json!({ "id": "A", "volume_step": 5 }));
+        assert_eq!(tv.options().long_press_ms(), 800);
+        let written = serde_json::to_value(&tv).expect("JSON");
+        assert_eq!(written["long_press_ms"], 800);
+    }
+
+    #[test]
+    fn a_long_press_duration_outside_500_to_3000_reads_as_800() {
+        for (millis, expected) in [
+            (json!(4000), 800),
+            (json!(100), 800),
+            (json!(499), 800),
+            (json!(3001), 800),
+            (json!(-800), 800),
+            (json!(1e9), 800),
+            (json!("1500"), 800),
+            (json!(1500.5), 800),
+            (json!(500), 500),
+            (json!(3000), 3000),
+            (json!(1500), 1500),
+            (json!(1500.0), 1500),
+        ] {
+            let tv = read(json!({ "id": "A", "long_press_ms": millis }));
+            assert_eq!(tv.options().long_press_ms(), expected, "{millis}");
+        }
+        let mut options = Options::default();
+        options.set_long_press_ms(4000);
+        assert_eq!(options.long_press_ms(), 800);
+        options.set_long_press_ms(1500);
+        assert_eq!(options.long_press_ms(), 1500);
+        options.set_long_press_ms(100);
+        assert_eq!(options.long_press_ms(), 800);
+    }
+
+    #[test]
+    fn a_long_press_duration_is_kept_next_to_an_unknown_member_of_an_older_record() {
+        let mut tv = read(json!({ "id": "A", "later_option": true }));
+        tv.options_mut().set_long_press_ms(1500);
+        let written = serde_json::to_value(&tv).expect("JSON");
+        assert_eq!(written["long_press_ms"], 1500);
+        assert_eq!(written["later_option"], true);
+        let again = read(written);
+        assert_eq!(again.options().long_press_ms(), 1500);
     }
 
     #[test]
@@ -886,6 +988,7 @@ mod tests {
         check(|tv| tv.set_name("Bedroom"), entities);
         check(|tv| tv.options_mut().cast_media_info = true, entities);
         check(|tv| tv.options_mut().set_volume_step(3), entities);
+        check(|tv| tv.options_mut().set_long_press_ms(1500), entities);
         assert!(!old.changed(&old).any());
     }
 }

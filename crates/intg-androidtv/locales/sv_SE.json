@@ -7,6 +7,9 @@
     "not_paired": "inte parkopplad",
     "pair_again": "parkoppla igen: tv:n avvisade parkopplingen"
   },
+  "entity": {
+    "remote": "{name} fjärrkontroll"
+  },
   "error": {
     "cancelled": "Parkopplingen avbröts på tv:n.",
     "client_name": "Namnet på Remote kan inte visas på tv:n. Ställ in UC_CLIENT_NAME på ett namn med vanliga latinska bokstäver.",

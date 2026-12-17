@@ -272,8 +272,15 @@ async fn the_driver_starts_and_stops_with_two_stored_tvs_and_no_network() {
         .await
         .expect("the version");
     assert_eq!(version["code"], 200);
-    // A media player for each stored TV, with the TV's identifier (the change media-player).
-    wait_available(&mut remote, &[TV.to_owned(), OTHER.to_owned()]).await;
+    // A media player for each stored TV, with the TV's identifier (the change media-player), and
+    // a remote entity (the change remote-entity).
+    let expected = [
+        TV.to_owned(),
+        OTHER.to_owned(),
+        format!("remote.{TV}"),
+        format!("remote.{OTHER}"),
+    ];
+    wait_available(&mut remote, &expected).await;
 
     let killed = Command::new("kill")
         .args(["-TERM", &driver.id().to_string()])

@@ -379,7 +379,11 @@ pub fn request(command: &Command, state: &CastState) -> Option<CastRequest> {
             let next = (i32::from(percent(level)) + step).clamp(0, 100);
             Some(CastRequest::SetVolume(f64::from(next) / 100.0))
         }
-        Command::Key { .. } | Command::LaunchApp(_) | Command::Run(_) => None,
+        Command::Key { .. }
+        | Command::LaunchApp(_)
+        | Command::Run(_)
+        | Command::Hold(_)
+        | Command::Release(_) => None,
     }
 }
 

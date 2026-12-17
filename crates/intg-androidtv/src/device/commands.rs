@@ -51,6 +51,15 @@ pub enum Command {
     LaunchApp(String),
     /// Steps sent one after the other, with waits between them, as one command.
     Run(Run),
+    /// A held button of an entity (design D7, D9 of the change remote-entity): the start of the
+    /// long press of its key, answered when the start was handed to the TV. The key stays held
+    /// until a [`Command::Release`] of the entity, the next command of the TV, or the end of the
+    /// connection.
+    Hold(Run),
+    /// The end of the held button of an entity; without a held button, the end of what is left of
+    /// the entity's run, such as the repetitions of a `send_cmd` answered at its start. Answered
+    /// at once, also when nothing runs.
+    Release(EntityId),
     /// Seek the media Google Cast reports to this position in seconds (design D4 of the change
     /// cast-media-info).
     Seek(u32),
@@ -82,7 +91,11 @@ impl Command {
     #[must_use]
     pub fn route(&self) -> Route {
         match self {
-            Command::Key { .. } | Command::LaunchApp(_) | Command::Run(_) => Route::Remote,
+            Command::Key { .. }
+            | Command::LaunchApp(_)
+            | Command::Run(_)
+            | Command::Hold(_)
+            | Command::Release(_) => Route::Remote,
             Command::Seek(_) => Route::Cast,
             Command::SetVolume(_) => Route::CastVolume,
             Command::Volume { .. } => Route::CastVolumeOrKey,
@@ -96,6 +109,10 @@ impl Command {
 pub struct Run {
     pub(crate) steps: Vec<Step>,
     pub(crate) answer: AnswerWhen,
+    /// The entity the run is for, for a [`Command::Release`] of that entity.
+    pub(crate) entity: Option<EntityId>,
+    /// What makes another run the same command, which replaces what is left of this one.
+    pub(crate) same: Option<SameKey>,
 }
 
 impl Run {
@@ -105,7 +122,43 @@ impl Run {
         Self {
             steps,
             answer: AnswerWhen::Done,
+            entity: None,
+            same: None,
         }
+    }
+
+    /// The run, answered as `answer` says.
+    #[must_use]
+    pub fn answered(mut self, answer: AnswerWhen) -> Self {
+        self.answer = answer;
+        self
+    }
+
+    /// The run of `entity`: a [`Command::Release`] of the entity ends what is left of it.
+    #[must_use]
+    pub fn of(mut self, entity: EntityId) -> Self {
+        self.entity = Some(entity);
+        self
+    }
+
+    /// The run of a command that another run of the same entity with the same key replaces
+    /// while it is carried out (design D7 of the change remote-entity).
+    #[must_use]
+    pub fn replaced_by(mut self, same: SameKey) -> Self {
+        self.same = Some(same);
+        self
+    }
+
+    /// The entity the run is for.
+    #[must_use]
+    pub fn entity(&self) -> Option<&EntityId> {
+        self.entity.as_ref()
+    }
+
+    /// What makes another run the same command.
+    #[must_use]
+    pub fn same(&self) -> Option<&SameKey> {
+        self.same.as_ref()
     }
 
     /// The steps, in order.
@@ -150,6 +203,30 @@ pub enum Step {
 pub enum AnswerWhen {
     /// After its last step was handed to the TV, or when a step failed.
     Done,
+    /// After its first step was handed to the TV, or when that step failed: the Integration
+    /// API's repeat mode for a `send_cmd` with a `repeat` over 2 (design D6 of the change
+    /// remote-entity). A later failure ends the run without an answer.
+    Started,
+}
+
+/// The identifier of an entity, such as `remote.0123456789ab`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EntityId(pub String);
+
+impl fmt::Display for EntityId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// What makes two runs of an entity the same command (design D7 of the change remote-entity): the
+/// name of a `send_cmd` and its hold time.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SameKey {
+    /// The command name as the Remote sent it.
+    pub command: String,
+    /// The hold time of the command.
+    pub hold: Duration,
 }
 
 /// Why a command was not sent.

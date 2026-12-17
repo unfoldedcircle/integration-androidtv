@@ -8,7 +8,7 @@ use ucr_integration::i18n::Catalog;
 use ucr_integration::setup::{Field, Form, InputValues, SettingsContext, SetupError};
 
 use super::texts::keys;
-use crate::store::{Tv, VOLUME_STEPS};
+use crate::store::{LONG_PRESS_MS, Tv, VOLUME_STEPS};
 
 /// The ids of the fields of the settings page.
 pub mod field {
@@ -24,6 +24,8 @@ pub mod field {
     pub const INTERNET_METADATA: &str = "internet_metadata";
     /// Voice commands.
     pub const VOICE: &str = "voice";
+    /// The long-press duration in milliseconds (design D15 of the change remote-entity).
+    pub const LONG_PRESS: &str = "long_press";
 }
 
 /// The value of an option on the settings page.
@@ -32,7 +34,7 @@ pub enum Value {
     /// A checkbox, ticked or not.
     Checkbox(bool),
     /// A whole number, from the first to the second bound.
-    Number(u8, u8, u8),
+    Number(u16, u16, u16),
 }
 
 /// An option of the settings page: the id of its field, the key of its label and its value.
@@ -67,9 +69,9 @@ pub fn settings(tv: &Tv, voice_supported: bool) -> Vec<Setting> {
             field::VOLUME_STEP,
             keys::SETTINGS_VOLUME_STEP,
             Value::Number(
-                options.volume_step(),
-                *VOLUME_STEPS.start(),
-                *VOLUME_STEPS.end(),
+                options.volume_step().into(),
+                (*VOLUME_STEPS.start()).into(),
+                (*VOLUME_STEPS.end()).into(),
             ),
         ),
         setting(
@@ -85,6 +87,15 @@ pub fn settings(tv: &Tv, voice_supported: bool) -> Vec<Setting> {
             Value::Checkbox(options.voice),
         ));
     }
+    settings.push(setting(
+        field::LONG_PRESS,
+        keys::SETTINGS_LONG_PRESS,
+        Value::Number(
+            options.long_press_ms(),
+            *LONG_PRESS_MS.start(),
+            *LONG_PRESS_MS.end(),
+        ),
+    ));
     settings
 }
 
@@ -126,13 +137,14 @@ pub fn form(
 }
 
 /// The TV with the values of its settings page. A checkbox that is not ticked is off; the voice
-/// option keeps its value when the page did not show it (`voice_supported` is `false`).
+/// option keeps its value when the page did not show it (`voice_supported` is `false`), and so
+/// does the long-press duration when the page sent none.
 ///
 /// # Errors
 ///
 /// [`SetupError`] of the kind `InvalidInput` that names the field for a volume step that is
-/// missing, not a whole number, or outside 1 to 50: the SDK shows the page again and stores
-/// nothing.
+/// missing, not a whole number, or outside 1 to 50, and for a long-press duration that is not a
+/// whole number or outside 500 to 3000: the SDK shows the page again and stores nothing.
 pub fn apply(
     texts: &Catalog,
     mut tv: Tv,
@@ -141,6 +153,12 @@ pub fn apply(
 ) -> Result<Tv, SetupError> {
     let volume_step = volume_step(input)
         .ok_or_else(|| SetupError::invalid_input(texts.text(keys::SETTINGS_VOLUME_STEP_RANGE)))?;
+    let long_press = match input.get(field::LONG_PRESS) {
+        None => tv.options().long_press_ms(),
+        Some(value) => long_press_ms(value).ok_or_else(|| {
+            SetupError::invalid_input(texts.text(keys::SETTINGS_LONG_PRESS_RANGE))
+        })?,
+    };
     let options = tv.options_mut();
     options.cast_media_info = input.checked(field::CAST_MEDIA_INFO);
     options.cast_volume = input.checked(field::CAST_VOLUME);
@@ -149,7 +167,20 @@ pub fn apply(
         options.voice = input.checked(field::VOICE);
     }
     options.set_volume_step(volume_step);
+    options.set_long_press_ms(long_press);
     Ok(tv)
+}
+
+/// A long-press duration of the page: a whole number from 500 to 3000, also written as `800.0`.
+fn long_press_ms(value: &str) -> Option<u16> {
+    let value: f64 = value.trim().parse().ok()?;
+    if value.fract() != 0.0 || !(0.0..=65_535.0).contains(&value) {
+        return None;
+    }
+    // A whole number from 0 to 65535, checked above.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let millis = value as u16;
+    LONG_PRESS_MS.contains(&millis).then_some(millis)
 }
 
 /// The volume step of the page: a whole number from 1 to 50, also written as `10.0`.
@@ -208,7 +239,8 @@ mod tests {
                 field::CAST_VOLUME,
                 field::VOLUME_STEP,
                 field::INTERNET_METADATA,
-                field::VOICE
+                field::VOICE,
+                field::LONG_PRESS
             ]
         );
     }
@@ -231,6 +263,10 @@ mod tests {
         assert_eq!(
             value(&tv, true, field::VOLUME_STEP),
             Some(Value::Number(10, 1, 50))
+        );
+        assert_eq!(
+            value(&tv, true, field::LONG_PRESS),
+            Some(Value::Number(800, 500, 3000))
         );
     }
 
@@ -292,6 +328,56 @@ mod tests {
                 .unwrap_or_default();
             assert!(message.contains("volume step"), "{message}");
         }
+    }
+
+    #[test]
+    fn the_long_press_duration_is_stored_and_refused_out_of_range() {
+        let texts = catalog().expect("a catalog");
+        let mut tv = Tv::new("AABBCCDDEEFF");
+        tv.options_mut().set_long_press_ms(1200);
+        assert_eq!(
+            value(&tv, false, field::LONG_PRESS),
+            Some(Value::Number(1200, 500, 3000))
+        );
+        for (entered, stored) in [("1500", 1500), ("500", 500), ("3000", 3000), ("900.0", 900)] {
+            let input = values(&[(field::VOLUME_STEP, "10"), (field::LONG_PRESS, entered)]);
+            let tv = apply(&texts, tv.clone(), &input, true).expect("valid");
+            assert_eq!(tv.options().long_press_ms(), stored, "{entered}");
+        }
+        for entered in ["4000", "499", "0", "-800", "800.5", "long", ""] {
+            let input = values(&[(field::VOLUME_STEP, "10"), (field::LONG_PRESS, entered)]);
+            let error = apply(&texts, tv.clone(), &input, true).expect_err("out of range");
+            assert_eq!(error.kind(), SetupErrorKind::InvalidInput, "{entered}");
+            let message = error
+                .message()
+                .and_then(|m| m.get("en"))
+                .unwrap_or_default();
+            assert!(message.contains("long-press duration"), "{message}");
+        }
+        // A page without the field keeps the value.
+        let input = values(&[(field::VOLUME_STEP, "10")]);
+        let kept = apply(&texts, tv, &input, true).expect("valid");
+        assert_eq!(kept.options().long_press_ms(), 1200);
+    }
+
+    #[tokio::test]
+    async fn the_long_press_duration_is_asked_again_out_of_range() {
+        let texts = catalog().expect("a catalog");
+        let tv = Tv::new("AABBCCDDEEFF");
+        let form = form(&texts, &tv, true, &expert()).expect("a form");
+        let script = SetupScript::new().answer(
+            "TV options",
+            [(field::VOLUME_STEP, "10"), (field::LONG_PRESS, "4000")],
+        );
+        let answered = script.ui().ask(form).await.expect("answered");
+        let refused = apply(&texts, tv.clone(), &answered, true).expect_err("refused");
+        assert_eq!(refused.kind(), SetupErrorKind::InvalidInput);
+        let shown = script.shown();
+        let field = shown[0]
+            .fields()
+            .iter()
+            .position(|id| *id == field::LONG_PRESS);
+        assert!(field.is_some(), "{:?}", shown[0].fields());
     }
 
     #[test]

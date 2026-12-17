@@ -34,6 +34,10 @@ Remote's standard setup flow and is shown in the language of the Remote.
   - set the options of a TV, after the pairing or with *Configure a device*: media information and volume through
     Google Cast with the volume step, app names and icons from the internet, and voice commands. Options marked
     *Preview* are new and may change;
+  - set the *long-press duration* of a TV, 500 to 3000 milliseconds, 800 by default: how long the driver holds a key
+    for a long press whose length it decides (a `LONG` action of a device profile, a `_LONG` command of the
+    [remote entity](command_mapping.md#remote-entity)). Raise it in steps of 200 ms for a TV that does not recognise a
+    long press, for example of OK; it applies at once;
   - back up the configured TVs and restore a backup. ‼️ A backup holds the pairing keys of the TVs: keep it private
     and use it only for the Remotes of your household. A restore replaces all configured TVs; they connect without
     pairing. A backup whose pairing cannot be read is refused and nothing changes;

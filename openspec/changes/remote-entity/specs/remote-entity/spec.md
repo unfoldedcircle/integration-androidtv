@@ -97,9 +97,9 @@ NOT be simple commands.
 
 The driver SHALL resolve a command name of `send_cmd` and `send_cmd_sequence` in this order: an
 entry of the profile with exactly that name; a media-player command of that name in any case,
-carried out as that command; a name ending in `_LONG` whose rest resolves to one short key press,
-as a long press of that key; a `KEYCODE_` name; a key code number. Any other name SHALL be
-answered "bad request".
+carried out as that command; a name ending in `_LONG` whose rest resolves to one short key press
+that is not a power command, as a long press of that key; a `KEYCODE_` name; a key code number.
+Any other name SHALL be answered "bad request".
 
 #### Scenario: The profile entry of a media-player command applies
 
@@ -165,10 +165,10 @@ the end of one to the start of the next, or 200 milliseconds when the Remote giv
 
 ### Requirement: A held command is a native long press
 
-For a command with a `hold` time that resolves to one short key press, the driver SHALL send the
-start of a long press of that key and its end when the hold time is over, not a series of short
-presses. For a command that resolves to anything else, the driver SHALL carry it out as without a
-`hold` time.
+For a command with a `hold` time that resolves to one short key press that is not a power
+command, the driver SHALL send the start of a long press of that key and its end when the hold
+time is over, not a series of short presses. For a command that resolves to anything else, the
+driver SHALL carry it out as without a `hold` time.
 
 #### Scenario: Hold the enter key
 
@@ -236,10 +236,10 @@ times and pauses add up to more than 8 seconds.
 ### Requirement: A long repetition is answered when it has started
 
 The driver SHALL answer a `send_cmd` with a `repeat` over 2 with "ok" once its first key press was
-handed to the connection to the TV, and carry out the rest afterwards; any other remote command
-once its last key press was handed over. It SHALL answer "service unavailable" and "conflict" as
-`command-mapping` defines when the first press cannot be sent. A later failure SHALL end the
-command.
+handed to the connection to the TV, or at once when it replaces the same command, and carry out
+the rest afterwards; any other remote command once its last key press was handed over. It SHALL
+answer "service unavailable" and "conflict" as `command-mapping` defines when the first press
+cannot be sent. A later failure SHALL end the command.
 
 #### Scenario: Long command
 
@@ -251,6 +251,12 @@ command.
 
 - **WHEN** the Remote sends `send_cmd_sequence` with `sequence: ["HOME", "CURSOR_DOWN"]`
 - **THEN** the result "ok" arrives after `KEYCODE_DPAD_DOWN` was sent
+
+#### Scenario: The same command again
+
+- **GIVEN** the remote entity carries out `send_cmd` with `command: "VOLUME_DOWN"` and `repeat: 4`
+- **WHEN** the Remote sends the same command again
+- **THEN** the result "ok" arrives at once, and its presses follow at the pace of the first
 
 #### Scenario: Not connected
 
@@ -420,8 +426,8 @@ be sent after the end.
 ### Requirement: A held command that is not one key is sent once
 
 When the user holds a button whose command does not resolve to one short key press, the driver
-SHALL carry out the command once at the start of the hold, as `send_cmd` would, and SHALL send
-nothing at its end.
+SHALL carry out the command once at the start of the hold, as `send_cmd` would, answer once it has
+started, and SHALL send nothing at its end; the end of the hold SHALL NOT cut the command short.
 
 #### Scenario: Profile action held
 

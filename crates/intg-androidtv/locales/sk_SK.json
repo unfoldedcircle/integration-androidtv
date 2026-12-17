@@ -7,6 +7,9 @@
     "not_paired": "nespárované",
     "pair_again": "spárujte znova: televízor odmietol párovanie"
   },
+  "entity": {
+    "remote": "Diaľkový ovládač {name}"
+  },
   "error": {
     "cancelled": "Párovanie bolo na televízore zrušené.",
     "client_name": "Názov zariadenia Remote nemožno zobraziť na televízore. Nastavte UC_CLIENT_NAME na názov z bežných latinských písmen.",
