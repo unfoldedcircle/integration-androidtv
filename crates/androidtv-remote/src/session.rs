@@ -8,6 +8,10 @@
 //! dropped, when the TV closes the connection, when nothing was exchanged for [`IDLE_TIMEOUT`],
 //! or when the TV does not take a write within [`WRITE_TIMEOUT`]; [`Session::closed`] tells why.
 //!
+//! [`Session::requests`] gives a cloneable [`Requests`] handle for key presses and app links, so
+//! that one future can wait for the end with [`Session::closed`] while others send requests
+//! (design D10 of the change device-connection).
+//!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
@@ -78,7 +82,7 @@ struct Command {
 /// An established session. Dropping it closes the connection.
 #[derive(Debug)]
 pub struct Session {
-    commands: mpsc::Sender<Command>,
+    requests: Requests,
     state: watch::Receiver<State>,
     info: SessionInfo,
     task: Option<JoinHandle<Error>>,
@@ -87,6 +91,54 @@ pub struct Session {
 impl std::fmt::Debug for Command {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Command")
+    }
+}
+
+/// A handle to send key presses and app links on a [`Session`], from [`Session::requests`].
+///
+/// Clones share the session's request queue. A handle does not keep the connection open: once
+/// the session has ended, or its `Session` was dropped, every request fails with
+/// [`Error::Lost`], as it does on the `Session`.
+#[derive(Debug, Clone)]
+pub struct Requests {
+    commands: mpsc::Sender<Command>,
+}
+
+impl Requests {
+    /// Sends a key press.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Lost`] if the session has ended.
+    pub async fn key(&self, key: KeyCode, direction: Direction) -> Result<(), Error> {
+        self.request(Request::Key { key, direction })
+            .await
+            .map(|_| ())
+    }
+
+    /// Asks the TV to open an app by a link or a package identifier (spec "Apps are opened by a
+    /// link"). The TV does not answer.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Lost`] if the session has ended.
+    pub async fn launch_app(&self, app: &str) -> Result<(), Error> {
+        self.request(Request::LaunchApp(app.to_owned()))
+            .await
+            .map(|_| ())
+    }
+
+    /// Queues a request for the session's task and waits for its answer. Waits while the queue
+    /// is full.
+    async fn request(&self, request: Request) -> Result<Reply, Error> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command { request, reply })
+            .await
+            .map_err(|_| Error::Lost(Box::new(Error::ConnectionClosed)))?;
+        answer
+            .await
+            .map_err(|_| Error::Lost(Box::new(Error::ConnectionClosed)))?
     }
 }
 
@@ -136,7 +188,7 @@ impl Session {
             warn!(missing = ?ready.missing, "the TV lacks features for key presses or app links");
         }
         Ok(Self {
-            commands,
+            requests: Requests { commands },
             state,
             info: SessionInfo {
                 device: ready.device,
@@ -161,15 +213,20 @@ impl Session {
         self.state.clone()
     }
 
+    /// A cloneable handle to send key presses and app links on this session, while the owner
+    /// of the `Session` waits on [`Session::closed`].
+    #[must_use]
+    pub fn requests(&self) -> Requests {
+        self.requests.clone()
+    }
+
     /// Sends a key press.
     ///
     /// # Errors
     ///
     /// [`Error::Lost`] if the session has ended.
     pub async fn key(&self, key: KeyCode, direction: Direction) -> Result<(), Error> {
-        self.request(Request::Key { key, direction })
-            .await
-            .map(|_| ())
+        self.requests.key(key, direction).await
     }
 
     /// Asks the TV to open an app by a link or a package identifier (spec "Apps are opened by a
@@ -179,9 +236,7 @@ impl Session {
     ///
     /// [`Error::Lost`] if the session has ended.
     pub async fn launch_app(&self, app: &str) -> Result<(), Error> {
-        self.request(Request::LaunchApp(app.to_owned()))
-            .await
-            .map(|_| ())
+        self.requests.launch_app(app).await
     }
 
     /// Starts a voice session: sends the search key and waits up to `timeout` for the TV to begin
@@ -233,18 +288,12 @@ impl Session {
     }
 
     async fn request(&self, request: Request) -> Result<Reply, Error> {
-        let (reply, answer) = oneshot::channel();
-        self.commands
-            .send(Command { request, reply })
-            .await
-            .map_err(|_| Error::Lost(Box::new(Error::ConnectionClosed)))?;
-        answer
-            .await
-            .map_err(|_| Error::Lost(Box::new(Error::ConnectionClosed)))?
+        self.requests.request(request).await
     }
 }
 
 impl Drop for Session {
+    /// Ends the task, also while [`Requests`] handles are left: they do not keep the connection.
     fn drop(&mut self) {
         if let Some(task) = &self.task {
             task.abort();
@@ -324,7 +373,8 @@ async fn run(
                     pending.insert(next_id, reply);
                     Input::Request(next_id, request)
                 }
-                // The Session was dropped.
+                // Every sender is gone. Unreachable while the `Session` lives, and dropping it
+                // aborts the task; kept so that the task never waits on a closed queue.
                 None => Input::ConnectionEnded(Error::ConnectionClosed),
             },
             () = sleep_until(deadline) => Input::Tick,

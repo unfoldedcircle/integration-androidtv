@@ -7,6 +7,8 @@
 // Each test file uses a part of the helpers.
 #![allow(dead_code)]
 
+pub mod devices;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -1,0 +1,302 @@
+//! The commands of the entities of a TV for its device task (design D9 of the change
+//! device-connection): the interface the entities of M3c send keys and app links through.
+//!
+//! [`DeviceCommands`] puts a command into the bounded queue of the TV's task and waits for the
+//! result. The task asks its machine: a command is sent on the connection while it is up, and is
+//! answered at once otherwise. "OK" means that the command was handed to the TV
+//! (`command-mapping` "The result of a command tells whether it was sent"); nothing is kept to be
+//! sent later.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+use std::fmt;
+use std::time::Duration;
+
+use androidtv_remote::ErrorKind;
+use androidtv_remote::keycode::{Direction, KeyCode};
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::{mpsc, oneshot, watch};
+use ucr_integration::entity;
+
+use super::machine::Route;
+
+/// The commands that can wait in the queue of a TV. A further one is answered
+/// [`CommandError::Busy`].
+pub const QUEUE: usize = 8;
+
+/// How long [`DeviceCommands::send`] waits for the result: the 10 s a write may take on the
+/// session, and a margin. Then it gives [`CommandError::NotConnected`].
+pub const REPLY_LIMIT: Duration = Duration::from_secs(12);
+
+/// The commands of a TV that are sent at the same time at most; the next ones wait in the queue.
+pub const IN_FLIGHT: usize = 8;
+
+/// A command for the TV.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Command {
+    /// A key press, or the start or end of a long press.
+    Key {
+        /// The key.
+        key: KeyCode,
+        /// Short, start of a long press, end of a long press.
+        direction: Direction,
+    },
+    /// Open an app by a link or a package name.
+    LaunchApp(String),
+}
+
+impl Command {
+    /// The connection the command needs.
+    #[must_use]
+    pub fn route(&self) -> Route {
+        match self {
+            Command::Key { .. } | Command::LaunchApp(_) => Route::Remote,
+        }
+    }
+}
+
+/// Why a command was not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CommandError {
+    /// The TV is not connected, or the connection ended before the command was sent.
+    NotConnected,
+    /// The TV rejected the identity of the driver and has to be paired again.
+    NeedsPairing,
+    /// The queue of the TV is full.
+    Busy,
+    /// The connection refused the command; the kind tells why.
+    Failed(ErrorKind),
+    /// The task of the TV has ended: the TV was removed, or the driver stops.
+    Stopped,
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CommandError::NotConnected => f.write_str("the TV is not connected"),
+            CommandError::NeedsPairing => f.write_str("the TV has to be paired again"),
+            CommandError::Busy => f.write_str("too many commands for the TV"),
+            CommandError::Failed(kind) => write!(f, "the command failed: {kind:?}"),
+            CommandError::Stopped => f.write_str("the connection of the TV has ended"),
+        }
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+impl From<CommandError> for entity::CommandError {
+    /// The answer a Remote gets (design D9): 409 when the TV needs pairing, 400 for a request
+    /// the TV cannot take, 503 for everything else.
+    fn from(error: CommandError) -> Self {
+        let text = error.to_string();
+        match error {
+            CommandError::NeedsPairing => entity::CommandError::Conflict(text),
+            CommandError::Failed(ErrorKind::InvalidRequest) => {
+                entity::CommandError::BadRequest(text)
+            }
+            _ => entity::CommandError::ServiceUnavailable(text),
+        }
+    }
+}
+
+/// A command in the queue, with where its result goes.
+#[derive(Debug)]
+pub(crate) struct Queued {
+    pub(crate) command: Command,
+    pub(crate) reply: oneshot::Sender<Result<(), CommandError>>,
+}
+
+/// Sends the commands of the entities to the task of one TV. Cheap to clone; every clone sends
+/// to the same task, also after the task was started again.
+#[derive(Debug, Clone)]
+pub struct DeviceCommands {
+    queue: watch::Receiver<mpsc::Sender<Queued>>,
+}
+
+impl DeviceCommands {
+    /// Sends the command and waits for its result, at most [`REPLY_LIMIT`].
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::Busy`] at once when [`QUEUE`] commands wait;
+    /// [`CommandError::Stopped`] at once when the task of the TV has ended; otherwise what the
+    /// task answers, and [`CommandError::NotConnected`] when no answer comes in time or the
+    /// connection the command was sent on ended.
+    pub async fn send(&self, command: Command) -> Result<(), CommandError> {
+        let queue = self.queue.borrow().clone();
+        let (reply, result) = oneshot::channel();
+        queue
+            .try_send(Queued { command, reply })
+            .map_err(|error| match error {
+                TrySendError::Full(_) => CommandError::Busy,
+                TrySendError::Closed(_) => CommandError::Stopped,
+            })?;
+        match tokio::time::timeout(REPLY_LIMIT, result).await {
+            Ok(Ok(result)) => result,
+            // The task dropped the command: the connection it was sent on ended.
+            Ok(Err(_)) | Err(_) => Err(CommandError::NotConnected),
+        }
+    }
+}
+
+/// The queue of a TV, on the side of its task.
+#[derive(Debug)]
+pub struct CommandReceiver {
+    rx: mpsc::Receiver<Queued>,
+}
+
+impl CommandReceiver {
+    /// The next command; `None` when every [`DeviceCommands`] is gone and the queue is empty.
+    pub(crate) async fn recv(&mut self) -> Option<Queued> {
+        self.rx.recv().await
+    }
+}
+
+/// Opens the queue of a TV for each task that is started for it; held by the registry.
+/// Dropping it ends the queue: [`DeviceCommands::send`] gives [`CommandError::Stopped`] once the
+/// last task has ended.
+#[derive(Debug)]
+pub struct CommandQueues {
+    current: watch::Sender<mpsc::Sender<Queued>>,
+}
+
+impl CommandQueues {
+    /// A new queue for a task that starts. The commands still waiting in the queue of a task
+    /// before it are answered [`CommandError::NotConnected`].
+    #[must_use]
+    pub fn open(&self) -> CommandReceiver {
+        let (tx, rx) = mpsc::channel(QUEUE);
+        self.current.send_replace(tx);
+        CommandReceiver { rx }
+    }
+}
+
+/// The commands of a TV, and its queues. Until a queue is [opened](CommandQueues::open), a
+/// command gives [`CommandError::Stopped`].
+#[must_use]
+pub fn channel() -> (DeviceCommands, CommandQueues) {
+    // A queue nobody receives from: closed.
+    let (closed, _) = mpsc::channel(1);
+    let (current, queue) = watch::channel(closed);
+    (DeviceCommands { queue }, CommandQueues { current })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key() -> Command {
+        Command::Key {
+            key: "HOME".parse().expect("a key"),
+            direction: Direction::Short,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_gets_the_answer_of_the_task() {
+        let (commands, queues) = channel();
+        let mut rx = queues.open();
+        let task = tokio::spawn(async move {
+            let first = rx.recv().await.expect("a command");
+            assert_eq!(first.command, key());
+            first.reply.send(Ok(())).expect("waits");
+            let second = rx.recv().await.expect("a command");
+            second
+                .reply
+                .send(Err(CommandError::NeedsPairing))
+                .expect("waits");
+        });
+        assert_eq!(commands.send(key()).await, Ok(()));
+        assert_eq!(commands.send(key()).await, Err(CommandError::NeedsPairing));
+        task.await.expect("the task");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_full_queue_gives_busy() {
+        let (commands, queues) = channel();
+        let _rx = queues.open();
+        let waiting: Vec<_> = (0..QUEUE)
+            .map(|_| {
+                let commands = commands.clone();
+                tokio::spawn(async move { commands.send(key()).await })
+            })
+            .collect();
+        tokio::task::yield_now().await;
+        assert_eq!(commands.send(key()).await, Err(CommandError::Busy));
+        // The others wait for an answer that never comes.
+        for waiting in waiting {
+            assert_eq!(
+                waiting.await.expect("a result"),
+                Err(CommandError::NotConnected)
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_never_comes_gives_not_connected_after_the_limit() {
+        let (commands, queues) = channel();
+        let mut rx = queues.open();
+        let held = tokio::spawn(async move {
+            let queued = rx.recv().await.expect("a command");
+            // Held, never answered.
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            drop(queued);
+        });
+        let started = tokio::time::Instant::now();
+        assert_eq!(commands.send(key()).await, Err(CommandError::NotConnected));
+        assert_eq!(started.elapsed(), REPLY_LIMIT);
+        held.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_command_gives_not_connected() {
+        let (commands, queues) = channel();
+        let mut rx = queues.open();
+        tokio::spawn(async move {
+            let queued = rx.recv().await.expect("a command");
+            drop(queued);
+            rx
+        });
+        assert_eq!(commands.send(key()).await, Err(CommandError::NotConnected));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ended_task_gives_stopped() {
+        let (commands, queues) = channel();
+        assert_eq!(commands.send(key()).await, Err(CommandError::Stopped));
+        let rx = queues.open();
+        drop(rx);
+        assert_eq!(commands.send(key()).await, Err(CommandError::Stopped));
+        drop(queues);
+        assert_eq!(commands.send(key()).await, Err(CommandError::Stopped));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_task_started_again_takes_the_commands_of_every_clone() {
+        let (commands, queues) = channel();
+        let clone = commands.clone();
+        drop(queues.open());
+        let mut rx = queues.open();
+        tokio::spawn(async move {
+            while let Some(queued) = rx.recv().await {
+                let _ = queued.reply.send(Ok(()));
+            }
+        });
+        assert_eq!(clone.send(key()).await, Ok(()));
+        assert_eq!(commands.send(key()).await, Ok(()));
+    }
+
+    #[test]
+    fn the_answers_of_a_remote() {
+        let status = |error: CommandError| entity::CommandError::from(error).status();
+        assert_eq!(status(CommandError::NotConnected), 503);
+        assert_eq!(status(CommandError::NeedsPairing), 409);
+        assert_eq!(status(CommandError::Busy), 503);
+        assert_eq!(status(CommandError::Failed(ErrorKind::InvalidRequest)), 400);
+        assert_eq!(status(CommandError::Failed(ErrorKind::Lost)), 503);
+        assert_eq!(status(CommandError::Stopped), 503);
+    }
+}

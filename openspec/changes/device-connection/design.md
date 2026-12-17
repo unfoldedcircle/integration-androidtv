@@ -635,7 +635,90 @@ need M3b's record type merged (D11). The device checks run on the first build wi
   switched off at the mains, network loss, a new IP address, pairing reset on the TV, a run on a
   Remote (ADR 0003's run). The multi-day soak is part of gate G2.
 
+## Deviations found while implementing
+
+Found while implementing phases 3 to 8 (branches `impl/m3a-machine`, `impl/m3a-task`), against
+the SDK at `b4295f0`. Where one changes what a Remote or a user can observe, the spec delta says
+so; the rest stays within the design.
+
+**The machine (phases 3 and 4):**
+
+1. **Deadlines that passed act before every event**, not only on `Tick` (D2). A late `Tick` can
+   no longer let an event act on a state whose deadline is over; `deadline()` is never in the
+   past after an event.
+2. **Without an identity the TV is `Stopped` and `Unreachable`, and commands get 409** (D3, D9).
+   A TV without a stored identity, or with one that does not load, makes no attempt until it is
+   paired again. Spec delta: ADDED "A TV without a usable identity is not connected".
+3. **With an empty address the TV is `Unreachable` and searched at once, then every 30 s** (D3,
+   D6, D11 item 1), instead of an attempt that cannot be made. Spec delta: ADDED "A TV without an
+   address is searched at once".
+4. **A search still running at its next due time is stopped and started again**, so one never
+   lasts over 30 s (D6). Not observable: a search is 10 s and the reads 10 s.
+5. **After `Shutdown` nothing is returned**, no "stopping" rejection (D2, D9): the task ends and
+   the commands still waiting get `NotConnected` from their dropped reply, the queue `Stopped`.
+6. **A TV paired again during a verification is not marked**; the new identity is tried at once
+   (D5): the rejection belonged to the old identity.
+7. **The 50 ms gap applies also to a wake right after a release**, and `Link(Connecting)` goes out
+   together with the `Connect` it belongs to (D3, D4, D7).
+8. **The TV reporting that it is off does not close a working Google Cast connection**; it only
+   pauses the retries of a lost one until the TV reports that it is on (D8). No spec requires the
+   driver to close it in standby (`cast-media-info` "TV switched on" starts from a connection the
+   TV closed); executed from M6b on.
+
+**The protocol crate and the simulated TV (phases 1 and 2):**
+
+- `Session::requests()` returns a handle that **does not keep the connection open**: dropping the
+  `Session` ends it, and every request through a handle then fails with a lost connection.
+- `fake-tv` exposes two forms: `SimulatedTv`, which serves by itself (the driver's tests), and the
+  step-wise `FakeTv` with its `Wire` (the protocol crate's tests).
+
+**The network, the commands, the task and the registry (phases 5 to 8):**
+
+- **The network trait** (D1) returns a `Connection { info, requests, state, ended }`. `Requests`
+  is an associated type: the scripted network of the tests cannot build the protocol crate's.
+  The identity is an `Arc<Identity>` and every argument is owned, so each future is `'static`
+  and lives in a slot of the task. `search()` returns the addresses only: a failing search is
+  logged at `debug` by the network and finds nothing (`device-discovery`), so there is no error
+  for the task to map.
+- **`Session::closed` is not cancel-safe**: it takes the session's join handle, so a `select!`
+  that drops it loses the end. The production network moves the `Session` into one boxed future
+  that resolves with the end reason and is polled across iterations; dropping it closes the
+  connection. A `closed()` future dropped after its first poll leaves the session's task
+  detached; it then ends when the last request handle is gone (its queue closes) and closes TLS
+  within the crate's 1 s. The task drops the session's handles with the session, so this always
+  holds. A cancel-safe `closed()` in the protocol crate would remove the subtlety; not needed now.
+- **`DeviceCommands` survives a restart of the task** (D9, D12): it reads the current queue from a
+  `watch` the registry fills for each task it starts, so the clones the entities hold go on
+  working. Between a panic and the restart a command gets `Stopped` (503), as after the fourth
+  panic.
+- **A request that fails with a lost connection answers `NotConnected`**, not `Failed(Lost)`: the
+  connection ended before the key was handed over. Both are 503.
+- **The first report of a session carries what the TV reported while it started** (D10, D13):
+  `Session::connect` marks that state as seen, so the task marks it changed and the view gets
+  power, app and volume right after `connected`. A report of an ended session cannot even arrive:
+  the task drops the session's state with the session, besides the generations.
+- **The hooks are asynchronous and the view is not** (D12, D13): `added`, `updated` and `removed`
+  return futures (entities are added with `await`); `TvView` stays synchronous, so M3c hands its
+  updates of the SDK (`EntityHandle::update` is `async`) to a task of its own, in order.
+  `removed` is called after the device was removed, in the order of D12.
+- **An identity that does not load is treated as none** (D5 against D11): no attempt, 409, and an
+  `error` line once per change of the record. D5's `InvalidRequest` row applies only when the
+  crate refuses a loaded identity while connecting.
+- **The registry ends a task by dropping its record's channel** (D12): that is the task's
+  `Shutdown`. A removal waits for the task inside the registry's loop, at most 2 s; changes of
+  other TVs wait meanwhile.
+- **The task gives `Configured` only for a target that differs** from the last one: its own
+  writes (mark, device information) come back as store changes and would otherwise reach the
+  machine as no-op events.
+- **`OpenCast` writes a `debug` line and does nothing** in this build; the option is passed as off,
+  so the machine never asks for it (D8).
+- **Tokio's timers round up to the millisecond under a paused clock**: each attempt of a chain of
+  delays starts up to 1 ms late, and the timing tests allow 2 ms.
+- **The test that the driver starts with two stored TVs and no network runs the program** with
+  `UC_CONFIG_HOME`, a free port and `SIGTERM` (`tests/registry.rs`, Unix only).
+
 ## Open Questions
 
-- An SDK type for the retry policy: integration-rust-sdk#169 (low priority). If it lands, D4
-  uses it instead of its copy; nothing else changes.
+- An SDK type for the retry policy:
+  [integration-rust-sdk#169](https://github.com/unfoldedcircle/integration-rust-sdk/issues/169)
+  (low priority). If it lands, D4 uses it instead of its copy; nothing else changes.

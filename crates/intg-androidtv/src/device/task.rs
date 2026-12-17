@@ -1,0 +1,1382 @@
+//! The task of one TV (ADR 0003 item 3, design D10 of the change device-connection).
+//!
+//! The task owns the [`Machine`] of the TV and every resource of its I/O: the attempt, the
+//! session, the identifications and the search, the commands in flight. It turns what happens
+//! into [`Event`]s, hands them to the machine with the current time, and executes the
+//! [`Effect`]s the machine returns, in order, before it takes the next input. It decides nothing
+//! itself: whether to connect, wait, verify or search, and what the SDK is told, is the machine's.
+//!
+//! Its inputs: the stored TV (a `watch` of the registry), the SDK's `wanted` and `woken`, the
+//! result of the attempt, the reports and the end of the session, the results of the
+//! identifications and the search, the commands of the entities, and the machine's deadline.
+//! It ends when the registry closes the stored TV's channel, when the SDK stops the device, or
+//! when the SDK cannot be told the connection any more.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+use std::collections::HashMap;
+use std::collections::hash_map::RandomState;
+use std::future::Future;
+use std::hash::BuildHasher;
+use std::pin::{Pin, pin};
+use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+use androidtv_remote::session::{Options, State};
+use androidtv_remote::{Error, ErrorKind, Identity};
+use tokio::sync::watch;
+use tokio::task::{AbortHandle, JoinSet};
+use tokio::time::Instant;
+use tracing::{debug, error, info, warn};
+use ucr_integration::{DeviceConnection, DeviceHandle, Wanted};
+
+use super::commands::{Command, CommandError, CommandReceiver, IN_FLIGHT, Queued};
+use super::machine::{
+    CommandId, Effect, Event, Fingerprint, Generation, Link, Machine, Notice, Present, Reason,
+    Rejection, Report, Store, Target,
+};
+use super::network::{Connection, Ended, Network, TvRequests};
+use super::retry;
+use super::view::TvView;
+use crate::store::{DeviceInfo, StoredIdentity, Tv, TvStore};
+
+/// How long a write into the stored TV may take. A write that fails or takes longer is logged;
+/// the machine keeps its value and the next change writes again.
+pub const STORE_LIMIT: Duration = Duration::from_secs(5);
+
+/// The identities the task remembers, to tell the store which one an attempt used: the current
+/// one and the one before.
+const KNOWN_IDENTITIES: usize = 2;
+
+/// The task of one TV. Build it with [`DeviceTask::new`] and [`run`](DeviceTask::run) it.
+pub struct DeviceTask<N: Network, V: TvView> {
+    /// The TV's identifier, for the log and the store.
+    id: String,
+    device: DeviceHandle,
+    store: TvStore,
+    network: N,
+    view: V,
+    target: watch::Receiver<Tv>,
+    commands: CommandReceiver,
+    jitter: Box<dyn FnMut() -> f64 + Send>,
+}
+
+impl<N: Network, V: TvView> std::fmt::Debug for DeviceTask<N, V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceTask")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<N: Network, V: TvView> DeviceTask<N, V> {
+    /// A task for the TV in `target`, on the SDK's `device`. It writes into `store`, connects
+    /// through `network`, reports to `view`, and takes the commands of `commands`. The
+    /// registry ends it by dropping the sender of `target`.
+    #[must_use]
+    pub fn new(
+        device: DeviceHandle,
+        target: watch::Receiver<Tv>,
+        commands: CommandReceiver,
+        store: TvStore,
+        network: N,
+        view: V,
+    ) -> Self {
+        let id = target.borrow().id().to_owned();
+        Self {
+            id,
+            device,
+            store,
+            network,
+            view,
+            target,
+            commands,
+            jitter: Box::new(retry::jitter),
+        }
+    }
+
+    /// The same task with another source of the jitter of the delays, values in `0.0..1.0`;
+    /// [`retry::jitter`] by default.
+    #[must_use]
+    pub fn with_jitter(mut self, jitter: impl FnMut() -> f64 + Send + 'static) -> Self {
+        self.jitter = Box::new(jitter);
+        self
+    }
+
+    /// Runs the task until the registry ends it, the device is removed or the SDK stops.
+    pub async fn run(self) {
+        self.runner().run().await;
+    }
+
+    /// The task, ready to run.
+    fn runner(self) -> Runner<N, V> {
+        let Self {
+            id,
+            device,
+            store,
+            network,
+            view,
+            mut target,
+            commands,
+            jitter,
+        } = self;
+        let tv = target.borrow_and_update().clone();
+        let mut identities = Identities::default();
+        let first = identities.target(&tv);
+        let changed = device.wanted();
+        let woken = device.wanted();
+        Runner {
+            machine: Machine::new(first.clone(), jitter),
+            last_target: first,
+            identities,
+            id,
+            device,
+            store,
+            network,
+            view,
+            target,
+            commands,
+            commands_open: true,
+            changed,
+            woken,
+            io: Io::default(),
+            pending: HashMap::new(),
+            next_command: 0,
+        }
+    }
+}
+
+/// What the task learned, before it becomes an event.
+enum Input<R> {
+    /// The stored TV changed.
+    Target,
+    /// The SDK's `wanted` or `woken`.
+    Use { wanted: bool, woken: bool },
+    /// The attempt of this generation returned.
+    Attempt(Generation, Result<Connection<R>, Error>),
+    /// The session of this generation reported a change.
+    Report(Generation),
+    /// The session of this generation ended.
+    Ended(Generation, Error),
+    /// An identification or the search returned.
+    Found(Found),
+    /// A command of an entity.
+    Command(Queued),
+    /// Something finished that needs no event: a command that was sent, the end of the queue.
+    Nothing,
+    /// The machine's deadline passed.
+    Tick,
+    /// The registry ends the task, or the SDK removed the device or stopped.
+    Shutdown,
+}
+
+/// The result of an identification or a search.
+enum Found {
+    Identified {
+        generation: Generation,
+        address: String,
+        identifier: Option<String>,
+    },
+    Searched {
+        generation: Generation,
+        addresses: Vec<String>,
+    },
+}
+
+/// A boxed attempt, dropped to abort it.
+type Attempt<R> = Pin<Box<dyn Future<Output = Result<Connection<R>, Error>> + Send>>;
+
+/// The session of a generation.
+struct Live<R> {
+    generation: Generation,
+    requests: R,
+    state: watch::Receiver<State>,
+    /// What was reported last; `None` before the first report.
+    last: Option<State>,
+    ended: Ended,
+}
+
+/// A task of a [`JoinSet`] of the task: its generation, and what it does.
+struct Spawned {
+    generation: Generation,
+    /// The address of an identification; `None` for a search or a command.
+    address: Option<String>,
+    abort: AbortHandle,
+}
+
+/// The I/O of the task, keyed by generation.
+struct Io<R> {
+    attempt: Option<(Generation, Attempt<R>)>,
+    session: Option<Live<R>>,
+    lookups: JoinSet<Found>,
+    looking: HashMap<tokio::task::Id, Spawned>,
+    sending: JoinSet<()>,
+    sent: HashMap<tokio::task::Id, Spawned>,
+}
+
+impl<R> Default for Io<R> {
+    fn default() -> Self {
+        Self {
+            attempt: None,
+            session: None,
+            lookups: JoinSet::new(),
+            looking: HashMap::new(),
+            sending: JoinSet::new(),
+            sent: HashMap::new(),
+        }
+    }
+}
+
+impl<R> Io<R> {
+    /// Ends every piece of I/O of the generation.
+    fn stop(&mut self, generation: Generation) {
+        if self
+            .attempt
+            .as_ref()
+            .is_some_and(|(current, _)| *current == generation)
+        {
+            self.attempt = None;
+        }
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|live| live.generation == generation)
+        {
+            // Dropping the session closes the connection; the commands on it end below.
+            self.session = None;
+        }
+        for spawned in self.looking.values().chain(self.sent.values()) {
+            if spawned.generation == generation {
+                spawned.abort.abort();
+            }
+        }
+    }
+}
+
+/// The identities of the stored TV, loaded once per change.
+#[derive(Default)]
+struct Identities {
+    /// The stored identity the target was made of.
+    stored: Option<StoredIdentity>,
+    /// It loaded, for the connections.
+    loaded: Option<Arc<Identity>>,
+    /// The identities by their fingerprint, the newest last.
+    known: Vec<(Fingerprint, StoredIdentity)>,
+}
+
+impl Identities {
+    /// What the machine needs of `tv`. Loads its identity if it is another one.
+    fn target(&mut self, tv: &Tv) -> Target {
+        if tv.identity() != self.stored.as_ref() {
+            self.stored = tv.identity().cloned();
+            self.loaded = None;
+            if let Some(stored) = &self.stored {
+                match stored.load() {
+                    Ok(identity) => {
+                        self.loaded = Some(Arc::new(identity));
+                        self.known.retain(|(_, known)| known != stored);
+                        self.known.push((fingerprint(stored), stored.clone()));
+                        if self.known.len() > KNOWN_IDENTITIES {
+                            self.known.remove(0);
+                        }
+                    }
+                    // The error names the part that failed and never quotes the PEM text.
+                    Err(failed) => error!(
+                        tv = tv.id(),
+                        error = %failed,
+                        "the stored identity of the TV cannot be used: it has to be paired again"
+                    ),
+                }
+            }
+        }
+        let identity = match (&self.stored, &self.loaded) {
+            (Some(stored), Some(_)) => Some(fingerprint(stored)),
+            _ => None,
+        };
+        Target {
+            address: tv.address().to_owned(),
+            identifier: tv.id().to_owned(),
+            identity,
+            // Google Cast is executed from M6b on (design D8); until then it is off.
+            cast: false,
+            needs_pairing: tv.needs_pairing(),
+            manufacturer_known: !tv.manufacturer().is_empty(),
+        }
+    }
+
+    /// The stored identity with this fingerprint, if it is one of the last ones.
+    fn find(&self, fingerprint: Fingerprint) -> Option<&StoredIdentity> {
+        self.known
+            .iter()
+            .find(|(known, _)| *known == fingerprint)
+            .map(|(_, stored)| stored)
+    }
+}
+
+/// A hash of the identity, so that the machine sees a new pairing without holding it. The keys
+/// are random per process, and the value is never logged.
+fn fingerprint(identity: &StoredIdentity) -> Fingerprint {
+    static KEYS: OnceLock<RandomState> = OnceLock::new();
+    // Serialising two strings does not fail; the bytes are only hashed.
+    let bytes = serde_json::to_vec(identity).unwrap_or_default();
+    Fingerprint(KEYS.get_or_init(RandomState::new).hash_one(bytes))
+}
+
+/// The running task.
+struct Runner<N: Network, V: TvView> {
+    machine: Machine,
+    /// The target the machine was given last.
+    last_target: Target,
+    identities: Identities,
+    id: String,
+    device: DeviceHandle,
+    store: TvStore,
+    network: N,
+    view: V,
+    target: watch::Receiver<Tv>,
+    commands: CommandReceiver,
+    /// Whether the queue of the commands can still deliver.
+    commands_open: bool,
+    /// Waits for a change of `wanted`.
+    changed: Wanted,
+    /// Waits for a wake.
+    woken: Wanted,
+    io: Io<N::Requests>,
+    /// The commands the machine was asked about and has not answered yet.
+    pending: HashMap<CommandId, Queued>,
+    next_command: u64,
+}
+
+/// The SDK cannot be told the connection anymore: the driver stops.
+struct SdkStopped;
+
+impl<N: Network, V: TvView> Runner<N, V> {
+    async fn run(&mut self) {
+        if self.changed.get() {
+            let event = Event::Use {
+                wanted: true,
+                woken: false,
+            };
+            if self.on_event(event).await.is_err() {
+                return;
+            }
+        }
+        while !self.machine.has_ended() {
+            let input = self.next().await;
+            let event = match self.event(input) {
+                Some(event) => event,
+                None => continue,
+            };
+            if self.on_event(event).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Hands the event to the machine and executes the effects in order.
+    async fn on_event(&mut self, event: Event) -> Result<(), SdkStopped> {
+        let now = Instant::now().into_std();
+        for effect in self.machine.on_event(event, now) {
+            self.execute(effect).await?;
+        }
+        Ok(())
+    }
+
+    /// Waits for the next input.
+    async fn next(&mut self) -> Input<N::Requests> {
+        let Self {
+            machine,
+            target,
+            commands,
+            commands_open,
+            changed,
+            woken,
+            io,
+            ..
+        } = self;
+        let deadline = machine.deadline().map(Instant::from_std);
+        let room = *commands_open && io.sending.len() < IN_FLIGHT;
+        tokio::select! {
+            biased;
+            changed = target.changed() => match changed {
+                Ok(()) => Input::Target,
+                Err(_) => Input::Shutdown,
+            },
+            wanted = changed.changed() => match wanted {
+                // A wake that came with the change is taken with it, not twice (design D10).
+                Ok(true) => Input::Use {
+                    wanted: true,
+                    woken: matches!(now_or_never(woken.woken()), Some(Ok(()))),
+                },
+                Ok(false) => Input::Use { wanted: false, woken: false },
+                Err(_) => Input::Shutdown,
+            },
+            result = woken.woken() => match result {
+                Ok(()) => Input::Use { wanted: changed.get(), woken: true },
+                Err(_) => Input::Shutdown,
+            },
+            (generation, result) = attempt(&mut io.attempt) => {
+                io.attempt = None;
+                Input::Attempt(generation, result)
+            },
+            heard = heard(&mut io.session) => match heard {
+                Heard::Report(generation) => Input::Report(generation),
+                Heard::Ended(generation, reason) => {
+                    io.session = None;
+                    Input::Ended(generation, reason)
+                }
+            },
+            Some(joined) = io.lookups.join_next_with_id(), if !io.lookups.is_empty() => {
+                match joined {
+                    Ok((task, found)) => {
+                        io.looking.remove(&task);
+                        Input::Found(found)
+                    }
+                    // Aborted or failed: nothing found.
+                    Err(failed) => match io.looking.remove(&failed.id()) {
+                        Some(Spawned { generation, address: Some(address), .. }) => {
+                            Input::Found(Found::Identified { generation, address, identifier: None })
+                        }
+                        Some(Spawned { generation, address: None, .. }) => {
+                            Input::Found(Found::Searched { generation, addresses: Vec::new() })
+                        }
+                        None => Input::Nothing,
+                    },
+                }
+            },
+            Some(joined) = io.sending.join_next_with_id(), if !io.sending.is_empty() => {
+                let task = match joined {
+                    Ok((task, ())) => task,
+                    Err(failed) => failed.id(),
+                };
+                io.sent.remove(&task);
+                Input::Nothing
+            },
+            queued = commands.recv(), if room => match queued {
+                Some(queued) => Input::Command(queued),
+                None => {
+                    *commands_open = false;
+                    Input::Nothing
+                }
+            },
+            () = sleep_until(deadline) => Input::Tick,
+        }
+    }
+
+    /// The event of an input, after the I/O it needs.
+    fn event(&mut self, input: Input<N::Requests>) -> Option<Event> {
+        match input {
+            Input::Target => {
+                let tv = self.target.borrow_and_update().clone();
+                let target = self.identities.target(&tv);
+                if target == self.last_target {
+                    return None;
+                }
+                self.last_target = target.clone();
+                Some(Event::Configured(target))
+            }
+            Input::Use { wanted, woken } => Some(Event::Use { wanted, woken }),
+            Input::Attempt(generation, Ok(connection)) => {
+                let Connection {
+                    info,
+                    requests,
+                    mut state,
+                    ended,
+                } = connection;
+                // What the TV reported while the session started is its first report.
+                state.mark_changed();
+                self.io.session = Some(Live {
+                    generation,
+                    requests,
+                    state,
+                    last: None,
+                    ended,
+                });
+                Some(Event::AttemptSucceeded { generation, info })
+            }
+            Input::Attempt(generation, Err(failed)) => {
+                debug!(tv = %self.id, error = %failed, "the attempt failed");
+                Some(Event::AttemptFailed {
+                    generation,
+                    kind: failed.kind(),
+                })
+            }
+            Input::Report(generation) => {
+                let live = self.io.session.as_mut()?;
+                let now = live.state.borrow_and_update().clone();
+                let report = changes(live.last.as_ref(), &now);
+                live.last = Some(now);
+                report.map(|report| Event::Report { generation, report })
+            }
+            Input::Ended(generation, reason) => {
+                debug!(tv = %self.id, reason = %reason, "the session ended");
+                Some(Event::ConnectionEnded {
+                    generation,
+                    kind: reason.kind(),
+                })
+            }
+            Input::Found(Found::Identified {
+                generation,
+                address,
+                identifier,
+            }) => Some(Event::Identified {
+                generation,
+                address,
+                identifier,
+            }),
+            Input::Found(Found::Searched {
+                generation,
+                addresses,
+            }) => Some(Event::SearchFinished {
+                generation,
+                addresses,
+            }),
+            Input::Command(queued) => {
+                self.next_command += 1;
+                let id = CommandId(self.next_command);
+                let route = queued.command.route();
+                self.pending.insert(id, queued);
+                Some(Event::Command { id, route })
+            }
+            Input::Nothing => None,
+            Input::Tick => Some(Event::Tick),
+            Input::Shutdown => Some(Event::Shutdown),
+        }
+    }
+
+    /// Executes one effect.
+    async fn execute(&mut self, effect: Effect) -> Result<(), SdkStopped> {
+        match effect {
+            Effect::Link(link) => {
+                let connection = match link {
+                    Link::Connecting => DeviceConnection::Connecting,
+                    Link::Connected => DeviceConnection::Connected,
+                    Link::Unreachable => DeviceConnection::Unreachable,
+                    Link::Disconnected => DeviceConnection::Disconnected,
+                };
+                if self.device.set_connection(connection).await.is_err() {
+                    debug!(tv = %self.id, "the SDK has stopped: the task ends");
+                    return Err(SdkStopped);
+                }
+            }
+            Effect::Connect {
+                generation,
+                address,
+            } => {
+                let attempt: Attempt<N::Requests> = match &self.identities.loaded {
+                    Some(identity) => Box::pin(self.network.connect(
+                        address,
+                        identity.clone(),
+                        Options::default(),
+                    )),
+                    None => Box::pin(std::future::ready(Err(no_identity()))),
+                };
+                self.io.attempt = Some((generation, attempt));
+            }
+            Effect::Stop { generation } => self.io.stop(generation),
+            Effect::Identify {
+                generation,
+                address,
+            } => {
+                let identify = self
+                    .identities
+                    .loaded
+                    .clone()
+                    .map(|identity| self.network.identify(address.clone(), identity));
+                let target = address.clone();
+                let found = async move {
+                    let identifier = match identify {
+                        Some(identify) => identify.await.ok(),
+                        None => None,
+                    };
+                    Found::Identified {
+                        generation,
+                        address: target,
+                        identifier,
+                    }
+                };
+                let abort = self.io.lookups.spawn(found);
+                self.io.looking.insert(
+                    abort.id(),
+                    Spawned {
+                        generation,
+                        address: Some(address),
+                        abort,
+                    },
+                );
+            }
+            Effect::Search { generation } => {
+                let search = self.network.search();
+                let abort = self.io.lookups.spawn(async move {
+                    Found::Searched {
+                        generation,
+                        addresses: search.await,
+                    }
+                });
+                self.io.looking.insert(
+                    abort.id(),
+                    Spawned {
+                        generation,
+                        address: None,
+                        abort,
+                    },
+                );
+            }
+            Effect::Store(store) => self.store(store).await,
+            Effect::Present(present) => match present {
+                Present::Connected(info) => self.view.connected(&info),
+                Present::Report(report) => self.view.report(&report),
+                Present::Ended => self.view.ended(),
+                Present::Released => self.view.released(),
+            },
+            Effect::Execute { generation, id } => self.send(generation, id),
+            Effect::Answer { id, rejection } => {
+                if let Some(queued) = self.pending.remove(&id) {
+                    let answer = match rejection {
+                        Rejection::NotConnected => CommandError::NotConnected,
+                        Rejection::NeedsPairing => CommandError::NeedsPairing,
+                    };
+                    let _ = queued.reply.send(Err(answer));
+                }
+            }
+            Effect::OpenCast { generation, .. } => {
+                // The Google Cast client comes with M6b (design D8); this build passes the option
+                // as off, so the machine never asks for it.
+                debug!(tv = %self.id, %generation, "Google Cast is not part of this build");
+            }
+            Effect::Notice(notice) => self.notice(notice),
+        }
+        Ok(())
+    }
+
+    /// Sends the command on the session of the generation.
+    fn send(&mut self, generation: Generation, id: CommandId) {
+        let Some(Queued { command, reply }) = self.pending.remove(&id) else {
+            return;
+        };
+        let Some(live) = self
+            .io
+            .session
+            .as_ref()
+            .filter(|live| live.generation == generation)
+        else {
+            let _ = reply.send(Err(CommandError::NotConnected));
+            return;
+        };
+        let requests = live.requests.clone();
+        let abort = self.io.sending.spawn(async move {
+            let sent = match command {
+                Command::Key { key, direction } => requests.key(key, direction).await,
+                Command::LaunchApp(app) => requests.launch_app(app).await,
+            };
+            let _ = reply.send(sent.map_err(|failed| match failed.kind() {
+                // The connection ended before the command was handed to the TV.
+                ErrorKind::Lost => CommandError::NotConnected,
+                kind => CommandError::Failed(kind),
+            }));
+        });
+        self.io.sent.insert(
+            abort.id(),
+            Spawned {
+                generation,
+                address: None,
+                abort,
+            },
+        );
+    }
+
+    /// Writes into the stored TV, at most [`STORE_LIMIT`].
+    async fn store(&mut self, store: Store) {
+        let id = self.id.as_str();
+        let what = match &store {
+            Store::NeedsPairing { needs: true, .. } => "the mark \"needs pairing\"",
+            Store::NeedsPairing { needs: false, .. } => "the removal of the mark \"needs pairing\"",
+            Store::Address(_) => "the address",
+            Store::DeviceInfo { .. } => "the manufacturer and the model",
+        };
+        let written = match store {
+            Store::NeedsPairing { needs, identity } => {
+                let Some(used) = self.identities.find(identity) else {
+                    // Paired again twice meanwhile: the mark belongs to no stored identity.
+                    debug!(tv = %id, "the identity of the attempt is not stored anymore");
+                    return;
+                };
+                let write = async {
+                    if needs {
+                        self.store.mark_needs_pairing(id, Some(used)).await
+                    } else {
+                        self.store.clear_needs_pairing(id, used).await
+                    }
+                };
+                tokio::time::timeout(STORE_LIMIT, write).await
+            }
+            Store::Address(address) => {
+                tokio::time::timeout(STORE_LIMIT, self.store.set_address(id, &address)).await
+            }
+            Store::DeviceInfo {
+                manufacturer,
+                model,
+            } => {
+                let info = DeviceInfo {
+                    manufacturer,
+                    model,
+                    voice: None,
+                };
+                tokio::time::timeout(STORE_LIMIT, self.store.complete_device_info(id, info)).await
+            }
+        };
+        match written {
+            Ok(Ok(_)) => debug!(tv = %id, what, "stored"),
+            Ok(Err(failed)) => {
+                warn!(tv = %id, what, error = %failed, "the TV cannot be stored");
+            }
+            Err(_) => warn!(tv = %id, what, "the TV was not stored in time"),
+        }
+    }
+
+    /// Writes the log line of a notice (design D16).
+    fn notice(&self, notice: Notice) {
+        let tv = self.id.as_str();
+        match notice {
+            Notice::Attempt { address } => debug!(tv, address, "connecting"),
+            Notice::Delay { delay } => debug!(tv, ?delay, "the next attempt waits"),
+            Notice::Unreachable { reason } => {
+                let reason = match reason {
+                    Reason::Error(kind) => format!("{kind:?}"),
+                    Reason::TimedOut => "the attempt took too long".to_owned(),
+                    Reason::OtherDevice => "another device answered at the address".to_owned(),
+                };
+                info!(tv, reason, "the TV cannot be reached");
+            }
+            Notice::Reachable => info!(tv, "the TV is connected again"),
+            Notice::Lost { reason, stable } => {
+                info!(tv, reason = ?reason, stable, "the connection to the TV was lost");
+            }
+            Notice::Verifying { address } => {
+                debug!(
+                    tv,
+                    address, "the TV rejected the identity: reading its certificate"
+                );
+            }
+            Notice::IdentityRejected => warn!(
+                tv,
+                "the TV rejected the identity of the driver: it has to be paired again"
+            ),
+            Notice::OtherDevice {
+                address,
+                identifier,
+            } => info!(
+                tv,
+                address,
+                other = identifier,
+                "another device answers at the address of the TV"
+            ),
+            Notice::OtherIdentifier { identifier } => warn!(
+                tv,
+                certificate = identifier,
+                "the connected TV presents another identifier than the stored one"
+            ),
+            Notice::IdentityUnusable => {
+                error!(tv, "the stored identity of the TV cannot be used");
+            }
+            Notice::NoIdentity => warn!(tv, "the TV has no identity: it has to be paired"),
+            Notice::Searching => debug!(tv, "searching the network for the TV"),
+            Notice::AddressFound { address } => {
+                info!(tv, address, "the TV was found at a new address");
+            }
+        }
+    }
+}
+
+/// The error of an attempt without a usable identity; the machine makes none.
+fn no_identity() -> Error {
+    Error::Identity("no identity is stored".to_owned())
+}
+
+/// What changed between two states of the TV; `None` if nothing did. Without a state before,
+/// everything known is a change.
+fn changes(before: Option<&State>, now: &State) -> Option<Report> {
+    let report = match before {
+        None => Report {
+            power: Some(now.is_on),
+            app: Some(now.current_app.clone()).filter(|app| !app.is_empty()),
+            volume: now.volume,
+        },
+        Some(before) => Report {
+            power: (before.is_on != now.is_on).then_some(now.is_on),
+            app: (before.current_app != now.current_app).then(|| now.current_app.clone()),
+            volume: now.volume.filter(|_| before.volume != now.volume),
+        },
+    };
+    let empty = report.power.is_none() && report.app.is_none() && report.volume.is_none();
+    (!empty).then_some(report)
+}
+
+/// The output of a future if it is ready at once, without waiting.
+fn now_or_never<F: Future>(future: F) -> Option<F::Output> {
+    let future = pin!(future);
+    match future.poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(output) => Some(output),
+        Poll::Pending => None,
+    }
+}
+
+/// The result of the attempt in the slot; waits forever without one.
+async fn attempt<R>(
+    slot: &mut Option<(Generation, Attempt<R>)>,
+) -> (Generation, Result<Connection<R>, Error>) {
+    match slot {
+        Some((generation, attempt)) => (*generation, attempt.await),
+        None => std::future::pending().await,
+    }
+}
+
+/// What the session of a generation did.
+enum Heard {
+    /// It reported a change.
+    Report(Generation),
+    /// It ended for this reason.
+    Ended(Generation, Error),
+}
+
+/// The next report or the end of the session, reports first; waits forever without one.
+async fn heard<R>(slot: &mut Option<Live<R>>) -> Heard {
+    let Some(live) = slot else {
+        return std::future::pending().await;
+    };
+    let generation = live.generation;
+    tokio::select! {
+        biased;
+        // An error: the session's task has ended, and its end follows.
+        Ok(()) = live.state.changed() => Heard::Report(generation),
+        reason = &mut live.ended => Heard::Ended(generation, reason),
+    }
+}
+
+/// Sleeps until the deadline; forever without one.
+async fn sleep_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use androidtv_remote::keycode::Direction;
+    use ucr_integration::Integration;
+
+    use super::*;
+    use crate::device::commands::{self, DeviceCommands};
+    use crate::device::machine::{Route, TvInfo};
+    use crate::store::testing::{TestDir, capture_async_log};
+
+    const ID: &str = "0A1B2C3D4E5F";
+
+    /// What the stub network and the view were asked to do.
+    #[derive(Clone, Default)]
+    struct Calls(Arc<Mutex<Vec<String>>>);
+
+    impl Calls {
+        fn push(&self, call: impl Into<String>) {
+            self.0.lock().expect("calls").push(call.into());
+        }
+
+        fn take(&self) -> Vec<String> {
+            std::mem::take(&mut *self.0.lock().expect("calls"))
+        }
+    }
+
+    /// A network that answers at once: a connection that stays up, the TV's own identifier and
+    /// one address.
+    #[derive(Clone, Default)]
+    struct Stub(Calls);
+
+    #[derive(Clone)]
+    struct StubRequests(Calls);
+
+    impl TvRequests for StubRequests {
+        async fn key(
+            &self,
+            key: androidtv_remote::keycode::KeyCode,
+            _: Direction,
+        ) -> Result<(), Error> {
+            self.0.push(format!("key {}", key.value()));
+            Ok(())
+        }
+
+        async fn launch_app(&self, app: String) -> Result<(), Error> {
+            self.0.push(format!("app {app}"));
+            Ok(())
+        }
+    }
+
+    impl Network for Stub {
+        type Requests = StubRequests;
+
+        fn connect(
+            &self,
+            address: String,
+            _: Arc<Identity>,
+            _: Options,
+        ) -> impl Future<Output = Result<Connection<StubRequests>, Error>> + Send + 'static
+        {
+            let calls = self.0.clone();
+            async move {
+                calls.push(format!("connect {address}"));
+                let (report, state) = watch::channel(State {
+                    is_on: true,
+                    ..State::default()
+                });
+                Ok(Connection {
+                    info: TvInfo {
+                        manufacturer: "Acme".to_owned(),
+                        model: "Stub".to_owned(),
+                        identifier: Some(ID.to_owned()),
+                    },
+                    requests: StubRequests(calls),
+                    state,
+                    ended: Box::pin(async move {
+                        // Up until the task drops it.
+                        let _report = report;
+                        std::future::pending().await
+                    }),
+                })
+            }
+        }
+
+        fn identify(
+            &self,
+            address: String,
+            _: Arc<Identity>,
+        ) -> impl Future<Output = Result<String, Error>> + Send + 'static {
+            self.0.push(format!("identify {address}"));
+            std::future::ready(Ok(ID.to_owned()))
+        }
+
+        fn search(&self) -> impl Future<Output = Vec<String>> + Send + 'static {
+            self.0.push("search");
+            std::future::ready(vec!["192.0.2.9".to_owned()])
+        }
+    }
+
+    /// A view that records what it is told.
+    struct Recorded(Calls);
+
+    impl TvView for Recorded {
+        fn connected(&mut self, info: &TvInfo) {
+            self.0.push(format!("connected {}", info.manufacturer));
+        }
+
+        fn report(&mut self, report: &Report) {
+            self.0.push(format!("report {:?}", report.power));
+        }
+
+        fn ended(&mut self) {
+            self.0.push("ended");
+        }
+
+        fn released(&mut self) {
+            self.0.push("released");
+        }
+    }
+
+    fn generated() -> StoredIdentity {
+        let generated = Identity::generate("test-remote").expect("an identity");
+        StoredIdentity::new(generated.certificate_pem, generated.key_pem)
+    }
+
+    fn tv(identity: &StoredIdentity) -> Tv {
+        let mut tv = Tv::new(ID);
+        tv.set_address("192.0.2.1");
+        tv.set_identity(Some(identity.clone()));
+        tv
+    }
+
+    struct Setup {
+        runner: Runner<Stub, Recorded>,
+        calls: Calls,
+        viewed: Calls,
+        store: TvStore,
+        target: watch::Sender<Tv>,
+        commands: DeviceCommands,
+        _queues: commands::CommandQueues,
+        _dir: TestDir,
+    }
+
+    async fn setup(identity: &StoredIdentity) -> Setup {
+        let dir = TestDir::new();
+        let (store, _) = TvStore::open(dir.path()).await.expect("a store");
+        store
+            .devices()
+            .replace(vec![tv(identity)])
+            .await
+            .expect("stored");
+        let integration = Integration::builder(crate::metadata().expect("metadata"))
+            .listen(([127, 0, 0, 1], 0))
+            .mdns(false)
+            .bind()
+            .await
+            .expect("bind");
+        let handle = integration.handle();
+        tokio::spawn(integration.run_until(std::future::pending::<()>()));
+        let device = handle.add_device(ID).await.expect("a device");
+        let (target, target_rx) = watch::channel(tv(identity));
+        let (commands, queues) = commands::channel();
+        let calls = Calls::default();
+        let viewed = Calls::default();
+        let task = DeviceTask::new(
+            device,
+            target_rx,
+            queues.open(),
+            store.clone(),
+            Stub(calls.clone()),
+            Recorded(viewed.clone()),
+        )
+        .with_jitter(|| 0.0);
+        Setup {
+            runner: task.runner(),
+            calls,
+            viewed,
+            store,
+            target,
+            commands,
+            _queues: queues,
+            _dir: dir,
+        }
+    }
+
+    /// Distinct generations, as a machine gives them out.
+    fn generations(identity: &StoredIdentity, count: usize) -> Vec<Generation> {
+        let mut identities = Identities::default();
+        let mut machine = Machine::new(identities.target(&tv(identity)), || 0.0);
+        let mut now = std::time::Instant::now();
+        let mut found = Vec::new();
+        let mut event = Event::Use {
+            wanted: true,
+            woken: false,
+        };
+        while found.len() < count {
+            for effect in machine.on_event(event, now) {
+                if let Effect::Connect { generation, .. } | Effect::Search { generation } = effect {
+                    found.push(generation);
+                }
+            }
+            now += Duration::from_secs(31);
+            event = Event::Tick;
+        }
+        found.truncate(count);
+        found
+    }
+
+    /// The index of the variant; a new variant does not compile until it is listed here and
+    /// executed below.
+    fn variant(effect: &Effect) -> usize {
+        match effect {
+            Effect::Link(_) => 0,
+            Effect::Connect { .. } => 1,
+            Effect::Stop { .. } => 2,
+            Effect::Identify { .. } => 3,
+            Effect::Search { .. } => 4,
+            Effect::Store(_) => 5,
+            Effect::Present(_) => 6,
+            Effect::Execute { .. } => 7,
+            Effect::Answer { .. } => 8,
+            Effect::OpenCast { .. } => 9,
+            Effect::Notice(_) => 10,
+        }
+    }
+    const VARIANTS: usize = 11;
+
+    /// The next command, past the reports of the session.
+    async fn next_command(runner: &mut Runner<Stub, Recorded>) -> Queued {
+        loop {
+            match runner.next().await {
+                Input::Command(queued) => return queued,
+                Input::Report(_) | Input::Nothing => {}
+                _ => panic!("a command"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn every_effect_is_executed() {
+        let identity = generated();
+        let mut setup = setup(&identity).await;
+        let [first, second, third, fourth] = generations(&identity, 4)[..] else {
+            panic!("four generations");
+        };
+        let fingerprint = setup.runner.last_target.identity.expect("an identity");
+        let runner = &mut setup.runner;
+        let mut executed = [false; VARIANTS];
+        let mut run = async |runner: &mut Runner<Stub, Recorded>, effect: Effect| {
+            executed[variant(&effect)] = true;
+            assert!(runner.execute(effect).await.is_ok());
+        };
+
+        for link in [
+            Link::Connecting,
+            Link::Connected,
+            Link::Unreachable,
+            Link::Disconnected,
+        ] {
+            run(runner, Effect::Link(link)).await;
+        }
+
+        // An attempt, stopped; then one that connects.
+        let connect = |generation| Effect::Connect {
+            generation,
+            address: "192.0.2.1".to_owned(),
+        };
+        run(runner, connect(first)).await;
+        assert!(runner.io.attempt.is_some());
+        run(runner, Effect::Stop { generation: first }).await;
+        assert!(runner.io.attempt.is_none());
+        run(runner, connect(second)).await;
+        let Input::Attempt(generation, result) = runner.next().await else {
+            panic!("the attempt");
+        };
+        assert_eq!(generation, second);
+        assert!(runner.event(Input::Attempt(generation, result)).is_some());
+        assert!(runner.io.session.is_some());
+
+        // An identification and a search, each with its result.
+        run(
+            runner,
+            Effect::Identify {
+                generation: third,
+                address: "192.0.2.5".to_owned(),
+            },
+        )
+        .await;
+        run(runner, Effect::Search { generation: fourth }).await;
+        let mut found = Vec::new();
+        while found.len() < 2 {
+            match runner.next().await {
+                Input::Found(Found::Identified {
+                    generation,
+                    identifier,
+                    ..
+                }) => found.push((generation, identifier.unwrap_or_default())),
+                Input::Found(Found::Searched {
+                    generation,
+                    addresses,
+                }) => found.push((generation, addresses.join(","))),
+                // The first report of the session.
+                Input::Report(generation) => assert_eq!(generation, second),
+                _ => panic!("a result"),
+            }
+        }
+        found.sort();
+        assert_eq!(
+            found,
+            [(third, ID.to_owned()), (fourth, "192.0.2.9".to_owned())]
+        );
+
+        // The store, in place.
+        run(
+            runner,
+            Effect::Store(Store::Address("192.0.2.7".to_owned())),
+        )
+        .await;
+        let needs = |needs| {
+            Effect::Store(Store::NeedsPairing {
+                needs,
+                identity: fingerprint,
+            })
+        };
+        run(runner, needs(true)).await;
+        assert!(setup.store.get(ID).expect("stored").needs_pairing());
+        let runner = &mut setup.runner;
+        run(runner, needs(false)).await;
+        let info = Store::DeviceInfo {
+            manufacturer: "Acme".to_owned(),
+            model: "Stub".to_owned(),
+        };
+        run(runner, Effect::Store(info)).await;
+        let stored = setup.store.get(ID).expect("stored");
+        assert_eq!(stored.address(), "192.0.2.7");
+        assert!(!stored.needs_pairing());
+        assert_eq!(stored.manufacturer(), "Acme");
+
+        // The view, in order.
+        let runner = &mut setup.runner;
+        for present in [
+            Present::Connected(TvInfo {
+                manufacturer: "Acme".to_owned(),
+                ..TvInfo::default()
+            }),
+            Present::Report(Report {
+                power: Some(true),
+                ..Report::default()
+            }),
+            Present::Ended,
+            Present::Released,
+        ] {
+            run(runner, Effect::Present(present)).await;
+        }
+        assert_eq!(
+            setup.viewed.take(),
+            ["connected Acme", "report Some(true)", "ended", "released"]
+        );
+
+        // A command sent on the session, one answered at once.
+        let commands = setup.commands.clone();
+        let key = Command::Key {
+            key: "HOME".parse().expect("a key"),
+            direction: Direction::Short,
+        };
+        let sent = tokio::spawn({
+            let key = key.clone();
+            let commands = commands.clone();
+            async move { commands.send(key).await }
+        });
+        let runner = &mut setup.runner;
+        let queued = next_command(runner).await;
+        let Some(Event::Command { id, route }) = runner.event(Input::Command(queued)) else {
+            panic!("a command event");
+        };
+        assert_eq!(route, Route::Remote);
+        run(
+            runner,
+            Effect::Execute {
+                generation: second,
+                id,
+            },
+        )
+        .await;
+        assert_eq!(sent.await.expect("a result"), Ok(()));
+        let answered = tokio::spawn(async move { commands.send(key).await });
+        let queued = next_command(runner).await;
+        let Some(Event::Command { id, .. }) = runner.event(Input::Command(queued)) else {
+            panic!("a command event");
+        };
+        run(
+            runner,
+            Effect::Answer {
+                id,
+                rejection: Rejection::NeedsPairing,
+            },
+        )
+        .await;
+        assert_eq!(
+            answered.await.expect("a result"),
+            Err(CommandError::NeedsPairing)
+        );
+
+        // Google Cast is not part of this build, and a notice is a line.
+        run(
+            runner,
+            Effect::OpenCast {
+                generation: fourth,
+                address: "192.0.2.1".to_owned(),
+            },
+        )
+        .await;
+        run(runner, Effect::Notice(Notice::Searching)).await;
+
+        // The session is closed by its stop.
+        run(runner, Effect::Stop { generation: second }).await;
+        assert!(runner.io.session.is_none());
+
+        assert_eq!(executed, [true; VARIANTS]);
+        let calls = setup.calls.take();
+        assert!(calls.contains(&format!("key {}", 3)), "{calls:?}");
+        drop(setup.target);
+    }
+
+    #[tokio::test]
+    async fn neither_the_identity_nor_its_fingerprint_is_logged() {
+        let log = capture_async_log();
+        let identity = generated();
+        let mut setup = setup(&identity).await;
+        let first = setup.runner.last_target.identity.expect("a fingerprint");
+
+        // Used, connected, reported; then paired again, connected with the new identity.
+        let runner = &mut setup.runner;
+        let used = Event::Use {
+            wanted: true,
+            woken: false,
+        };
+        assert!(runner.on_event(used).await.is_ok());
+        for _ in 0..2 {
+            let input = runner.next().await;
+            if let Some(event) = runner.event(input) {
+                assert!(runner.on_event(event).await.is_ok());
+            }
+        }
+        let again = generated();
+        setup.target.send_replace(tv(&again));
+        let runner = &mut setup.runner;
+        for _ in 0..3 {
+            let input = runner.next().await;
+            if let Some(event) = runner.event(input) {
+                assert!(runner.on_event(event).await.is_ok());
+            }
+        }
+        let second = runner.last_target.identity.expect("a fingerprint");
+        assert_ne!(first, second);
+        assert!(runner.on_event(Event::Shutdown).await.is_ok());
+
+        let text = log.text();
+        assert!(text.contains(ID), "the log has lines of the TV: {text}");
+        for secret in [&identity, &again] {
+            let json = serde_json::to_value(secret).expect("json");
+            for part in ["certificate", "key"] {
+                let pem = json[part].as_str().expect("text");
+                let body = pem.lines().nth(1).expect("a line of the PEM text");
+                assert!(!text.contains(body), "{part} in the log");
+            }
+        }
+        assert!(!text.contains("BEGIN"), "PEM text in the log");
+        for Fingerprint(value) in [first, second] {
+            assert!(!text.contains(&value.to_string()), "a fingerprint");
+            assert!(!text.contains(&format!("{value:x}")), "a fingerprint");
+        }
+        let calls = setup.calls.take();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.starts_with("connect"))
+                .count(),
+            2,
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn a_report_carries_what_changed() {
+        let on = State {
+            is_on: true,
+            current_app: "com.example".to_owned(),
+            volume: None,
+        };
+        let first = changes(None, &on).expect("a report");
+        assert_eq!(
+            first,
+            Report {
+                power: Some(true),
+                app: Some("com.example".to_owned()),
+                volume: None
+            }
+        );
+        assert_eq!(changes(Some(&on), &on), None);
+        let off = State {
+            is_on: false,
+            ..on.clone()
+        };
+        assert_eq!(
+            changes(Some(&on), &off),
+            Some(Report {
+                power: Some(false),
+                ..Report::default()
+            })
+        );
+        let empty = changes(None, &State::default()).expect("the power");
+        assert_eq!(empty.app, None);
+    }
+}

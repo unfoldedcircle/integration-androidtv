@@ -1,0 +1,518 @@
+//! The task of a TV with the SDK's Remote simulator (design D10, D15 of the change
+//! device-connection): against a network scripted in memory, with the clock paused only around
+//! the waits, and against the simulated TV over TLS.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+mod support;
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use fake_tv::{Rejection, SimulatedTv, TvConfig};
+use intg_androidtv::device::commands::{self, CommandQueues};
+use intg_androidtv::device::network::{Network, TvNetwork};
+use intg_androidtv::device::task::DeviceTask;
+use intg_androidtv::device::view::DeviceHooks;
+use intg_androidtv::store::{Tv, TvStore};
+use support::TestDir;
+use support::devices::{
+    Answer, Driver, ScriptedNetwork, TestHooks, add_entities, current, identity, other_identity,
+    pass, push, remote, states, tv,
+};
+use tokio::sync::watch;
+use tokio::time::Instant;
+use ucr_integration_testing::RemoteSimulator;
+
+const A: &str = "192.0.2.1";
+const B: &str = "192.0.2.2";
+const TV: &str = "0A1B2C3D4E01";
+const OTHER: &str = "0A1B2C3D4E02";
+
+/// The TVs of a test, each with its task, on a driver.
+struct Tvs {
+    driver: Driver,
+    store: TvStore,
+    hooks: TestHooks,
+    targets: HashMap<String, watch::Sender<Tv>>,
+    _queues: Vec<CommandQueues>,
+    _dir: TestDir,
+}
+
+impl Tvs {
+    /// Stores the TVs and starts a task for each, on `network`, without jitter.
+    async fn start<N: Network + Clone>(tvs: Vec<Tv>, network: &N) -> Self {
+        Self::start_with(tvs, |_| network.clone()).await
+    }
+
+    /// As [`start`](Self::start), with the network made for the driver.
+    async fn start_with<N: Network + Clone>(
+        tvs: Vec<Tv>,
+        network: impl FnOnce(&Driver) -> N,
+    ) -> Self {
+        let dir = TestDir::new();
+        let (store, _) = TvStore::open(dir.path()).await.expect("a store");
+        store.devices().replace(tvs.clone()).await.expect("stored");
+        let driver = Driver::start().await;
+        let network = network(&driver);
+        let hooks = TestHooks::default();
+        let mut targets = HashMap::new();
+        let mut queues = Vec::new();
+        for tv in tvs {
+            let device = driver.handle.add_device(tv.id()).await.expect("a device");
+            let (commands, queue) = commands::channel();
+            add_entities(&device, &tv, commands).await;
+            let (target, target_rx) = watch::channel(tv.clone());
+            let task = DeviceTask::new(
+                device,
+                target_rx,
+                queue.open(),
+                store.clone(),
+                network.clone(),
+                hooks.view(&tv),
+            )
+            .with_jitter(|| 0.0);
+            tokio::spawn(task.run());
+            targets.insert(tv.id().to_owned(), target);
+            queues.push(queue);
+        }
+        Self {
+            driver,
+            store,
+            hooks,
+            targets,
+            _queues: queues,
+            _dir: dir,
+        }
+    }
+
+    async fn remote(&self, ids: &[&str]) -> RemoteSimulator {
+        remote(&self.driver, ids).await
+    }
+
+    fn stored(&self, id: &str) -> Tv {
+        self.store.get(id).expect("stored")
+    }
+
+    /// Waits until the views were told `count` things.
+    async fn wait_viewed(&self, count: usize) {
+        for _ in 0..250 {
+            if self.hooks.viewed.lines().len() >= count {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("viewed: {:?}", self.hooks.viewed.lines());
+    }
+
+    /// Waits until the stored TV satisfies `condition`.
+    async fn wait_stored(&self, id: &str, condition: impl Fn(&Tv) -> bool) -> Tv {
+        for _ in 0..250 {
+            let tv = self.stored(id);
+            if condition(&tv) {
+                return tv;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the stored TV: {:?}", self.stored(id));
+    }
+}
+
+fn unavailable(states: &[(String, String)], id: &str) -> bool {
+    states.contains(&(id.to_owned(), "UNAVAILABLE".to_owned()))
+}
+
+/// Whether `actual` is `expected` of paused time, give or take the milliseconds to which
+/// Tokio's timers round up.
+fn about(actual: Duration, expected: Duration) -> bool {
+    actual.abs_diff(expected) <= Duration::from_millis(2)
+}
+
+#[tokio::test]
+async fn a_remote_that_subscribes_makes_the_task_connect() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Accept);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(net.record().attempts.is_empty(), "nobody uses the TV yet");
+
+    let mut remote = tvs.remote(&[TV]).await;
+    net.wait_for(|r| r.attempts.len() == 1 && r.open == 1).await;
+    // The entity kept its state while the TV connected.
+    let states = states(&mut remote).await;
+    assert!(!unavailable(&states, TV), "{states:?}");
+    assert_eq!(push(&mut remote, TV).await, 200);
+    assert_eq!(net.record().keys, [3]);
+    let viewed = tvs.hooks.viewed.lines();
+    assert_eq!(
+        viewed,
+        [
+            format!("{TV} connected Acme"),
+            format!("{TV} report Some(true)")
+        ]
+    );
+    // The manufacturer the TV reported is stored.
+    tvs.wait_stored(TV, |tv| tv.manufacturer() == "Acme").await;
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_stable_connection_that_ends_is_reconnected_at_once_without_unavailable() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Accept);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let mut remote = tvs.remote(&[TV]).await;
+    net.wait_for(|r| r.open == 1).await;
+
+    pass(Duration::from_secs(31)).await;
+    net.session(0).end();
+    net.wait_for(|r| r.attempts.len() == 2 && r.open == 1).await;
+    let states = states(&mut remote).await;
+    assert!(!unavailable(&states, TV), "{states:?}");
+    assert_eq!(push(&mut remote, TV).await, 200);
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_connection_that_ends_soon_is_a_failure() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Accept);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let mut remote = tvs.remote(&[TV]).await;
+    net.wait_for(|r| r.open == 1).await;
+
+    tokio::time::pause();
+    let lost = Instant::now();
+    net.session(0).end();
+    let attempts = net.attempts(2).await;
+    tokio::time::resume();
+    let delay = attempts[1].0 - lost;
+    assert!(about(delay, Duration::from_millis(500)), "{delay:?}");
+    net.wait_for(|r| r.open == 1).await;
+    let states = states(&mut remote).await;
+    assert_eq!(
+        states,
+        [
+            (TV.to_owned(), "UNAVAILABLE".to_owned()),
+            (TV.to_owned(), "ON".to_owned())
+        ]
+    );
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn an_unreachable_tv_is_tried_with_growing_delays() {
+    let net = ScriptedNetwork::default();
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let mut remote = tvs.remote(&[TV]).await;
+    net.attempts(1).await;
+
+    tokio::time::pause();
+    let record = net
+        .wait_within(Duration::from_secs(300), |r| r.attempts.len() >= 10)
+        .await;
+    tokio::time::resume();
+    let delays: Vec<Duration> = record
+        .attempts
+        .windows(2)
+        .map(|pair| pair[1].0 - pair[0].0)
+        .collect();
+    // The first attempt was made before the clock was paused: its delay counts from its start
+    // in the task, a moment before the network saw it. Each later one is exact up to the
+    // millisecond to which Tokio's timers round up.
+    let first = delays[0];
+    assert!(
+        first <= Duration::from_millis(502) && first > Duration::from_millis(400),
+        "{delays:?}"
+    );
+    let expected = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000];
+    for (delay, expected) in delays[1..].iter().zip(expected) {
+        assert!(about(*delay, Duration::from_millis(expected)), "{delays:?}");
+    }
+    // The search starts 30 s after the first failed attempt, and every 30 s after.
+    let since = record.searches[0] - record.attempts[0].0;
+    assert!(
+        since.abs_diff(Duration::from_secs(30)) < Duration::from_millis(100),
+        "{since:?}"
+    );
+    let searches: Vec<Duration> = record
+        .searches
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .collect();
+    assert!(about(searches[0], Duration::from_secs(30)), "{searches:?}");
+    assert_eq!(current(&mut remote, TV).await, "UNAVAILABLE");
+    assert_eq!(push(&mut remote, TV).await, 503);
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn standby_during_an_attempt_stops_the_attempts() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Hang);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let mut remote = tvs.remote(&[TV]).await;
+    net.attempts(1).await;
+    // A command while the TV connects is answered at once.
+    assert_eq!(push(&mut remote, TV).await, 503);
+
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    net.wait_for(|r| r.dropped == 1).await;
+    pass(Duration::from_secs(120)).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(net.record().attempts.len(), 1);
+
+    remote.send_event("exit_standby", None).await.expect("sent");
+    net.attempts(2).await;
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn standby_while_connected_keeps_the_state() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Accept);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let mut remote = tvs.remote(&[TV]).await;
+    net.wait_for(|r| r.open == 1).await;
+
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    net.wait_for(|r| r.open == 0).await;
+    remote.send_event("exit_standby", None).await.expect("sent");
+    net.wait_for(|r| r.attempts.len() == 2 && r.open == 1).await;
+    let states = states(&mut remote).await;
+    assert!(!unavailable(&states, TV), "{states:?}");
+    assert_eq!(current(&mut remote, TV).await, "ON");
+    assert!(tvs.hooks.viewed.lines().contains(&format!("{TV} released")));
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_rejected_identity_is_marked_and_tried_once_after_a_wake() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Reject);
+    net.certificate(A, TV);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let mut remote = tvs.remote(&[TV]).await;
+    tvs.wait_stored(TV, Tv::needs_pairing).await;
+    assert_eq!(net.record().identified, [A]);
+    assert_eq!(current(&mut remote, TV).await, "UNAVAILABLE");
+    assert_eq!(push(&mut remote, TV).await, 409);
+
+    pass(Duration::from_secs(120)).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(net.record().attempts.len(), 1);
+    assert!(net.record().searches.is_empty());
+
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    remote.send_event("exit_standby", None).await.expect("sent");
+    net.attempts(2).await;
+    pass(Duration::from_secs(120)).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(net.record().attempts.len(), 2);
+    assert!(tvs.stored(TV).needs_pairing());
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn another_device_at_the_address_is_not_marked_and_the_tv_is_found() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Reject);
+    net.certificate(A, OTHER);
+    net.find(&[A, B]);
+    net.certificate(B, TV);
+    net.answer(B, Answer::Accept);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let mut remote = tvs.remote(&[TV]).await;
+
+    let record = net.wait_for(|r| r.open == 1).await;
+    let addresses: Vec<&str> = record.attempts.iter().map(|(_, a)| a.as_str()).collect();
+    assert_eq!(addresses, [A, B]);
+    assert_eq!(record.searches.len(), 1);
+    let stored = tvs.wait_stored(TV, |tv| tv.address() == B).await;
+    assert!(!stored.needs_pairing());
+    assert_eq!(push(&mut remote, TV).await, 200);
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn the_search_after_30_seconds_stores_the_new_address_and_connects_at_once() {
+    let net = ScriptedNetwork::default();
+    net.find(&[B]);
+    net.certificate(B, TV);
+    net.answer(B, Answer::Accept);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let mut remote = tvs.remote(&[TV]).await;
+    net.attempts(1).await;
+
+    tokio::time::pause();
+    let record = net
+        .wait_within(Duration::from_secs(60), |r| {
+            r.attempts.iter().any(|(_, address)| address == B)
+        })
+        .await;
+    tokio::time::resume();
+    let first = record.attempts[0].0;
+    let search = record.searches[0];
+    let since = search - first;
+    assert!(
+        since.abs_diff(Duration::from_secs(30)) < Duration::from_millis(100),
+        "{record:?}"
+    );
+    let (found, _) = record.attempts.last().expect("an attempt");
+    assert!(*found - search < Duration::from_millis(100), "{record:?}");
+    tvs.wait_stored(TV, |tv| tv.address() == B).await;
+    net.wait_for(|r| r.open == 1).await;
+    assert_eq!(push(&mut remote, TV).await, 200);
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_report_of_an_old_session_changes_nothing() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Accept);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let _remote = tvs.remote(&[TV]).await;
+    net.wait_for(|r| r.open == 1).await;
+
+    let old = net.session(0);
+    old.end();
+    net.wait_for(|r| r.attempts.len() == 2 && r.open == 1).await;
+    // The new session is connected and its first report taken.
+    tvs.wait_viewed(5).await;
+    old.report(|state| state.is_on = false);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let new = net.session(1);
+    new.report(|state| state.current_app = "com.example".to_owned());
+    tvs.wait_viewed(6).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        tvs.hooks.viewed.lines(),
+        [
+            format!("{TV} connected Acme"),
+            format!("{TV} report Some(true)"),
+            format!("{TV} ended"),
+            format!("{TV} connected Acme"),
+            format!("{TV} report Some(true)"),
+            // The app of the new session; nothing of the old one.
+            format!("{TV} report None"),
+        ]
+    );
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn one_unreachable_tv_does_not_hold_the_other() {
+    let net = ScriptedNetwork::default();
+    net.answer(B, Answer::Accept);
+    let tvs = Tvs::start(vec![tv(TV, A), tv(OTHER, B)], &net).await;
+    let mut remote = tvs.remote(&[TV, OTHER]).await;
+    net.wait_for(|r| r.open == 1 && r.attempts.len() >= 2).await;
+    assert_eq!(push(&mut remote, OTHER).await, 200);
+    assert_eq!(push(&mut remote, TV).await, 503);
+    assert_eq!(net.record().keys, [3]);
+    assert_eq!(current(&mut remote, TV).await, "UNAVAILABLE");
+    assert_eq!(current(&mut remote, OTHER).await, "ON");
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_new_identity_in_the_record_is_tried_at_once() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Reject);
+    net.certificate(A, TV);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let mut remote = tvs.remote(&[TV]).await;
+    tvs.wait_stored(TV, Tv::needs_pairing).await;
+
+    // Paired again: the TV takes the new identity.
+    net.answer(A, Answer::Accept);
+    tvs.store
+        .devices()
+        .update(TV, |tv| tv.set_identity(Some(other_identity())))
+        .await
+        .expect("stored");
+    tvs.targets[TV].send_replace(tvs.stored(TV));
+    net.wait_for(|r| r.attempts.len() == 2 && r.open == 1).await;
+    tvs.wait_stored(TV, |tv| !tv.needs_pairing()).await;
+    assert_eq!(push(&mut remote, TV).await, 200);
+    tvs.driver.stop().await;
+}
+
+// The simulated TV over TLS, with the production network: real time, short waits.
+
+/// A TV whose identifier is the MAC of the simulated TV, at its address.
+fn simulated(tv: &SimulatedTv) -> Tv {
+    let mut record = Tv::new(tv.device_id());
+    record.set_address(tv.address());
+    record.set_identity(Some(identity()));
+    record
+}
+
+/// Starts the task of the simulated TV with the production network.
+async fn start_simulated(tv: &SimulatedTv) -> Tvs {
+    let (remote, pairing) = (tv.remote_port(), tv.pairing_port());
+    Tvs::start_with(vec![simulated(tv)], |driver| {
+        TvNetwork::new(driver.handle.discovery()).with_ports(remote, pairing)
+    })
+    .await
+}
+
+#[tokio::test]
+async fn the_simulated_tv_is_connected_gets_a_key_and_is_reconnected() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let id = tv.device_id();
+    let tvs = start_simulated(&tv).await;
+    let mut remote = tvs.remote(&[&id]).await;
+    let wait = Duration::from_secs(5);
+    tokio::time::timeout(wait, tv.wait_for(|r| r.open == 1))
+        .await
+        .expect("connected");
+    assert_eq!(push(&mut remote, &id).await, 200);
+    tokio::time::timeout(wait, tv.wait_for(|r| r.keys.len() == 1))
+        .await
+        .expect("the key arrives");
+
+    // The TV closes the connection soon after it started: the next attempt after about 0.5 s.
+    tv.close_sessions();
+    tokio::time::timeout(wait, tv.wait_for(|r| r.sessions == 2 && r.open == 1))
+        .await
+        .expect("connected again");
+    let states = states(&mut remote).await;
+    assert_eq!(
+        states,
+        [
+            (id.clone(), "UNAVAILABLE".to_owned()),
+            (id.clone(), "ON".to_owned())
+        ]
+    );
+    tvs.wait_stored(&id, |stored| stored.manufacturer() == "Acme")
+        .await;
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn the_simulated_tv_that_rejects_the_identity_is_marked() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    tv.reject(Some(Rejection::CertificateUnknown));
+    let id = tv.device_id();
+    let tvs = start_simulated(&tv).await;
+    let mut remote = tvs.remote(&[&id]).await;
+    tvs.wait_stored(&id, Tv::needs_pairing).await;
+    let record = tv.record();
+    assert_eq!(record.rejected, 1, "{record:?}");
+    // The certificate was read on the pairing port, and no pairing was started.
+    assert_eq!(record.pairing_requests, 0, "{record:?}");
+    assert_eq!(push(&mut remote, &id).await, 409);
+    assert_eq!(current(&mut remote, &id).await, "UNAVAILABLE");
+    tvs.driver.stop().await;
+}
