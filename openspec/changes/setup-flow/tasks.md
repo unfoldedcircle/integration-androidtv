@@ -57,8 +57,8 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 
 ## 7. With M3c
 
-- [ ] 7.1 *(Part 2, after M3c.)* After M3c is merged: extend `tests/setup_flow.rs` so that a completed setup offers the media-player entity, a configure of Google Cast reaches the entity without a restart, and pair again of a marked TV makes the entity available again; add M3c's per-device options, if any, to the settings page with their defaults and texts in every catalog; verify the tests pass.
-- [ ] 7.2 Build the preview archive with `tools/package.sh` and install it on a Remote next to the Python driver; verify the setup appears with the introduction and the checkbox of the advanced setup.
+- [x] 7.1 *(Part 2, after M3c.)* After M3c is merged: extend `tests/setup_flow.rs` so that a completed setup offers the media-player entity, a configure of Google Cast reaches the entity without a restart, and pair again of a marked TV makes the entity available again; add M3c's per-device options, if any, to the settings page with their defaults and texts in every catalog; verify the tests pass. *(M3c has no per-device option and no text: noted in design "As implemented (part 2)".)*
+- [ ] 7.2 Build the preview archive with `tools/package.sh` and install it on a Remote next to the Python driver; verify the setup appears with the introduction and the checkbox of the advanced setup. *(Part 2: the archive is built and checked without a Remote, design "As implemented (part 2)"; the installation on a Remote is open for the maintainers, with phase 8.)*
 
 ## 8. Device checks
 
