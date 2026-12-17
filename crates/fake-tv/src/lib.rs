@@ -1,0 +1,36 @@
+//! A simulated Android TV for tests: the remote service and the pairing port over TLS on the
+//! loopback interface.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+//!
+//! The crate is for tests only (`publish = false`); other crates of the workspace take it as a
+//! development dependency. It speaks the protocol with the messages and the framing of the
+//! protocol crate `androidtv-remote`, so it tests that crate's TLS and wire format end to end.
+//!
+//! Two forms:
+//!
+//! - [`FakeTv`]: one TLS port the test drives step by step. The test accepts a connection and
+//!   plays the TV's side over a [`Wire`]: what is sent, when, and what is checked. The protocol
+//!   crate's tests use it.
+//! - [`SimulatedTv`]: a TV that serves by itself, for tests of what uses the protocol crate. Its
+//!   remote service accepts sessions, rejects the client's identity with a chosen alert, closes
+//!   sessions now or after a time, reports power, app and volume, and records the keys and app
+//!   links it receives. Its pairing port presents the same certificate, with a chosen name and
+//!   MAC, and records whether a pairing was started.
+//!
+//! Both present a certificate as an NVIDIA SHIELD does ([`TvCertificate`]) and accept every
+//! client certificate unless told to reject it with one of the alerts of [`Rejection`].
+
+mod certificate;
+mod scripted;
+mod simulated;
+mod wire;
+
+pub use certificate::{DEFAULT_MAC, DEFAULT_NAME, Rejection, TvCertificate};
+pub use scripted::FakeTv;
+pub use simulated::{KeyPress, PING_INTERVAL, Record, SimulatedTv, TvConfig};
+pub use wire::Wire;
+
+/// Every feature a current TV reports, including one the client does not know (bit 4).
+pub const TV_FEATURES: i32 = 0b10_0111_1111;

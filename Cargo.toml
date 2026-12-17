@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/androidtv-remote",
     "crates/atv-probe",
+    "crates/fake-tv",
     "crates/google-cast",
     "crates/intg-androidtv",
     "crates/protogen",
@@ -20,6 +21,8 @@ publish = false
 androidtv-remote = { version = "0.1.0", path = "crates/androidtv-remote" }
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
+# The simulated TV, for tests only: take it as a development dependency.
+fake-tv = { version = "0.1.0", path = "crates/fake-tv" }
 google-cast = { version = "0.1.0", path = "crates/google-cast" }
 mdns-sd = "0.23.0"
 prost = "0.14.6"

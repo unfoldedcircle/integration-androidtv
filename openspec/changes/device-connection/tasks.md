@@ -30,7 +30,7 @@ relative to `crates/intg-androidtv/` unless stated.
 
 ## 2. The simulated TV as a test crate
 
-- [ ] 2.1 Move the simulated TV out of `crates/androidtv-remote/tests/fake_tv.rs` into a new workspace crate `crates/fake-tv` (`publish = false`, development use only, MPL-2.0 headers): the remote service (accept, reject the identity with a chosen alert, close after a time, report power, app and volume, record received keys and app links) and the pairing port (present a certificate with a chosen name and MAC); the protocol crate's tests use it as a development dependency; verify every existing test of `cargo test --locked -p androidtv-remote --test fake_tv` passes unchanged in what it checks.
+- [x] 2.1 Move the simulated TV out of `crates/androidtv-remote/tests/fake_tv.rs` into a new workspace crate `crates/fake-tv` (`publish = false`, development use only, MPL-2.0 headers): the remote service (accept, reject the identity with a chosen alert, close after a time, report power, app and volume, record received keys and app links) and the pairing port (present a certificate with a chosen name and MAC); the protocol crate's tests use it as a development dependency; verify every existing test of `cargo test --locked -p androidtv-remote --test fake_tv` passes unchanged in what it checks.
 
 ## 3. The machine: remote connection and retry policy
 

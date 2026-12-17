@@ -1,4 +1,5 @@
-//! End-to-end tests of pairing and of a session against a TV simulated in the test.
+//! End-to-end tests of pairing and of a session against a simulated TV (crate `fake-tv`), whose
+//! side each test plays step by step.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -7,7 +8,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use androidtv_remote::device_cert::RsaPublicKey;
-use androidtv_remote::framing::{FrameDecoder, encode};
 use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::pairing::Pairing;
 use androidtv_remote::proto::polo::outer_message::Status;
@@ -20,17 +20,9 @@ use androidtv_remote::proto::remote::{
 };
 use androidtv_remote::session::{Features, Options, Session, Volume};
 use androidtv_remote::{DeviceCertificate, Error, ErrorKind, Identity};
-use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_RSA_SHA256, RsaKeySize};
-use rustls::crypto::{
-    CryptoProvider, WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature,
-};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, UnixTime};
-use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
-use rustls::{DigitallySignedStruct, DistinguishedName as TlsName, ServerConfig, SignatureScheme};
+use fake_tv::{FakeTv, TV_FEATURES, Wire};
 use sha2::{Digest, Sha256};
-use tokio::net::{TcpListener, TcpStream};
-use tokio_rustls::TlsAcceptor;
-use tokio_rustls::server::TlsStream;
+use tokio::net::TcpListener;
 
 /// An identity in the form the Python driver stores it: the key is PKCS#1. It was generated for
 /// this test with OpenSSL and is used nowhere else.
@@ -38,185 +30,6 @@ const LEGACY_CERT: &str = include_str!("data/python_driver_cert.pem");
 const LEGACY_KEY: &str = include_str!("data/python_driver_key.pem");
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-
-/// The TV's side of a connection: whole messages over the length-prefixed framing, with the
-/// crate's own decoder and encoder.
-struct Wire<M> {
-    stream: TlsStream<TcpStream>,
-    decoder: FrameDecoder,
-    frames: std::collections::VecDeque<bytes::Bytes>,
-    _message: std::marker::PhantomData<M>,
-}
-
-impl<M: prost::Message + Default> Wire<M> {
-    fn new(stream: TlsStream<TcpStream>) -> Self {
-        Self {
-            stream,
-            decoder: FrameDecoder::new(),
-            frames: std::collections::VecDeque::new(),
-            _message: std::marker::PhantomData,
-        }
-    }
-
-    async fn send(&mut self, msg: M) -> Result<(), std::io::Error> {
-        use tokio::io::AsyncWriteExt;
-        self.stream.write_all(&encode(&msg)).await
-    }
-
-    /// Writes bytes as they are: a frame that is not a valid message, for example.
-    async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), std::io::Error> {
-        use tokio::io::AsyncWriteExt;
-        self.stream.write_all(bytes).await
-    }
-
-    /// Ends the connection cleanly, with `close_notify`.
-    async fn close(mut self) {
-        use tokio::io::AsyncWriteExt;
-        let _ = self.stream.shutdown().await;
-    }
-
-    /// The next message, `None` when the client closed the connection, an error when the bytes
-    /// are not a message.
-    async fn next(&mut self) -> Option<Result<M, Error>> {
-        use tokio::io::AsyncReadExt;
-        let mut buf = vec![0u8; 8192];
-        while self.frames.is_empty() {
-            match self.stream.read(&mut buf).await {
-                Ok(0) | Err(_) => return None,
-                Ok(n) => match self.decoder.decode(&buf[..n]) {
-                    Ok(frames) => self.frames.extend(frames),
-                    Err(error) => return Some(Err(error)),
-                },
-            }
-        }
-        let frame = self.frames.pop_front()?;
-        Some(M::decode(frame).map_err(|e| Error::Protocol(e.to_string())))
-    }
-}
-
-/// Accepts every client certificate, as a TV does on its pairing port.
-#[derive(Debug)]
-struct AnyClient {
-    algorithms: WebPkiSupportedAlgorithms,
-    /// Refuse every client certificate, as a TV that does not know the identity.
-    reject: bool,
-}
-
-impl ClientCertVerifier for AnyClient {
-    fn root_hint_subjects(&self) -> &[TlsName] {
-        &[]
-    }
-    fn verify_client_cert(
-        &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _now: UnixTime,
-    ) -> Result<ClientCertVerified, rustls::Error> {
-        if self.reject {
-            return Err(rustls::Error::InvalidCertificate(
-                rustls::CertificateError::UnknownIssuer,
-            ));
-        }
-        Ok(ClientCertVerified::assertion())
-    }
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        verify_tls12_signature(message, cert, dss, &self.algorithms)
-    }
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        verify_tls13_signature(message, cert, dss, &self.algorithms)
-    }
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.algorithms.supported_schemes()
-    }
-}
-
-/// A simulated TV: a TLS listener with a certificate as a SHIELD presents it.
-struct FakeTv {
-    listener: TcpListener,
-    acceptor: TlsAcceptor,
-    certificate: CertificateDer<'static>,
-}
-
-impl FakeTv {
-    async fn start() -> Self {
-        Self::start_with(false).await
-    }
-
-    /// A TV whose connections take only a few kilobytes before the client's writes stall.
-    async fn start_with_small_buffers() -> Self {
-        let mut tv = Self::start_with(false).await;
-        let socket = tokio::net::TcpSocket::new_v4().expect("socket");
-        socket.set_recv_buffer_size(4096).expect("buffer size");
-        socket
-            .bind("127.0.0.1:0".parse().expect("address"))
-            .expect("bind");
-        tv.listener = socket.listen(1).expect("listen");
-        tv
-    }
-
-    /// A TV that refuses every client certificate with a TLS alert.
-    async fn start_rejecting() -> Self {
-        Self::start_with(true).await
-    }
-
-    async fn start_with(reject: bool) -> Self {
-        let key = KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_2048).expect("key");
-        let mut params = CertificateParams::default();
-        let mut name = DistinguishedName::new();
-        name.push(
-            DnType::CommonName,
-            "atvremote/darcy/darcy/Fake TV/AA:BB:CC:DD:EE:FF",
-        );
-        params.distinguished_name = name;
-        let certificate = params.self_signed(&key).expect("certificate").der().clone();
-
-        let provider: Arc<CryptoProvider> = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let verifier = AnyClient {
-            algorithms: provider.signature_verification_algorithms,
-            reject,
-        };
-        let config = ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .expect("versions")
-            .with_client_cert_verifier(Arc::new(verifier))
-            .with_single_cert(
-                vec![certificate.clone()],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
-            )
-            .expect("server config");
-
-        Self {
-            listener: TcpListener::bind("127.0.0.1:0").await.expect("bind"),
-            acceptor: TlsAcceptor::from(Arc::new(config)),
-            certificate,
-        }
-    }
-
-    fn port(&self) -> u16 {
-        self.listener.local_addr().expect("address").port()
-    }
-
-    /// Accepts one connection and runs the handshake; its result, for a TV that may refuse it.
-    async fn accept_any(&self) -> Result<TlsStream<TcpStream>, std::io::Error> {
-        let (tcp, _) = self.listener.accept().await.expect("accept");
-        self.acceptor.accept(tcp).await
-    }
-
-    async fn accept(&self) -> TlsStream<TcpStream> {
-        let (tcp, _) = self.listener.accept().await.expect("accept");
-        self.acceptor.accept(tcp).await.expect("TLS handshake")
-    }
-}
 
 fn ok(msg: OuterMessage) -> OuterMessage {
     OuterMessage {
@@ -376,14 +189,11 @@ fn test_identity() -> Identity {
         .identity
 }
 
-/// Every feature a current TV reports, including one the client does not know (bit 4).
-const TV_FEATURES: i32 = 0b10_0111_1111;
-
 #[tokio::test]
 async fn pairing_sends_the_secret_for_the_code_the_tv_shows() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
-    let tv_key = DeviceCertificate::parse(&tv.certificate)
+    let tv_key = DeviceCertificate::parse(tv.certificate())
         .expect("TV certificate")
         .public_key;
     let (code, secret) = code_for(identity.public_key(), &tv_key, [0x12, 0xAB]);
@@ -408,7 +218,7 @@ async fn pairing_sends_the_secret_for_the_code_the_tv_shows() {
 async fn a_mistyped_code_is_refused_without_telling_the_tv() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
-    let tv_key = DeviceCertificate::parse(&tv.certificate)
+    let tv_key = DeviceCertificate::parse(tv.certificate())
         .expect("TV certificate")
         .public_key;
     let (code, _) = code_for(identity.public_key(), &tv_key, [0x12, 0xAB]);
@@ -777,7 +587,7 @@ async fn serve_pairing_until_code(tv: &FakeTv) -> Wire<OuterMessage> {
 }
 
 fn tv_key(tv: &FakeTv) -> RsaPublicKey {
-    DeviceCertificate::parse(&tv.certificate)
+    DeviceCertificate::parse(tv.certificate())
         .expect("TV certificate")
         .public_key
 }
