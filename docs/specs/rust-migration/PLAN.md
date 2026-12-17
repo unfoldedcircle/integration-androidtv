@@ -171,16 +171,21 @@ own migration change.
 ### Stage 4 — Migration changes
 
 Each is one OpenSpec change (proposal → spec deltas → design → ADR review → tasks) and
-one or a few PRs. Order is by dependency; M5–M7 are independent of each other.
+one or a few PRs. Order is by dependency; M5–M7 are independent of each other. M3 is split in three
+(decided 2026-12-17): M3b and M3a first, then M3c; M6a (the Cast client crate) needs no driver and
+can run in parallel.
 
 | Change | Content | Spec impact |
 |---|---|---|
 | **M1** `rust-workspace` | Cargo workspace, lints (`unsafe_code = forbid`, clippy `-D warnings`), rustfmt, `cargo deny`, MPL-2.0 headers, CI (fmt, clippy, test, deny, openspec), cross-build and packaging per S3, pinned SDK rev | `packaging-release` MODIFIED |
 | **M2** `protocol-crate` | Framing, committed prost types from the upstream protos (Apache-2.0, with NOTICE), TLS identity incl. loading legacy PKCS#1 PEM, pairing, session task, keepalive/idle timeout, state events, key/app-link commands. Tested against an in-process fake TV; `androidtvremote2`'s test suite ported as the reference. | `androidtv-remote-protocol` (none if parity) |
-| **M3** `driver-core` | Config store with one-time import of `config.json` + PEM files, device task, connection lifecycle per S2 ADR, media-player entity, profiles, command mapping, power, key volume, app launch and sources | `connection-lifecycle` MODIFIED (SDK model), `device-configuration` MODIFIED |
+| **M3a** `device-connection` | The device task with the connection state machine of ADR 0003 on the SDK's device lifecycle: connecting and retrying, the end reasons of the protocol crate, the mark "needs pairing", the search for a new address, the availability of the entities | `connection-lifecycle` (none if parity) |
+| **M3b** `device-store` | The stored TVs with their client identities (D-DC-1) in the SDK's device store; the one-time import of `config.json` and the PEM files, the files left unchanged; a damaged configuration kept apart (D-DC-8) | `device-configuration` (none if parity) |
+| **M3c** `media-player` | The media-player entity, profiles and command mapping, power, key volume, app launching and sources | `media-player-entity`, `command-mapping`, `power-and-volume`, `app-launching` (none if parity) |
 | **M4** `setup-flow` | Discovery, manual address, PIN pairing, reconfigure, per-device options, auth-error re-pairing, translations via SDK catalog (#9) | `driver-setup` MODIFIED; backup/restore ADDED (does not exist today) |
 | **M5** `voice` | Voice-assistant entity and transport | per S5 |
-| **M6** `cast-media-info` | Cast status, metadata, seek, Cast volume | per S4 |
+| **M6a** `cast-client` | The own passive Google Cast client of ADR 0004 as a crate of its own, with its parent `pychromecast` (ADR 0008) | new protocol capability if needed |
+| **M6b** `cast-media-info` | Cast status, metadata, seek and Cast volume in the driver, through the client of M6a | per S4 |
 | **M7** `app-metadata` | Play Store lookup, icon cache, image delivery per S6 | per S6 |
 | **M8** `cutover` | Switch to the real driver id and client name, release pipeline, docs and README, changelog, version; take a maintenance branch off `main` and merge `rust` into `main` | `driver-runtime`, `packaging-release` |
 
@@ -342,7 +347,7 @@ From the review of the baseline (2026-12-15):
 | 2 Baseline specs | Merged to `rust` (#199) and archived into the living specs `openspec/specs/` (15 capabilities, 186 requirements). Open dispositions: D-RP-1, D-DS-15. |
 | 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S1 ADRs 0005 (protocol crate) and 0006 (crypto provider) accepted 2026-12-16. S2: ADR 0003 accepted 2026-12-16 (one state machine without I/O per TV, the SDK's device lifecycle without its `Supervisor`); the skeleton and a run on a Remote verify it in M3. S4: ADR 0004 accepted 2026-12-16 (own passive Cast client, its own crate). S6: answered by the SDK's artwork (SDK ADR 0011; D-AM-7), no own ADR. S3: ADR 0007 accepted 2026-12-16 (static musl executable built on arm64; skeleton 7.8 MB, 3.9 MB memory idle against 53 MB for Python 0.10.1, measured in a container). S5 not started. |
 | — Python removed from `rust` | Merged (#202) |
-| 4 Migration changes | Gate G1 passed on 2026-12-16: baseline archived; ADRs 0003 to 0008 accepted (#206–#209, #211). Next: M1 `rust-workspace`. |
+| 4 Migration changes | Gate G1 passed 2026-12-16. M1: merged (#214); tag path and device check open. M2: implementation in review (#216), device checks open. M3 split into M3a, M3b, M3c; M6 into M6a, M6b (2026-12-17); plans of M3b, M3a and M6a in progress. |
 
 Pull requests stay drafts while the migration is in progress.
 
