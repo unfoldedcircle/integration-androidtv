@@ -1,10 +1,10 @@
 //! The one-time import of the Python driver's configuration (design D6 of the change
-//! `device-store`), and the deletion of its files when the user removes the TVs (design D14).
+//! `device-store`), and the deletion of its files once no TV uses them any more (design D14).
 //!
 //! A pure part turns the bytes of `config.json` and of the PEM files into records and a report;
 //! a thin part reads the files, read-only and with their bounds. The import writes, renames and
-//! deletes nothing. Files are deleted only when the user removed the TVs they belong to, and only
-//! by the names the Python driver gave them.
+//! deletes nothing. A file is deleted only when no configured TV uses it any more, and only by
+//! the names the Python driver gave them.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -452,7 +452,7 @@ fn delete(dir: &Path, name: &str) -> Option<Deletion> {
     }
 }
 
-/// Deletes the Python files of a removed TV: the names it recorded, as far as they are names
+/// Deletes the Python files no TV uses any more: the recorded names, as far as they are names
 /// of the Python driver's identity files. A name from elsewhere, such as a restored backup, is
 /// not touched.
 pub(crate) fn delete_files_of(dir: &Path, names: &[String]) -> Vec<Deletion> {
@@ -484,23 +484,36 @@ pub(crate) fn delete_all(dir: &Path) -> Vec<Deletion> {
     deletions
 }
 
-/// Follows the stored TVs and deletes the Python driver's files as it did (design D14): a
-/// removed TV's files, and when no TV is left, `config.json` and the remaining identity files.
-/// Runs as long as the store.
-pub(crate) async fn delete_with_removed_tvs(dir: PathBuf, devices: DeviceStore<Tv>) {
+/// Follows the stored TVs and deletes each Python file as soon as no stored TV uses it any more
+/// (design D14): the files a removed TV recorded, and those a changed TV no longer records, such
+/// as after a new pairing. When afterwards no stored TV records a file, `config.json` and the
+/// remaining identity files of the Python driver's names go as well. Runs as long as the store.
+pub(crate) async fn delete_unused_files(dir: PathBuf, devices: DeviceStore<Tv>) {
     let mut changes = devices.changes();
     while let Some(change) = changes.next().await {
-        let DeviceChange::Removed(tv) = change else {
-            continue;
+        let (id, released): (String, Vec<String>) = match change {
+            DeviceChange::Removed(tv) => (tv.id().to_owned(), tv.python_files().to_vec()),
+            DeviceChange::Updated { old, new } => {
+                let released = old
+                    .python_files()
+                    .iter()
+                    .filter(|name| !new.python_files().contains(name))
+                    .cloned()
+                    .collect();
+                (new.id().to_owned(), released)
+            }
+            _ => continue,
         };
-        let names = tv.python_files().to_vec();
-        let none_left = devices.is_empty();
-        if names.is_empty() && !none_left {
+        if released.is_empty() {
             continue;
         }
+        let stored = devices.all();
+        let in_use = |name: &String| stored.iter().any(|tv| tv.python_files().contains(name));
+        let unused: Vec<String> = released.into_iter().filter(|name| !in_use(name)).collect();
+        let none_left = stored.iter().all(|tv| tv.python_files().is_empty());
         let in_dir = dir.clone();
         let deleted = tokio::task::spawn_blocking(move || {
-            let mut deletions = delete_files_of(&in_dir, &names);
+            let mut deletions = delete_files_of(&in_dir, &unused);
             if none_left {
                 deletions.extend(delete_all(&in_dir));
             }
@@ -508,9 +521,9 @@ pub(crate) async fn delete_with_removed_tvs(dir: PathBuf, devices: DeviceStore<T
         })
         .await;
         match deleted {
-            Ok(deletions) => log_deletions(tv.id(), &deletions),
+            Ok(deletions) => log_deletions(&id, &deletions),
             Err(error) => {
-                warn!(id = tv.id(), %error, "the files of the Python driver could not be deleted")
+                warn!(id, %error, "the files of the Python driver could not be deleted");
             }
         }
     }
@@ -523,7 +536,7 @@ fn log_deletions(id: &str, deletions: &[Deletion]) {
             Deletion::Deleted(file) => {
                 info!(
                     id,
-                    file, "a file of the Python driver is deleted with the TV"
+                    file, "a file of the Python driver that no TV uses any more is deleted"
                 );
             }
             Deletion::Failed(file, kind) => warn!(

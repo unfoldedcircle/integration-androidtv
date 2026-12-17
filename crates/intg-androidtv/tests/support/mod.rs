@@ -71,9 +71,21 @@ impl TestDir {
             .collect()
     }
 
-    /// The names of the files, sorted.
+    /// The names of the files, sorted. Their content is not read: the driver may be deleting
+    /// one meanwhile.
     pub fn files(&self) -> Vec<String> {
-        self.snapshot().into_keys().collect()
+        let mut names: Vec<String> = fs::read_dir(&self.0)
+            .expect("the test directory")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
     }
 }
 
@@ -155,4 +167,15 @@ impl tracing::field::Visit for Fields<'_> {
         use std::fmt::Write;
         let _ = write!(self.0, "{}={value:?} ", field.name());
     }
+}
+
+/// Waits until `done` holds, at most five seconds: for what the driver does in the background.
+pub async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("not within five seconds: {what}");
 }
