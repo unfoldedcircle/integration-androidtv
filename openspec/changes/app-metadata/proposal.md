@@ -20,7 +20,8 @@ media player's display before the betas.
   the screensaver, and only for identifiers that are well-formed Android package names. The driver
   asks the web page of the app in the Google Play store (`play.google.com`) and reads its name and
   icon address from the page's structured data (schema.org `SoftwareApplication`), then loads the
-  icon from Google's image server (`play-lh.googleusercontent.com`) at 480 × 480 pixels at most.
+  icon from Google's image server (`play-lh.googleusercontent.com`) through the SDK's artwork,
+  which scales it to 480 × 480 and, with integration-rust-sdk#180, asks the server for that size.
   **Google learns the package name of every app looked up and the public address of the user's
   network.** Nothing else is sent: no cookie, no identifier of the TV, the Remote or the user.
 - **The setup says so.** A note next to the option states what is sent to whom, in all 15 languages
@@ -78,7 +79,7 @@ are not touched. M7 reads M3b's option `internet_metadata`, imported from the Py
 not in a backup: `app_names.json` and the SDK's `artwork/`. Both may be deleted at any time. The
 Python driver's `external_cache/` stays where it is, unread, so a rollback finds it.
 
-**New dependencies** (ask first; maintainer decisions 1 and 2 of the design):
+**New dependencies** (decided by the maintainers on 2026-12-17, design Context):
 
 - The SDK features `artwork` and `artwork-download`. Measured on the aarch64 musl release build:
   40 crates more, all MIT, Apache-2.0, BSD-3-Clause, ISC, Zlib, Unlicense or 0BSD alternatives
@@ -101,4 +102,6 @@ Python driver's `external_cache/` stays where it is, unread, so a rollback finds
 
 **Dependencies between changes.** Needs M3c (entity, reducer, updater) and M4 (catalogs, the
 settings page). M6b (Cast media information) is planned in parallel: it owns the media image, M7
-the order of the images (design D8); whichever lands second wires the other's part.
+the order of the images (design D8); whichever lands second wires the other's part. The SDK's
+integration-rust-sdk#180 (images requested from the server at the size the SDK needs) is relied on
+and blocks nothing: until it is in the pinned SDK, icons are loaded at their original size.

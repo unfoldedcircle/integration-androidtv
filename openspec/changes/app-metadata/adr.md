@@ -14,8 +14,9 @@ No ADR is superseded; all nine are in force.
   implementation is merged.
 - docs/adr/0002-rewrite-in-rust-on-the-uc-sdk.md - one lookup service task, reached by a bounded
   channel and a `watch`, no shared map behind a lock (design D6); the SDK's artwork is used as it
-  is; the page request, which the SDK does not cover, is a question to the maintainers, not a
-  workaround (design "What the SDK does not provide", question 2).
+  is, and image sizes are asked of the SDK (integration-rust-sdk#180), not rewritten in the
+  driver; the page request, which the SDK does not cover, was decided by the maintainers on
+  2026-12-17, not worked around (design "What the SDK does not provide").
 - docs/adr/0003-one-sans-io-state-machine-owns-the-connections-of-a-tv.md - applied: the reducer
   of the TV's reports stays the pure part of the device task (item 6) and gains only the package,
   its kind and how its name was found; what the internet adds is merged by a second pure function
@@ -30,7 +31,7 @@ No ADR is superseded; all nine are in force.
   measured 2026-12-17; design CSA, D10).
 - docs/adr/0007-the-release-is-a-static-musl-executable-built-on-arm64.md - checked: the static
   musl build works with the features; the executable grows from 8.33 MB to 10.89 MB (design CSA);
-  maintainer decision 1.
+  enabled by the maintainers' decision of 2026-12-17.
 - docs/adr/0008-a-rebuilt-python-library-is-a-crate-that-tracks-its-parent.md - not applicable:
   `google-play-scraper` is not rebuilt; the driver reads the page's structured data in its own
   way (design D5), and there is no parent to track.

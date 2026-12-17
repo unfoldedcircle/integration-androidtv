@@ -1,7 +1,7 @@
 # Tasks
 
 Order and dependencies. M3c (entity, reducer, updater, hooks) and M4 (catalogs, settings page)
-must be merged first; the maintainer decisions 1–3 of `design.md` must be answered before phase 1.
+must be merged first. The maintainers' decisions of 2026-12-17 are in `design.md` (Context).
 Phases 2, 3 and 4 are independent of each other and can run in parallel worktrees after phase 1.
 Phase 5 needs 2, 3 and 4. Phase 6 is independent of 2–5. The device checks (E) need a pre-release
 with phases 1–6. Phase 7 comes last.
@@ -29,7 +29,7 @@ reaches the internet.
 ## 2. Policy and the page reader (pure)
 
 - [ ] 2.1 Create `src/metadata/policy.rs`: `valid(package)` (design D3) and the pauses (`NotInStore` 7 days, `Failed` 15 minutes; design D7) as functions of the entry and the time; verify with table tests: `com.netflix.ninja`, `a.b`, `A1.b_2` valid; `netflix`, `com..x`, `1com.x`, `com.example.app/.Main`, `com.x?y`, 256 characters, empty not valid; the pause before and after its end for both kinds.
-- [ ] 2.2 Create `src/metadata/page.rs`: the request URL with `hl=en&gl=US` and the escaped package, the reader of design D5 (stream limit 4 MiB, the first `ld+json` element with `@type` `SoftwareApplication`, 64 KiB, name rules, icon host and `=s480`), `Outcome` with its reasons; verify with synthetic fixture pages: found; `\u0026` in the name decoded; two `ld+json` elements of which the second is the application; another `@type` only; no element; invalid JSON; an empty and a 300-character name; an icon on another host, over http, with user information; `=s0-br30` replaced by `=s480`; a body cut in the element; a body over 4 MiB.
+- [ ] 2.2 Create `src/metadata/page.rs`: the request URL with `hl=en&gl=US` and the escaped package, the reader of design D5 (stream limit 4 MiB, the first `ld+json` element with `@type` `SoftwareApplication`, 64 KiB, name rules, icon host; the icon address unchanged), `Outcome` with its reasons; verify with synthetic fixture pages: found; `\u0026` in the name decoded; two `ld+json` elements of which the second is the application; another `@type` only; no element; invalid JSON; an empty and a 300-character name; an icon on another host, over http, with user information; an icon address with `=s0-br30` handed on unchanged; a body cut in the element; a body over 4 MiB.
 - [ ] 2.3 Add `policy.rs` and `page.rs` to `tests/machine_has_no_io.rs`, and property tests (`proptest`) that the reader never panics on any input and never returns a name over 100 characters or an icon off `play-lh.googleusercontent.com`; verify both pass.
 
 ## 3. The kept names
@@ -54,9 +54,10 @@ reaches the internet.
 
 ## 7. Records
 
-- [ ] 7.1 `docs/specs/rust-migration/PLAN.md` §6: the rows "Play Store" (the page's structured data, design D5), "Images" (the SDK's artwork) and "HTTP client" (`reqwest` through the SDK and for the store page) marked as decided by M7; verify by reading the diff.
-- [ ] 7.2 `CHANGELOG.md`: an entry under "Unreleased", "Added": the Rust preview shows the Android TV image and, with the option for app names and icons, the name and icon of apps from the Google Play store, served by the driver; the setup says that the package names of the apps used are sent to Google; verify the entry follows Keep a Changelog and names no file of the source tree.
-- [ ] 7.3 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec deltas, in the same pull request; record the results of E in the pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
+- [ ] 7.1 When integration-rust-sdk#180 (images from well-known servers at the size the SDK needs) is released, move the SDK pin to a revision with it in its own change (as `sdk-update`) and check the icon request: with the fake server of task 5.1, the request for a Play Store icon asks for the size of the SDK's rule (`=s<n>`) and falls back to the original address when that fails; verify the test passes and the design's "What the SDK does not provide" says the dependency is met. Until then the icon is requested at its original size, and nothing else waits for it.
+- [ ] 7.2 `docs/specs/rust-migration/PLAN.md` §6: the rows "Play Store" (the page's structured data, design D5), "Images" (the SDK's artwork) and "HTTP client" (`reqwest` through the SDK and for the store page) marked as decided by M7; verify by reading the diff.
+- [ ] 7.3 `CHANGELOG.md`: an entry under "Unreleased", "Added": the Rust preview shows the Android TV image and, with the option for app names and icons, the name and icon of apps from the Google Play store, served by the driver; the setup says that the package names of the apps used are sent to Google; verify the entry follows Keep a Changelog and names no file of the source tree.
+- [ ] 7.4 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec deltas, in the same pull request; record the results of E in the pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
 
 ## E. Device checks
 
@@ -65,7 +66,7 @@ Not automated. Run by a maintainer on the first pre-release with this change, on
 log at `debug`. Nothing of this change has been verified on a device.
 
 - [ ] E.1 Without the option on any TV: the media-player entity shows the Android TV image on the home screen and in an app; the log shows no request to Google; record the image URL the Remote got (host and port).
-- [ ] E.2 With the option on one TV: open an app the driver's tables do not know; the name changes from the package name to the store's name within a few seconds and the icon is shown; this verifies that the Remote's root certificates are readable (question 3) and that the store's page is understood; record the app and the time it took.
+- [ ] E.2 With the option on one TV: open an app the driver's tables do not know; the name changes from the package name to the store's name within a few seconds and the icon is shown; this confirms that the Remote's root certificates are readable (design D10) and that the store's page is understood; record the app and the time it took.
 - [ ] E.3 With the option: Netflix and YouTube keep the names of the tables and show the store's icon; the home screen and the screensaver show the Android TV image.
 - [ ] E.4 With the option and the Remote's network cut from the internet: an app looked up before shows its name and icon; a new one shows its package name; keys work.
 - [ ] E.5 Restart the driver (or the Remote): the kept apps show their names and icons without a request (log); `app_names.json` and `artwork/` are in the data directory; delete both, restart: the driver starts and looks apps up again.

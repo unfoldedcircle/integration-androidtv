@@ -23,6 +23,15 @@ See proposal.md for why. Constraints:
   the key `settings.internet_metadata`. M6b `cast-media-info` is planned in parallel and owns the
   image of the played media (D-CI-5: its address is passed on, not loaded).
 
+### Decisions of the maintainers (2026-12-17, on #242)
+
+| # | Answer | Where |
+|---|---|---|
+| 1 | Use the SDK's artwork: enable `artwork` and `artwork-download`. It takes the download limits, scaling, cache, serving and fallbacks off the driver; the driver has no download, scaling or cache code of its own for images. | D2, D6, D7 |
+| 2 | `reqwest` as a direct dependency for the store page: yes. | "What the SDK does not provide" |
+| 3 | A custom integration on the Remote can read the system's root certificates: yes. `rustls-platform-verifier` with the system roots stays; no bundled roots. | D10 |
+| 4 | Image sizes come from the SDK: integration-rust-sdk#180 lets the SDK ask well-known image servers (Plex, Jellyfin/Emby, Google's `=s<n>`, YouTube) for the size it needs, with the original URL as fallback. M7 hands the icon URL to the SDK as the page gives it and rewrites no size. Until #180 is in the pinned SDK, icons are requested at their original size. | D4, D5, "What the SDK does not provide", task 7.1 |
+
 ### Current State Analysis
 
 Measured against `rust` at `f378ac6` (#240), the SDK at `3dea021` (the pin,
@@ -90,7 +99,8 @@ YouTube for Android TV, Spotify for Android TV): 1.29–1.34 MB of HTML without 
 `<script type="application/ld+json">` with schema.org `SoftwareApplication` and its `name`
 (`"Netflix"`, `"YouTube for Android TV"`, `"Spotify: Music \u0026 Podcasts"`) and `image`
 (`https://play-lh.googleusercontent.com/<id>`) about 1.14 MB into the page; a package the store
-does not know answers 404. The icon with `=s480` is a 480 × 480 PNG of about 10 KB. The answer
+does not know answers 404. The icon at the address of the page is a 512 × 512 PNG of about
+8 KB (with `=s480`, which #180 would add, a 480 × 480 PNG of about 10 KB). The answer
 sets a cookie (`NID`). No answer depended on the User-Agent.
 
 **The Python driver** (`main` at `7a498bb`), which M7 replaces:
@@ -144,7 +154,7 @@ The import test of M3a (`tests/machine_has_no_io.rs`) is extended to `policy.rs`
 
 ### D2 The SDK's artwork, and the Android TV image
 
-- `ucr-integration` with the features `artwork` and `artwork-download` (maintainer decision 1).
+- `ucr-integration` with the features `artwork` and `artwork-download` (decided 2026-12-17, item 1).
   The integration is built with `ArtworkConfig::new().cache_size_mb(16)`; delivery `Automatic`
   (a URL on the driver's port), `all_sizes` off (the Remote shows the normal image).
 - **16 MB** for icons: an icon at 480 × 480 measured 10 KB as PNG; even at 100 KB, 160 apps fit.
@@ -190,9 +200,11 @@ certificates (D10):
    No cookie is kept or sent (the client has no cookie store; the `NID` cookie Google sets is
    dropped). Redirects are followed at most 3 times and only to `https://play.google.com/…`;
    anything else is a failure.
-2. **The icon**, through the SDK's `ImageRequest` without headers: the `image` of the page with
-   its size suffix replaced by `=s480`, only when it is `https://play-lh.googleusercontent.com/…`
-   (D5). The SDK follows up to 5 redirects (`download.rs:21`).
+2. **The icon**, through the SDK's `ImageRequest` without headers: the `image` of the page as it
+   is, only when it is `https://play-lh.googleusercontent.com/…` (D5). The SDK follows up to 5
+   redirects (`download.rs:21`), scales the image to 480 × 480 and asks Google's image server for
+   that size itself once integration-rust-sdk#180 is in the pinned SDK (item 4); until then the
+   icon is requested at its original size (512 × 512, about 8 KB, CSA).
 
 What Google can learn: the package name of every app looked up, when, and the public address of
 the user's network, which over time is a list of the TV apps used in that household. Nothing
@@ -212,8 +224,8 @@ The source is the page's structured data, not its layout:
   "SoftwareApplication"`; at most **64 KiB** per element.
 - Parse that element with `serde_json`. **Name**: `name`, trimmed, control characters removed,
   cut to **100 characters** at a character boundary, not empty. **Icon**: `image`, accepted only
-  as an https URL on `play-lh.googleusercontent.com` without user information; a `=…` suffix of
-  its last path segment is replaced by `=s480`. A page with a name but no acceptable icon gives
+  as an https URL on `play-lh.googleusercontent.com` without user information, and handed to the
+  SDK unchanged: the size is the SDK's (item 4). A page with a name but no acceptable icon gives
   the name without an icon.
 - **Outcomes** (`page::Outcome`): `Found { name, icon }`; `NotInStore` (HTTP 404, or 410);
   `Failed(reason)` with `Network`, `Timeout`, `Status(code)`, `TooLarge`, `NotUnderstood` (no such
@@ -336,9 +348,9 @@ does (its D10). The label `settings.internet_metadata` stays M4's. Nothing count
 Both HTTP clients, the SDK's and the driver's, are `reqwest` with `rustls-no-provider`: they use
 the process default `aws-lc-rs` that `main.rs:20-26` installs (ADR 0006). Their certificate check
 is `rustls-platform-verifier`, which on Linux reads the system's root certificates
-(`SSL_CERT_FILE`, `SSL_CERT_DIR`, or the usual paths found by `openssl-probe`). Whether a custom
-integration on the Remote can read them is maintainer question 3; without them every lookup
-fails soft (`Network`, logged) and the device check E.2 shows it.
+(`SSL_CERT_FILE`, `SSL_CERT_DIR`, or the usual paths found by `openssl-probe`). A custom integration on
+the Remote can read them (decided 2026-12-17, item 3); no root store is bundled. The device check
+E.2 confirms it.
 
 ### Bounds
 
@@ -362,9 +374,15 @@ fails soft (`Network`, logged) and the device check E.2 shows it.
 
 - **A fetch of a web page.** The SDK downloads images only (`fetch` returns an `Image`). The driver
   takes `reqwest`, the crate and version the SDK's `artwork-download` already builds, as a direct
-  dependency for the one page request (maintainer decision 2). Not a workaround: a general HTTP
+  dependency for the one page request (decided 2026-12-17, item 2). Not a workaround: a general HTTP
   client is not the SDK's scope, and a helper there would serve one driver. *Alternative:* an SDK
   function for text downloads. Rejected for that reason.
+- **Asking an image server for the size the SDK needs** is integration-rust-sdk#180 (open; item
+  4): built-in rules for Plex, Jellyfin/Emby, Google's image servers and YouTube, rules of a driver
+  through a `SizeRule`, the original URL as fallback. M7 relies on it and has no size rule of its
+  own; M6b relies on it for Plex and YouTube images. Until it is in the pinned SDK the icon is
+  loaded at its original size, which for Play Store icons is 512 × 512 and about 8 KB, so nothing
+  waits for it. Task 7.1 pins it and checks the icon request.
 - Everything else is there: loading, scaling, caching and serving icons, the URL per Remote, the
   latest-wins player artwork, the fallback source, the provider check, a read-only text field.
 
@@ -380,7 +398,8 @@ Failure Mode Analysis (files in the data directory, the setup flow, task lifecyc
 - [A page names an icon on another host] → not loaded (D5); the driver never fetches an address
   that is not Google's image server.
 - [No internet, DNS failure, slow network] → 10 s limit, pause; nothing waits for it (D8).
-- [Root certificates missing on the Remote] → every lookup fails soft; question 3, device check E.2.
+- [Root certificates not readable after a firmware change] → every lookup fails soft (`Network`,
+  logged); device check E.2 (item 3 of the maintainers).
 - [A package with characters that change the URL] → not looked up (D3).
 - [Huge or endless body] → 4 MiB, 64 KiB limits.
 - [Damaged, foreign or huge `app_names.json`] → ignored with a `warn`, replaced; the driver starts.
@@ -428,16 +447,6 @@ leaves `app_names.json` and `artwork/` unread.
 
 ## Open Questions
 
-Decisions for the maintainers (the pull request is a draft until they are answered):
-
-1. **Enable the SDK features `artwork` and `artwork-download`?** 40 crates, +2.6 MB executable,
-   +1.3 MB compressed (CSA). `artwork` alone (+26 crates, +1.84 MB) is needed for the Android
-   TV image even without the lookup; `artwork-download` and `reqwest` add 14 crates and 0.72 MB
-   for the icons. Recommended: both; they fit ADR 0006 (checked) and ADR 0007 (measured), so no
-   SDK question is raised.
-2. **`reqwest` 0.13 as a direct dependency** (MIT OR Apache-2.0) for the store page, with the
-   SDK's features; no further crate ("What the SDK does not provide").
-3. **Can a custom integration on the Remote read the system's root certificates** (for example
-   `/etc/ssl/certs/ca-certificates.crt`)? If not, the alternatives are a bundled root store
-   (`webpki-root-certs`, CDLA-Permissive-2.0, which `deny.toml` does not allow yet) or the
-   location the firmware offers; that would be a decision of its own.
+None. The maintainers answered the four points on 2026-12-17 (Context). One dependency remains,
+which blocks nothing: integration-rust-sdk#180 (image sizes from the server); until it is in the
+pinned SDK, icons are loaded at their original size (task 7.1).
