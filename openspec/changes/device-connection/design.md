@@ -42,7 +42,7 @@ Measured against `rust` at `6274256` (#215), the protocol crate of M2 at `feat/p
 **The Rust driver today.** `crates/intg-androidtv/src/main.rs:10-27` starts the integration with
 the metadata and installs the crypto provider; `src/lib.rs:10-29` has the metadata only. No
 devices, no store, no entities. Dependencies (`Cargo.toml:12-16`): `rustls`, `tokio`, `tracing`,
-`ucr-integration` (default features, so in-process mDNS is available as discovery fallback).
+`ucr-integration` (default features).
 
 **The protocol crate after M2** (`crates/androidtv-remote`, PR #216):
 
@@ -299,7 +299,7 @@ a TV that takes the address of another must be found, and 8 reads of at most 10 
 are cheap.
 
 *Alternatives:* a browser that follows the services all the time (the SDK has `browse`). Rejected:
-it keeps `avahi-browse` running for every TV, also when all are connected; the spec defines a
+it keeps a browse of the SDK running for every TV, also when all are connected; the spec defines a
 search after 30 s. Matching on the TXT record: the `bt` entry is the Bluetooth address, not the
 certificate's.
 
@@ -532,9 +532,10 @@ identifier and address are logged, as the Python driver does.
   share), not a blocker; the parity table of D4 catches a drift.
 - **A per-device mark for "needs pairing".** integration-rust-sdk#166 (D-DS-15). The mark is
   stored and drives the 409 answer; nothing on the Remote shows it until the SDK can.
-- **`avahi-browse` in the sandbox of a custom integration** is unverified (ADR 0003, spike S2).
-  The SDK falls back to in-process mDNS (default feature `mdns`), so the search works either way;
-  the device check records which one ran.
+- **mDNS discovery is the SDK's** (decided by the maintainers on 2026-12-17): the driver only
+  calls `Discovery::find`. Whether `avahi-browse` works in the sandbox of a custom integration is
+  an open question of the SDK, which provides a fallback if it does not; M3a neither checks nor
+  chooses the mechanism.
 - Nothing else: `wanted`/`woken`, `set_connection`, the device store with in-place updates,
   discovery with a test provider, and the Remote simulator cover the rest. D-CL-1 (a command that
   ends standby before the TV is connected) is answered 503 by the spec; the SDK makes the device
@@ -569,8 +570,8 @@ shutdown, identities):
   "Not covered"); device checks record what TVs send.
 - [The search takes the address of an identical TV] → Only the certificate identifier counts;
   test with two TVs of one name.
-- [The search finds nothing because avahi is not usable in the sandbox] → In-process mDNS
-  fallback; the attempts continue; device check.
+- [The search finds nothing] → A failed or empty search is an empty result; the attempts
+  continue. How the SDK searches, and its fallback, is the SDK's (2026-12-17).
 - [Searches every 30 s cost battery when a TV is unplugged for hours] → Only while a Remote uses
   the TV (not in standby); 10 s browse; ≤ 8 reads.
 - [The store cannot be written] → Logged; the machine keeps the value; the mark and the address
@@ -632,11 +633,9 @@ need M3b's record type merged (D11). The device checks run on the first build wi
 - **Device checks by the maintainers** on NVIDIA SHIELD, onn and Chromecast with Google TV, on the
   first build with M3c's entity (listed in `tasks.md`): standby and wake of the Remote, the TV
   switched off at the mains, network loss, a new IP address, pairing reset on the TV, a run on a
-  Remote with `avahi-browse` (ADR 0003's run). The multi-day soak is part of gate G2.
+  Remote (ADR 0003's run). The multi-day soak is part of gate G2.
 
 ## Open Questions
 
 - An SDK type for the retry policy (What the SDK does not provide): asked upstream; no change here
   either way.
-- Whether `avahi-browse` works in the sandbox of a custom integration: recorded by the device
-  check; the in-process fallback covers it meanwhile.

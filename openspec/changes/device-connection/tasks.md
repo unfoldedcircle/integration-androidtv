@@ -78,7 +78,7 @@ Google TV version and the Remote's firmware noted in the pull request. The log i
 - [ ] 9.3 Network loss: unplug the TV's network for 5 s and for 60 s: the 5 s case recovers, with "unavailable" only if the immediate attempt fails; the 60 s case starts a search after 30 s (log) and recovers after the network is back.
 - [ ] 9.4 A new IP address: give the TV another address in the router and restart it: the search finds it by its certificate, the address is stored and kept after a restart of the driver.
 - [ ] 9.5 Pairing reset: clear the storage of "Android TV Remote Service" on the TV: the TV is marked as needing pairing, no further attempts in the log, one attempt after the next wake of the Remote, the mark kept after a restart of the driver; record the alert the TV sends.
-- [ ] 9.6 Discovery on the Remote: record whether the search ran through `avahi-browse` or the in-process fallback in the sandbox of a custom integration (ADR 0003, spike S2).
+- [ ] 9.6 Discovery on the Remote: a TV whose address changed is found again through the SDK's discovery (how the SDK searches is its own question, 2026-12-17).
 
 ## 10. Records
 
