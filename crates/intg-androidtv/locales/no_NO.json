@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Dette er verken en IP-adresse eller et vertsnavn.",
+    "no_answer": "Ingen Android TV svarte på {address}. Kontroller adressen, og sørg for at TV-en er slått på."
+  },
+  "attention": {
+    "not_paired": "ikke paret",
+    "pair_again": "par på nytt: TV-en avviste paringen"
+  },
+  "error": {
+    "cancelled": "Paringen ble avbrutt på TV-en.",
+    "client_name": "Navnet på Remote kan ikke vises på TV-en. Sett UC_CLIENT_NAME til et navn med vanlige latinske bokstaver.",
+    "not_found": "TV-en ble ikke funnet. Sørg for at den er slått på og i samme nettverk som Remote.",
+    "other_tv": "En annen TV svarte på denne adressen. Søk på nytt.",
+    "refused": "TV-en avviste paringen.",
+    "timeout": "TV-en svarte ikke. Sørg for at den er slått på, og at ingen gammel paringsdialog er åpen på den.",
+    "unreachable": "Får ikke kontakt med TV-en. Sørg for at den er slått på og i samme nettverk som Remote."
+  },
+  "menu": {
+    "pair_again": "Par en TV på nytt"
+  },
+  "pair": {
+    "code": {
+      "label": "Kode",
+      "note": "Skriv inn koden som vises på {name}.",
+      "title": "Paringskode",
+      "too_many": "For mange feil koder. Start oppsettet på nytt for å få en ny kode.",
+      "wrong": "Dette er ikke koden som vises på {name}. Kontroller den, og skriv den inn på nytt."
+    },
+    "connecting": {
+      "message": "Ber {name} om en paringskode. TV-en må være slått på.",
+      "title": "Kobler til TV-en"
+    },
+    "preparing": {
+      "title": "Forbereder paringen"
+    },
+    "reading": {
+      "message": "Henter modellen og funksjonene til {name}.",
+      "title": "Henter informasjon fra TV-en"
+    }
+  },
+  "restore": {
+    "identity": "Paringen av {name} ({id}) i sikkerhetskopien kan ikke leses. Ingenting ble gjenopprettet."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {{names} ble funnet, men svarte ikke.} other {{names} ble funnet, men svarte ikke.}} Lukk en åpen paringsdialog på TV-en eller start TV-en på nytt, og velg deretter Neste for å søke på nytt."
+  },
+  "settings": {
+    "cast_media_info": "Forhåndsversjon: medieinformasjon fra Google Cast",
+    "cast_volume": "Forhåndsversjon: volum via Google Cast",
+    "internet_metadata": "Forhåndsversjon: appnavn og -ikoner fra internett",
+    "long_press": "Varighet for langt trykk i millisekunder",
+    "long_press_range": "Varigheten for et langt trykk er et heltall fra 500 til 3000.",
+    "preview": "Innstillinger merket «Forhåndsversjon» er nye og kan endres i en senere versjon.",
+    "title": "TV-innstillinger",
+    "voice": "Forhåndsversjon: Google-talekommandoer",
+    "volume_step": "Volumtrinn i prosent (bare volum via Google Cast)",
+    "volume_step_range": "Volumtrinnet er et heltall fra 1 til 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Skriv inn IP-adressen eller vertsnavnet til Android TV-en."
+      },
+      "not_found": {
+        "note": "Slå på TV-en og sørg for at den er i samme nettverk som Remote. Bare TV-er med Android TV Remote Service blir funnet. Velg Neste for å søke på nytt."
+      }
+    }
+  }
+}

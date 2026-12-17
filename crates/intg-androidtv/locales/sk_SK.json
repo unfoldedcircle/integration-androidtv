@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Toto nie je IP adresa ani názov hostiteľa.",
+    "no_answer": "Na adrese {address} neodpovedal žiadny Android TV. Skontrolujte adresu a uistite sa, že televízor je zapnutý."
+  },
+  "attention": {
+    "not_paired": "nespárované",
+    "pair_again": "spárujte znova: televízor odmietol párovanie"
+  },
+  "error": {
+    "cancelled": "Párovanie bolo na televízore zrušené.",
+    "client_name": "Názov zariadenia Remote nemožno zobraziť na televízore. Nastavte UC_CLIENT_NAME na názov z bežných latinských písmen.",
+    "not_found": "Televízor sa nenašiel. Uistite sa, že je zapnutý a v rovnakej sieti ako Remote.",
+    "other_tv": "Na tejto adrese odpovedal iný televízor. Vyhľadajte znova.",
+    "refused": "Televízor odmietol párovanie.",
+    "timeout": "Televízor neodpovedal. Uistite sa, že je zapnutý a nie je na ňom otvorené staré okno párovania.",
+    "unreachable": "Televízor je nedostupný. Uistite sa, že je zapnutý a v rovnakej sieti ako Remote."
+  },
+  "menu": {
+    "pair_again": "Znova spárovať televízor"
+  },
+  "pair": {
+    "code": {
+      "label": "Kód",
+      "note": "Zadajte kód zobrazený na zariadení {name}.",
+      "title": "Kód párovania",
+      "too_many": "Príliš veľa nesprávnych kódov. Spustite nastavenie znova a získajte nový kód.",
+      "wrong": "Toto nie je kód zobrazený na zariadení {name}. Skontrolujte ho a zadajte znova."
+    },
+    "connecting": {
+      "message": "Žiada sa kód párovania od zariadenia {name}. Televízor musí byť zapnutý.",
+      "title": "Pripájanie k televízoru"
+    },
+    "preparing": {
+      "title": "Príprava párovania"
+    },
+    "reading": {
+      "message": "Načítava sa model a funkcie zariadenia {name}.",
+      "title": "Načítavajú sa údaje televízora"
+    }
+  },
+  "restore": {
+    "identity": "Párovanie zariadenia {name} ({id}) v zálohe nemožno prečítať. Nič sa neobnovilo."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {Našlo sa zariadenie {names}, ale neodpovedalo.} few {Našli sa zariadenia {names}, ale neodpovedali.} many {Našli sa zariadenia {names}, ale neodpovedali.} other {Našli sa zariadenia {names}, ale neodpovedali.}} Zatvorte otvorené okno párovania na televízore alebo televízor reštartujte a potom vyberte Ďalej a vyhľadajte znova."
+  },
+  "settings": {
+    "cast_media_info": "Predbežná verzia: informácie o médiách z Google Cast",
+    "cast_volume": "Predbežná verzia: hlasitosť cez Google Cast",
+    "internet_metadata": "Predbežná verzia: názvy a ikony aplikácií z internetu",
+    "long_press": "Trvanie dlhého stlačenia v milisekundách",
+    "long_press_range": "Trvanie dlhého stlačenia je celé číslo od 500 do 3000.",
+    "preview": "Možnosti označené „Predbežná verzia“ sú nové a v neskoršej verzii sa môžu zmeniť.",
+    "title": "Možnosti televízora",
+    "voice": "Predbežná verzia: hlasové príkazy Google",
+    "volume_step": "Krok hlasitosti v percentách (len hlasitosť cez Google Cast)",
+    "volume_step_range": "Krok hlasitosti je celé číslo od 1 do 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Zadajte IP adresu alebo názov hostiteľa zariadenia Android TV."
+      },
+      "not_found": {
+        "note": "Zapnite televízor a skontrolujte, či je v rovnakej sieti ako Remote. Nájdu sa len televízory so službou Android TV Remote Service. Vyberte Ďalej a vyhľadajte znova."
+      }
+    }
+  }
+}

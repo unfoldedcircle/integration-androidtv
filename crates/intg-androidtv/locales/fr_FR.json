@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Ce n'est ni une adresse IP ni un nom d'hôte.",
+    "no_answer": "Aucune Android TV n'a répondu à l'adresse {address}. Vérifiez l'adresse et assurez-vous que le téléviseur est allumé."
+  },
+  "attention": {
+    "not_paired": "non appairé",
+    "pair_again": "à appairer de nouveau : le téléviseur a refusé l'appairage"
+  },
+  "error": {
+    "cancelled": "L'appairage a été annulé sur le téléviseur.",
+    "client_name": "Le nom de la Remote ne peut pas être affiché sur le téléviseur. Définissez UC_CLIENT_NAME avec un nom en lettres latines simples.",
+    "not_found": "Le téléviseur est introuvable. Assurez-vous qu'il est allumé et sur le même réseau que la Remote.",
+    "other_tv": "Un autre téléviseur a répondu à cette adresse. Lancez une nouvelle recherche.",
+    "refused": "Le téléviseur a refusé l'appairage.",
+    "timeout": "Le téléviseur n'a pas répondu. Assurez-vous qu'il est allumé et qu'aucune ancienne demande d'appairage n'y est ouverte.",
+    "unreachable": "Le téléviseur est injoignable. Assurez-vous qu'il est allumé et sur le même réseau que la Remote."
+  },
+  "menu": {
+    "pair_again": "Appairer de nouveau un téléviseur"
+  },
+  "pair": {
+    "code": {
+      "label": "Code",
+      "note": "Saisissez le code affiché sur {name}.",
+      "title": "Code d'appairage",
+      "too_many": "Trop de codes erronés. Relancez la configuration pour obtenir un nouveau code.",
+      "wrong": "Ce n'est pas le code affiché sur {name}. Vérifiez-le et saisissez-le à nouveau."
+    },
+    "connecting": {
+      "message": "Demande d'un code d'appairage à {name}. Le téléviseur doit être allumé.",
+      "title": "Connexion au téléviseur"
+    },
+    "preparing": {
+      "title": "Préparation de l'appairage"
+    },
+    "reading": {
+      "message": "Lecture du modèle et des fonctions de {name}.",
+      "title": "Interrogation du téléviseur"
+    }
+  },
+  "restore": {
+    "identity": "L'appairage de {name} ({id}) dans la sauvegarde est illisible. Rien n'a été restauré."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {{names} a été trouvé mais n'a pas répondu.} other {{names} ont été trouvés mais n'ont pas répondu.}} Fermez une demande d'appairage ouverte sur le téléviseur ou redémarrez-le, puis sélectionnez Suivant pour rechercher à nouveau."
+  },
+  "settings": {
+    "cast_media_info": "Aperçu : informations multimédias de Google Cast",
+    "cast_volume": "Aperçu : volume par Google Cast",
+    "internet_metadata": "Aperçu : noms et icônes des applications depuis Internet",
+    "long_press": "Durée d'un appui long en millisecondes",
+    "long_press_range": "La durée d'un appui long est un nombre entier de 500 à 3000.",
+    "preview": "Les options marquées « Aperçu » sont nouvelles et peuvent changer dans une version ultérieure.",
+    "title": "Options du téléviseur",
+    "voice": "Aperçu : commandes vocales Google",
+    "volume_step": "Pas du volume en pourcentage (volume par Google Cast uniquement)",
+    "volume_step_range": "Le pas du volume est un nombre entier de 1 à 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Saisissez l'adresse IP ou le nom d'hôte de l'Android TV."
+      },
+      "not_found": {
+        "note": "Allumez le téléviseur et vérifiez qu'il est sur le même réseau que la Remote. Seuls les téléviseurs dotés d'Android TV Remote Service sont trouvés. Sélectionnez Suivant pour rechercher à nouveau."
+      }
+    }
+  }
+}

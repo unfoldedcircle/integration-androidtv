@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "This is not an IP address or a host name.",
+    "no_answer": "No Android TV answered at {address}. Check the address and make sure the TV is on."
+  },
+  "attention": {
+    "not_paired": "not paired",
+    "pair_again": "pair again: the TV rejected the pairing"
+  },
+  "error": {
+    "cancelled": "The pairing was cancelled on the TV.",
+    "client_name": "The name of the Remote cannot be shown on the TV. Set UC_CLIENT_NAME to a name in plain Latin letters.",
+    "not_found": "The TV was not found. Make sure it is on and in the same network as the Remote.",
+    "other_tv": "Another TV answered at this address. Search again.",
+    "refused": "The TV refused the pairing.",
+    "timeout": "The TV did not answer. Make sure it is on and no old pairing dialog is open on it.",
+    "unreachable": "The TV could not be reached. Make sure it is on and in the same network as the Remote."
+  },
+  "menu": {
+    "pair_again": "Pair a TV again"
+  },
+  "pair": {
+    "code": {
+      "label": "Code",
+      "note": "Enter the code shown on {name}.",
+      "title": "Pairing code",
+      "too_many": "Too many wrong codes. Start the setup again for a new code.",
+      "wrong": "This is not the code shown on {name}. Check it and enter it again."
+    },
+    "connecting": {
+      "message": "Asking {name} for a pairing code. The TV has to be on.",
+      "title": "Connecting to the TV"
+    },
+    "preparing": {
+      "title": "Preparing the pairing"
+    },
+    "reading": {
+      "message": "Reading the model and the features of {name}.",
+      "title": "Reading the TV"
+    }
+  },
+  "restore": {
+    "identity": "The pairing of {name} ({id}) in the backup cannot be read. Nothing was restored."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {{names} was found but did not answer.} other {{names} were found but did not answer.}} Close an open pairing dialog on the TV or restart the TV, then select Next to search again."
+  },
+  "settings": {
+    "cast_media_info": "Preview: Media information from Google Cast",
+    "cast_volume": "Preview: Volume through Google Cast",
+    "internet_metadata": "Preview: App names and icons from the internet",
+    "long_press": "Long-press duration in milliseconds",
+    "long_press_range": "The long-press duration is a whole number from 500 to 3000.",
+    "preview": "Options marked Preview are new and may change in a later version.",
+    "title": "TV options",
+    "voice": "Preview: Google voice commands",
+    "volume_step": "Volume step in percent (Google Cast volume only)",
+    "volume_step_range": "The volume step is a whole number from 1 to 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Enter the IP address or the host name of the Android TV."
+      },
+      "not_found": {
+        "note": "Turn the TV on and make sure it is in the same network as the Remote. Only TVs with the Android TV Remote Service are found. Select Next to search again."
+      }
+    }
+  }
+}

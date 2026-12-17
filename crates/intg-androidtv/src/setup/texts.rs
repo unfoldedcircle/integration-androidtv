@@ -1,0 +1,324 @@
+//! The driver's texts for the user: one catalog document per language in `locales/`, in ICU
+//! MessageFormat, built into the driver (design D10 of the change setup-flow, SDK ADR 0009).
+//!
+//! The build script lists every document of `locales/`, so a language is added with a file and
+//! without a change of the code. English (`en_US`) is the source; a text a language lacks is
+//! shown in English. The keys the code uses are the constants of [`keys`].
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+use ucr_integration::i18n::{Catalog, CatalogError};
+
+/// The documents of `locales/`: `(language, JSON)`, written by the build script.
+const DOCUMENTS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
+
+/// The driver's catalog: every document of `locales/`. Lay it over the SDK's with
+/// `DeviceSetupFlow::with_texts`; read it once at the start.
+///
+/// # Errors
+///
+/// When a document is not valid JSON or a text not valid ICU MessageFormat. A unit test reads
+/// every document, so a release cannot carry one.
+pub fn catalog() -> Result<Catalog, CatalogError> {
+    let builder = DOCUMENTS
+        .iter()
+        .fold(Catalog::builder(), |builder, (language, json)| {
+            builder.language(*language, *json)
+        });
+    builder.build()
+}
+
+/// The keys of the catalog that the code uses. Every one is in `en_US`.
+pub mod keys {
+    /// No IP address or host name was entered. No parameter.
+    pub const ADDRESS_INVALID: &str = "address.invalid";
+    /// No TV answered at the entered address: `{address}`.
+    pub const ADDRESS_NO_ANSWER: &str = "address.no_answer";
+    /// The reason of a TV without a pairing on the device page.
+    pub const ATTENTION_NOT_PAIRED: &str = "attention.not_paired";
+    /// The reason of a TV that rejected its pairing on the device page.
+    pub const ATTENTION_PAIR_AGAIN: &str = "attention.pair_again";
+    /// The user dismissed the pairing dialog on the TV.
+    pub const ERROR_CANCELLED: &str = "error.cancelled";
+    /// The client name cannot be in a certificate.
+    pub const ERROR_CLIENT_NAME: &str = "error.client_name";
+    /// Pair again did not find the TV.
+    pub const ERROR_NOT_FOUND: &str = "error.not_found";
+    /// Another TV answered at the address of the chosen one.
+    pub const ERROR_OTHER_TV: &str = "error.other_tv";
+    /// The TV refused the pairing or the code.
+    pub const ERROR_REFUSED: &str = "error.refused";
+    /// The TV did not answer in time.
+    pub const ERROR_TIMEOUT: &str = "error.timeout";
+    /// The TV could not be reached.
+    pub const ERROR_UNREACHABLE: &str = "error.unreachable";
+    /// The menu entry "pair again".
+    pub const MENU_PAIR_AGAIN: &str = "menu.pair_again";
+    /// The label of the code field.
+    pub const PAIR_CODE_LABEL: &str = "pair.code.label";
+    /// The note of the code page: `{name}`.
+    pub const PAIR_CODE_NOTE: &str = "pair.code.note";
+    /// The title of the code page.
+    pub const PAIR_CODE_TITLE: &str = "pair.code.title";
+    /// Too many wrong codes.
+    pub const PAIR_CODE_TOO_MANY: &str = "pair.code.too_many";
+    /// A mistyped code: `{name}`.
+    pub const PAIR_CODE_WRONG: &str = "pair.code.wrong";
+    /// The message of the page while the pairing starts: `{name}`.
+    pub const PAIR_CONNECTING_MESSAGE: &str = "pair.connecting.message";
+    /// The title of the page while the pairing starts.
+    pub const PAIR_CONNECTING_TITLE: &str = "pair.connecting.title";
+    /// The title of the page while the identity of a new pairing is made.
+    pub const PAIR_PREPARING_TITLE: &str = "pair.preparing.title";
+    /// The message of the page while the TV is read after the pairing: `{name}`.
+    pub const PAIR_READING_MESSAGE: &str = "pair.reading.message";
+    /// The title of the page while the TV is read after the pairing.
+    pub const PAIR_READING_TITLE: &str = "pair.reading.title";
+    /// A backup whose pairing does not load: `{name}`, `{id}`.
+    pub const RESTORE_IDENTITY: &str = "restore.identity";
+    /// A TV found in the network: `{name}`, `{address}`.
+    pub const SEARCH_LABEL: &str = "search.label";
+    /// TVs announced that did not answer: `{count}` (plural), `{names}`.
+    pub const SEARCH_NO_ANSWER: &str = "search.no_answer";
+    /// The option "media information from Google Cast".
+    pub const SETTINGS_CAST_MEDIA_INFO: &str = "settings.cast_media_info";
+    /// The option "volume through Google Cast".
+    pub const SETTINGS_CAST_VOLUME: &str = "settings.cast_volume";
+    /// The option "app names and icons from the internet".
+    pub const SETTINGS_INTERNET_METADATA: &str = "settings.internet_metadata";
+    /// The long-press duration (M3d).
+    pub const SETTINGS_LONG_PRESS: &str = "settings.long_press";
+    /// A long-press duration out of range (M3d).
+    pub const SETTINGS_LONG_PRESS_RANGE: &str = "settings.long_press_range";
+    /// The note of the settings page about the options marked as preview.
+    pub const SETTINGS_PREVIEW: &str = "settings.preview";
+    /// The title of the settings page.
+    pub const SETTINGS_TITLE: &str = "settings.title";
+    /// The option "voice commands".
+    pub const SETTINGS_VOICE: &str = "settings.voice";
+    /// The volume step.
+    pub const SETTINGS_VOLUME_STEP: &str = "settings.volume_step";
+    /// A volume step out of range.
+    pub const SETTINGS_VOLUME_STEP_RANGE: &str = "settings.volume_step_range";
+    /// The SDK's note of the address page, worded for Android TVs.
+    pub const ADDRESS_NOTE: &str = "setup.devices.address.note";
+    /// The SDK's note of the page "No device found", worded for Android TVs.
+    pub const NOT_FOUND_NOTE: &str = "setup.devices.not_found.note";
+
+    /// Every key above.
+    pub const ALL: &[&str] = &[
+        ADDRESS_INVALID,
+        ADDRESS_NO_ANSWER,
+        ATTENTION_NOT_PAIRED,
+        ATTENTION_PAIR_AGAIN,
+        ERROR_CANCELLED,
+        ERROR_CLIENT_NAME,
+        ERROR_NOT_FOUND,
+        ERROR_OTHER_TV,
+        ERROR_REFUSED,
+        ERROR_TIMEOUT,
+        ERROR_UNREACHABLE,
+        MENU_PAIR_AGAIN,
+        PAIR_CODE_LABEL,
+        PAIR_CODE_NOTE,
+        PAIR_CODE_TITLE,
+        PAIR_CODE_TOO_MANY,
+        PAIR_CODE_WRONG,
+        PAIR_CONNECTING_MESSAGE,
+        PAIR_CONNECTING_TITLE,
+        PAIR_PREPARING_TITLE,
+        PAIR_READING_MESSAGE,
+        PAIR_READING_TITLE,
+        RESTORE_IDENTITY,
+        SEARCH_LABEL,
+        SEARCH_NO_ANSWER,
+        SETTINGS_CAST_MEDIA_INFO,
+        SETTINGS_CAST_VOLUME,
+        SETTINGS_INTERNET_METADATA,
+        SETTINGS_LONG_PRESS,
+        SETTINGS_LONG_PRESS_RANGE,
+        SETTINGS_PREVIEW,
+        SETTINGS_TITLE,
+        SETTINGS_VOICE,
+        SETTINGS_VOLUME_STEP,
+        SETTINGS_VOLUME_STEP_RANGE,
+        ADDRESS_NOTE,
+        NOT_FOUND_NOTE,
+    ];
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use serde_json::Value;
+    use ucr_integration::i18n::{Args, Catalog};
+
+    use super::super::locales;
+    use super::{DOCUMENTS, catalog, keys};
+
+    /// The values for every parameter a text of the catalog has.
+    fn args() -> Args {
+        Args::new()
+            .with("address", "192.0.2.1")
+            .with("count", 2_usize)
+            .with("id", "AABBCCDDEEFF")
+            .with("name", "Living room")
+            .with("names", "Living room, Kitchen")
+    }
+
+    /// The keys of a document, flattened with dots.
+    fn keys_of(json: &str) -> Vec<String> {
+        fn flatten(prefix: &str, value: &Value, out: &mut Vec<String>) {
+            if let Value::Object(object) = value {
+                for (name, value) in object {
+                    let key = if prefix.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{prefix}.{name}")
+                    };
+                    flatten(&key, value, out);
+                }
+            } else {
+                out.push(prefix.to_owned());
+            }
+        }
+        let document: Value = serde_json::from_str(json).expect("JSON");
+        let mut keys = Vec::new();
+        flatten("", &document, &mut keys);
+        keys
+    }
+
+    #[test]
+    fn every_document_of_the_driver_parses() {
+        // Valid JSON and valid ICU MessageFormat in every document, or the build fails.
+        let texts = catalog().expect("every catalog document is valid");
+        assert!(texts.languages().contains(&"en_US"));
+        // Each document alone, so that the failure names it.
+        for (language, json) in DOCUMENTS {
+            let alone = Catalog::builder()
+                .language(*language, *json)
+                .fallback(*language)
+                .build();
+            assert!(alone.is_ok(), "{language}: {:?}", alone.err());
+        }
+    }
+
+    #[test]
+    fn every_text_of_every_document_can_be_made() {
+        // A parameter whose name was changed by a translation parses, but cannot be made: the
+        // Remote would show English. Checked per language for the keys that language has.
+        let texts = catalog().expect("a catalog");
+        for (language, json) in DOCUMENTS {
+            for key in keys_of(json) {
+                let text = texts.format(&key, &args());
+                assert!(
+                    text.get(language).is_some(),
+                    "{key} cannot be made in {language}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_key_the_code_uses_is_in_english() {
+        let english = DOCUMENTS
+            .iter()
+            .find(|(language, _)| *language == "en_US")
+            .map(|(_, json)| keys_of(json))
+            .expect("the English document");
+        for key in keys::ALL {
+            assert!(english.iter().any(|k| k == key), "{key} is not in en_US");
+        }
+    }
+
+    #[test]
+    fn no_answer_is_a_plural_in_english() {
+        let texts = catalog().expect("a catalog");
+        let one = Args::new()
+            .with("count", 1_usize)
+            .with("names", "Living room");
+        let one = texts.format(keys::SEARCH_NO_ANSWER, &one);
+        assert!(
+            one.get("en")
+                .is_some_and(|text| text.starts_with("Living room was found but did not answer.")),
+            "{one:?}"
+        );
+        let three = Args::new()
+            .with("count", 3_usize)
+            .with("names", "Living room, Kitchen, Bedroom");
+        let three = texts.format(keys::SEARCH_NO_ANSWER, &three);
+        assert!(
+            three.get("en").is_some_and(|text| text
+                .starts_with("Living room, Kitchen, Bedroom were found but did not answer.")),
+            "{three:?}"
+        );
+    }
+
+    /// A copy of `locales/` in a directory of its own, removed at the end.
+    struct Copy(PathBuf);
+
+    impl Copy {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "intg-androidtv-locales-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("a directory");
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+            for (_, path) in locales::documents(&source).expect("the catalogs") {
+                let name = path.file_name().expect("a name");
+                std::fs::copy(&path, dir.join(name)).expect("copied");
+            }
+            Self(dir)
+        }
+    }
+
+    impl Drop for Copy {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_document_added_to_the_directory_is_a_language_without_a_code_change() {
+        let copy = Copy::new();
+        std::fs::write(
+            copy.0.join("en_GB.json"),
+            r#"{ "settings": { "title": "TV options (GB)" } }"#,
+        )
+        .expect("written");
+        std::fs::write(copy.0.join("notes.txt"), "not a catalog").expect("written");
+        // What the build script lists, read as the driver reads the list.
+        let listed = locales::documents(&copy.0).expect("listed");
+        assert!(locales::table(&listed).contains("\"en_GB\""));
+        let builder = listed
+            .iter()
+            .fold(Catalog::builder(), |builder, (language, path)| {
+                let json = std::fs::read_to_string(path).expect("a document");
+                builder.language(language.clone(), json)
+            });
+        let texts = builder.build().expect("a catalog");
+        assert!(texts.languages().contains(&"en_GB"));
+        assert_eq!(
+            texts.text(keys::SETTINGS_TITLE).get("en_GB"),
+            Some("TV options (GB)")
+        );
+    }
+
+    #[test]
+    fn a_broken_document_fails() {
+        let broken = Catalog::builder()
+            .language(
+                "en_US",
+                r#"{ "search": { "no_answer": "{count, plural, one {x}}" } }"#,
+            )
+            .build();
+        assert!(broken.is_err());
+        let not_json = Catalog::builder().language("en_US", "{ nope").build();
+        assert!(not_json.is_err());
+    }
+}

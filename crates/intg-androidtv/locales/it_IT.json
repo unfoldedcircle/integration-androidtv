@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Questo non è né un indirizzo IP né un nome host.",
+    "no_answer": "Nessun Android TV ha risposto all'indirizzo {address}. Controlla l'indirizzo e assicurati che il televisore sia acceso."
+  },
+  "attention": {
+    "not_paired": "non associato",
+    "pair_again": "da associare di nuovo: il televisore ha rifiutato l'associazione"
+  },
+  "error": {
+    "cancelled": "L'associazione è stata annullata sul televisore.",
+    "client_name": "Il nome del Remote non può essere mostrato sul televisore. Imposta UC_CLIENT_NAME su un nome in semplici lettere latine.",
+    "not_found": "Televisore non trovato. Assicurati che sia acceso e nella stessa rete del Remote.",
+    "other_tv": "A questo indirizzo ha risposto un altro televisore. Cerca di nuovo.",
+    "refused": "Il televisore ha rifiutato l'associazione.",
+    "timeout": "Il televisore non ha risposto. Assicurati che sia acceso e che non vi sia aperta una vecchia finestra di associazione.",
+    "unreachable": "Il televisore non è raggiungibile. Assicurati che sia acceso e nella stessa rete del Remote."
+  },
+  "menu": {
+    "pair_again": "Associa di nuovo un televisore"
+  },
+  "pair": {
+    "code": {
+      "label": "Codice",
+      "note": "Inserisci il codice mostrato su {name}.",
+      "title": "Codice di associazione",
+      "too_many": "Troppi codici errati. Avvia di nuovo la configurazione per ottenere un nuovo codice.",
+      "wrong": "Questo non è il codice mostrato su {name}. Controllalo e inseriscilo di nuovo."
+    },
+    "connecting": {
+      "message": "Richiesta di un codice di associazione a {name}. Il televisore deve essere acceso.",
+      "title": "Connessione al televisore"
+    },
+    "preparing": {
+      "title": "Preparazione dell'associazione"
+    },
+    "reading": {
+      "message": "Lettura del modello e delle funzioni di {name}.",
+      "title": "Lettura dei dati del televisore"
+    }
+  },
+  "restore": {
+    "identity": "Impossibile leggere l'associazione di {name} ({id}) nel backup. Non è stato ripristinato nulla."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {{names} è stato trovato ma non ha risposto.} other {{names} sono stati trovati ma non hanno risposto.}} Chiudi la finestra di associazione aperta sul televisore o riavvialo, poi seleziona Avanti per cercare di nuovo."
+  },
+  "settings": {
+    "cast_media_info": "Anteprima: informazioni multimediali da Google Cast",
+    "cast_volume": "Anteprima: volume tramite Google Cast",
+    "internet_metadata": "Anteprima: nomi e icone delle app da Internet",
+    "long_press": "Durata della pressione prolungata in millisecondi",
+    "long_press_range": "La durata della pressione prolungata è un numero intero da 500 a 3000.",
+    "preview": "Le opzioni contrassegnate come «Anteprima» sono nuove e potrebbero cambiare in una versione successiva.",
+    "title": "Opzioni del televisore",
+    "voice": "Anteprima: comandi vocali Google",
+    "volume_step": "Passo del volume in percentuale (solo volume tramite Google Cast)",
+    "volume_step_range": "Il passo del volume è un numero intero da 1 a 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Inserisci l'indirizzo IP o il nome host dell'Android TV."
+      },
+      "not_found": {
+        "note": "Accendi il televisore e assicurati che sia nella stessa rete del Remote. Vengono trovati solo i televisori con Android TV Remote Service. Seleziona Avanti per cercare di nuovo."
+      }
+    }
+  }
+}

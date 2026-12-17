@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Dit is geen IP-adres en geen hostnaam.",
+    "no_answer": "Op {address} heeft geen Android TV geantwoord. Controleer het adres en zorg dat de tv aanstaat."
+  },
+  "attention": {
+    "not_paired": "niet gekoppeld",
+    "pair_again": "opnieuw koppelen: de tv heeft de koppeling geweigerd"
+  },
+  "error": {
+    "cancelled": "De koppeling is op de tv geannuleerd.",
+    "client_name": "De naam van de Remote kan niet op de tv worden getoond. Stel UC_CLIENT_NAME in op een naam met gewone Latijnse letters.",
+    "not_found": "De tv is niet gevonden. Zorg dat hij aanstaat en in hetzelfde netwerk zit als de Remote.",
+    "other_tv": "Op dit adres heeft een andere tv geantwoord. Zoek opnieuw.",
+    "refused": "De tv heeft de koppeling geweigerd.",
+    "timeout": "De tv heeft niet geantwoord. Zorg dat hij aanstaat en dat er geen oud koppelvenster op openstaat.",
+    "unreachable": "De tv is niet bereikbaar. Zorg dat hij aanstaat en in hetzelfde netwerk zit als de Remote."
+  },
+  "menu": {
+    "pair_again": "Een tv opnieuw koppelen"
+  },
+  "pair": {
+    "code": {
+      "label": "Code",
+      "note": "Voer de code in die op {name} wordt getoond.",
+      "title": "Koppelcode",
+      "too_many": "Te veel verkeerde codes. Start de installatie opnieuw voor een nieuwe code.",
+      "wrong": "Dit is niet de code die op {name} wordt getoond. Controleer hem en voer hem opnieuw in."
+    },
+    "connecting": {
+      "message": "{name} wordt om een koppelcode gevraagd. De tv moet aanstaan.",
+      "title": "Verbinden met de tv"
+    },
+    "preparing": {
+      "title": "Koppeling voorbereiden"
+    },
+    "reading": {
+      "message": "Model en functies van {name} worden opgevraagd.",
+      "title": "Tv uitlezen"
+    }
+  },
+  "restore": {
+    "identity": "De koppeling van {name} ({id}) in de back-up kan niet worden gelezen. Er is niets hersteld."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {{names} is gevonden, maar heeft niet geantwoord.} other {{names} zijn gevonden, maar hebben niet geantwoord.}} Sluit een open koppelvenster op de tv of start de tv opnieuw op, en kies daarna Volgende om opnieuw te zoeken."
+  },
+  "settings": {
+    "cast_media_info": "Preview: media-informatie van Google Cast",
+    "cast_volume": "Preview: volume via Google Cast",
+    "internet_metadata": "Preview: app-namen en -pictogrammen van internet",
+    "long_press": "Duur van lang indrukken in milliseconden",
+    "long_press_range": "De duur van lang indrukken is een geheel getal van 500 tot 3000.",
+    "preview": "Opties met ‘Preview’ zijn nieuw en kunnen in een latere versie veranderen.",
+    "title": "Tv-opties",
+    "voice": "Preview: Google-spraakopdrachten",
+    "volume_step": "Volumestap in procenten (alleen volume via Google Cast)",
+    "volume_step_range": "De volumestap is een geheel getal van 1 tot 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Voer het IP-adres of de hostnaam van de Android TV in."
+      },
+      "not_found": {
+        "note": "Zet de tv aan en controleer of hij in hetzelfde netwerk zit als de Remote. Alleen tv's met de Android TV Remote Service worden gevonden. Kies Volgende om opnieuw te zoeken."
+      }
+    }
+  }
+}

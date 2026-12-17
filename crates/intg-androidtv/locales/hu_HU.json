@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Ez se nem IP-cím, se nem gépnév.",
+    "no_answer": "A(z) {address} címen nem válaszolt Android TV. Ellenőrizd a címet, és győződj meg róla, hogy a tévé be van kapcsolva."
+  },
+  "attention": {
+    "not_paired": "nincs párosítva",
+    "pair_again": "párosítsd újra: a tévé elutasította a párosítást"
+  },
+  "error": {
+    "cancelled": "A párosítást megszakították a tévén.",
+    "client_name": "A Remote neve nem jeleníthető meg a tévén. Állítsd az UC_CLIENT_NAME értékét egy egyszerű latin betűs névre.",
+    "not_found": "A tévé nem található. Győződj meg róla, hogy be van kapcsolva, és ugyanazon a hálózaton van, mint a Remote.",
+    "other_tv": "Ezen a címen egy másik tévé válaszolt. Keress újra.",
+    "refused": "A tévé elutasította a párosítást.",
+    "timeout": "A tévé nem válaszolt. Győződj meg róla, hogy be van kapcsolva, és nincs nyitva rajta régi párosítási ablak.",
+    "unreachable": "A tévé nem érhető el. Győződj meg róla, hogy be van kapcsolva, és ugyanazon a hálózaton van, mint a Remote."
+  },
+  "menu": {
+    "pair_again": "Tévé újbóli párosítása"
+  },
+  "pair": {
+    "code": {
+      "label": "Kód",
+      "note": "Add meg a(z) {name} képernyőjén megjelenő kódot.",
+      "title": "Párosítási kód",
+      "too_many": "Túl sok hibás kód. Indítsd újra a beállítást egy új kódért.",
+      "wrong": "Ez nem a(z) {name} képernyőjén megjelenő kód. Ellenőrizd, és add meg újra."
+    },
+    "connecting": {
+      "message": "Párosítási kód kérése a(z) {name} eszköztől. A tévének bekapcsolva kell lennie.",
+      "title": "Csatlakozás a tévéhez"
+    },
+    "preparing": {
+      "title": "A párosítás előkészítése"
+    },
+    "reading": {
+      "message": "A(z) {name} modelljének és funkcióinak lekérdezése.",
+      "title": "A tévé adatainak lekérdezése"
+    }
+  },
+  "restore": {
+    "identity": "A(z) {name} ({id}) párosítása nem olvasható a mentésben. Semmi sem lett visszaállítva."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {A keresés megtalálta ezt: {names}, de nem válaszolt.} other {A keresés megtalálta ezeket: {names}, de nem válaszoltak.}} Zárd be a tévén nyitva lévő párosítási ablakot, vagy indítsd újra a tévét, majd válaszd a Tovább gombot az újbóli kereséshez."
+  },
+  "settings": {
+    "cast_media_info": "Előzetes: médiainformációk a Google Castból",
+    "cast_volume": "Előzetes: hangerő a Google Caston keresztül",
+    "internet_metadata": "Előzetes: alkalmazásnevek és -ikonok az internetről",
+    "long_press": "A hosszú gombnyomás időtartama ezredmásodpercben",
+    "long_press_range": "A hosszú gombnyomás időtartama 500 és 3000 közötti egész szám.",
+    "preview": "Az „Előzetes” jelölésű beállítások újak, és egy későbbi verzióban megváltozhatnak.",
+    "title": "A tévé beállításai",
+    "voice": "Előzetes: Google hangparancsok",
+    "volume_step": "Hangerőlépés százalékban (csak a Google Cast hangerejéhez)",
+    "volume_step_range": "A hangerőlépés 1 és 50 közötti egész szám."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Add meg az Android TV IP-címét vagy gépnevét."
+      },
+      "not_found": {
+        "note": "Kapcsold be a tévét, és győződj meg róla, hogy ugyanazon a hálózaton van, mint a Remote. Csak az Android TV Remote Service szolgáltatást futtató tévék találhatók meg. Válaszd a Tovább gombot az újbóli kereséshez."
+      }
+    }
+  }
+}

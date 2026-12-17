@@ -19,14 +19,14 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 
 ## 0. Start
 
-- [ ] 0.1 Record the maintainers' answer on the client name's wording in `design.md` (D4 and "Decisions for the maintainers"); verify `design.md` holds it.
+- [x] 0.1 Record the maintainers' answer on the client name's wording in `design.md` (D4 and "Decisions for the maintainers"); verify `design.md` holds it.
 
 ## 1. The catalog
 
-- [ ] 1.1 Add `locales/en_US.json` with every key of design D10 (ICU MessageFormat, `search.no_answer` as a plural), from the Python texts (`src/setup_flow.py` on `main`) and `driver.json`, and the two library keys `setup.devices.not_found.note` and `setup.devices.address.note` worded for Android TVs; verify by 1.4's test.
+- [x] 1.1 Add `locales/en_US.json` with every key of design D10 (ICU MessageFormat, `search.no_answer` as a plural), from the Python texts (`src/setup_flow.py` on `main`) and `driver.json`, and the two library keys `setup.devices.not_found.note` and `setup.devices.address.note` worded for Android TVs; verify by 1.4's test.
 - [ ] 1.2 Add a catalog for every other language of the pinned SDK (`da_DK`, `de_CH`, `de_DE`, `es_ES`, `fi_FI`, `fr_FR`, `hu_HU`, `it_IT`, `nl_NL`, `no_NO`, `pl_PL`, `pt_PT`, `sk_SK`, `sv_SE` at `3dea021`) with every key of `en_US`, the two library notes included: German and French from the Python texts where they exist (the French "Action" label corrected), every other text an initial translation; list the translated keys in the pull request as "initial, for review in the translation service"; verify by 1.4's test and by a native-language read of German by a maintainer.
-- [ ] 1.3 Extend `build.rs` to write the list of every `locales/*.json` into the build (as the SDK's `locales.rs`) with `cargo:rerun-if-changed=locales`, and `src/setup/texts.rs` to build the `Catalog` from it; verify with a test that a document added to a temporary copy of the list is a language of the catalog, without a code change.
-- [ ] 1.4 Unit tests in `src/setup/texts.rs`, run by CI: every catalog document of the driver parses (`Catalog::builder().build()` succeeds: valid JSON, valid ICU MessageFormat); every key the code uses is in `en_US`; `search.no_answer` formats for one and for three TVs in English; verify the tests pass and fail when a document is made invalid. No test checks the number of languages or of keys per language.
+- [x] 1.3 Extend `build.rs` to write the list of every `locales/*.json` into the build (as the SDK's `locales.rs`) with `cargo:rerun-if-changed=locales`, and `src/setup/texts.rs` to build the `Catalog` from it; verify with a test that a document added to a temporary copy of the list is a language of the catalog, without a code change.
+- [x] 1.4 Unit tests in `src/setup/texts.rs`, run by CI: every catalog document of the driver parses (`Catalog::builder().build()` succeeds: valid JSON, valid ICU MessageFormat); every key the code uses is in `en_US`; `search.no_answer` formats for one and for three TVs in English; verify the tests pass and fail when a document is made invalid. No test checks the number of languages or of keys per language.
 
 ## 2. The client name
 

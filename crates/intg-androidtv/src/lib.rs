@@ -8,6 +8,7 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 pub mod device;
+pub mod setup;
 pub mod store;
 pub mod version;
 
