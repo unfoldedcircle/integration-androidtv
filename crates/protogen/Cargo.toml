@@ -1,7 +1,7 @@
 [package]
 name = "protogen"
 version = "0.1.0"
-description = "Generates the protobuf types of androidtv-remote"
+description = "Generates the protobuf types of androidtv-remote and google-cast"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

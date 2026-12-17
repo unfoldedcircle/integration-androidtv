@@ -11,6 +11,20 @@
 //! documentation follows with the layers.
 
 pub mod error;
+pub mod framing;
+pub mod message;
+
+/// Generated protobuf types. Regenerate with `cargo run -p protogen`.
+#[allow(missing_docs, clippy::all)]
+pub mod proto {
+    /// Messages of the Cast channel, `cast_channel.proto`.
+    ///
+    /// `CastMessage` and its enumerations have no derived `Debug`: the crate's own, in
+    /// [`crate::message`], leaves the payload out (design D14).
+    pub mod cast_channel {
+        include!("proto/cast_channel.rs");
+    }
+}
 
 pub use error::{Error, ErrorKind};
 
