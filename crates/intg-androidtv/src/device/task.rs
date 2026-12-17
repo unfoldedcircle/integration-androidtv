@@ -615,7 +615,11 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 let id = ReplyId(self.next_reply);
                 self.replies.insert(id, reply);
                 let now = Instant::now().into_std();
-                let effects = self.sequencer.submit(id, Run::from(command), now);
+                let effects = match command {
+                    Command::Hold(run) => self.sequencer.hold(id, run, now),
+                    Command::Release(entity) => self.sequencer.release_entity(id, &entity, now),
+                    command => self.sequencer.submit(id, Run::from(command), now),
+                };
                 self.follow.extend(effects);
                 None
             }
@@ -983,8 +987,10 @@ async fn send<R: TvRequests>(requests: &R, command: Command) -> Result<(), Comma
     let sent = match command {
         Command::Key { key, direction } => requests.key(key, direction).await,
         Command::LaunchApp(app) => requests.launch_app(app).await,
-        // The sequencer never sends a run as a step.
-        Command::Run(_) => return Err(CommandError::Failed(ErrorKind::InvalidRequest)),
+        // The sequencer never sends a run, a hold or a release as a step.
+        Command::Run(_) | Command::Hold(_) | Command::Release(_) => {
+            return Err(CommandError::Failed(ErrorKind::InvalidRequest));
+        }
     };
     sent.map_err(|failed| match failed.kind() {
         // The connection ended before the command was handed to the TV.
