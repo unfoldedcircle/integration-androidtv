@@ -22,7 +22,7 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 ## 0. Start
 
 - [x] 0.1 Record the maintainers' decisions on the plan (2026-12-17) in the pull request and set ADR 0009 to "Accepted" in `docs/adr/0009-…md` and `docs/adr/README.md`; verified in this plan's pull request.
-- [ ] 0.2 Before phase 6: confirm that #170 is released in the SDK and name the revision in `design.md` D9; verify the revision is in the design.
+- [x] 0.2 Before phase 6: confirm that #170 is released in the SDK and name the revision in `design.md` D9; verify the revision is in the design.
 
 ## 1. `atv-probe key --hold`
 

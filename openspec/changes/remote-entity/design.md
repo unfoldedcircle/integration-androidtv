@@ -423,6 +423,18 @@ already do with `repeat` and `delay`.
 **M3d is implemented after integration-rust-sdk#170 is available in the SDK** (decided by the
 maintainers on 2026-12-17): one implementation, no fallback path for held buttons.
 
+**Available since SDK `3dea021b08fd033d1c21ff5b0b890275b0fd94d7`** (integration-rust-sdk#177,
+2026-12-17), the pinned revision from then on. What it provides, against this design:
+`Remote::with_press_and_hold()` gives the entity the feature `stop_send`; the handler gets one
+`RemoteCommand::Hold` and exactly one `RemoteCommand::Release { reason }` per held button, and
+`RemoteCommand::Stop` for a `stop_send` while nothing is held. The release reasons are those of
+this design plus `Removed` (the entity is removed while held): it ends the long press like any
+other reason. A release runs before any other command of the device's lane, and a `Hold` whose
+hold ended while it waited is not passed on and gets no `Release`. **The UI still sends a tap at
+the press of a physical button** before the hold (remote-ui#127): until the UI changes, a held
+button reaches the TV as a short press, then the long press. The device check of the hold records
+whether a TV acts on that tap.
+
 **What the Remote sends** (checked in the code, comment on #170):
 
 - Core 0.88.2 forwards `send_cmd` with `press: true` (with `delay` and `hold` removed) and
