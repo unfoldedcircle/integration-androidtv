@@ -1285,3 +1285,57 @@ async fn the_log_holds_no_code_no_secret_no_key_and_no_audio() {
         "the voice messages are logged by kind:\n{log}"
     );
 }
+
+/// The voice transport as `atv-probe voice` uses it: the search key, "voice begin", the payloads
+/// in the sizes of the spec scenario "50000 bytes", and "voice end", in that order.
+#[tokio::test]
+async fn a_voice_search_reaches_the_tv_in_order_and_in_pieces() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (mut wire, session) = voice_session(&tv, &identity).await;
+    let start = session.start_voice(Duration::from_secs(1));
+    let serve = async {
+        let search = wire.next().await.expect("search key").expect("valid");
+        assert_eq!(
+            search.remote_key_inject.map(|k| k.key_code),
+            Some(
+                KeyCode::from(androidtv_remote::proto::remote::RemoteKeyCode::KeycodeSearch)
+                    .value()
+            )
+        );
+        wire.send(RemoteMessage {
+            remote_voice_begin: Some(RemoteVoiceBegin {
+                session_id: 5,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("send");
+        let answer = wire.next().await.expect("voice begin").expect("valid");
+        assert_eq!(answer.remote_voice_begin.map(|b| b.session_id), Some(5));
+    };
+    let (id, ()) = tokio::join!(start, serve);
+    let id = id.expect("starts");
+    session
+        .send_voice(id, bytes::Bytes::from(vec![0x11; 50_000]))
+        .await
+        .expect("audio");
+    session.end_voice(id).await.expect("ends");
+    let mut sizes = Vec::new();
+    loop {
+        let msg = wire.next().await.expect("message").expect("valid");
+        if let Some(payload) = msg.remote_voice_payload {
+            assert_eq!(payload.session_id, 5);
+            sizes.push(payload.samples.len());
+        } else {
+            assert_eq!(
+                msg.remote_voice_end.map(|e| e.session_id),
+                Some(5),
+                "voice end follows the audio"
+            );
+            break;
+        }
+    }
+    assert_eq!(sizes, vec![20_480, 20_480, 9_040]);
+}

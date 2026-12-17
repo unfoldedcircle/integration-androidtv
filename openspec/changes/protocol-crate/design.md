@@ -407,6 +407,7 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
 | Voice sessions per connection | 1 | `InvalidRequest` (`VoiceBusy`) |
 | Voice start | caller's limit, default 2 s | Start fails with a timeout, no session left |
 | Voice payload | 20,480 bytes; last piece filled to 8,192 | Split; filled |
+| Closing the connection | 1 s for the graceful TLS close | The connection is dropped. Added while implementing: a TV that stopped reading kept the task forever in the graceful close |
 
 ## Risks / Trade-offs
 
@@ -468,3 +469,31 @@ removed only when the new core passes the existing tests.
 - A late "voice begin" after a timed-out start (FMA above): M5 with the device test of D-VA-2.
 - D-RP-1 stays open: whether any TV needs CBC suites, finite-field DHE, renegotiation or an RSA
   key under 2048 bits.
+
+## Deviations found while implementing
+
+Recorded with task 9.2; none changes behaviour a user, a Remote or a TV observes, so the spec
+delta stays as it is.
+
+- **Error kind `RequestTimedOut`** for a voice start the TV does not answer (D7 table).
+- **Closing has a limit of 1 s** (bounds table): the graceful TLS close of a connection the TV no
+  longer reads hung the task. The stalled-write test found it.
+- **An alert after "remote start" is tested in the core only.** A simulated TV built on `rustls`
+  cannot be made to send a fatal alert on demand once the session runs; the core's table tests
+  cover the classification, and the layer passes the error it reads through unchanged. Before
+  "remote start" the simulated TV refuses the client certificate, which makes `rustls` send a
+  real alert, and the layer test checks it.
+- **The pairing core** reports `Paired` without the TV's certificate: the layer already holds it.
+  A code given while the pairing does not wait for one is refused as `InvalidCode`.
+- **The session core** counts a message as written when it emits it, as the parent does; the
+  layer reports nothing extra. A second end of a voice session answers `Ok` and sends nothing.
+  Silence before "remote start" ends as `Timeout` (Unreachable), not `Idle`. Requests after the
+  end fail as `Lost`.
+- **`futures-util` left the crate** with the codec, besides `tokio-util`. `Error::from_io` is
+  public, so `atv-probe` can name an alert.
+- **`atv-probe` has no simulated TV of its own.** Its own logic is unit-tested (the WAV reader, the
+  text of a refusal); the voice transport it uses is checked in order against the crate's
+  simulated TV (`a_voice_search_reaches_the_tv_in_order_and_in_pieces`).
+- **The log test installs a process-wide subscriber**: a subscriber for one thread missed events
+  whose call sites other tests registered first.
+- **The no-I/O check of the core stops at the `#[cfg(test)]` line**: tests may read the clock.

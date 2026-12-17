@@ -137,11 +137,13 @@ dependencies = [
 
 [[package]]
 name = "atv-probe"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "androidtv-remote",
+ "bytes",
  "clap",
  "mdns-sd 0.23.0",
+ "rustls",
  "thiserror",
  "tokio",
  "tracing",

@@ -1,6 +1,6 @@
 [package]
 name = "atv-probe"
-version = "0.1.0"
+version = "0.2.0"
 description = "Tests whether an Android TV works with the protocol client of the driver"
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytes = { workspace = true }
 androidtv-remote = { workspace = true }
 clap = { workspace = true }
 mdns-sd = { workspace = true }
@@ -15,6 +16,9 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros", "io-std", "io-util", "time", "fs"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["fmt", "ansi", "std"] }
+
+[dev-dependencies]
+rustls = { workspace = true }
 
 [lints]
 workspace = true

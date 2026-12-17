@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 _Changes in the next release_
 
 ### Added
+- `atv-probe` 0.2.0: the `voice` command sends a spoken search from a WAV file and reports how long the TV takes to begin the voice session; `tls` names the TLS alert with which a TV refuses an unknown identity.
 - Preview of the Rust rewrite: an archive `Android TV (Rust preview)` (`androidtv_rs`) for every change of the `rust` branch, installable next to the Python driver. It starts and presents itself; it has no TV support yet.
 
 ### Changed
