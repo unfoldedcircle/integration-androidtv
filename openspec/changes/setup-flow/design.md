@@ -334,20 +334,14 @@ are not needed to choose.
   German and French Python texts are the starting point of those two (the wrong French label,
   `src/setup_flow.py:251`, corrected). Every text of every other language is translated as part
   of M4's implementation: an initial translation, marked for review in the translation service
-  once the catalogs are registered there (maintainer point 3). English is the fallback only for
+  once the catalogs are registered there (maintainer point 2). English is the fallback only for
   a text of a language the Remote or the SDK adds after a release, until the next release.
-- **The CI test.** A unit test compares the languages of the pinned SDK's library catalog
-  (`Catalog::library()`) with the driver's catalogs and fails when the SDK has a language the
-  driver has no catalog for; and fails when a catalog lacks a key of `en_US`, has a key `en_US`
-  does not have, or differs in a placeholder. A new language in an SDK bump or a missing key
-  fails the build, not a Remote.
 - **The SDK's texts** are kept, except two notes the driver words for Android TVs, in all 15
   languages (`with_texts` replaces a library text only in the languages of the driver's
   catalog, so a language without it would show the library's generic note):
   `setup.devices.not_found.note` (turn the TV on, same network, the Android TV Remote Service)
   and `setup.devices.address.note` (the IP address or host name of the TV).
-- **Keys of the driver** (English shown in the catalog, not here): `intro.title`, `intro.label`,
-  `intro.text`, `description`; `search.label` (`{name} [{address}]`), `search.no_answer`
+- **Keys of the driver** (English shown in the catalog, not here): `search.label` (`{name} [{address}]`), `search.no_answer`
   (plural over the TVs that did not answer, with their names); `address.no_answer`,
   `address.invalid`; `pair.connecting.title`, `pair.connecting.message`, `pair.code.title`,
   `pair.code.note`, `pair.code.label`, `pair.code.wrong`, `pair.code.too_many`,
@@ -359,14 +353,10 @@ are not needed to choose.
   `settings.internet_metadata`, `settings.voice`, `settings.long_press`,
   `settings.long_press_range`. Entity names the driver adds get their keys from the change that
   adds the entity (`entity.remote` M3d, `entity.voice` M5); the catalog is theirs to extend.
-- **`driver.json`** (open, see "Decisions for the maintainers"): the Remote reads the
-  introduction and the description from the archive's `driver.json`, before the driver runs, and
-  the SDK has nothing that writes them from a catalog. Proposed: the driver's catalog is the
-  source of the texts of `driver.json` (description, the title and note of the introduction) and
-  of the label of `uc.expert` (the SDK's `setup.devices.advanced.label`); a unit test compares
-  `driver.json` with what the catalogs give and fails when they differ, and the same test
-  rewrites the file when run with `UPDATE_DRIVER_JSON=1`. `DriverMetadata` keeps reading
-  `driver.json` as today. An SDK issue asks for a helper all drivers can use.
+- **`driver.json`** is the driver's own file (decided by the maintainers, 2026-12-17). M4 writes
+  its texts there directly: the description, the title and note of the introduction and the
+  label of `uc.expert`, in the languages M4 ships. `DriverMetadata` keeps reading `driver.json`
+  as today. Nothing checks how many languages a text has.
 
 ### D11 Backup and restore
 
@@ -455,7 +445,6 @@ pairing starts; an address only at debug.
 
 | Gap | Resolution |
 |---|---|
-| Writing the texts of `driver.json` (introduction, description, the label of `uc.expert`) from a catalog | **Maintainer decision** (below): a driver-side check and rewrite as proposed in D10, and an SDK issue for a helper every driver can use |
 | A place for more than name and identifier in the device page's label | Not needed (D9); no issue |
 | An early end of a search when all devices answered | Not possible to know with mDNS; the full 10 s stay (D-DD-1); no issue |
 
@@ -465,15 +454,10 @@ the backup note (#168), `with_texts`, `with_log_level`, `MenuAction::for_device`
 
 ### Decisions for the maintainers
 
-1. **The texts of `driver.json` from the catalog** (D10). Proposed: the catalog is their source; a
-   unit test compares `driver.json` with it and rewrites it with `UPDATE_DRIVER_JSON=1`; an SDK
-   issue asks for a helper. Alternatives: (a) wait for the SDK before M4's implementation;
-   (b) keep `driver.json` written by hand in all 15 languages, which breaks "a language is
-   added by changing a catalog only" for the introduction. The answer changes task 6.3 only.
-2. **The wording of the preview's client name** (D4): ` (Rust preview)` after the host name, as
+1. **The wording of the preview's client name** (D4): ` (Rust preview)` after the host name, as
    the driver's name in the preview archive. Any other suffix works the same; the answer changes
    one constant and the spec delta's scenario.
-3. **Registering the driver's catalogs with the translation service** (D10), where the initial
+2. **Registering the driver's catalogs with the translation service** (D10), where the initial
    translations of M4 are reviewed. Not blocking: M4 ships all 15 languages either way.
 
 ## Risks / Trade-offs
@@ -523,9 +507,8 @@ Failure Mode Analysis (pairing and identities, the setup flow, files of the conf
   message naming `UC_CLIENT_NAME`; test.
 - [A catalog document is broken] → a unit test reads every document; the release cannot carry
   one.
-- [A text missing in a language, or an SDK bump that adds a language] → the CI test fails the
-  build; no release has a language with a missing text. A language the Remote adds between
-  releases shows English until the next release (`driver-runtime`).
+- [A text missing in a language] → the SDK gives the English text for it and logs a warning
+  (SDK ADR 0009); nothing checks the number of languages.
 - [An initial translation is wrong] → marked for review in the translation service; a
   correction is a change of a catalog only.
 - [A panic in the setup] → the SDK catches it as an error of the flow (unwinding; the workspace
@@ -550,9 +533,8 @@ entries on the TV's list of paired remotes.
   "A reconfiguration offers the available actions" is not touched by another open change.
 - **Verification target.**
   - Unit tests: client name (env, host name, suffix, ASCII), settings form and values (ranges,
-    expert only, voice left out), the attention texts, the catalogs (every SDK language has one,
-    every key of `en_US` in each, valid ICU, the same placeholders), `driver.json` against the
-    catalogs.
+    expert only, voice left out), the attention texts, every catalog document of the driver
+    parses (valid JSON and ICU MessageFormat), every key the code uses is in `en_US`.
   - The Remote simulator runs a setup in `pl_PL` and `it_IT` and finds the driver's pages in that
     language, with no English text of the driver.
   - Setup tests with the SDK's `SetupScript` against a `SimulatedTv` that pairs and the SDK's

@@ -1,7 +1,7 @@
 # Tasks
 
-**Prerequisites.** The maintainers' answers to design "Decisions for the maintainers" (1 changes
-task 6.3, 2 changes the constant of 2.1). Phases 1–5 need M3a and M3b (merged) and nothing of
+**Prerequisites.** The maintainers' answer to the wording of the client name (design "Decisions
+for the maintainers" 1; it changes the constant of 2.1). Phases 1–5 need M3a and M3b (merged) and nothing of
 M3c. Phase 6 needs phases 1–5. Phase 7 needs **M3c merged** (a completed setup offers its
 media-player entity); if M3d's record member `long_press_ms` is merged by then, task 4.2 adds its
 field, otherwise M3d's implementation adds it to this page. Phase 8 (device checks) needs the
@@ -19,14 +19,14 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 
 ## 0. Start
 
-- [ ] 0.1 Record the maintainers' answers to design "Decisions for the maintainers" in `design.md` (D4, D10 and that section) and, if the SDK is to provide the `driver.json` helper, file the SDK issue and name it in D10; verify `design.md` holds the answers.
+- [ ] 0.1 Record the maintainers' answer on the client name's wording in `design.md` (D4 and "Decisions for the maintainers"); verify `design.md` holds it.
 
 ## 1. The catalog
 
 - [ ] 1.1 Add `locales/en_US.json` with every key of design D10 (ICU MessageFormat, `search.no_answer` as a plural), from the Python texts (`src/setup_flow.py` on `main`) and `driver.json`, and the two library keys `setup.devices.not_found.note` and `setup.devices.address.note` worded for Android TVs; verify by 1.4's test.
 - [ ] 1.2 Add a catalog for every other language of the pinned SDK (`da_DK`, `de_CH`, `de_DE`, `es_ES`, `fi_FI`, `fr_FR`, `hu_HU`, `it_IT`, `nl_NL`, `no_NO`, `pl_PL`, `pt_PT`, `sk_SK`, `sv_SE` at `3dea021`) with every key of `en_US`, the two library notes included: German and French from the Python texts where they exist (the French "Action" label corrected), every other text an initial translation; list the translated keys in the pull request as "initial, for review in the translation service"; verify by 1.4's test and by a native-language read of German by a maintainer.
 - [ ] 1.3 Extend `build.rs` to write the list of every `locales/*.json` into the build (as the SDK's `locales.rs`) with `cargo:rerun-if-changed=locales`, and `src/setup/texts.rs` to build the `Catalog` from it; verify with a test that a document added to a temporary copy of the list is a language of the catalog, without a code change.
-- [ ] 1.4 Unit tests in `src/setup/texts.rs`, run by CI: every document reads (`Catalog::builder().build()` succeeds); every language of the pinned SDK's library catalog has a driver catalog; every key the code uses is in `en_US`; every catalog has exactly the keys of `en_US` (missing and extra ones listed); each placeholder of a key is the same in every language; `search.no_answer` formats for one and for three TVs in each language; verify the tests pass, fail when a key is removed from `pl_PL`, and fail when a catalog file is removed (as an SDK bump with a new language would).
+- [ ] 1.4 Unit tests in `src/setup/texts.rs`, run by CI: every catalog document of the driver parses (`Catalog::builder().build()` succeeds: valid JSON, valid ICU MessageFormat); every key the code uses is in `en_US`; `search.no_answer` formats for one and for three TVs in English; verify the tests pass and fail when a document is made invalid. No test checks the number of languages or of keys per language.
 
 ## 2. The client name
 
@@ -52,7 +52,7 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 
 - [ ] 6.1 Add `src/setup/mod.rs` with `TvSetup` (`discover`, `pair`, `settings_form`, `apply_settings`, `menu_actions`, `action`, `attention` mapping `Tv::attention` to the catalog's reasons, `check_restore` mapping `check_backup` to `InvalidInput` with `restore.identity`, `merge` = `Tv::merge`) and the flow of design D1 (`with_texts`, `with_log_level` with the driver's targets); verify with unit tests: `attention` gives the reason for `NotPaired` and `PairingRejected` and `None` otherwise; `check_restore` names the TV and its identifier and contains no PEM text.
 - [ ] 6.2 Wire the flow in `src/main.rs` (the log handle of `logging::init`, the store's `devices()`, the catalog) and export the module from `src/lib.rs`; verify the driver starts with `cargo run` and a Remote simulator test sees a setup.
-- [ ] 6.3 `driver.json`: add the checkbox `uc.expert` to the introduction and take the texts of the introduction, the description and the checkbox's label from the catalogs as the maintainers decided (design D10, task 0.1); with the proposed answer, a unit test that compares `driver.json` with the catalogs and rewrites it with `UPDATE_DRIVER_JSON=1`; verify the test fails when a catalog text changes and passes after the rewrite, and that `tools/package.sh` still writes identifier, name and version.
+- [ ] 6.3 `driver.json`: add the checkbox `uc.expert` to the introduction and write the texts of the introduction, the description and the checkbox's label there in the languages M4 ships (design D10); verify the existing metadata test reads it and `tools/package.sh` still writes identifier, name and version.
 - [ ] 6.4 Add `tests/setup_flow.rs` with the Remote simulator, `SimulatedTv`s and the SDK's test discovery provider: a first setup pairs a TV and stores it with the defaults and no settings page; the advanced first setup shows the settings page and stores its values; add hides a configured TV; configure changes the options without a pairing code and the device task gets the change; remove ends the TV's task and its device; reset pairs a third TV and leaves only it; an aborted reset leaves both TVs; the menu offers add, remove, pair again, reset in a normal setup and also configure, back up, restore and the log level in the advanced setup; a marked TV is listed as `! <name> (<id>): <reason>` and preselected for pair again; backup shows the TVs with their identities and changes nothing; restore replaces the TVs and a restored TV connects without pairing; a backup with a broken key is refused naming the TV and changes nothing; a restored TV without an identity is marked "not paired"; the log level page is offered; a setup in `pl_PL` and one in `it_IT` show every page, the driver's pages and texts included, in that language with no English text of the driver.
 
 ## 7. With M3c

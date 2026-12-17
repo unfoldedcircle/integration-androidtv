@@ -44,10 +44,9 @@ reasons and the check of a backup (change `sdk-update`).
   backup whose pairing does not load is refused with the TV named and nothing changed.
 - **The log level** in the advanced setup, as `driver-runtime` already requires.
 - **Texts in every language of the Remote** (D-DS-6, #9): one catalog per language the SDK
-  offers (15 at `3dea021`), each with every text, in ICU MessageFormat, built into the driver;
-  a CI test fails the build when the SDK has a language without a catalog or a catalog lacks a
-  key. The texts of `driver.json` (the introduction with the checkbox of the advanced setup, the
-  description) come from the same catalogs (open decision, design D10).
+  offers (15 at `3dea021`), each with every text, in ICU MessageFormat, built into the driver.
+  `driver.json` holds its own texts (the introduction with the checkbox of the advanced setup,
+  the description), written there directly.
 
 ## Capabilities
 
@@ -73,8 +72,7 @@ None.
 - **Code.** A new module `crates/intg-androidtv/src/setup/` (the `DeviceSetup` of the driver, the
   search, the pairing conversation, the settings page, the client name, the texts); the catalogs
   in `crates/intg-androidtv/locales/`; `build.rs` (the catalogs into the binary); `main.rs` (the
-  flow, the log level); `driver.json` (the introduction with `uc.expert`, its texts from the
-  catalog); `crates/fake-tv` (a simulated TV that pairs). M3a's device module and M3b's store are
+  flow, the log level); `driver.json` (the introduction with `uc.expert` and its texts); `crates/fake-tv` (a simulated TV that pairs). M3a's device module and M3b's store are
   used through their existing seams (`TvStore::devices`, `Tv::merge`, `Tv::attention`,
   `check_backup`, `TvNetwork`); M3a's device task is not changed.
 - **Integration API.** `setup_driver`, `set_driver_user_data`, `driver_setup_change` (pages,
