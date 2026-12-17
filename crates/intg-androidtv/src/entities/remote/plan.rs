@@ -17,7 +17,7 @@ use std::time::Duration;
 use androidtv_remote::keycode::{Direction, KeyCode};
 
 use crate::device::commands::{AnswerWhen, Command, EntityId, Run, SameKey, Step};
-use crate::entities::plan::plan;
+use crate::entities::plan::{plan, plan_for};
 use crate::entities::resolve::{BUILT_IN_NAMES, Resolved, resolve};
 use crate::entities::state::PlayerState;
 use crate::profiles::Profile;
@@ -43,6 +43,9 @@ pub struct Tv<'a> {
     pub state: &'a PlayerState,
     /// The long-press duration of the TV.
     pub long_press: Duration,
+    /// The TV's volume step in percent while "Google Cast volume" is enabled, `None` without it
+    /// (design D5 of the change cast-media-info): a volume command then goes through Google Cast.
+    pub cast_volume: Option<u8>,
 }
 
 /// What a command of the remote entity asks for.
@@ -162,7 +165,9 @@ fn steps_of(name: &str, hold: Duration, tv: Tv<'_>) -> Result<Vec<Step>, Refused
     let unknown = || Refused::Unknown(name.to_owned());
     match resolve_name(tv.profile, name).ok_or_else(unknown)? {
         Named::Command(resolved) => {
-            let steps = plan(resolved, tv.state, tv.long_press).steps().to_vec();
+            let steps = plan_for(resolved, tv.state, tv.long_press, tv.cast_volume)
+                .steps()
+                .to_vec();
             match holdable(resolved, &steps) {
                 Some(key) if !hold.is_zero() => Ok(long_press(key, hold)),
                 _ => Ok(steps),
@@ -257,9 +262,10 @@ pub enum Held {
 pub fn plan_hold(name: &str, tv: Tv<'_>, entity: &EntityId) -> Result<Held, Refused> {
     let unknown = || Refused::Unknown(name.to_owned());
     let held = match resolve_name(tv.profile, name).ok_or_else(unknown)? {
-        Named::Command(resolved) => {
-            holdable(resolved, plan(resolved, tv.state, tv.long_press).steps())
-        }
+        Named::Command(resolved) => holdable(
+            resolved,
+            plan_for(resolved, tv.state, tv.long_press, tv.cast_volume).steps(),
+        ),
         Named::Long(_) => None,
     };
     if let Some(key) = held {
@@ -342,6 +348,7 @@ mod tests {
             profile,
             state: &state,
             long_press,
+            cast_volume: None,
         };
         let request = Request {
             names: &names,
@@ -701,6 +708,7 @@ mod tests {
             profile: &shield,
             state: &state,
             long_press: LONG_PRESS_DEFAULT,
+            cast_volume: None,
         };
         assert_eq!(
             plan_hold("CURSOR_ENTER", tv, &entity()),
@@ -727,5 +735,64 @@ mod tests {
             plan_hold("MAKE_COFFEE", tv, &entity()),
             Err(Refused::Unknown("MAKE_COFFEE".to_owned()))
         );
+    }
+
+    #[test]
+    fn with_google_cast_volume_a_volume_command_is_a_cast_request_and_never_held() {
+        use crate::device::commands::VolumeChange;
+
+        let shield = shipped("NVIDIA_SHIELD.json");
+        let state = state();
+        let tv = Tv {
+            profile: &shield,
+            state: &state,
+            long_press: LONG_PRESS_DEFAULT,
+            cast_volume: Some(5),
+        };
+        let volume = |change, name| {
+            Step::Send(Command::Volume {
+                change,
+                key: key(name),
+            })
+        };
+        let up = volume(VolumeChange::Up(5), "VOLUME_UP");
+        // Repeated, and with a `hold` that does not apply: each repetition is one request.
+        let names = ["VOLUME_UP".to_owned()];
+        let request = Request {
+            names: &names,
+            single: true,
+            repeat: 3,
+            delay: Some(MS(100)),
+            hold: MS(500),
+        };
+        let run = plan_send(&request, tv, &entity()).expect("planned");
+        let sent: Vec<&Step> = run
+            .steps()
+            .iter()
+            .filter(|step| matches!(step, Step::Send(_)))
+            .collect();
+        assert_eq!(sent, [&up, &up, &up]);
+        // A held volume button is carried out once.
+        let Ok(Held::Once(held)) = plan_hold("VOLUME_UP", tv, &entity()) else {
+            panic!("once");
+        };
+        assert_eq!(held.steps(), [up]);
+        assert_eq!(held.answer(), AnswerWhen::Started);
+        let Ok(Held::Once(mute)) = plan_hold("MUTE_TOGGLE", tv, &entity()) else {
+            panic!("once");
+        };
+        assert_eq!(
+            mute.steps(),
+            [volume(VolumeChange::MuteToggle, "VOLUME_MUTE")]
+        );
+        // Without the option the key is held, as before.
+        let keys = Tv {
+            cast_volume: None,
+            ..tv
+        };
+        assert!(matches!(
+            plan_hold("VOLUME_UP", keys, &entity()),
+            Ok(Held::Key(_))
+        ));
     }
 }
