@@ -2,6 +2,10 @@
 # a pre-release with it (packaging-release; ADR 0007; design D4, D5, D9 of the change
 # rust-workspace). The archive is a static aarch64-unknown-linux-musl executable built natively
 # on a hosted arm64 runner.
+#
+# The tag path: the maintainers push a tag v<version> on a commit of rust whose
+# crates/intg-androidtv/Cargo.toml has that version (CONTRIBUTING.md). The build fails when they
+# differ, and until the cutover when the tag is not a pre-release (-alpha.N, -beta.N, -rc.N).
 ---
 name: "Build"
 
@@ -44,6 +48,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Test the version script
+        run: tools/test-build-version.sh
+
       - name: Version
         id: version
         env:
@@ -52,6 +59,18 @@ jobs:
           version=$(tools/build-version.sh "$TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version: $version"
+
+      # The archive of a tag carries the preview identifier androidtv_rs, so its version is a
+      # pre-release until the cutover (packaging-release).
+      - name: A tag is a pre-release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          case "$VERSION" in
+            *-*) ;;
+            *) echo "::error::$GITHUB_REF_NAME is not a pre-release: until the cutover a tag of the Rust driver is -alpha.N, -beta.N or -rc.N"; exit 1 ;;
+          esac
 
       - name: The toolchain image matches rust-toolchain.toml
         run: |
@@ -113,13 +132,39 @@ jobs:
           name: uc-intg-androidtv-${{ needs.build.outputs.version }}-aarch64
           path: dist
 
+      - name: The archive matches its hash file
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          ls -l
+          grep -q " uc-intg-androidtv-$VERSION-aarch64.tar.gz\$" uc-intg-androidtv.hash \
+            || { echo "::error::The hash file does not name the archive of $VERSION"; exit 1; }
+          sha256sum -c uc-intg-androidtv.hash
+
+      # The notes list the changes since the previous tag of the driver: the previous pre-release,
+      # or for the first one the last Python release that rust shares with main.
+      - name: Previous tag
+        id: previous
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$GITHUB_SHA^" 2>/dev/null || true)
+          echo "tag=$previous" >> "$GITHUB_OUTPUT"
+          echo "Previous tag: ${previous:-none}"
+
+      # The tag must exist (the workflow never creates one), and the release is never marked
+      # "Latest", so the releases of the Python driver stay as they are.
       - name: Create the pre-release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.build.outputs.version }}
+          PREVIOUS: ${{ steps.previous.outputs.tag }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag \
             --prerelease \
+            --latest=false \
             --title "Android TV (Rust preview) $VERSION" \
+            --notes "A pre-release of the Rust rewrite of the Android TV integration. It installs as the custom integration \"Android TV (Rust preview)\" next to the Python driver and does not replace it. Install uc-intg-androidtv-$VERSION-aarch64.tar.gz; uc-intg-androidtv.hash holds its SHA-256." \
+            ${PREVIOUS:+--notes-start-tag "$PREVIOUS"} \
             --generate-notes

@@ -86,6 +86,23 @@ At this point we will review the PR and give constructive feedback.
 This is a time for discussion and improvements, and making the necessary changes will be required before we can
 merge the contribution.
 
+### Pre-releases of the Rust driver (maintainers)
+
+Every change of `rust` builds an archive (workflow "Build"). A pre-release is made with a tag:
+
+1. Set the version in `crates/intg-androidtv/Cargo.toml`, for example `0.20.0-alpha.1`
+   (`0.20.0-alpha.N`, `-beta.N` or `-rc.N` until the cutover), run `cargo check` so `Cargo.lock`
+   follows, and merge it into `rust`.
+2. Tag that commit of `rust` with the same version and a `v`, and push the tag:
+    ```shell
+    git tag v0.20.0-alpha.1 <commit> && git push origin v0.20.0-alpha.1
+    ```
+
+The "Build" run of the tag fails when the tag is not the version of `Cargo.toml`, is not a
+pre-release or is not on `rust`. Otherwise it publishes a GitHub pre-release with the archive and
+`uc-intg-androidtv.hash`. `tools/build-version.sh v0.20.0-alpha.1` checks a tag before it is
+pushed. `tools/git-tag.py` is the Python driver's and reads `driver.json`, not `Cargo.toml`.
+
 ### Feedback :speech_balloon:
 
 There are a few different ways to provide feedback:
