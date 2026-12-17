@@ -318,7 +318,7 @@ All questions are answered (§8a and below). Third round (2026-12-15):
 |---|---|---|
 | Q14 | Rust pre-releases pair under a **distinct client name** (hostname + suffix) while the driver id is distinct. | With a distinct id the Rust driver has its own config directory and must pair itself; #39 showed a second pairing under the same client name invalidates the first. S1 verifies on Shield and Chromecast that both pairings coexist. At cutover the client name reverts to the Python driver's, so imported identities stay valid. |
 | Q15 | Upgrade path is tested with **fixtures plus one release candidate under the real id**. | The legacy import (`config.json` + PEM) only runs under the `androidtv` id, so parallel-installed pre-releases cannot exercise it. The RC is part of gate G2. |
-| Q16 | Pre-release driver id **`androidtv_rs`**, name **"Android TV (Rust preview)"**. | Set in M1; switched in M8. |
+| Q16 | Pre-release driver id **`androidtv_rs`**, name **"Android TV (Preview)"** (was "Android TV (Rust preview)" until 2026-12-17: a user does not know what Rust is; the client name for pairing is `<host> (Preview)`, M4). | Set in M1; switched in M8. |
 | Q17 | Versions **`0.20.0-alpha.N`**, **`-beta.N`**, **`-rc.N`**, final **`0.20.0`**. | Fits the 20-character archive limit. |
 
 From the review of the baseline (2026-12-15):

@@ -78,7 +78,7 @@ read.
 The packaging writes into the archive's copy:
 - `version` (the build version, D4);
 - `release_date`;
-- `driver_id` `androidtv_rs` and the name `Android TV (Rust preview)` (the new pre-release
+- `driver_id` `androidtv_rs` and the name `Android TV (Preview)` (the new pre-release
   requirement).
 
 The executable reports the same version: a build script passes the build version (D4) to the
@@ -207,7 +207,7 @@ commit. The Python driver's `build.yml` is not in that commit and does not run, 
 - [The generated licence list changes with every dependency bump] → CI says which file to
   regenerate. One command, documented in `CONTRIBUTING.md`.
 - [A tag `v0.20.0-…` is mistaken for a Python release] → The version range does not overlap
-  (Python 0.10.x), and the pre-release flag and title say "Rust preview".
+  (Python 0.10.x), and the pre-release flag and title say "Preview".
 - [`target-cpu=cortex-a55` produces an executable a Remote cannot run] → Production builds use
   it today; the device check of the first archive confirms it.
 - [The archive installs but the Remote shows the wrong identifier or version] → The packaging
@@ -224,7 +224,7 @@ Verification target:
 - CI: all checks on the pull request, and the archive as an artifact;
 - **device check by a maintainer on a Remote 3 and a Remote Two**:
   - install the archive of the implementation PR;
-  - it starts and is listed as `Android TV (Rust preview)` with the build version, next to the
+  - it starts and is listed as `Android TV (Preview)` with the build version, next to the
     Python driver;
   - the log export shows its start lines;
   - memory from the Remote's process list, to compare with ADR 0007's measurements.

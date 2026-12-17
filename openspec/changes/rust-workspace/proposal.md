@@ -32,7 +32,7 @@ and ADRs 0006 and 0007 decide the parts M1 implements.
   - Packed into the archive the `packaging-release` spec defines.
   - The version comes from `Cargo.toml`: at most 20 characters, checked against the tag.
 - **Pre-release packaging.** Until the cutover, the archive's `driver.json` gets the identifier
-  `androidtv_rs` and the name "Android TV (Rust preview)", so it installs next to the Python
+  `androidtv_rs` and the name "Android TV (Preview)", so it installs next to the Python
   driver. Versions `0.20.0-alpha.N`, `-beta.N`, `-rc.N`.
 - **CI** for pull requests and pushes to `rust`:
   - format, lint, tests, dependency checks, header check;
