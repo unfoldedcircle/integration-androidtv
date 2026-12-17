@@ -2,7 +2,9 @@
 
 Evidence for the requirements this change adds. The Python driver is `main` at `7a498bb`;
 PR 90 is at `ba37423`; the SDK is `integration-rust-sdk` at `b4295f0`; the API draft is core-api
-branch `feat/remote-press-and-hold` (last commit 2025-09-04). Both Apple TV integrations are
+branch `feat/remote-press-and-hold` (last commit 2025-09-04); the press-and-hold interface is
+integration-rust-sdk#170 and its comment (core 0.88.2, UI 0.89.0). Rows marked **Needs SDK #170**
+move to a follow-up change if #170 is not available when M3d is implemented (design D9). Both Apple TV integrations are
 reference only (MPL-2.0; see `design.md`, Current State Analysis).
 
 ## remote-entity
@@ -25,4 +27,7 @@ reference only (MPL-2.0; see `design.md`, Current State Analysis).
 | A remote command does not outlive the connection | `command-mapping` "The result of a command tells whether it was sent" (nothing is stored to be sent later) | New (design D7) |
 | The remote entity proposes a button mapping | PR 90 `src/const.py` `REMOTE_BUTTONS_MAPPING`; Apple TV `remote.py:27-46`; SDK `PhysicalButton` | New (design D10) |
 | The remote entity proposes pages without words | PR 90 `REMOTE_UI_PAGES` (digits; invalid `remote.send` command); `driver-runtime` (texts in every language); SDK `entity/ui.rs:250` (one text) | New (design D11) |
-| The press mode of a held button is not offered | SDK `entity/remote.rs:255` (`stop_send` → 501); API draft not released | Deferred (design D9) |
+| A held button holds the key on the TV | #91, #98, #23; core 0.88.2 and UI 0.89.0 (`press: true` from the remote screen and page buttons; comment on integration-rust-sdk#170); SDK #170 `Hold` | **Needs SDK #170**; new (design D9) |
+| A hold ends when nobody keeps it | API draft (mandatory stop conditions: `stop_send`, WebSocket closed, standby, 300 ms); SDK #170 `Release` reasons; ADR 0009 item 3 (another command of the TV) | **Needs SDK #170**; new (design D7, D9) |
+| A held command that is not one key is sent once | Profile actions of `command-mapping` "Key press actions"; design D8 | **Needs SDK #170**; new (design D9) |
+| A release stops a repeated command | UI 0.89.0 sends `stop_send` without parameters at every release, also from the activity screen; comment on #170 (consequence 1, 2) | **Needs SDK #170** and an answer on #170 that `stop_send` without a `Hold` reaches the driver (design D9); new |

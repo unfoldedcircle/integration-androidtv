@@ -223,8 +223,8 @@ when the first key press cannot be sent. A failure after the first press SHALL e
 
 The driver SHALL send the commands of all entities of a TV in the order they arrive. A command
 that arrives while a remote command is carried out SHALL be sent after the last key press of that
-command, unless it replaces it. A waiting command the Remote no longer waits for SHALL NOT be
-sent.
+command, unless it replaces it or the command is a held button. A waiting command the Remote no
+longer waits for SHALL NOT be sent.
 
 #### Scenario: Media-player command during a repetition
 
@@ -257,9 +257,9 @@ at the pace of the earlier one, without a burst of presses.
 
 ### Requirement: A started long press is always ended
 
-When a command that holds a key is ended before its hold time is over, because no Remote uses the
-TV any longer, the TV is removed or the driver stops, the driver SHALL send the end of the long
-press before it closes the connection. A key SHALL NOT be held after the end of a command.
+When a command or a held button that holds a key ends early, because no Remote uses the TV any
+longer, the TV is removed or the driver stops, the driver SHALL send the end of the long press
+before it closes the connection. A key SHALL NOT be held after the end of a command or a hold.
 
 #### Scenario: The Remote enters standby during a hold
 
@@ -330,13 +330,80 @@ digits only, because the Remote takes one text for every language.
 - **WHEN** the Remote reads the options of the remote entity
 - **THEN** a page holds icon buttons for `SETTINGS`, `SEARCH` and `INFO`, and no button with a word on it
 
-### Requirement: The press mode of a held button is not offered
+### Requirement: A held button holds the key on the TV
 
-The driver SHALL answer the command `stop_send` of the remote entity with "not implemented". A
-`send_cmd` SHALL be carried out with its `repeat`, `delay` and `hold`, whatever other parameters
-it has.
+While the user holds a button of the remote entity on a screen of the Remote that reports a held
+button, the driver SHALL send the start of a long press of its key once, and the end of the long
+press when the hold ends. The requests the Remote sends to keep the hold alive SHALL NOT send
+anything more. A hold SHALL last as long as the user holds the button.
 
-#### Scenario: Stop sending
+#### Scenario: Held enter key on the remote screen
 
-- **WHEN** the Remote sends `stop_send` to the remote entity
-- **THEN** the result is "not implemented" and nothing is sent
+- **WHEN** the user holds `CURSOR_ENTER` on the remote screen of the Remote for 3 seconds
+- **THEN** one start of a long press of `KEYCODE_DPAD_CENTER` is sent
+- **AND** its end is sent when the user lets the button go
+
+#### Scenario: A long hold
+
+- **WHEN** the user holds `FAST_FORWARD` on the remote screen for 20 seconds
+- **THEN** the TV receives one long press of `KEYCODE_MEDIA_FAST_FORWARD` that lasts 20 seconds
+
+#### Scenario: Not connected
+
+- **GIVEN** the connection to the TV is being established
+- **WHEN** the user holds a button of the remote entity
+- **THEN** the result is "service unavailable" and nothing is sent, also not at the release
+
+### Requirement: A hold ends when nobody keeps it
+
+The driver SHALL send the end of a held button's long press when the Remote reports the release,
+when no request keeps the hold alive for 300 milliseconds, when the Remote disconnects or enters
+standby, when another command for the TV arrives, and when the driver stops. Another command SHALL
+be sent after the end.
+
+#### Scenario: Release
+
+- **GIVEN** the user holds `CURSOR_RIGHT` on the remote screen
+- **WHEN** the user lets the button go
+- **THEN** the end of the long press is sent
+
+#### Scenario: The release is lost
+
+- **GIVEN** a held button whose release never reaches the driver
+- **WHEN** 300 milliseconds pass without a request that keeps the hold alive
+- **THEN** the end of the long press is sent
+
+#### Scenario: Another command during a hold
+
+- **GIVEN** the user holds `VOLUME_DOWN` on the remote screen
+- **WHEN** the Remote sends `cursor_up` to the media-player entity of the same TV
+- **THEN** the end of the volume-down long press is sent, then `KEYCODE_DPAD_UP`
+
+### Requirement: A held command that is not one key is sent once
+
+When the user holds a button whose command does not resolve to one short key press, the driver
+SHALL carry out the command once at the start of the hold, as `send_cmd` would, and SHALL send
+nothing at its end.
+
+#### Scenario: Profile action held
+
+- **GIVEN** the profile maps `HOME_LONG` to key `HOME` with action `LONG`
+- **WHEN** the user holds `HOME_LONG` on the remote screen for 3 seconds
+- **THEN** one long press of `KEYCODE_HOME` of 0.8 seconds is sent
+
+### Requirement: A release stops a repeated command
+
+When the Remote reports the release of a button while a `send_cmd` of the remote entity is still
+repeating, the driver SHALL send nothing more of that command. A release while nothing is held or
+repeated SHALL be answered "ok".
+
+#### Scenario: Held button on the activity screen
+
+- **GIVEN** the user holds `VOLUME_DOWN` on a screen that sends `send_cmd` with `repeat: 4` while the button is held
+- **WHEN** the user lets the button go
+- **THEN** no volume-down press is sent after the release reached the driver
+
+#### Scenario: Release with nothing held
+
+- **WHEN** the Remote sends `stop_send` to the remote entity and nothing is held
+- **THEN** the result is "ok" and nothing is sent

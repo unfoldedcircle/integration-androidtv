@@ -14,7 +14,8 @@ No ADR is superseded; all eight are in force.
   implementation is merged.
 - docs/adr/0002-rewrite-in-rust-on-the-uc-sdk.md - the entity is built on the SDK's `remote`
   kind; runs live in the TV's task, reached through its channel (design D7); what the SDK lacks
-  (the press mode, texts per language on pages) is raised, not worked around (design D9, D11).
+  (press-and-hold: SDK #170; texts per language on pages) is raised, not worked around (design
+  D9, D11).
 - docs/adr/0003-one-sans-io-state-machine-owns-the-connections-of-a-tv.md - applied: the
   sequencer is a pure part owned by the device task, next to the machine and the reducer; every
   key still passes the machine's gate (item 1); the task routes and executes and holds no policy
@@ -34,14 +35,17 @@ No ADR is superseded; all eight are in force.
 
 - docs/adr/0009-the-device-task-sequences-the-key-presses-of-a-tv.md - every command of a TV
   passes one pure sequencer in its device task; one run at a time in arrival order, an identical
-  `send_cmd` replaces the rest of the active one; a started long press is ended by the task,
-  never by a handler. Proposed; accepted with the merge of this plan.
+  `send_cmd` replaces the rest of the active one, a command during a held button ends the hold
+  first; the SDK's `Hold`/`Release` (integration-rust-sdk#170) are inputs of the same sequencer;
+  a started long press is ended by the task, never by a handler. Proposed.
 
 ## Notes
 
 ADR 0009 binds beyond this change: M3c's `LONG` and `DOUBLE_CLICK` actions (recommended to become
-runs), M5's voice commands (they pass the same sequencer as a run of one step), and a later
-change for the press mode of the API. Its number assumes no other open plan claims 0009 first; at
+runs), M5's voice commands (they pass the same sequencer as a run of one step), and press-and-hold
+through the SDK's `Hold` and `Release` (#170), in this change or its follow-up.
+
+Its number assumes no other open plan claims 0009 first; at
 the time of writing none does (`gh pr list`, 2026-12-17).
 
 Tactical choices stay in `design.md`: the bounds (50 names, 100 presses, 8 s), the default pause

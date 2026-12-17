@@ -32,6 +32,14 @@ Rust driver: every Android TV gets a remote entity in addition to its media-play
     the command is ended early (standby of the Remote, removal of the TV, shutdown);
   - bounds: at most 50 commands in a sequence, 100 key presses and 8 seconds per command; a
     command over a bound is answered "bad request" and nothing is sent.
+- **Press-and-hold of a button, on the SDK's `Hold` and `Release`** (integration-rust-sdk#170):
+  a button held on the remote screen or a page holds the key on the TV as one native long press
+  until it is released; the hold ends at the release, after 300 ms without a keep-alive, when the
+  Remote goes away, when another command for the TV arrives, and at shutdown. The entity
+  advertises `stop_send` once the SDK offers it. Until then, and on the activity screen, which
+  sends no `press`, a held button is the old repeat mode handled by the replacement rule above.
+  If #170 is not available when M3d is implemented, M3d ships without it and these requirements
+  move to a follow-up change (design D9).
 - **A default button mapping and two default pages** (navigation and functions with icons; the
   digits), which the user can change on the Remote, as for any remote entity.
 - **`atv-probe key --hold <ms>`**, so that testers without the driver can check how a TV handles a
@@ -40,9 +48,8 @@ Rust driver: every Android TV gets a remote entity in addition to its media-play
 - **The migration plan** gets the row M3d `remote-entity` after M3c and no longer lists the remote
   entity and press-and-hold as out of scope.
 
-Not in this change: the "press" mode of the Integration API (`press`, `stop_send`, a hold for as
-long as the user holds the button), which is a draft of the API and not in the SDK (design D9);
-starting apps by remote commands; text input.
+Not in this change: guessing a held button from the `repeat: 4` stream; starting apps by remote
+commands; text input.
 
 ## Capabilities
 
@@ -50,8 +57,8 @@ starting apps by remote commands; text input.
 
 - `remote-entity`: the remote entity of a TV — its identifier, name, features and state, its
   simple commands, default button mapping and pages, how `on`, `off`, `toggle`, `send_cmd` and
-  `send_cmd_sequence` are carried out (repeat, delay, native hold), the order of a TV's commands,
-  and the bounds and results of a command.
+  `send_cmd_sequence` are carried out (repeat, delay, native hold), press-and-hold of a button and
+  its release, the order of a TV's commands, and the bounds and results of a command.
 
 ### Modified Capabilities
 
@@ -66,8 +73,11 @@ model `uc_api` 0.24.0): `available_entities` with a `remote` entity and its opti
 `simple_commands`, `button_mapping` and `user_interface`; `entity_command` with `on`, `off`,
 `toggle`, `send_cmd` and `send_cmd_sequence` and their parameters `command`, `sequence`,
 `repeat`, `delay`, `hold`; `entity_change` with `state`. Results 200, 400, 409 and 503 as the
-media-player entity uses them; the SDK's 408 for a command that waited too long. The press mode of
-the API draft (core-api branch `feat/remote-press-and-hold`) is not used.
+media-player entity uses them; the SDK's 408 for a command that waited too long. Press-and-hold:
+the feature `stop_send`, `send_cmd` with `press: true` and `stop_send` without parameters, which
+core 0.88.2 forwards to an entity with that feature (allowed since core 0.63) and UI 0.89.0 sends
+from the remote screen and page buttons; received through the SDK's `Hold` and `Release` of
+integration-rust-sdk#170 (core-api draft `feat/remote-press-and-hold`).
 
 **Stored data and upgrades.** Nothing new is stored: no option, no member in the stored TV. The
 identifier is new: the Python driver never offered a remote entity (`src/driver.py:223`, `:242`,
@@ -87,7 +97,8 @@ the Python driver leaves a configured remote entity unavailable on the Remote.
 - `crates/atv-probe/`: the `--hold` option of `key`.
 - `docs/specs/rust-migration/PLAN.md`: row M3d, out-of-scope line, decision date.
 
-**Dependencies between changes.** M3a (#220, device task, `DeviceCommands`, hooks) and M3c
+**Dependencies between changes.** SDK #170 and an SDK pin that contains it, for press-and-hold
+only. M3a (#220, device task, `DeviceCommands`, hooks) and M3c
 (`media-player`, not yet planned: profiles, the command resolution, power and volume, the
 reducer) come first. M4 needs nothing from this change. M5 does not map the voice button here.
 M6b's Google Cast volume reaches remote commands through M3c's shared path.
