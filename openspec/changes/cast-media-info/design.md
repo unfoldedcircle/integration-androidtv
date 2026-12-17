@@ -667,3 +667,45 @@ smaller" is not met, and images are loaded at their original size.
 - The values 3 s (binding grace) and 5 s (position jump) are design values. The device checks
   record how far apart the app report and the Cast session are, and how much a position report
   drifts, and the values are adjusted if needed. Neither changes the approach or the tasks.
+
+## Deviations found while implementing
+
+Recorded with task 10.1. None changes what a user, a Remote or a TV observes, so the spec deltas
+stay as they are.
+
+- **The connector (D1):** `Network::Cast` is `CastConnector + Clone`. The task clones the
+  connector into each attempt, so that the attempt future owns what it needs and can sit in the
+  slot. `TvNetwork::new` builds the TLS configuration with `config_without_identity()`, which
+  fails only for a provider without TLS versions; `aws-lc-rs` has both, so it is an `expect`.
+- **The session in the task (D2):** the Cast session is held in an `Arc`, shared with the command
+  in flight on it. `Stop` of its generation aborts that command and closes the session in a
+  spawned task, bounded by the client's `CLOSE_TIMEOUT`; if the aborted command still holds the
+  session then, the session is dropped instead, which closes it without waiting.
+- **Notices (D3, D14):** the machine's notices are `CastConnected`, `CastFailed { first,
+  timed_out }` and `CastLost { stable }`. `Event::CastEnded` carries no kind, so the task logs
+  the reason of the last Cast end it received with the notice.
+- **The plan (D5):** M3c's `plan` keeps its signature; `plan_for(resolved, state, long_press,
+  cast_volume)` is added next to it, with `cast_volume` the TV's step while "Google Cast volume"
+  is enabled. The media-player handler uses `plan_for`; a caller of `plan`, such as M3d's remote
+  entity, sends the volume keys until it uses `plan_for` too.
+- **The inputs of the reducer (D6, D7):** `CastView` takes the foreground and the power together,
+  `front(Front { app, kind, power }, now)`, after every report. `PlayerState::report` keeps its
+  signature and applies no grace; the view calls the new `report_at` with the time it read. A
+  session is shown only while an app other than the home screen and the screensaver is in front,
+  it is the session's app, and the TV reported that it is on; an app change takes a session seen
+  at most 3 s before only when the new foreground is such an app.
+- **The position after a hidden session (D8):** while a session is hidden or idle, the position
+  reported last is forgotten, so the position is reported at once, with the time it was valid,
+  when the session shows again.
+- **Mute with the Cast volume (D9):** while the Cast volume applies and the receiver reports no
+  mute state, `muted` is the remote connection's.
+- **A volume step without a level (D4):** the request cannot be computed and the step is answered
+  "not connected". It does not happen: the machine routes a step to Google Cast only while the
+  snapshot it was told of reports a level, and the task computes the request from that snapshot.
+- **The simulated receiver (D12):** `SimulatedCast::start` takes the TV's certificate and serves
+  without asking for a client certificate. `refuse_next` refuses the next SEEK or SET_VOLUME;
+  `refuse_connections` closes new connections before the handshake, for "the receiver closed and
+  refusing new connections" of task 7.2. A status is sent to every sender with request number 0
+  when the test changes it, and a media status only on connections that joined the app.
+- **The app table:** `Apps::package_name` looks up a package exactly, for the title fallback of
+  D6; `Apps::name` would also match a part of the name.

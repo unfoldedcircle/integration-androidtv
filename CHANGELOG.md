@@ -10,6 +10,7 @@ _Changes in the next release_
 
 ### Fixed
 - The preview presents itself to the Remote with the identifier and name of its archive (`androidtv_rs`, "Android TV (Preview)") also once it runs, not as the built-in Android TV driver.
+- Preview of the Rust rewrite, compared with the released driver: the Google Cast media of the app before is no longer shown after a switch to another app, and shows again when that app returns ([#76](https://github.com/unfoldedcircle/integration-androidtv/issues/76), [#149](https://github.com/unfoldedcircle/integration-androidtv/issues/149)); a lost Google Cast connection is opened again while the TV is used, instead of only after the TV was switched off and on; the mute toggle and the volume steps through Google Cast start from what the TV reports, so a mute with the TV's own remote is undone and two steps in a row add up.
 
 ### Added
 - Preview of the Rust rewrite: a setup on the Remote's standard setup flow. It searches the network and identifies each Android TV found by its certificate, pairs a TV with the code the TV shows, and pairs a TV again whose pairing was removed; a TV that needs pairing is marked with the reason where a TV is chosen. The advanced setup adds the address of a TV, the options of a TV, a backup and a restore of the configured TVs with their pairings, and the log level. Every text of the driver is shown in every language of the Remote ([#9](https://github.com/unfoldedcircle/integration-androidtv/issues/9)). The preview pairs as `<host name> (Preview)`, so that a TV keeps the pairing of the released driver.
@@ -19,9 +20,10 @@ _Changes in the next release_
 - `atv-probe` 0.3.0: the `cast` command connects to the Google Cast receiver of a device (port 8009) without pairing, reports the TLS version and cipher suite, watches the receiver and media status, and can seek, set the volume and mute (`--seek`, `--volume`, `--mute`), for the device checks of the Google Cast client.
 - `atv-probe` 0.2.0: the `voice` command sends a spoken search from a WAV file and reports how long the TV takes to begin the voice session; `tls` names the TLS alert with which a TV refuses an unknown identity.
 - Preview of the Rust rewrite: an archive `Android TV (Preview)` (`androidtv_rs`) for every change of the `rust` branch, installable next to the Python driver.
+- Preview of the Rust rewrite: Google Cast media information with the option of a TV: title, artist, album, media type, duration, the position and the playback state (playing, paused, buffering) of what the app in the foreground casts; `seek` through Google Cast, keeping the playback state. With "Google Cast volume", `volume_up` and `volume_down` change the volume by the TV's volume step, `mute_toggle` toggles the mute state Google Cast reports, `volume` sets the level, and the entity shows the volume Google Cast reports; the volume keys are pressed instead while Google Cast is not connected or reports a fixed volume.
 
 ### Known issues
-- Preview of the Rust rewrite: Google Cast media information, setting the volume and seeking, app icons and the Android TV image come in later previews; `volume` and `seek` are answered "service unavailable".
+- Preview of the Rust rewrite: the image of the media Google Cast reports, app icons and the Android TV image come in a later preview.
 - Preview of the Rust rewrite: a TV whose volume range disappears while it is connected, for example when its sound moves to an AV receiver, keeps showing its last volume: the Integration API has no value for "no volume".
 
 ### Fixed
