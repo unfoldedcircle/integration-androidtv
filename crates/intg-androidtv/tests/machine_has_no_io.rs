@@ -24,6 +24,7 @@ const FILES: &[(&str, &[&str])] = &[
         &["use ucr_integration::supervisor::RetryPolicy;"],
     ),
     ("src/device/retry.rs", &[]),
+    ("src/device/sequencer.rs", &[]),
 ];
 
 /// What they must not use.

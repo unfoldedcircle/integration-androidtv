@@ -671,6 +671,10 @@ impl<N: Network, V: TvView> Runner<N, V> {
             let sent = match command {
                 Command::Key { key, direction } => requests.key(key, direction).await,
                 Command::LaunchApp(app) => requests.launch_app(app).await,
+                // Carried out by the sequencer from the next commit on.
+                Command::Run(_) => Err(Error::Protocol(
+                    "a run is not sent as one request".to_owned(),
+                )),
             };
             let _ = reply.send(sent.map_err(|failed| match failed.kind() {
                 // The connection ended before the command was handed to the TV.

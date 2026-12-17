@@ -1,11 +1,13 @@
 //! The commands of the entities of a TV for its device task (design D9 of the change
-//! device-connection): the interface the entities of M3c send keys and app links through.
+//! device-connection, design D7 of the change media-player): the interface the entities send
+//! keys, app links and runs of them through.
 //!
 //! [`DeviceCommands`] puts a command into the bounded queue of the TV's task and waits for the
-//! result. The task asks its machine: a command is sent on the connection while it is up, and is
-//! answered at once otherwise. "OK" means that the command was handed to the TV
-//! (`command-mapping` "The result of a command tells whether it was sent"); nothing is kept to be
-//! sent later.
+//! result. Every command is a [`Run`] of steps for the sequencer of the task (ADR 0009); a key or a
+//! link is a run of one step. Each step to send asks the machine of the task: it is sent on the
+//! connection while it is up, and answered at once otherwise. "OK" means that the command was
+//! handed to the TV (`command-mapping` "The result of a command tells whether it was sent");
+//! nothing is kept to be sent later.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -29,8 +31,9 @@ pub const QUEUE: usize = 8;
 /// session, and a margin. Then it gives [`CommandError::NotConnected`].
 pub const REPLY_LIMIT: Duration = Duration::from_secs(12);
 
-/// The commands of a TV that are sent at the same time at most; the next ones wait in the queue.
-pub const IN_FLIGHT: usize = 8;
+/// The steps of a TV that are sent at the same time at most: the sequencer of the task sends one
+/// step at a time, in the order of the runs (design D7 of the change media-player).
+pub const IN_FLIGHT: usize = 1;
 
 /// A command for the TV.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,16 +48,80 @@ pub enum Command {
     },
     /// Open an app by a link or a package name.
     LaunchApp(String),
+    /// Steps sent one after the other, with waits between them, as one command.
+    Run(Run),
 }
 
 impl Command {
-    /// The connection the command needs.
+    /// The connection the command needs. The steps of a [`Run`] each ask for their own.
     #[must_use]
     pub fn route(&self) -> Route {
         match self {
-            Command::Key { .. } | Command::LaunchApp(_) => Route::Remote,
+            Command::Key { .. } | Command::LaunchApp(_) | Command::Run(_) => Route::Remote,
         }
     }
+}
+
+/// A command as the sequencer of the task carries it out (ADR 0009): its steps, planned
+/// completely before anything is sent, and when it is answered. Built with [`Run::new`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub(crate) steps: Vec<Step>,
+    pub(crate) answer: AnswerWhen,
+}
+
+impl Run {
+    /// A run of these steps, answered when the last one was handed to the TV.
+    #[must_use]
+    pub fn new(steps: Vec<Step>) -> Self {
+        Self {
+            steps,
+            answer: AnswerWhen::Done,
+        }
+    }
+
+    /// The steps, in order.
+    #[must_use]
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
+    /// When the run is answered.
+    #[must_use]
+    pub fn answer(&self) -> AnswerWhen {
+        self.answer
+    }
+}
+
+impl From<Command> for Run {
+    /// A key or a link is a run of one step; a run stays itself.
+    fn from(command: Command) -> Self {
+        match command {
+            Command::Run(run) => run,
+            command => Run::new(vec![Step::Send(command)]),
+        }
+    }
+}
+
+/// One step of a [`Run`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// Send a key or a link. The machine decides whether it can be sent, as for a command.
+    Send(Command),
+    /// Wait this long after the step before was handed to the TV.
+    Wait(Duration),
+    /// Send nothing, but ask the machine whether a command could be sent now: the run of a
+    /// command that has nothing to send, such as `on` for a TV that is on, is still answered
+    /// "not connected" or "needs pairing" when the TV cannot be reached.
+    Check,
+}
+
+/// When a [`Run`] is answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AnswerWhen {
+    /// After its last step was handed to the TV, or when a step failed.
+    Done,
 }
 
 /// Why a command was not sent.
