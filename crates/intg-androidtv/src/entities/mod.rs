@@ -11,6 +11,7 @@
 
 pub mod media_player;
 pub mod plan;
+pub mod remote;
 pub mod resolve;
 pub mod state;
 
