@@ -686,8 +686,10 @@ stay as they are.
   the reason of the last Cast end it received with the notice.
 - **The plan (D5):** M3c's `plan` keeps its signature; `plan_for(resolved, state, long_press,
   cast_volume)` is added next to it, with `cast_volume` the TV's step while "Google Cast volume"
-  is enabled. The media-player handler uses `plan_for`; a caller of `plan`, such as M3d's remote
-  entity, sends the volume keys until it uses `plan_for` too.
+  is enabled. The media-player handler uses `plan_for`, and so does M3d's remote entity since
+  both were merged (2026-12-17): its planner takes the step in `Tv::cast_volume`, so a volume
+  command, also a repeated or a held one, is a Google Cast request (the remote-entity spec's
+  "Volume through Google Cast", its design D8).
 - **The inputs of the reducer (D6, D7):** `CastView` takes the foreground and the power together,
   `front(Front { app, kind, power }, now)`, after every report. `PlayerState::report` keeps its
   signature and applies no grace; the view calls the new `report_at` with the time it read. A

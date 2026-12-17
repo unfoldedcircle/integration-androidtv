@@ -132,6 +132,10 @@ impl RemoteHandler {
             profile: &config.profile,
             state: &state,
             long_press: config.long_press,
+            cast_volume: config
+                .options
+                .cast_volume
+                .then(|| config.options.volume_step()),
         };
         let refused = |refused: Refused| {
             info!(tv = %self.id, %refused, "a remote command is refused");
@@ -540,6 +544,30 @@ mod tests {
             assert_eq!(result.expect_err("refused").status(), 400, "{params}");
             assert!(sent.is_empty());
         }
+    }
+
+    #[test]
+    fn with_google_cast_volume_the_volume_keys_go_through_google_cast() {
+        use crate::device::commands::{Step, VolumeChange};
+
+        let (mut handler, _queues) = handler(shipped("NVIDIA_SHIELD.json"));
+        let mut cast = config(shipped("NVIDIA_SHIELD.json"));
+        cast.options.cast_volume = true;
+        let step = cast.options.volume_step();
+        let (_, config) = watch::channel(Arc::new(cast));
+        handler.config = config;
+        let send = parsed("send_cmd", json!({ "command": "VOLUME_DOWN" }));
+        let Ok(Command::Run(run)) = handler.planned(send) else {
+            panic!("a run");
+        };
+        assert!(
+            matches!(
+                run.steps(),
+                [Step::Send(Command::Volume { change: VolumeChange::Down(down), .. })] if *down == step
+            ),
+            "{:?}",
+            run.steps()
+        );
     }
 
     #[tokio::test]
