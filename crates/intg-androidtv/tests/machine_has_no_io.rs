@@ -1,8 +1,10 @@
-//! The connection machine and its retry policy do no I/O and read no clock (ADR 0003, design D1
-//! and D2 of the change device-connection): a line of `src/device/machine.rs` or
-//! `src/device/retry.rs` that uses Tokio or the SDK, or asks for the current time, fails this
-//! test. The one exception is the import of the SDK's retry policy, a pure type without I/O that
-//! the machine applies (design D2 of the change sdk-update); only that exact line is allowed.
+//! The pure parts of the driver do no I/O and read no clock (ADR 0003, design D1 and D2 of the
+//! change device-connection, design D1 of the change media-player): a line of one of their files
+//! that uses Tokio or the SDK, or asks for the current time, fails this test. The exceptions are
+//! imports of pure types of the SDK, each listed with its file as the exact line: the retry policy
+//! the machine applies (design D2 of the change sdk-update), and the names of the media player's
+//! features, commands and updates that the tables of the entities need (design D1 of the change
+//! media-player).
 //!
 //! The check covers the code of each file up to its `#[cfg(test)]` line: the tests at the end of a
 //! file may read the clock to get a starting time. Keep the tests after that line, and never
@@ -14,11 +16,15 @@
 use std::fs;
 use std::path::Path;
 
-/// The files of the machine. The time is passed in; I/O belongs to the device task.
-const FILES: [&str; 2] = ["src/device/machine.rs", "src/device/retry.rs"];
-
-/// The lines that may name a forbidden word: the SDK's pure retry policy.
-const ALLOWED: [&str; 1] = ["use ucr_integration::supervisor::RetryPolicy;"];
+/// The pure files, each with the lines that may name a forbidden word: imports of pure types of
+/// the SDK. The time is passed in; I/O belongs to the device task.
+const FILES: &[(&str, &[&str])] = &[
+    (
+        "src/device/machine.rs",
+        &["use ucr_integration::supervisor::RetryPolicy;"],
+    ),
+    ("src/device/retry.rs", &[]),
+];
 
 /// What they must not use.
 const FORBIDDEN: [&str; 7] = [
@@ -31,16 +37,16 @@ const FORBIDDEN: [&str; 7] = [
     "std::thread",
 ];
 
-fn offences(path: &Path) -> Vec<String> {
-    let text = fs::read_to_string(path).expect("the file of the machine exists");
+fn offences(path: &Path, allowed: &[&str]) -> Vec<String> {
+    let text = fs::read_to_string(path).expect("the pure file exists");
     let mut found = Vec::new();
     for (number, line) in text.lines().enumerate() {
         // The tests of a file start here; they may read the clock.
         if line.trim_start().starts_with("#[cfg(test)]") {
             break;
         }
-        // Documentation may name what the machine does not do.
-        if line.trim_start().starts_with("//") || ALLOWED.contains(&line.trim()) {
+        // Documentation may name what a pure part does not do.
+        if line.trim_start().starts_with("//") || allowed.contains(&line.trim()) {
             continue;
         }
         for word in FORBIDDEN {
@@ -53,15 +59,15 @@ fn offences(path: &Path) -> Vec<String> {
 }
 
 #[test]
-fn the_machine_uses_no_tokio_no_sdk_and_no_clock() {
+fn the_pure_parts_use_no_tokio_no_sdk_and_no_clock() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let found: Vec<String> = FILES
         .iter()
-        .flat_map(|file| offences(&root.join(file)))
+        .flat_map(|(file, allowed)| offences(&root.join(file), allowed))
         .collect();
     assert!(
         found.is_empty(),
-        "I/O, the SDK or a clock in the machine:\n{}",
+        "I/O, the SDK or a clock in a pure part:\n{}",
         found.join("\n")
     );
 }
