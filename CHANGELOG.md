@@ -15,7 +15,7 @@ _Changes in the next release_
 - Preview of the Rust rewrite: the configured TVs are stored with their pairings in a file of the driver's own. On its first start in the configuration directory of the Python driver, it imports that driver's TVs and pairings once, without changing its files; each is deleted once no configured TV uses it any more. A damaged configuration is kept apart and the driver starts without TVs.
 - `atv-probe` 0.3.0: the `cast` command connects to the Google Cast receiver of a device (port 8009) without pairing, reports the TLS version and cipher suite, watches the receiver and media status, and can seek, set the volume and mute (`--seek`, `--volume`, `--mute`), for the device checks of the Google Cast client.
 - `atv-probe` 0.2.0: the `voice` command sends a spoken search from a WAV file and reports how long the TV takes to begin the voice session; `tls` names the TLS alert with which a TV refuses an unknown identity.
-- Preview of the Rust rewrite: an archive `Android TV (Preview)` (`androidtv_rs`) for every change of the `rust` branch, installable next to the Python driver. It starts and presents itself; it has no TV support yet.
+- Preview of the Rust rewrite: an archive `Android TV (Preview)` (`androidtv_rs`) for every change of the `rust` branch, installable next to the Python driver.
 
 ### Known issues
 - Preview of the Rust rewrite: Google Cast media information, setting the volume and seeking, app icons and the Android TV image come in later previews; `volume` and `seek` are answered "service unavailable".

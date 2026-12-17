@@ -514,6 +514,35 @@ open:
 - **D4, the fallback name.** `Unfolded Circle Remote` (no host name) has no preview suffix, as
   task 2.1 says; it only occurs where `/proc/sys/kernel/hostname` does not exist.
 
+### As implemented (part 2)
+
+Part 2 implements phase 7 after M3c (`media-player`) was merged. No code of the driver changes:
+the flow of part 1 and the hooks of M3c already meet in the registry (D12).
+
+- **D7, M3c's options.** M3c adds no per-device option and no text (its D12 and D14): the options
+  it reads are M3b's Google Cast media information and volume, which the settings page already
+  shows. The page and the catalogs are unchanged.
+- **D12, the tests.** `tests/setup_flow.rs` runs the driver with the test entities of the device
+  tasks, as in part 1, or with M3c's media players, the shipped profiles and app tables. With the
+  media players: a first setup offers the TV's media player with the profile of the model read
+  after pairing, and a Remote that uses it connects the TV with the setup's pairing; a configure
+  that turns on the Google Cast options redefines the entity in the running driver (`volume` and
+  `seek` added); a TV that rejects its pairing is marked by its task, its media player is
+  unavailable, and pair again makes it available on the same entity. Until M6b the Google Cast
+  options reach the entity's definition only; the device task does not open Google Cast yet
+  (M3a D8), so no connection to Google Cast is tested here.
+- **Task 7.2, the archive.** Built as CI builds it, in `rust:1.99.1-alpine` on arm64 (a static
+  aarch64 musl executable), and packed with `tools/package.sh`: the archive holds `bin/driver`,
+  `driver.json`, `config/` with the six profiles, `apps.json` and the icon, `LICENSE`,
+  `THIRD-PARTY-LICENSES.md` and `version.txt`, and no file of a pairing; its `driver.json` has
+  `androidtv_rs`, `Android TV (Preview)`, the build version, and the introduction with the note and
+  the checkbox `uc.expert` in every language of the catalogs. The executable of the archive,
+  started in a Linux container on its own configuration directory, loads the six profiles and the
+  app tables from there, writes no file, and answers a setup with the advanced setup's first page
+  or, after a search of 10 s without a TV, the "No device found" page with the driver's note. The
+  installation on a Remote next to the Python driver is a device check of the maintainers, with
+  phase 8, on the CI archive of the pull request.
+
 ## Risks / Trade-offs
 
 Failure Mode Analysis (pairing and identities, the setup flow, files of the configuration):
