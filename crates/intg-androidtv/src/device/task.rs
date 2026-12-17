@@ -1,22 +1,24 @@
-//! The task of one TV (ADR 0003 item 3, design D10 of the change device-connection).
+//! The task of one TV (ADR 0003 item 3, ADR 0009; design D10 of the change device-connection,
+//! design D7 of the change media-player).
 //!
-//! The task owns the [`Machine`] of the TV and every resource of its I/O: the attempt, the
-//! session, the identifications and the search, the commands in flight. It turns what happens
-//! into [`Event`]s, hands them to the machine with the current time, and executes the
-//! [`Effect`]s the machine returns, in order, before it takes the next input. It decides nothing
-//! itself: whether to connect, wait, verify or search, and what the SDK is told, is the machine's.
+//! The task owns the [`Machine`] of the TV, the [`Sequencer`] of its commands and every resource
+//! of its I/O. It turns what happens into [`Event`]s, hands them to the machine with the current
+//! time, and executes the [`Effect`]s the machine returns, in order, before it takes the next
+//! input. Every command of an entity goes to the sequencer; every step the sequencer sends goes
+//! to the machine as a command. It decides nothing itself: connecting, the SDK's view and whether
+//! a step can be sent are the machine's; the order and timing of the steps are the sequencer's.
 //!
-//! Its inputs: the stored TV (a `watch` of the registry), the SDK's `wanted` and `woken`, the
-//! result of the attempt, the reports and the end of the session, the results of the
-//! identifications and the search, the commands of the entities, and the machine's deadline.
-//! It ends when the registry closes the stored TV's channel, when the SDK stops the device, or
-//! when the SDK cannot be told the connection any more.
+//! Its inputs: the stored TV, the SDK's `wanted` and `woken`, the attempt, the reports and the
+//! end of the session, the identifications and the search, the commands of the entities, the
+//! results of the steps, the replies nobody waits for, and the deadlines of the machine and the
+//! sequencer. It ends when the registry closes the stored TV's channel, when the SDK stops the
+//! device, or when the SDK cannot be told the connection any more.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
-use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::hash::BuildHasher;
 use std::pin::{Pin, pin};
@@ -26,25 +28,30 @@ use std::time::Duration;
 
 use androidtv_remote::session::{Options, State};
 use androidtv_remote::{Error, ErrorKind, Identity};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 use ucr_integration::{DeviceConnection, DeviceHandle, Wanted};
 
-use super::commands::{Command, CommandError, CommandReceiver, IN_FLIGHT, Queued};
+use super::commands::{Command, CommandError, CommandReceiver, Queued, Run};
 use super::machine::{
     CommandId, Effect, Event, Fingerprint, Generation, Link, Machine, Notice, Present, Reason,
-    Rejection, Report, Store, Target,
+    Rejection, Report, Route, Store, Target,
 };
 use super::network::{Connection, Network, TvRequests, TvSession};
 use super::retry;
+use super::sequencer::{self, Payload, ReplyId, Sequencer, StepId};
 use super::view::TvView;
 use crate::store::{DeviceInfo, StoredIdentity, Tv, TvStore};
 
 /// How long a write into the stored TV may take. A write that fails or takes longer is logged;
 /// the machine keeps its value and the next change writes again.
 pub const STORE_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long the ends of the long presses may take to be sent before the task closes a session on
+/// purpose (ADR 0009 item 4); the session is closed then anyway.
+pub const RELEASE_LIMIT: Duration = Duration::from_secs(1);
 
 /// The identities the task remembers, to tell the store which one an attempt used: the current
 /// one and the one before.
@@ -142,6 +149,10 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             changed,
             woken,
             io: Io::default(),
+            sequencer: Sequencer::new(),
+            follow: Vec::new(),
+            replies: HashMap::new(),
+            next_reply: 0,
             pending: HashMap::new(),
             next_command: 0,
         }
@@ -164,10 +175,16 @@ enum Input<R, S> {
     Found(Found),
     /// A command of an entity.
     Command(Queued),
-    /// Something finished that needs no event: a command that was sent, the end of the queue.
+    /// A step was handed to the TV, or why not.
+    Sent(StepId, Result<(), CommandError>),
+    /// Nobody waits for the reply of a run anymore.
+    Abandoned(ReplyId),
+    /// Something finished that needs no event: the end of the queue.
     Nothing,
     /// The machine's deadline passed.
     Tick,
+    /// The sequencer's deadline passed.
+    Waited,
     /// The registry ends the task, or the SDK removed the device or stopped.
     Shutdown,
 }
@@ -202,10 +219,15 @@ struct Live<R, S> {
 /// A task of a [`JoinSet`] of the task: its generation, and what it does.
 struct Spawned {
     generation: Generation,
-    /// The address of an identification; `None` for a search or a command.
+    /// The address of an identification; `None` for a search or a step.
     address: Option<String>,
+    /// The step it sends; `None` for an identification or a search.
+    step: Option<StepId>,
     abort: AbortHandle,
 }
+
+/// The result of a step that was sent.
+type Sent = (StepId, Result<(), CommandError>);
 
 /// The I/O of the task, keyed by generation.
 struct Io<R, S> {
@@ -213,7 +235,7 @@ struct Io<R, S> {
     session: Option<Live<R, S>>,
     lookups: JoinSet<Found>,
     looking: HashMap<tokio::task::Id, Spawned>,
-    sending: JoinSet<()>,
+    sending: JoinSet<Sent>,
     sent: HashMap<tokio::task::Id, Spawned>,
 }
 
@@ -345,8 +367,14 @@ struct Runner<N: Network, V: TvView> {
     /// Waits for a wake.
     woken: Wanted,
     io: Io<N::Requests, N::Session>,
-    /// The commands the machine was asked about and has not answered yet.
-    pending: HashMap<CommandId, Queued>,
+    sequencer: Sequencer,
+    /// What the sequencer returned and the task has not done yet.
+    follow: Vec<sequencer::Effect>,
+    /// The replies of the runs the sequencer has not answered yet.
+    replies: HashMap<ReplyId, oneshot::Sender<Result<(), CommandError>>>,
+    next_reply: u64,
+    /// The steps the machine was asked about and has not answered yet.
+    pending: HashMap<CommandId, (StepId, Payload)>,
     next_command: u64,
 }
 
@@ -366,11 +394,8 @@ impl<N: Network, V: TvView> Runner<N, V> {
         }
         while !self.machine.has_ended() {
             let input = self.next().await;
-            let event = match self.event(input) {
-                Some(event) => event,
-                None => continue,
-            };
-            if self.on_event(event).await.is_err() {
+            let event = self.event(input);
+            if self.on_events(event).await.is_err() {
                 return;
             }
         }
@@ -378,17 +403,57 @@ impl<N: Network, V: TvView> Runner<N, V> {
 
     /// Hands the event to the machine and executes the effects in order.
     async fn on_event(&mut self, event: Event) -> Result<(), SdkStopped> {
-        let now = Instant::now().into_std();
-        for effect in self.machine.on_event(event, now) {
-            self.execute(effect).await?;
+        self.on_events(Some(event)).await
+    }
+
+    /// Hands the event, if any, to the machine, and then the steps the sequencer sends meanwhile,
+    /// each followed by the execution of the machine's effects, until nothing is left.
+    async fn on_events(&mut self, event: Option<Event>) -> Result<(), SdkStopped> {
+        let mut events: VecDeque<Event> = event.into_iter().collect();
+        loop {
+            events.extend(self.follow());
+            let Some(event) = events.pop_front() else {
+                return Ok(());
+            };
+            let now = Instant::now().into_std();
+            for effect in self.machine.on_event(event, now) {
+                self.execute(effect).await?;
+            }
         }
-        Ok(())
+    }
+
+    /// Does what the sequencer returned: answers runs, and turns the steps to send into commands
+    /// for the machine.
+    fn follow(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        for effect in std::mem::take(&mut self.follow) {
+            match effect {
+                sequencer::Effect::Send { step, payload } => {
+                    self.next_command += 1;
+                    let id = CommandId(self.next_command);
+                    let route = match &payload {
+                        Payload::Command(command) => command.route(),
+                        Payload::Check => Route::Remote,
+                    };
+                    self.pending.insert(id, (step, payload));
+                    events.push(Event::Command { id, route });
+                }
+                sequencer::Effect::Answer { reply, result } => {
+                    if let Some(reply) = self.replies.remove(&reply) {
+                        let _ = reply.send(result);
+                    }
+                }
+            }
+        }
+        events
     }
 
     /// Waits for the next input.
     async fn next(&mut self) -> Input<N::Requests, N::Session> {
         let Self {
             machine,
+            sequencer,
+            replies,
             target,
             commands,
             commands_open,
@@ -398,7 +463,8 @@ impl<N: Network, V: TvView> Runner<N, V> {
             ..
         } = self;
         let deadline = machine.deadline().map(Instant::from_std);
-        let room = *commands_open && io.sending.len() < IN_FLIGHT;
+        let waited = sequencer.deadline().map(Instant::from_std);
+        let open = *commands_open;
         tokio::select! {
             biased;
             changed = target.changed() => match changed {
@@ -448,14 +514,20 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 }
             },
             Some(joined) = io.sending.join_next_with_id(), if !io.sending.is_empty() => {
-                let task = match joined {
-                    Ok((task, ())) => task,
-                    Err(failed) => failed.id(),
-                };
-                io.sent.remove(&task);
-                Input::Nothing
+                match joined {
+                    Ok((task, (step, result))) => {
+                        io.sent.remove(&task);
+                        Input::Sent(step, result)
+                    }
+                    // Aborted with its connection: not sent.
+                    Err(failed) => match io.sent.remove(&failed.id()).and_then(|s| s.step) {
+                        Some(step) => Input::Sent(step, Err(CommandError::NotConnected)),
+                        None => Input::Nothing,
+                    },
+                }
             },
-            queued = commands.recv(), if room => match queued {
+            reply = closed(replies), if !replies.is_empty() => Input::Abandoned(reply),
+            queued = commands.recv(), if open => match queued {
                 Some(queued) => Input::Command(queued),
                 None => {
                     *commands_open = false;
@@ -463,6 +535,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 }
             },
             () = sleep_until(deadline) => Input::Tick,
+            () = sleep_until(waited) => Input::Waited,
         }
     }
 
@@ -513,6 +586,9 @@ impl<N: Network, V: TvView> Runner<N, V> {
             }
             Input::Ended(generation, reason) => {
                 debug!(tv = %self.id, reason = %reason, "the session ended");
+                // Nothing of a run is sent on another session (ADR 0009 item 4).
+                let now = Instant::now().into_std();
+                self.follow.extend(self.sequencer.connection_ended(now));
                 Some(Event::ConnectionEnded {
                     generation,
                     kind: reason.kind(),
@@ -534,12 +610,29 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 generation,
                 addresses,
             }),
-            Input::Command(queued) => {
-                self.next_command += 1;
-                let id = CommandId(self.next_command);
-                let route = queued.command.route();
-                self.pending.insert(id, queued);
-                Some(Event::Command { id, route })
+            Input::Command(Queued { command, reply }) => {
+                self.next_reply += 1;
+                let id = ReplyId(self.next_reply);
+                self.replies.insert(id, reply);
+                let now = Instant::now().into_std();
+                let effects = self.sequencer.submit(id, Run::from(command), now);
+                self.follow.extend(effects);
+                None
+            }
+            Input::Sent(step, result) => {
+                self.step_done(step, result);
+                None
+            }
+            Input::Abandoned(reply) => {
+                // Nobody listens: the reply is dropped, a waiting run is not sent.
+                self.replies.remove(&reply);
+                self.sequencer.abandoned(reply);
+                None
+            }
+            Input::Waited => {
+                let now = Instant::now().into_std();
+                self.follow.extend(self.sequencer.tick(now));
+                None
             }
             Input::Nothing => None,
             Input::Tick => Some(Event::Tick),
@@ -576,7 +669,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 };
                 self.io.attempt = Some((generation, attempt));
             }
-            Effect::Stop { generation } => self.io.stop(generation),
+            Effect::Stop { generation } => self.stop(generation).await,
             Effect::Identify {
                 generation,
                 address,
@@ -604,6 +697,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     Spawned {
                         generation,
                         address: Some(address),
+                        step: None,
                         abort,
                     },
                 );
@@ -621,6 +715,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     Spawned {
                         generation,
                         address: None,
+                        step: None,
                         abort,
                     },
                 );
@@ -634,12 +729,12 @@ impl<N: Network, V: TvView> Runner<N, V> {
             },
             Effect::Execute { generation, id } => self.send(generation, id),
             Effect::Answer { id, rejection } => {
-                if let Some(queued) = self.pending.remove(&id) {
+                if let Some((step, _)) = self.pending.remove(&id) {
                     let answer = match rejection {
                         Rejection::NotConnected => CommandError::NotConnected,
                         Rejection::NeedsPairing => CommandError::NeedsPairing,
                     };
-                    let _ = queued.reply.send(Err(answer));
+                    self.step_done(step, Err(answer));
                 }
             }
             Effect::OpenCast { generation, .. } => {
@@ -652,9 +747,16 @@ impl<N: Network, V: TvView> Runner<N, V> {
         Ok(())
     }
 
-    /// Sends the command on the session of the generation.
+    /// Hands the result of a step to the sequencer; what it returns is done next.
+    fn step_done(&mut self, step: StepId, result: Result<(), CommandError>) {
+        let now = Instant::now().into_std();
+        self.follow.extend(self.sequencer.sent(step, result, now));
+    }
+
+    /// Sends the step on the session of the generation. A check sends nothing: the machine let
+    /// it pass.
     fn send(&mut self, generation: Generation, id: CommandId) {
-        let Some(Queued { command, reply }) = self.pending.remove(&id) else {
+        let Some((step, payload)) = self.pending.remove(&id) else {
             return;
         };
         let Some(live) = self
@@ -663,33 +765,90 @@ impl<N: Network, V: TvView> Runner<N, V> {
             .as_ref()
             .filter(|live| live.generation == generation)
         else {
-            let _ = reply.send(Err(CommandError::NotConnected));
+            self.step_done(step, Err(CommandError::NotConnected));
             return;
         };
+        let command = match payload {
+            Payload::Check => {
+                self.step_done(step, Ok(()));
+                return;
+            }
+            Payload::Command(command) => command,
+        };
         let requests = live.requests.clone();
-        let abort = self.io.sending.spawn(async move {
-            let sent = match command {
-                Command::Key { key, direction } => requests.key(key, direction).await,
-                Command::LaunchApp(app) => requests.launch_app(app).await,
-                // Carried out by the sequencer from the next commit on.
-                Command::Run(_) => Err(Error::Protocol(
-                    "a run is not sent as one request".to_owned(),
-                )),
-            };
-            let _ = reply.send(sent.map_err(|failed| match failed.kind() {
-                // The connection ended before the command was handed to the TV.
-                ErrorKind::Lost => CommandError::NotConnected,
-                kind => CommandError::Failed(kind),
-            }));
-        });
+        let abort = self
+            .io
+            .sending
+            .spawn(async move { (step, send(&requests, command).await) });
         self.io.sent.insert(
             abort.id(),
             Spawned {
                 generation,
                 address: None,
+                step: Some(step),
                 abort,
             },
         );
+    }
+
+    /// Ends every piece of I/O of the generation. A session closed on purpose first gets the ends
+    /// of the long presses the sequencer started (ADR 0009 item 4), at most [`RELEASE_LIMIT`];
+    /// then nothing more of the active run is sent.
+    async fn stop(&mut self, generation: Generation) {
+        let live = self
+            .io
+            .session
+            .as_ref()
+            .is_some_and(|live| live.generation == generation);
+        if !live {
+            self.io.stop(generation);
+            return;
+        }
+        let ends = self.sequencer.release();
+        if !ends.is_empty() {
+            let deadline = Instant::now() + RELEASE_LIMIT;
+            let released = tokio::time::timeout_at(deadline, self.release(generation, ends)).await;
+            if released.is_err() {
+                debug!(tv = %self.id, "the ends of the long presses were not sent in time");
+            }
+        }
+        self.io.stop(generation);
+        let now = Instant::now().into_std();
+        self.follow.extend(self.sequencer.connection_ended(now));
+    }
+
+    /// Waits for the step in flight on the generation, so that the end of a long press follows
+    /// its start, and sends the ends.
+    async fn release(&mut self, generation: Generation, ends: Vec<Command>) {
+        while self
+            .io
+            .sent
+            .values()
+            .any(|spawned| spawned.generation == generation)
+        {
+            let Some(joined) = self.io.sending.join_next_with_id().await else {
+                break;
+            };
+            match joined {
+                Ok((task, (step, result))) => {
+                    self.io.sent.remove(&task);
+                    self.step_done(step, result);
+                }
+                Err(failed) => {
+                    self.io.sent.remove(&failed.id());
+                }
+            }
+        }
+        let Some(live) = self.io.session.as_ref() else {
+            return;
+        };
+        let requests = live.requests.clone();
+        for end in ends {
+            debug!(tv = %self.id, command = ?end, "the long press is ended before the close");
+            if let Err(failed) = send(&requests, end).await {
+                debug!(tv = %self.id, error = %failed, "the end of a long press was not sent");
+            }
+        }
     }
 
     /// Writes into the stored TV, at most [`STORE_LIMIT`].
@@ -819,6 +978,35 @@ fn changes(before: Option<&State>, now: &State) -> Option<Report> {
     (!empty).then_some(report)
 }
 
+/// Sends a key or a link on a session.
+async fn send<R: TvRequests>(requests: &R, command: Command) -> Result<(), CommandError> {
+    let sent = match command {
+        Command::Key { key, direction } => requests.key(key, direction).await,
+        Command::LaunchApp(app) => requests.launch_app(app).await,
+        // The sequencer never sends a run as a step.
+        Command::Run(_) => return Err(CommandError::Failed(ErrorKind::InvalidRequest)),
+    };
+    sent.map_err(|failed| match failed.kind() {
+        // The connection ended before the command was handed to the TV.
+        ErrorKind::Lost => CommandError::NotConnected,
+        kind => CommandError::Failed(kind),
+    })
+}
+
+/// The first reply nobody waits for anymore; waits forever while every reply is awaited.
+fn closed(
+    replies: &mut HashMap<ReplyId, oneshot::Sender<Result<(), CommandError>>>,
+) -> impl Future<Output = ReplyId> + '_ {
+    std::future::poll_fn(move |cx| {
+        for (id, reply) in replies.iter_mut() {
+            if reply.poll_closed(cx).is_ready() {
+                return Poll::Ready(*id);
+            }
+        }
+        Poll::Pending
+    })
+}
+
 /// The output of a future if it is ready at once, without waiting.
 fn now_or_never<F: Future>(future: F) -> Option<F::Output> {
     let future = pin!(future);
@@ -877,7 +1065,7 @@ mod tests {
     use ucr_integration::Integration;
 
     use super::*;
-    use crate::device::commands::{self, DeviceCommands};
+    use crate::device::commands::{self, DeviceCommands, Step};
     use crate::device::machine::{Route, TvInfo};
     use crate::store::testing::{TestDir, capture_async_log};
 
@@ -1117,6 +1305,30 @@ mod tests {
         }
     }
 
+    /// The command the sequencer makes of a queued command of one step: its id and route.
+    fn step_of(runner: &mut Runner<Stub, Recorded>, queued: Queued) -> (CommandId, Route) {
+        assert!(runner.event(Input::Command(queued)).is_none());
+        let [Event::Command { id, route }] = runner.follow()[..] else {
+            panic!("one step to send");
+        };
+        (id, route)
+    }
+
+    /// Waits for the result of the step that was sent and hands it to the sequencer.
+    async fn sent_result(runner: &mut Runner<Stub, Recorded>) {
+        loop {
+            match runner.next().await {
+                input @ Input::Sent(..) => {
+                    assert!(runner.event(input).is_none());
+                    assert!(runner.follow().is_empty(), "the answer only");
+                    return;
+                }
+                Input::Report(_) | Input::Nothing => {}
+                _ => panic!("the result of a step"),
+            }
+        }
+    }
+
     #[tokio::test]
     async fn every_effect_is_executed() {
         let identity = generated();
@@ -1251,9 +1463,7 @@ mod tests {
         });
         let runner = &mut setup.runner;
         let queued = next_command(runner).await;
-        let Some(Event::Command { id, route }) = runner.event(Input::Command(queued)) else {
-            panic!("a command event");
-        };
+        let (id, route) = step_of(runner, queued);
         assert_eq!(route, Route::Remote);
         run(
             runner,
@@ -1263,12 +1473,11 @@ mod tests {
             },
         )
         .await;
+        sent_result(runner).await;
         assert_eq!(sent.await.expect("a result"), Ok(()));
         let answered = tokio::spawn(async move { commands.send(key).await });
         let queued = next_command(runner).await;
-        let Some(Event::Command { id, .. }) = runner.event(Input::Command(queued)) else {
-            panic!("a command event");
-        };
+        let (id, _) = step_of(runner, queued);
         run(
             runner,
             Effect::Answer {
@@ -1277,6 +1486,7 @@ mod tests {
             },
         )
         .await;
+        assert!(runner.follow().is_empty(), "answered, nothing to send");
         assert_eq!(
             answered.await.expect("a result"),
             Err(CommandError::NeedsPairing)
@@ -1300,6 +1510,72 @@ mod tests {
         assert_eq!(executed, [true; VARIANTS]);
         let calls = setup.calls.take();
         assert!(calls.contains(&format!("key {}", 3)), "{calls:?}");
+        drop(setup.target);
+    }
+
+    /// The index of the sequencer's effect; a new variant does not compile until it is listed here
+    /// and executed below.
+    fn sequenced(effect: &sequencer::Effect) -> usize {
+        match effect {
+            sequencer::Effect::Send {
+                payload: Payload::Command(_),
+                ..
+            } => 0,
+            sequencer::Effect::Send {
+                payload: Payload::Check,
+                ..
+            } => 1,
+            sequencer::Effect::Answer { .. } => 2,
+        }
+    }
+
+    #[tokio::test]
+    async fn every_sequencer_effect_is_executed() {
+        // A subscriber of its own, so that the log lines of this test do not race with the
+        // interest of the log test next to it.
+        let _log = capture_async_log();
+        let identity = generated();
+        let mut setup = setup(&identity).await;
+        let runner = &mut setup.runner;
+        let used = Event::Use {
+            wanted: true,
+            woken: false,
+        };
+        assert!(runner.on_event(used).await.is_ok());
+        while runner.io.session.is_none() {
+            let input = runner.next().await;
+            let event = runner.event(input);
+            assert!(runner.on_events(event).await.is_ok());
+        }
+        let mut executed = [false; 3];
+        let home = Command::Key {
+            key: "HOME".parse().expect("a key"),
+            direction: Direction::Short,
+        };
+        let runs = [
+            Run::new(vec![Step::Check]),
+            Run::new(Vec::new()),
+            Run::from(home),
+        ];
+        for (n, run) in runs.into_iter().enumerate() {
+            let (reply, result) = oneshot::channel();
+            let id = ReplyId(1000 + n as u64);
+            runner.replies.insert(id, reply);
+            let now = Instant::now().into_std();
+            let effects = runner.sequencer.submit(id, run, now);
+            assert_eq!(effects.len(), 1, "{effects:?}");
+            executed[sequenced(&effects[0])] = true;
+            runner.follow.extend(effects);
+            assert!(runner.on_events(None).await.is_ok());
+            if n == 2 {
+                sent_result(runner).await;
+            }
+            assert_eq!(result.await, Ok(Ok(())));
+        }
+        assert_eq!(executed, [true; 3]);
+        let calls = setup.calls.take();
+        let keys: Vec<&String> = calls.iter().filter(|c| c.starts_with("key")).collect();
+        assert_eq!(keys, ["key 3"], "the check sent nothing");
         drop(setup.target);
     }
 

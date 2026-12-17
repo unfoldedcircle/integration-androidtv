@@ -95,6 +95,21 @@ pub struct Record {
     pub keys: Vec<i32>,
     /// Sessions open now.
     pub open: usize,
+    /// What reached the sessions, in order, with when: `key <code> <direction>`,
+    /// `app <link>`, and `closed` when the driver dropped a session.
+    pub wire: Vec<(Instant, String)>,
+}
+
+impl Record {
+    /// The lines of [`wire`](Self::wire), without the times.
+    pub fn lines(&self) -> Vec<String> {
+        self.wire.iter().map(|(_, line)| line.clone()).collect()
+    }
+
+    /// When the line was recorded first.
+    pub fn at(&self, line: &str) -> Option<Instant> {
+        self.wire.iter().find(|(_, l)| l == line).map(|(at, _)| *at)
+    }
 }
 
 /// A session of the scripted network, for the test to report on and to end.
@@ -220,7 +235,10 @@ struct Closes {
 impl Drop for Closes {
     fn drop(&mut self) {
         self.open.store(false, Ordering::SeqCst);
-        self.record.send_modify(|r| r.open -= 1);
+        self.record.send_modify(|r| {
+            r.open -= 1;
+            r.wire.push((Instant::now(), "closed".to_owned()));
+        });
     }
 }
 
@@ -251,15 +269,24 @@ pub struct ScriptedRequests {
 }
 
 impl TvRequests for ScriptedRequests {
-    async fn key(&self, key: KeyCode, _: Direction) -> Result<(), Error> {
+    async fn key(&self, key: KeyCode, direction: Direction) -> Result<(), Error> {
         if !self.open.load(Ordering::SeqCst) {
             return Err(Error::Lost(Box::new(Error::ConnectionClosed)));
         }
-        self.record.send_modify(|r| r.keys.push(key.value()));
+        self.record.send_modify(|r| {
+            r.keys.push(key.value());
+            let line = format!("key {} {}", key.value(), direction.as_str_name());
+            r.wire.push((Instant::now(), line));
+        });
         Ok(())
     }
 
-    async fn launch_app(&self, _: String) -> Result<(), Error> {
+    async fn launch_app(&self, app: String) -> Result<(), Error> {
+        if !self.open.load(Ordering::SeqCst) {
+            return Err(Error::Lost(Box::new(Error::ConnectionClosed)));
+        }
+        self.record
+            .send_modify(|r| r.wire.push((Instant::now(), format!("app {app}"))));
         Ok(())
     }
 }
@@ -432,6 +459,20 @@ pub struct TestHooks {
     pub removed: Arc<Mutex<Vec<String>>>,
     /// The TVs that were updated.
     pub updated: Arc<Mutex<Vec<String>>>,
+    /// The commands of each TV that was added, for a test to send through.
+    pub commands: Arc<Mutex<HashMap<String, DeviceCommands>>>,
+}
+
+impl TestHooks {
+    /// The commands of a TV that was added.
+    pub fn commands(&self, id: &str) -> DeviceCommands {
+        self.commands
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| panic!("the commands of {id}"))
+    }
 }
 
 /// The id of the sensor of a TV.
@@ -462,6 +503,10 @@ impl DeviceHooks for TestHooks {
     type View = TestView;
 
     async fn added(&self, device: &DeviceHandle, tv: &Tv, commands: DeviceCommands) {
+        self.commands
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(tv.id().to_owned(), commands.clone());
         add_entities(device, tv, commands).await;
     }
 
