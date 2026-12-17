@@ -501,3 +501,13 @@ delta stays as it is.
 - **The log test installs a process-wide subscriber**: a subscriber for one thread missed events
   whose call sites other tests registered first.
 - **The no-I/O check of the core stops at the `#[cfg(test)]` line**: tests may read the clock.
+
+## Device results
+
+**Chromecast HD** (Google TV, remote service 7.1.1035172387), 2026-12-17, `atv-probe` 0.3.0:
+
+- **8.1 `tls`:** ports 6466 and 6467 both TLS 1.3, `TLS13_AES_256_GCM_SHA384`, RSA 2048-bit certificate signed with SHA-256 RSA; an unknown identity is refused with the alert `CertificateUnknown` (the class design D8 takes as "pairing needed").
+- **8.2 `pair`:** found and paired.
+- **8.4 `connect`:** manufacturer Google, model Chromecast HD; supported features ping, key, IME, voice, power, volume, app link and the unknown bit 0x10 (0x27f); granted without `--voice`: ping, key, IME, power, volume, app link. Power off and on with the TV's remote were reported, and the foreground app (`com.google.android.apps.tv.launcherx`, `net.init7.tv`). Volume is reported `0/0` while on and `25/25` around standby: this device reports no volume of its own while it plays (HDMI-CEC); input for M3c's volume handling.
+- **8.5:** `app` with `https://www.youtube.com` launched YouTube. `key` panicked at its start (two arguments named `key`), fixed in #245; to be run again.
+- **8.7 `voice`:** the voice session did not begin within 2 s ("no answer from the TV … while waiting for the TV to begin voice"), although the device reports voice as supported. Open: whether a longer wait or the device's own voice key is needed; to be run again with `-v --wait 5000`.

@@ -659,6 +659,12 @@ smaller" is not met, and images are loaded at their original size.
 
 ## Open Questions
 
+- **`fixed` volume, observed on a Chromecast HD (2026-12-17):** the receiver reported control type
+  `fixed`, yet accepted SET_VOLUME (level 0.30) and mute, and reported both back (`cast-client`,
+  "Device results"). If the TV's audible volume changed too, `fixed` does not mean "no volume
+  control" and D9's fallback to keys for `fixed` is wrong for such devices. To be settled by the
+  device check before M6b is implemented.
+
 - The values 3 s (binding grace) and 5 s (position jump) are design values. The device checks
   record how far apart the app report and the Cast session are, and how much a position report
   drifts, and the values are adjusted if needed. Neither changes the approach or the tasks.

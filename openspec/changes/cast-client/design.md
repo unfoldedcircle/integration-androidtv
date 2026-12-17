@@ -594,3 +594,13 @@ delta stays as it is unless a line says otherwise.
   whose notice a binary release has to carry.
 - **Stacked on M2:** the implementation started before #216 was merged, on its branch, as the
   maintainers asked; task 0.1's "after #216 is merged" holds for the merge, not for the start.
+
+## Device results
+
+**Chromecast HD** (Google TV), 2026-12-17, `atv-probe` 0.3.0, with YouTube:
+
+- **8.1:** port 8009 TLS 1.2, `TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384`; the receiver asked for no client certificate and none was sent. The receiver status arrived within 0.1 s.
+- **8.2 (YouTube only so far):** the media status shows title, artist, duration and position, type generic; album empty and **no image**. Netflix, Plex, Spotify and a further app are open.
+- **8.5:** `--seek 120` while paused: the position moved to 120 s and the video **stayed paused** (D-CI-8 confirmed for YouTube). Seeking while playing, and in a second app, is open.
+- **8.6:** the receiver reports control type **`fixed`**, step 0.04, yet `--volume 30` and `--mute on` were accepted and the receiver then reported level 0.30 and muted. Whether the audible volume of the TV changed is open: it decides whether `fixed` means "no volume control" (M6b's assumption) or only "no steps" (input for M6b's design D9).
+- Repeated media statuses with the same values arrive in bursts (three within the same 0.1 s); harmless for the client, which reports a whole state each time.
