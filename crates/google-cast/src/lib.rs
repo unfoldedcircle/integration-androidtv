@@ -10,6 +10,7 @@
 //! The crate is built in layers, as the protocol crate `androidtv-remote` (ADR 0005); the full
 //! documentation follows with the layers.
 
+pub mod core;
 pub mod error;
 pub mod framing;
 pub mod message;
