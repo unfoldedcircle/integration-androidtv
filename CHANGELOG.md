@@ -20,6 +20,7 @@ _Changes in the next release_
 - `atv-probe` archives contain `THIRD-PARTY-LICENSES.md`: the licences of the crates the program is built from and the notices of the Android TV and Google Cast protocol definitions compiled into it. Archives up to 0.2.0 had only the project's own licence.
 
 ### Changed
+- Development: SDK updated (its retry policy, the mark of a device that needs the user, the check of a backup before a restore, a backup note that warns about credentials); the Rust preview retries with the SDK's retry policy, with the same timings.
 - Development: plan work with OpenSpec and Architecture Decision Records; add the roadmap for the migration to Rust.
 
 ---

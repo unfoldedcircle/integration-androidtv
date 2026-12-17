@@ -174,7 +174,10 @@ Each is one OpenSpec change (proposal → spec deltas → design → ADR review 
 one or a few PRs. Order is by dependency; M5–M7 are independent of each other. M3 is split in three
 (decided 2026-12-17): M3b and M3a first, then M3c; M6a (the Cast client crate) needs no driver and
 can run in parallel. M3d, a remote entity per TV, was added by the maintainers on 2026-12-17; it
-follows M3c.
+follows M3c. The change `sdk-update` (2026-12-17) pins the SDK at `54b7799`: M3a's machine uses the
+SDK's retry policy, the store prepares the mark of a TV that needs the user and the check of a
+backup for M4 (D-DS-15 unblocked), M4 keeps the SDK's backup note, which warns about credentials,
+and the SDK's artwork is available for M7.
 
 | Change | Content | Spec impact |
 |---|---|---|
@@ -184,11 +187,11 @@ follows M3c.
 | **M3b** `device-store` | The stored TVs with their client identities (D-DC-1) in the SDK's device store; the one-time import of `config.json` and the PEM files, the files left unchanged; a damaged configuration kept apart (D-DC-8) | `device-configuration` (none if parity) |
 | **M3c** `media-player` | The media-player entity, profiles and command mapping, power, key volume, app launching and sources | `media-player-entity`, `command-mapping`, `power-and-volume`, `app-launching` (none if parity) |
 | **M3d** `remote-entity` | A remote entity per TV next to the media-player entity (decided 2026-12-17); **its implementation waits for integration-rust-sdk#170** (press-and-hold for remote entities, decided 2026-12-17): the TV's keys as simple commands through M3c's command mapping, repeat and delay as the API's repeat mode, `hold` and a held button (`Hold`/`Release`) as the protocol's native long press (#91), an expert option for the long-press duration (#165), a default button mapping and pages; the commands of a TV sequenced in its device task (ADR 0009; PR 90, #98) | `remote-entity` ADDED; `command-mapping`, `driver-setup`, `device-configuration` MODIFIED |
-| **M4** `setup-flow` | Discovery, manual address, PIN pairing, reconfigure, per-device options, auth-error re-pairing, translations via SDK catalog (#9) | `driver-setup` MODIFIED; backup/restore ADDED (does not exist today) |
+| **M4** `setup-flow` | Discovery, manual address, PIN pairing, reconfigure, per-device options, auth-error re-pairing, translations via SDK catalog (#9); the mark of a TV that needs the user on the device page (D-DS-15, the SDK's `DeviceSetup::attention` with the store's `Tv::attention`) and the check of a backup before a restore (`check_restore` with the store's `check_backup`), both prepared by `sdk-update` | `driver-setup` MODIFIED; backup/restore ADDED (does not exist today); the delta of D-DS-15 |
 | **M5** `voice` | Voice-assistant entity and transport | per S5 |
 | **M6a** `cast-client` | The own passive Google Cast client of ADR 0004 as a crate of its own, with its parent `pychromecast` (ADR 0008) | new protocol capability if needed |
 | **M6b** `cast-media-info` | Cast status, metadata, seek and Cast volume in the driver, through the client of M6a | per S4 |
-| **M7** `app-metadata` | Play Store lookup, icon cache, image delivery per S6 | per S6 |
+| **M7** `app-metadata` | Play Store lookup, icon cache, image delivery per S6; the SDK's artwork (SDK ADR 0011, features `artwork` and `artwork-download`) is available on the pinned SDK since `sdk-update` | per S6 |
 | **M8** `cutover` | Switch to the real driver id and client name, release pipeline, docs and README, changelog, version; take a maintenance branch off `main` and merge `rust` into `main` | `driver-runtime`, `packaging-release` |
 
 Pre-releases are custom-integration archives under a distinct `driver_id`, installable
@@ -346,7 +349,7 @@ From the review of the baseline (2026-12-15):
 | Stage | State |
 |---|---|
 | 1 OpenSpec bootstrap | Merged to `rust` (#198) |
-| 2 Baseline specs | Merged to `rust` (#199) and archived into the living specs `openspec/specs/` (15 capabilities, 186 requirements). Open dispositions: D-RP-1, D-DS-15. |
+| 2 Baseline specs | Merged to `rust` (#199) and archived into the living specs `openspec/specs/` (15 capabilities, 186 requirements). Open dispositions: D-RP-1, D-DS-15 (unblocked by integration-rust-sdk#166, resolved in M4). |
 | 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S1 ADRs 0005 (protocol crate) and 0006 (crypto provider) accepted 2026-12-16. S2: ADR 0003 accepted 2026-12-16 (one state machine without I/O per TV, the SDK's device lifecycle without its `Supervisor`); the skeleton and a run on a Remote verify it in M3. S4: ADR 0004 accepted 2026-12-16 (own passive Cast client, its own crate). S6: answered by the SDK's artwork (SDK ADR 0011; D-AM-7), no own ADR. S3: ADR 0007 accepted 2026-12-16 (static musl executable built on arm64; skeleton 7.8 MB, 3.9 MB memory idle against 53 MB for Python 0.10.1, measured in a container). S5 not started. |
 | — Python removed from `rust` | Merged (#202) |
 | 4 Migration changes | Gate G1 passed 2026-12-16. M1: merged (#214); tag path and device check open. M2: implementation in review (#216), device checks open. M3 split into M3a, M3b, M3c; M6 into M6a, M6b (2026-12-17); plans of M3b, M3a and M6a in progress. |
@@ -361,4 +364,4 @@ change, is not an open point of the pull request.
 |---|---|
 | **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail (disposition D-RP-1). CI builds the binaries for Linux and Windows (#204); the tag `atv-probe-v0.1.0` publishes them as a pre-release. Outstanding: the call for testers, asking above all for the output of `atv-probe tls` (D-RP-1, narrowed 2026-12-16). `atv-probe` pairs on its own; testers need nothing from an existing installation. |
 | Run `atv-probe` on SHIELD, onn and Chromecast | Expected to work; still needed for the existing-pairing check and the parallel-pairing check (Q14). Not possible at the moment. |
-| Open dispositions of the baseline | D-RP-1 (TLS gap of older TVs; waits for `atv-probe` reports) and D-DS-15 (mark of a TV that needs pairing; integration-rust-sdk#166). A change that resolves one carries a spec delta. |
+| Open dispositions of the baseline | D-RP-1 (TLS gap of older TVs; waits for `atv-probe` reports) and D-DS-15 (mark of a TV that needs pairing). D-DS-15 is unblocked: the SDK at `54b7799` marks a device (integration-rust-sdk#166) and the store gives the reason (`sdk-update`); M4 resolves it and carries its spec delta. A change that resolves one carries a spec delta. |

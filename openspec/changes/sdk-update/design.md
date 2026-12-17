@@ -291,3 +291,14 @@ Verification target:
   and keeps trying (`machine.rs:332-335`), and with D4 in M4 a restore cannot bring one in. Whether
   the setup page should also parse each identity is M4's to decide; it adds a variant to the
   `#[non_exhaustive]` enum, nothing else here changes.
+
+## Deviations found while implementing
+
+**Decided while implementing, within the design:**
+
+- **The guard test of M3a allows the import of the SDK's retry policy** (D2). The test
+  `tests/machine_has_no_io.rs` (M3a design D1, D2) fails on any line of `src/device/machine.rs` or
+  `src/device/retry.rs` that names `ucr_integration`, to keep I/O and the SDK out of the machine.
+  `RetryPolicy` is a pure type without I/O (the SDK's docs say so), so the test now allows exactly
+  the line `use ucr_integration::supervisor::RetryPolicy;` and nothing else of the SDK; every other
+  word it forbids stays forbidden.
