@@ -223,7 +223,8 @@ async fn stop_closes_the_sessions_of_the_simulated_tv_within_two_seconds() {
     running.driver.stop().await;
 }
 
-/// The driver as a program: it starts with two stored TVs that cannot be reached, answers a
+/// The driver as a program: it starts with two stored TVs that cannot be reached and a
+/// configuration directory without profiles and app tables, offers their media players to a
 /// Remote, and ends when it is asked to ("The driver starts without the network and without a
 /// TV").
 #[cfg(unix)]
@@ -271,7 +272,8 @@ async fn the_driver_starts_and_stops_with_two_stored_tvs_and_no_network() {
         .await
         .expect("the version");
     assert_eq!(version["code"], 200);
-    assert!(available(&mut remote).await.is_empty());
+    // A media player for each stored TV, with the TV's identifier (the change media-player).
+    wait_available(&mut remote, &[TV.to_owned(), OTHER.to_owned()]).await;
 
     let killed = Command::new("kill")
         .args(["-TERM", &driver.id().to_string()])

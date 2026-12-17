@@ -501,32 +501,35 @@ pub async fn add_entities(device: &DeviceHandle, tv: &Tv, commands: DeviceComman
 
 impl DeviceHooks for TestHooks {
     type View = TestView;
+    /// The identifier of the TV.
+    type Entities = String;
 
-    async fn added(&self, device: &DeviceHandle, tv: &Tv, commands: DeviceCommands) {
+    async fn added(&self, device: &DeviceHandle, tv: &Tv, commands: DeviceCommands) -> String {
         self.commands
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(tv.id().to_owned(), commands.clone());
         add_entities(device, tv, commands).await;
+        tv.id().to_owned()
     }
 
-    async fn updated(&self, _: &DeviceHandle, _: &Tv, new: &Tv) {
+    async fn updated(&self, _: &mut String, _: &DeviceHandle, _: &Tv, new: &Tv) {
         self.updated
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(new.id().to_owned());
     }
 
-    async fn removed(&self, _: &DeviceHandle, tv: &Tv) {
+    async fn removed(&self, _: String, _: &DeviceHandle, tv: &Tv) {
         self.removed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(tv.id().to_owned());
     }
 
-    fn view(&self, tv: &Tv) -> TestView {
+    fn view(&self, id: &String) -> TestView {
         TestView {
-            id: tv.id().to_owned(),
+            id: id.clone(),
             viewed: self.viewed.clone(),
         }
     }

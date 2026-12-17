@@ -1,9 +1,253 @@
-//! The entities of a TV (the change media-player). The reducer of what the TV reports is here;
-//! the media-player entity, its handler and the hooks of the registry follow.
+//! The entities of a TV (design D11 of the change media-player): the hooks of the registry that
+//! add, redefine and remove them, and what each TV's entities share with its device task.
+//!
+//! A TV has one media-player entity ([`media_player`]); the remote entity of M3d and the voice
+//! entity of M5 join it in [`TvEntities`]. The command resolution ([`resolve`]), the planning of a
+//! command into a run ([`plan`]) and the reducer of the TV's reports ([`state`]) are pure and
+//! shared by them.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+pub mod media_player;
 pub mod plan;
 pub mod resolve;
 pub mod state;
+
+use std::sync::Arc;
+
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tracing::{error, info};
+use ucr_integration::DeviceHandle;
+use ucr_integration::entity::{EntityHandle, MediaPlayer};
+
+use self::media_player::{EntityConfig, MediaPlayerHandler, MediaPlayerView, definition, updater};
+use self::plan::LONG_PRESS_DEFAULT;
+use self::state::PlayerState;
+use crate::apps::Apps;
+use crate::device::commands::DeviceCommands;
+use crate::device::view::DeviceHooks;
+use crate::profiles::Profiles;
+use crate::store::Tv;
+
+/// The hooks of the driver: a media-player entity for every TV, with the profiles and the app
+/// tables read at start. Read-only and shared by every TV.
+#[derive(Debug, Clone)]
+pub struct MediaPlayers {
+    profiles: Arc<Profiles>,
+    apps: Arc<Apps>,
+}
+
+impl MediaPlayers {
+    /// Hooks with these profiles and app tables.
+    #[must_use]
+    pub fn new(profiles: Profiles, apps: Apps) -> Self {
+        Self {
+            profiles: Arc::new(profiles),
+            apps: Arc::new(apps),
+        }
+    }
+
+    /// The configuration of the entities of `tv`: its profile by its manufacturer and model.
+    fn config(&self, tv: &Tv) -> EntityConfig {
+        EntityConfig {
+            name: tv.name().to_owned(),
+            profile: self.profiles.select(tv.manufacturer(), tv.model()),
+            options: *tv.options(),
+            long_press: LONG_PRESS_DEFAULT,
+        }
+    }
+}
+
+/// What the hooks keep for one TV.
+pub struct TvEntities {
+    id: String,
+    /// The media player; `None` if the SDK refused it.
+    player: Option<EntityHandle<MediaPlayer>>,
+    /// The configuration the handler reads at each command.
+    config: watch::Sender<Arc<EntityConfig>>,
+    /// The state the view publishes, for the updater, the handler and M3d's remote entity.
+    state: watch::Sender<PlayerState>,
+    updater: Option<JoinHandle<()>>,
+}
+
+impl TvEntities {
+    /// The state of the TV's media player as the view publishes it.
+    #[must_use]
+    pub fn state(&self) -> watch::Receiver<PlayerState> {
+        self.state.subscribe()
+    }
+
+    /// The configuration of the TV's entities.
+    #[must_use]
+    pub fn config(&self) -> watch::Receiver<Arc<EntityConfig>> {
+        self.config.subscribe()
+    }
+}
+
+impl DeviceHooks for MediaPlayers {
+    type View = MediaPlayerView;
+    type Entities = TvEntities;
+
+    async fn added(&self, device: &DeviceHandle, tv: &Tv, commands: DeviceCommands) -> TvEntities {
+        let id = tv.id().to_owned();
+        let config = Arc::new(self.config(tv));
+        info!(tv = %id, profile = config.profile.name(), "the device profile of the TV");
+        let initial = PlayerState::new(self.apps.source_list());
+        let entity = definition(&id, &config).with_attributes(initial.update());
+        let (config, config_rx) = watch::channel(config);
+        let (state, state_rx) = watch::channel(initial);
+        let handler = MediaPlayerHandler {
+            id: id.clone(),
+            commands,
+            config: config_rx,
+            state: state_rx,
+            apps: self.apps.clone(),
+        };
+        let (player, updater) = match device.add_entity(entity, handler).await {
+            Ok(player) => {
+                let updater = updater(id.clone(), player.clone(), state.subscribe());
+                (Some(player), Some(updater))
+            }
+            Err(failed) => {
+                error!(tv = %id, error = %failed, "the media player of the TV cannot be added");
+                (None, None)
+            }
+        };
+        TvEntities {
+            id,
+            player,
+            config,
+            state,
+            updater,
+        }
+    }
+
+    async fn updated(&self, entities: &mut TvEntities, _: &DeviceHandle, old: &Tv, new: &Tv) {
+        let changed = new.changed(old);
+        if !changed.entities && !changed.device_info {
+            return;
+        }
+        let config = Arc::new(self.config(new));
+        let before = entities.config.borrow().clone();
+        if config.profile.name() != before.profile.name() {
+            info!(tv = %entities.id, profile = config.profile.name(), "the device profile of the TV");
+        }
+        let redefine = definition(&entities.id, &config);
+        let changed = redefine.definition() != definition(&entities.id, &before).definition();
+        entities.config.send_replace(config);
+        if !changed {
+            return;
+        }
+        if let Some(player) = &entities.player
+            && let Err(failed) = player.redefine(redefine).await
+        {
+            error!(
+                tv = %entities.id,
+                error = %failed,
+                "the media player of the TV cannot be redefined: the old definition stays"
+            );
+        }
+    }
+
+    async fn removed(&self, entities: TvEntities, _: &DeviceHandle, _: &Tv) {
+        if let Some(updater) = entities.updater {
+            updater.abort();
+        }
+    }
+
+    fn view(&self, entities: &TvEntities) -> MediaPlayerView {
+        MediaPlayerView {
+            id: entities.id.clone(),
+            state: entities.state.borrow().clone(),
+            published: entities.state.clone(),
+            apps: self.apps.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+    use ucr_integration::Integration;
+    use ucr_integration_testing::RemoteSimulator;
+
+    use super::*;
+    use crate::device::commands;
+    use crate::profiles::parse;
+
+    fn shipped(file: &str) -> crate::profiles::Profile {
+        let path = format!(
+            "{}/../../config/profiles/{file}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bytes = std::fs::read(&path).expect("a shipped profile");
+        parse(file, &bytes).expect("a profile").profile
+    }
+
+    /// The media player of `id` as a Remote gets it.
+    async fn available(remote: &mut RemoteSimulator, id: &str) -> Value {
+        let response = remote
+            .request("get_available_entities", None)
+            .await
+            .expect("entities");
+        response["msg_data"]["available_entities"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .find(|entity| entity["entity_id"] == id)
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+
+    #[tokio::test]
+    async fn a_tv_whose_manufacturer_becomes_known_gets_the_features_of_its_profile() {
+        let integration = Integration::builder(crate::metadata().expect("metadata"))
+            .listen(([127, 0, 0, 1], 0))
+            .mdns(false)
+            .bind()
+            .await
+            .expect("bind");
+        let addr = integration.local_addr();
+        let handle = integration.handle();
+        tokio::spawn(integration.run_until(std::future::pending::<()>()));
+        let device = handle.add_device("0A1B2C3D4E01").await.expect("a device");
+        let hooks = MediaPlayers::new(
+            Profiles::new(vec![shipped("NVIDIA_SHIELD.json"), shipped("default.json")]),
+            Apps::built_in(),
+        );
+        let mut tv = Tv::new("0A1B2C3D4E01");
+        tv.set_name("Living room");
+        let (commands, _queues) = commands::channel();
+        let mut entities = hooks.added(&device, &tv, commands).await;
+        let mut remote = RemoteSimulator::connect(addr).await.expect("connect");
+        let before = available(&mut remote, "0A1B2C3D4E01").await;
+        assert_eq!(before["entity_type"], "media_player");
+        assert_eq!(entities.config().borrow().profile.name(), "default.json");
+        let has = |entity: &Value, feature: &str| {
+            entity["features"]
+                .as_array()
+                .expect("features")
+                .contains(&json!(feature))
+        };
+        // The default profile has a guide; the SHIELD's has none.
+        assert!(has(&before, "guide"), "{before}");
+        let old = tv.clone();
+        tv.set_manufacturer("NVIDIA");
+        tv.set_model("SHIELD Android TV");
+        hooks.updated(&mut entities, &device, &old, &tv).await;
+        assert_eq!(
+            entities.config().borrow().profile.name(),
+            "NVIDIA_SHIELD.json"
+        );
+        let after = available(&mut remote, "0A1B2C3D4E01").await;
+        assert!(!has(&after, "guide"), "{after}");
+        assert!(has(&after, "settings"), "{after}");
+        assert_eq!(
+            after["options"]["simple_commands"],
+            json!(["APPS", "APP_SWITCHER"])
+        );
+        hooks.removed(entities, &device, &tv).await;
+    }
+}

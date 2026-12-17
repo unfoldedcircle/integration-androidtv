@@ -77,7 +77,7 @@ impl Tvs {
                 queue.open(),
                 store.clone(),
                 network.clone(),
-                hooks.view(&tv),
+                hooks.view(&tv.id().to_owned()),
             )
             .with_jitter(|| 0.0);
             tokio::spawn(task.run());

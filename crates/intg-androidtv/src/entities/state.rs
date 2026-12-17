@@ -331,11 +331,20 @@ mod tests {
         );
     }
 
+    /// Known limitation (design D9 of the change media-player, decided on 2026-12-17): the
+    /// Integration API defines no value for "no volume", so a volume once sent cannot be cleared.
+    /// The SDK left it out on purpose: SDK change `media-clear-and-command-log`
+    /// (`openspec/changes/archive/2026-12-14-media-clear-and-command-log/design.md`, Non-Goals:
+    /// "`null` for volume and muted, which the Integration API does not define"). A TV whose range
+    /// disappears keeps its last percentage; one that never reported a range has no volume.
     #[test]
     fn a_range_that_disappears_keeps_the_last_percentage() {
-        // Known limitation (design D9): the Integration API has no value for "no volume".
         let state = after(&[volume(10, 25, false), volume(0, 0, false)]);
         assert_eq!(state.volume_percent, Some(40));
+        assert_eq!(state.update(), after(&[volume(10, 25, false)]).update());
+        let never = after(&[volume(0, 0, false), volume(0, 0, true)]);
+        assert_eq!(never.volume_percent, None);
+        assert_eq!(never.muted, Some(true));
     }
 
     #[test]

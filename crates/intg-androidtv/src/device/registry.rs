@@ -97,8 +97,10 @@ impl Drop for Devices {
 }
 
 /// One TV of the registry.
-struct Entry {
+struct Entry<E> {
     device: DeviceHandle,
+    /// What the hooks keep for the TV.
+    entities: E,
     /// The record, as the task was told last.
     tv: Tv,
     /// The record for the task; dropping it ends the task.
@@ -115,7 +117,7 @@ struct Registry<H: DeviceHooks, N: Network + Clone> {
     store: TvStore,
     hooks: H,
     network: N,
-    entries: HashMap<String, Entry>,
+    entries: HashMap<String, Entry<H::Entities>>,
     tasks: JoinSet<()>,
     /// The TV of each task, and how to abort it.
     owners: HashMap<tokio::task::Id, (String, AbortHandle)>,
@@ -158,10 +160,11 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
             }
         };
         let (commands, queues) = commands::channel();
-        self.hooks.added(&device, &tv, commands).await;
+        let entities = self.hooks.added(&device, &tv, commands).await;
         let (target, _) = watch::channel(tv.clone());
         let mut entry = Entry {
             device,
+            entities,
             tv,
             target,
             queues,
@@ -179,7 +182,9 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
         };
         entry.tv = new.clone();
         entry.target.send_replace(new.clone());
-        self.hooks.updated(&entry.device, old, &new).await;
+        self.hooks
+            .updated(&mut entry.entities, &entry.device, old, &new)
+            .await;
         if entry.task.is_none() {
             // Left after too many panics: the changed record gets a task again.
             info!(tv = new.id(), "the TV changed: its task is started again");
@@ -194,6 +199,7 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
         };
         let Entry {
             device,
+            entities,
             target,
             task,
             ..
@@ -206,7 +212,7 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
         if let Err(failed) = device.remove().await {
             debug!(tv = tv.id(), error = %failed, "the device cannot be removed");
         }
-        self.hooks.removed(&device, tv).await;
+        self.hooks.removed(entities, &device, tv).await;
         debug!(tv = tv.id(), "the TV is removed");
     }
 
@@ -295,14 +301,14 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
     }
 
     /// Starts a task for the TV of the entry, with a fresh machine.
-    fn spawn(&mut self, entry: &mut Entry) {
+    fn spawn(&mut self, entry: &mut Entry<H::Entities>) {
         let task = DeviceTask::new(
             entry.device.clone(),
             entry.target.subscribe(),
             entry.queues.open(),
             self.store.clone(),
             self.network.clone(),
-            self.hooks.view(&entry.tv),
+            self.hooks.view(&entry.entities),
         );
         let handle = self.tasks.spawn(task.run());
         entry.task = Some(handle.id());

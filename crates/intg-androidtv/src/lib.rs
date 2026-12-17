@@ -1,8 +1,9 @@
 //! Android TV integration driver for the Unfolded Circle Remote.
 //!
 //! The driver speaks the Integration API to the Remote through the `ucr-integration` SDK. It
-//! keeps the configured TVs ([`store`]) and runs a task per TV that connects to it while a Remote
-//! uses it ([`device`]); entities and the setup follow in later changes of the migration.
+//! keeps the configured TVs ([`store`]), runs a task per TV that connects to it while a Remote
+//! uses it ([`device`]), and offers a media-player entity per TV ([`entities`]) with the device
+//! profiles ([`profiles`]) and the app tables ([`apps`]); the setup follows in a later change.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
