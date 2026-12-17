@@ -52,9 +52,9 @@ identity, address or name of a real installation.
 
 ## 7. Changelog and hand-offs
 
-- [ ] 7.1 Add to `CHANGELOG.md` under `## Unreleased`, `### Added`: the Rust preview stores the configured TVs with their pairings in its own file and imports the Python driver's configuration once, without changing it. Verify the entry is there and names no file of the source tree.
+- [x] 7.1 Add to `CHANGELOG.md` under `## Unreleased`, `### Added`: the Rust preview stores the configured TVs with their pairings in its own file and imports the Python driver's configuration once, without changing it. Verify the entry is there and names no file of the source tree.
 - [x] 7.2 The two SDK issues of design "What the SDK does not provide" are filed: integration-rust-sdk#167 (a check of a backup before it is restored) and integration-rust-sdk#168 (the backup note and credentials).
-- [ ] 7.3 Run `npx --yes @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` and the verification lines of the project context; verify all pass and report any failure verbatim.
+- [x] 7.3 Run `npx --yes @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` and the verification lines of the project context; verify all pass and report any failure verbatim.
 
 ## Device checks
 
