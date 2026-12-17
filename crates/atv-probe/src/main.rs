@@ -6,6 +6,7 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+mod cast;
 mod commands;
 mod files;
 mod wav;
@@ -13,11 +14,12 @@ mod wav;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 /// Tests an Android TV with the Android TV Remote v2 protocol client.
 ///
 /// Typical order: `discover`, `tls <host>`, `pair <host>`, `connect <host>`, `key <host> HOME`.
+/// `cast <host>` tests the Google Cast receiver of the device and needs no pairing.
 #[derive(Debug, Parser)]
 #[command(version, about)]
 struct Cli {
@@ -102,6 +104,43 @@ enum Command {
         #[command(flatten)]
         identity: IdentityFiles,
     },
+    /// Connect to the Google Cast receiver of a device (port 8009), report what TLS negotiates,
+    /// and watch the receiver and media status. Needs no pairing; starts and stops nothing.
+    Cast {
+        /// Address or host name of the device.
+        host: String,
+        /// How long to stay connected and print status changes, in seconds.
+        #[arg(long, default_value_t = 20)]
+        watch: u64,
+        /// Seek what plays to this position, in seconds. Waits for the app's media status first.
+        #[arg(long, value_parser = seconds)]
+        seek: Option<f64>,
+        /// Set the volume of the receiver, in percent.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+        volume: Option<u8>,
+        /// Mute or unmute the receiver.
+        #[arg(long)]
+        mute: Option<Switch>,
+    },
+}
+
+/// On or off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Switch {
+    On,
+    Off,
+}
+
+/// A position in seconds: a number, not negative.
+fn seconds(value: &str) -> Result<f64, String> {
+    let seconds: f64 = value
+        .parse()
+        .map_err(|_| format!("{value:?} is not a number of seconds"))?;
+    if seconds.is_finite() && seconds >= 0.0 {
+        Ok(seconds)
+    } else {
+        Err(format!("{value:?} is not a position: 0 or more seconds"))
+    }
 }
 
 /// Where the client identity is stored.
@@ -133,6 +172,8 @@ enum Error {
     Discovery(#[from] mdns_sd::Error),
     #[error("{0}")]
     Input(String),
+    #[error("{0} (kind {kind:?})", kind = .0.kind())]
+    Cast(#[from] google_cast::Error),
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -177,6 +218,21 @@ async fn main() -> ExitCode {
             wait,
             identity,
         } => commands::voice(&host, &file, wait, &identity).await,
+        Command::Cast {
+            host,
+            watch,
+            seek,
+            volume,
+            mute,
+        } => {
+            let plan = cast::Plan {
+                watch: std::time::Duration::from_secs(watch),
+                volume,
+                mute: mute.map(|m| m == Switch::On),
+                seek,
+            };
+            cast::cast(&host, &plan).await
+        }
     };
 
     match result {
@@ -191,6 +247,86 @@ async fn main() -> ExitCode {
             }
             eprintln!("  detail: {error:?}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cast(args: &[&str]) -> Result<Command, clap::Error> {
+        let mut all = vec!["atv-probe", "cast", "192.0.2.1"];
+        all.extend_from_slice(args);
+        Cli::try_parse_from(all).map(|cli| cli.command)
+    }
+
+    #[test]
+    fn cast_takes_volume_mute_seek_and_watch() {
+        let Ok(Command::Cast {
+            host,
+            watch,
+            seek,
+            volume,
+            mute,
+        }) = cast(&[
+            "--volume", "30", "--mute", "on", "--seek", "12.5", "--watch", "5",
+        ])
+        else {
+            panic!("the arguments parse");
+        };
+        assert_eq!(host, "192.0.2.1");
+        assert_eq!(watch, 5);
+        assert_eq!(seek, Some(12.5));
+        assert_eq!(volume, Some(30));
+        assert_eq!(mute, Some(Switch::On));
+    }
+
+    #[test]
+    fn cast_watches_for_20_seconds_and_sends_nothing_by_default() {
+        let Ok(Command::Cast {
+            watch,
+            seek,
+            volume,
+            mute,
+            ..
+        }) = cast(&[])
+        else {
+            panic!("the arguments parse");
+        };
+        assert_eq!((watch, seek, volume, mute), (20, None, None, None));
+    }
+
+    #[test]
+    fn cast_takes_the_volume_in_percent() {
+        for ok in ["0", "100"] {
+            assert!(cast(&["--volume", ok]).is_ok(), "{ok}");
+        }
+        for bad in ["101", "-1", "0.5", "half"] {
+            assert!(cast(&["--volume", bad]).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn cast_mutes_with_on_or_off() {
+        assert!(matches!(
+            cast(&["--mute", "off"]),
+            Ok(Command::Cast {
+                mute: Some(Switch::Off),
+                ..
+            })
+        ));
+        for bad in ["yes", "true", "1", ""] {
+            assert!(cast(&["--mute", bad]).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn cast_seeks_to_a_position_of_0_or_more_seconds() {
+        assert_eq!(seconds("0"), Ok(0.0));
+        assert_eq!(seconds("90.5"), Ok(90.5));
+        for bad in ["-1", "NaN", "inf", "1:30", ""] {
+            assert!(seconds(bad).is_err(), "{bad}");
         }
     }
 }
