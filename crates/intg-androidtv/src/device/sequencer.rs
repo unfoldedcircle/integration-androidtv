@@ -92,6 +92,8 @@ struct Waiting {
     reply: ReplyId,
     run: Run,
     hold: bool,
+    /// Whether the run was answered already: when it replaced another (see `enqueue`).
+    answered: bool,
 }
 
 /// The step that was handed over and has no result yet.
@@ -122,8 +124,10 @@ impl Sequencer {
 
     /// A run arrived. It is carried out at once when no other run is, else it waits; with
     /// [`QUEUE`] runs waiting it is answered [`CommandError::Busy`]. A held button that is
-    /// active is ended first. A run with the [`SameKey`] of the active run of its entity ends
-    /// what is left of that one and follows it at its pace.
+    /// active is ended first. A run with the [`SameKey`] of a run of its entity, active or
+    /// waiting, replaces what is left of that one and follows the active one at its pace; if it
+    /// is answered at its start, it is answered at once, so that the SDK passes the next
+    /// identical command on while this one waits for its turn.
     pub fn submit(&mut self, reply: ReplyId, run: Run, now: Instant) -> Vec<Effect> {
         self.enqueue(reply, run, false, now)
     }
@@ -140,8 +144,8 @@ impl Sequencer {
     /// The release of an entity's held button, or a stop of the entity (design D9 of the change
     /// remote-entity). A held button of the entity is ended: its long press ends, or, while it
     /// still waits, it is dropped unsent and answered. Without a held button, nothing more of the
-    /// entity's active run is sent but the ends of the long presses it started. The release is
-    /// answered at once, also when nothing runs.
+    /// entity's active run, and of a run that replaced it, is sent but the ends of the long
+    /// presses it started. The release is answered at once, also when nothing runs.
     pub fn release_entity(
         &mut self,
         reply: ReplyId,
@@ -149,9 +153,15 @@ impl Sequencer {
         now: Instant,
     ) -> Vec<Effect> {
         let mut out = Vec::new();
-        let of_entity = |waiting: &Waiting| waiting.hold && waiting.run.entity() == Some(entity);
+        // A waiting hold of the entity, and a waiting run of it that was answered because it
+        // replaced the active one: both belong to what the release ends.
+        let of_entity = |waiting: &Waiting| {
+            (waiting.hold || waiting.answered) && waiting.run.entity() == Some(entity)
+        };
         while let Some(index) = self.waiting.iter().position(of_entity) {
-            if let Some(dropped) = self.waiting.remove(index) {
+            if let Some(dropped) = self.waiting.remove(index)
+                && !dropped.answered
+            {
                 out.push(Effect::Answer {
                     reply: dropped.reply,
                     result: Ok(()),
@@ -166,8 +176,7 @@ impl Sequencer {
             if active.hold {
                 active.end_hold();
             } else {
-                active.cut();
-                active.due = None;
+                active.cut(false);
             }
         }
         out.push(Effect::Answer {
@@ -180,27 +189,67 @@ impl Sequencer {
 
     fn enqueue(&mut self, reply: ReplyId, run: Run, hold: bool, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
-        if let Some(active) = self.active.as_mut()
-            && !hold
-            && run.same.is_some()
-            && run.same == active.same
-            && run.entity == active.entity
-        {
-            // The API's repeat mode: the same command again resets its repetitions.
-            active.cut();
-        }
+        let replaces = !hold && self.replace(&run, &mut out);
         if self.active.is_none() && self.waiting.is_empty() {
-            self.active = Some(Active::new(reply, run, hold));
+            self.active = Some(Active::new(reply, run, hold, false));
         } else if self.waiting.len() >= QUEUE {
             out.push(Effect::Answer {
                 reply,
                 result: Err(CommandError::Busy),
             });
         } else {
-            self.waiting.push_back(Waiting { reply, run, hold });
+            let answered = replaces && run.answer == AnswerWhen::Started;
+            if answered {
+                out.push(Effect::Answer {
+                    reply,
+                    result: Ok(()),
+                });
+            }
+            self.waiting.push_back(Waiting {
+                reply,
+                run,
+                hold,
+                answered,
+            });
         }
         self.advance(now, &mut out);
         out
+    }
+
+    /// The API's repeat mode: the same command again resets its repetitions. What is left of the
+    /// runs of the entity with the key of `run` is dropped: the active one keeps only the ends of
+    /// its long presses, a waiting one is removed and answered if it was not. Whether `run`
+    /// replaces one.
+    fn replace(&mut self, run: &Run, out: &mut Vec<Effect>) -> bool {
+        if run.same.is_none() {
+            return false;
+        }
+        let same = |other: &Run| other.same == run.same && other.entity == run.entity;
+        let mut replaced = false;
+        while let Some(index) = self
+            .waiting
+            .iter()
+            .position(|waiting| !waiting.hold && same(&waiting.run))
+        {
+            if let Some(dropped) = self.waiting.remove(index) {
+                replaced = true;
+                if !dropped.answered {
+                    out.push(Effect::Answer {
+                        reply: dropped.reply,
+                        result: Ok(()),
+                    });
+                }
+            }
+        }
+        if let Some(active) = self.active.as_mut()
+            && !active.hold
+            && active.same == run.same
+            && active.entity == run.entity
+        {
+            active.cut(true);
+            replaced = true;
+        }
+        replaced
     }
 
     /// The result of a step: handed to the TV, or why not. A failed step ends its run, which is
@@ -303,6 +352,16 @@ impl Sequencer {
         self.active.as_ref().and_then(|active| active.due)
     }
 
+    /// For the step in flight `step` of a run that was answered already: how many steps of the
+    /// run are left after it. `None` for another step, or a run not answered yet. For the log of a
+    /// failure the Remote is not told of.
+    #[must_use]
+    pub fn left_after_answer(&self, step: StepId) -> Option<usize> {
+        self.in_flight.filter(|in_flight| in_flight.step == step)?;
+        let active = self.active.as_ref().filter(|active| active.answered)?;
+        Some(active.steps.len())
+    }
+
     /// The keys held now, for tests and logs.
     #[must_use]
     pub fn held(&self) -> &[KeyCode] {
@@ -314,8 +373,13 @@ impl Sequencer {
         while self.in_flight.is_none() {
             let Some(active) = self.active.as_mut() else {
                 match self.waiting.pop_front() {
-                    Some(Waiting { reply, run, hold }) => {
-                        self.active = Some(Active::new(reply, run, hold));
+                    Some(Waiting {
+                        reply,
+                        run,
+                        hold,
+                        answered,
+                    }) => {
+                        self.active = Some(Active::new(reply, run, hold, answered));
                         continue;
                     }
                     None => return,
@@ -393,7 +457,7 @@ impl Sequencer {
 }
 
 impl Active {
-    fn new(reply: ReplyId, run: Run, hold: bool) -> Self {
+    fn new(reply: ReplyId, run: Run, hold: bool, answered: bool) -> Self {
         let Run {
             steps,
             answer,
@@ -405,7 +469,7 @@ impl Active {
             steps: steps.into(),
             due: None,
             answer,
-            answered: false,
+            answered,
             entity,
             same,
             hold,
@@ -423,12 +487,24 @@ impl Active {
         })
     }
 
-    /// Nothing more of the run is sent but the ends of its long presses. A wait it is in goes
-    /// on, so that a run that follows keeps its pace; with a long press to end, the end is sent
-    /// at once.
-    fn cut(&mut self) {
-        self.steps = self.ends().collect();
+    /// Nothing more of the run is sent but the ends of its long presses, which are sent at once.
+    /// Without a long press to end and with `keep_pace`, the wait before its next step stays, the
+    /// one it is in or the one that follows the step in flight, so that a run that replaces it
+    /// keeps its pace.
+    fn cut(&mut self, keep_pace: bool) {
+        let pause: Vec<Step> = self
+            .steps
+            .iter()
+            .take_while(|step| matches!(step, Step::Wait(_)))
+            .cloned()
+            .collect();
         if !self.started.is_empty() {
+            self.steps = self.ends().collect();
+            self.due = None;
+        } else if keep_pace {
+            self.steps = pause.into();
+        } else {
+            self.steps.clear();
             self.due = None;
         }
     }
@@ -940,6 +1016,30 @@ mod tests {
     }
 
     #[test]
+    fn identical_commands_faster_than_the_pace_end_soon_after_the_last() {
+        let mut bench = Bench::new();
+        // A held button of the activity screen: the same `send_cmd` every 100 ms; the SDK passes
+        // the next one on when the one before is answered.
+        for reply in 0..5 {
+            bench.submit(reply, repeated("VOLUME_DOWN", 4, MS(200)));
+            bench.hand_over();
+            assert_eq!(bench.answer_of(reply), Some(Ok(())), "run {reply} answered");
+            bench.pass(MS(100));
+        }
+        bench.settle();
+        let times: Vec<Duration> = bench.keys().iter().map(|(at, _, _)| *at).collect();
+        // The pace stays, and nothing comes later than 0.8 s after the last command (400 ms).
+        for pair in times.windows(2) {
+            assert!(pair[1] - pair[0] >= MS(200), "{times:?}");
+        }
+        assert!(
+            times.last().is_some_and(|last| *last <= MS(1200)),
+            "{times:?}"
+        );
+        assert_eq!(bench.answers.len(), 5, "each answered once");
+    }
+
+    #[test]
     fn a_replaced_run_releases_its_held_key_first() {
         let mut bench = Bench::new();
         let hold = |reply| {
@@ -1117,6 +1217,23 @@ mod tests {
     }
 
     #[test]
+    fn a_release_also_ends_the_run_that_replaced_the_active_one() {
+        let mut bench = Bench::new();
+        bench.submit(1, repeated("VOLUME_DOWN", 4, MS(200)));
+        bench.result(Ok(()));
+        bench.pass(MS(100));
+        bench.submit(2, repeated("VOLUME_DOWN", 4, MS(200)));
+        assert_eq!(bench.answer_of(2), Some(Ok(())), "answered as it replaces");
+        // A sequence of a macro waits, unanswered, behind them.
+        bench.submit(3, Run::new(vec![short("HOME")]).of(entity("remote")));
+        bench.release(4, "remote");
+        bench.settle();
+        let codes: Vec<i32> = bench.keys().iter().map(|(_, code, _)| *code).collect();
+        assert_eq!(codes, [25, 3], "nothing more of the repetition");
+        assert_eq!(bench.answers.len(), 4, "each answered once");
+    }
+
+    #[test]
     fn a_stopped_run_ends_its_long_press() {
         let mut bench = Bench::new();
         let run = Run::new(vec![
@@ -1140,6 +1257,19 @@ mod tests {
         bench.settle();
         assert_eq!(bench.answer_of(1), Some(Ok(())));
         assert!(bench.seq.held().is_empty());
+    }
+
+    #[test]
+    fn a_failure_after_the_answer_is_known_for_the_log() {
+        let mut bench = Bench::new();
+        bench.submit(1, repeated("VOLUME_DOWN", 3, MS(200)));
+        let (first, _) = bench.sending.clone().expect("in flight");
+        assert_eq!(bench.seq.left_after_answer(first), None, "not answered yet");
+        bench.result(Ok(()));
+        bench.pass(MS(200));
+        let (second, _) = bench.sending.clone().expect("in flight");
+        assert_eq!(bench.seq.left_after_answer(second), Some(2));
+        assert_eq!(bench.seq.left_after_answer(first), None, "not in flight");
     }
 
     #[test]

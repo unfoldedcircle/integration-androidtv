@@ -754,6 +754,12 @@ impl<N: Network, V: TvView> Runner<N, V> {
     /// Hands the result of a step to the sequencer; what it returns is done next.
     fn step_done(&mut self, step: StepId, result: Result<(), CommandError>) {
         let now = Instant::now().into_std();
+        if let Err(failed) = &result
+            && let Some(left) = self.sequencer.left_after_answer(step)
+        {
+            // The Remote has its answer already (design D14 of the change remote-entity).
+            warn!(tv = %self.id, error = %failed, left, "a command answered at its start failed");
+        }
         self.follow.extend(self.sequencer.sent(step, result, now));
     }
 

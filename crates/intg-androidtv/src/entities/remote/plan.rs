@@ -243,7 +243,9 @@ fn check(steps: &[Step]) -> Result<(), Refused> {
 pub enum Held {
     /// One short key press: the start of its long press, for `Command::Hold`.
     Key(Run),
-    /// Anything else: carried out once, as a `send_cmd` would, for `Command::Run`.
+    /// Anything else: carried out once, as a `send_cmd` would, for `Command::Run`. It is
+    /// answered at its start, so that the SDK keeps the hold alive while it runs, and it belongs
+    /// to no entity, so that the release of the button does not cut it short.
     Once(Run),
 }
 
@@ -275,7 +277,10 @@ pub fn plan_hold(name: &str, tv: Tv<'_>, entity: &EntityId) -> Result<Held, Refu
         delay: None,
         hold: Duration::ZERO,
     };
-    plan_send(&request, tv, entity).map(Held::Once)
+    let once = plan_send(&request, tv, entity)?;
+    Ok(Held::Once(
+        Run::new(once.steps().to_vec()).answered(AnswerWhen::Started),
+    ))
 }
 
 #[cfg(test)]
@@ -716,7 +721,8 @@ mod tests {
             panic!("once");
         };
         assert_eq!(run.steps(), long("HOME", LONG_PRESS_DEFAULT));
-        assert_eq!(run.answer(), AnswerWhen::Done);
+        assert_eq!(run.answer(), AnswerWhen::Started);
+        assert_eq!(run.entity(), None, "not cut short by the release");
         assert_eq!(
             plan_hold("MAKE_COFFEE", tv, &entity()),
             Err(Refused::Unknown("MAKE_COFFEE".to_owned()))
