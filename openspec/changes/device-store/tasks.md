@@ -23,7 +23,7 @@ identity, address or name of a real installation.
 
 ## 2. Fixtures of the Python driver
 
-- [ ] 2.1 Create `tests/fixtures/python/` with the ten directories of design D13, invented names and addresses (`192.0.2.0/24`), and a `README.md` naming the Python version of each form and the `openssl` commands that generated the identities. Generate fresh PKCS#1 identities for the fixtures (`openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=fixture"`, then `openssl rsa -traditional`); verify every key file starts with `-----BEGIN RSA PRIVATE KEY-----` and no fixture file matches a file of a real configuration directory (reviewer check: the certificates' subject is `CN=fixture`).
+- [x] 2.1 Create `tests/fixtures/python/` with the ten directories of design D13, invented names and addresses (`192.0.2.0/24`), and a `README.md` naming the Python version of each form and the `openssl` commands that generated the identities. Generate fresh PKCS#1 identities for the fixtures (`openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=fixture"`, then `openssl rsa -traditional`); verify every key file starts with `-----BEGIN RSA PRIVATE KEY-----` and no fixture file matches a file of a real configuration directory (reviewer check: the certificates' subject is `CN=fixture`).
 
 ## 3. The import
 
