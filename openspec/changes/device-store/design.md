@@ -365,6 +365,8 @@ machine (nothing: the next event writes again).
 - **Mark**: if `edited` has another identity than `stored`, the mark of `edited` (a new pairing
   starts without mark); else as the address.
 - **Name, options, identity**: `edited`; the setup owns them.
+- **The names of the Python files** (D14): `stored` while `edited` has the stored identity, else
+  `edited` (a new pairing has none).
 - **Unknown members**: `stored`, with those of `edited` over them.
 
 The SDK calls `merge` for a configured TV after the settings pages, an own action ("pair
@@ -390,33 +392,53 @@ see that only the mark or the address it stored changed.
   page exists only from M4 on. The SDK's own note says nothing about credentials, though its
   store expects them (`config/mod.rs:51-52`); a generic sentence there would serve every driver (SDK
   gaps).
-- The Python PEM files stay on disk after the import, for a downgrade, until the user removes the
-  TV or resets the configuration (D14).
+- The Python PEM files stay on disk after the import, for a downgrade, until no TV uses them any
+  more (D14).
 
-### D14 Deleting the Python files when the user removes the TVs
+### D14 Deleting a Python file when no TV uses it any more
 
-Decided by the maintainers on 2026-12-17: the driver deletes the Python files as the Python
-driver did, which removed a TV's two PEM files with the TV and, on reset, `config.json` and every
-PEM file (`src/config.py:189-236`).
+Decided by the maintainers on 2026-12-17, the rule settled on the same day (option B of #224):
+**a Python identity file is deleted as soon as no configured TV uses it any more; `config.json`
+is deleted together with the last one.** A TV uses a file while its stored identity is still the
+one read from it.
 
+- **Why this rule and not "as the Python driver did".** The Python driver deleted a TV's two PEM
+  files with the TV and, on a reset, `config.json` and every PEM file (`src/config.py:189-236`).
+  The SDK does not tell the driver about a reset: its reset is a first setup that stores the newly
+  paired TVs in place of all others in one write (`setup/devices/runner.rs:826`, `:844`,
+  `replace_merged`), the store reports only `Added`, `Updated` and `Removed`, and `DeviceSetup` has
+  no callback for it. The list never becomes empty in a reset, so "on a reset" cannot be seen. The
+  rule above needs no such signal and covers the three cases with one: removing a TV, pairing it
+  again, and a reset (its removed TVs and its TVs paired again).
 - **What is remembered:** the import records, per TV, the names of the Python files its identity
-  came from, in a member of the record (`python_files`, never shown, carried by the backup
-  like any member). A TV paired in the Rust driver has none.
-- **A TV removed** (`Removed` of the store's changes, which also covers a reset): its recorded
-  files are deleted. The shared pair of the single-device forms is deleted with the TV that took
-  it.
-- **The list empty** after a removal: `config.json` and the remaining files of the Python driver's
-  own names (`androidtv_*_remote_cert.pem`, `androidtv_*_remote_key.pem`,
-  `androidtv_remote_cert.pem`, `androidtv_remote_key.pem`) are deleted. Unlike the Python
-  driver's reset, no other `*.pem` of the directory is touched.
-- **Only exact names** in the configuration directory; a symbolic link is removed as a link,
-  never followed. A file that is already gone is fine; a file that cannot be deleted is logged
-  with its name and the error kind and left (nothing retries it; the start does not fail).
-- **Why not keep them:** they hold the private keys of TVs the user removed; the Python driver
-  did not keep them either. **Why not earlier:** keeping them until the user removes the TV
-  keeps the downgrade to the Python driver working for every TV still configured.
-- A downgrade after a removal finds the removed TV in `config.json` without identity files; the
-  Python driver then asks to pair it. After a reset it finds nothing.
+  came from, in a member of the record (`python_files`, never shown, carried by the backup like
+  any member). A TV's own files are recorded whenever they exist, also when they do not load; the
+  shared pair of the single-device forms only for the TV that takes it. A TV paired in the Rust
+  driver has none.
+- **The record lists only the files of its current identity.** Changing the identity of a `Tv`
+  (`set_identity` with another one) drops its `python_files`; `merge` (D10) keeps the stored
+  `python_files` only while the setup's identity is the stored one. The SDK calls `merge` for a
+  TV paired again, also in a reset (`replace_merged`), so a new pairing stores the TV without the
+  names.
+- **When files are deleted** (the store's changes): on `Removed`, the TV's recorded files; on
+  `Updated`, the files the old record lists and the new one does not. Of those, each file that no
+  stored TV lists is deleted. When afterwards no stored TV lists a file any more, `config.json`
+  and the remaining files of the Python driver's own names (`androidtv_*_remote_cert.pem`,
+  `androidtv_*_remote_key.pem`, `androidtv_remote_cert.pem`, `androidtv_remote_key.pem`) are
+  deleted. A change that releases no file deletes nothing: removing a TV paired in the Rust driver
+  never touches the Python files. Unlike the Python driver's reset, no other `*.pem` of the
+  directory is touched.
+- **Only exact names** in the configuration directory, and a recorded name only if it is one of
+  those names (a backup can carry any text); a symbolic link is removed as a link, never followed.
+  A file that is already gone is fine; a file that cannot be deleted is logged with its name and
+  the error kind and left (nothing retries it; the start does not fail).
+- **Why not keep them:** they hold private keys that no TV uses any more; the Python driver did not
+  keep them either. **Why not earlier:** a file still in use keeps the downgrade to the Python
+  driver working for that TV.
+- A downgrade after a removal or a new pairing finds that TV in `config.json` without identity
+  files; the Python driver then asks to pair it. After the last file is gone it finds nothing.
+- An import whose TVs had no identity files records none, so `config.json` is then never deleted
+  by this rule. Accepted: it holds no secret.
 
 ### D13 Fixtures and tests
 
@@ -524,8 +546,8 @@ Failure Mode Analysis (files written to the configuration directory, pairing ide
   and `merge` work on the stored device; the mark is tied to the identity (D9).
 - Trade-off: keeping unknown members means a record can carry data no version reads any more.
   Accepted; it is small and the alternative loses user settings on a downgrade.
-- Trade-off: the Python PEM files, with their private keys, stay after the import until the TV
-  is removed or the configuration reset (rollback; D14).
+- Trade-off: the Python PEM files, with their private keys, stay after the import until no TV
+  uses them any more (rollback; D14).
 
 ## Migration Plan
 
@@ -551,10 +573,77 @@ Verification target:
 
 ## Open Questions
 
-- Resolved on 2026-12-17: the Python files are deleted when the user removes the TVs (D14); the
+- Resolved on 2026-12-17: a Python file is deleted when no TV uses it any more (D14); the
   firmware keeps the built-in driver's directory, and a custom archive gets it on an update with
   the same identifier (D5); a key that does not belong to its certificate is refused by
   `Identity::from_pem` since #216, so such an identity is imported as needing pairing.
 - **SDK issues**, filed: integration-rust-sdk#167 (a check of a backup before it is restored) and
   integration-rust-sdk#168 (the backup note does not say that a backup can hold credentials).
   Neither blocks M3b.
+
+## Deviations found while implementing
+
+Found while implementing tasks 1.2 to 6.3 (branch `impl/m3b`), against the SDK at `b4295f0`.
+
+**Did not fit, decided by the maintainers:**
+
+- **The spec scenario "Reset" was not met by the first rule of D14** ("all files when the list
+  becomes empty"). The SDK's reset is a first setup that stores the newly paired TVs in place of
+  all others in one write (`setup/devices/runner.rs:826`, `:844`, `replace_merged`); the list
+  never becomes empty and the driver is not told that it was a reset (no hook in `DeviceSetup`,
+  the store reports only `Added`, `Updated`, `Removed`). After a reset, `config.json`, the shared
+  pair and the files of a TV paired again stayed. **Decided on 2026-12-17 (option B of #224):** a
+  Python key file is deleted as soon as no configured TV uses it any more, `config.json` together
+  with the last one. D14, the requirement "The files of the Python driver are kept while a TV uses
+  them" and task 5.3 were rewritten to it; the scenarios "A removed TV", "A TV paired again",
+  "Reset" (through the SDK's real reset with the Remote simulator) and "A TV added in the Rust
+  driver" are met and tested.
+
+**Decided while implementing, within the design:**
+
+- **The backup tests use the Remote simulator, not `SetupScript`** (D13, task 6.3). `SetupScript`
+  records the ids of a page's fields but not their values, so the text of the backup page cannot
+  be read with it. `tests/backup.rs` runs the standard flow through `RemoteSimulator` and reads
+  `uc.config` from `driver_setup_change`, as the Remote gets it.
+- **Task 6.4 is not done.** The simulated TV is still a test file of the protocol crate
+  (`crates/androidtv-remote/tests/fake_tv.rs`), not usable from the driver crate without copying
+  it; M3a moves it into a crate. Until then the protocol crate's own test
+  `an_identity_stored_by_the_python_driver_connects` covers the PKCS#1 key form.
+- **Which files a TV records** (D6, D14): a TV's own identity files whenever they exist, also when
+  they do not load (the Python driver deleted them with the TV as well); the shared pair only for
+  the TV that takes it. They are dropped from the record when its identity changes (D14, D10).
+- **Only names of the Python driver are deleted, only plain file names are read** (D6, D14).
+  `python_files` travels in a backup, so a restored text could name any file: a recorded name is
+  deleted only if it is `androidtv_<id>_remote_cert.pem`, `…_key.pem` or one of the shared pair,
+  without a directory. A TV identifier that would put a directory into an identity file name
+  reads no file at the import.
+- **Lenient reading of the own file** (D3): a member of the wrong type takes its default and is
+  not kept as an unknown member (it would be written twice); an `identity` without both texts is
+  absent; an empty `name` reads as the identifier, like a missing one. Only a missing `id`, or one
+  that is not a text, makes the file unreadable.
+- **The empty list after a set-aside is stored with `ConfigStore::store`** (D7). `DeviceStore`
+  writes nothing when the list does not change, and an empty store replaced by an empty list does
+  not change; `ConfigStore` is the SDK's own atomic write of the same file.
+- **The own file that can neither be read nor renamed stops the driver also when its content is
+  damaged** (`ConfigError::Format`), not only for `ConfigError::Io` (D5 table): storing the empty
+  list would replace the damaged file the set-aside was to keep.
+- **The deletion of D14 runs in a task that holds a clone of the device store** for as long as
+  the driver runs, to tell which files the stored TVs still list. `DeviceChanges::next`
+  therefore never returns `None` while the driver runs.
+- **The tests capture the log with a minimal `tracing` subscriber** of their own, instead of a
+  dependency on `tracing-subscriber` for the driver crate.
+- **The CSA's references to the protocol crate moved**: `Identity::from_pem` is at
+  `crates/androidtv-remote/src/identity.rs:123` and `generate` at `:76`; since #216 `from_pem`
+  refuses a key that does not belong to its certificate (as Open Questions says). The references
+  into the SDK are unchanged.
+
+**The API of D9 as built.** The names and signatures of D9 are kept. Added: `Tv::new(id)`, the
+setters `set_name`, `set_address`, `set_manufacturer`, `set_model`, `set_needs_pairing`,
+`options_mut`, `set_identity`, and `Tv::python_files()`; `Options` with the public flags
+`cast_media_info`, `cast_volume`, `internet_metadata`, `voice` and `volume_step()` /
+`set_volume_step()` (outside 1–50 it becomes 10); `Changed::any()`; `DeviceInfo { manufacturer,
+model, voice: Option<bool> }`; `StoreError::path()`; the constants `FILE_NAME`,
+`DEFAULT_VOLUME_STEP`, `VOLUME_STEPS`. `IdentityError` is the protocol crate's `Error`. The
+`bool` of the in-place updates means "the stored TV changed" (false for an unknown identifier, an
+unchanged value, or an identity that is no longer stored). `Opened` is `#[non_exhaustive]`; a
+damaged Python list and a failed write of the import give `Opened::Empty`.
