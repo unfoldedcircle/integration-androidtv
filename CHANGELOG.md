@@ -16,6 +16,7 @@ _Changes in the next release_
 - Preview of the Rust rewrite: an archive `Android TV (Rust preview)` (`androidtv_rs`) for every change of the `rust` branch, installable next to the Python driver. It starts and presents itself; it has no TV support yet.
 
 ### Fixed
+- Protocol crate of the Rust rewrite: `Session::closed()` is cancel-safe. A wait for the end of a session that is dropped, for example in a `select!`, no longer loses why the session ended; every call returns the reason.
 - `atv-probe` archives contain `THIRD-PARTY-LICENSES.md`: the licences of the crates the program is built from and the notices of the Android TV and Google Cast protocol definitions compiled into it. Archives up to 0.2.0 had only the project's own licence.
 
 ### Changed

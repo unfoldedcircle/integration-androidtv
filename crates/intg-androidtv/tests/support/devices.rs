@@ -17,7 +17,7 @@ use androidtv_remote::session::{Options, State};
 use androidtv_remote::{Error, Identity};
 use intg_androidtv::device::commands::{Command, DeviceCommands};
 use intg_androidtv::device::machine::{Report, TvInfo};
-use intg_androidtv::device::network::{Connection, Network, TvRequests};
+use intg_androidtv::device::network::{Connection, Network, TvRequests, TvSession};
 use intg_androidtv::device::view::{DeviceHooks, TvView};
 use intg_androidtv::metadata;
 use intg_androidtv::store::{StoredIdentity, Tv};
@@ -101,7 +101,7 @@ pub struct Record {
 #[derive(Clone)]
 pub struct ScriptedSession {
     state: Arc<watch::Sender<State>>,
-    end: Arc<Mutex<Option<oneshot::Sender<Error>>>>,
+    end: Arc<watch::Sender<Option<Error>>>,
     open: Arc<AtomicBool>,
 }
 
@@ -113,14 +113,13 @@ impl ScriptedSession {
 
     /// The TV ends the session.
     pub fn end(&self) {
-        let end = self
-            .end
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(end) = end {
-            let _ = end.send(Error::Lost(Box::new(Error::ConnectionClosed)));
-        }
+        self.end.send_if_modified(|end| {
+            if end.is_some() {
+                return false;
+            }
+            *end = Some(Error::Lost(Box::new(Error::ConnectionClosed)));
+            true
+        });
     }
 
     /// Whether the driver holds the session.
@@ -225,6 +224,25 @@ impl Drop for Closes {
     }
 }
 
+/// A scripted session as the driver holds it: ends when the test ends it, and counts as closed
+/// once the driver drops it.
+pub struct HeldSession {
+    end: watch::Receiver<Option<Error>>,
+    _closes: Closes,
+}
+
+impl TvSession for HeldSession {
+    async fn closed(&self) -> Error {
+        let mut end = self.end.clone();
+        match end.wait_for(Option::is_some).await {
+            Ok(reason) => reason
+                .clone()
+                .unwrap_or(Error::Lost(Box::new(Error::ConnectionClosed))),
+            Err(_) => Error::Lost(Box::new(Error::ConnectionClosed)),
+        }
+    }
+}
+
 /// The requests of a scripted session.
 #[derive(Clone)]
 pub struct ScriptedRequests {
@@ -248,13 +266,15 @@ impl TvRequests for ScriptedRequests {
 
 impl Network for ScriptedNetwork {
     type Requests = ScriptedRequests;
+    type Session = HeldSession;
 
     fn connect(
         &self,
         address: String,
         _: Arc<Identity>,
         _: Options,
-    ) -> impl Future<Output = Result<Connection<ScriptedRequests>, Error>> + Send + 'static {
+    ) -> impl Future<Output = Result<Connection<ScriptedRequests, HeldSession>, Error>> + Send + 'static
+    {
         let script = self.script.clone();
         let record = self.record.clone();
         async move {
@@ -266,7 +286,9 @@ impl Network for ScriptedNetwork {
                 (answer, script.certificates.get(&address).cloned())
             };
             let result = match answer.unwrap_or(Answer::Refuse) {
-                Answer::Refuse => Err(Error::Io(std::io::ErrorKind::ConnectionRefused.into())),
+                Answer::Refuse => Err(Error::Io(std::sync::Arc::new(
+                    std::io::ErrorKind::ConnectionRefused.into(),
+                ))),
                 Answer::Reject => Err(Error::Unauthorized(
                     rustls::AlertDescription::CertificateUnknown,
                 )),
@@ -280,11 +302,11 @@ impl Network for ScriptedNetwork {
                         is_on: true,
                         ..State::default()
                     });
-                    let (end, ended) = oneshot::channel();
+                    let (end, ended) = watch::channel(None);
                     let open = Arc::new(AtomicBool::new(true));
                     let session = ScriptedSession {
                         state: Arc::new(state),
-                        end: Arc::new(Mutex::new(Some(end))),
+                        end: Arc::new(end),
                         open: open.clone(),
                     };
                     script
@@ -308,12 +330,10 @@ impl Network for ScriptedNetwork {
                             record: record.clone(),
                         },
                         state: state_rx,
-                        ended: Box::pin(async move {
-                            let _closes = closes;
-                            ended
-                                .await
-                                .unwrap_or(Error::Lost(Box::new(Error::ConnectionClosed)))
-                        }),
+                        session: HeldSession {
+                            end: ended,
+                            _closes: closes,
+                        },
                     })
                 }
             };

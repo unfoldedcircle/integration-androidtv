@@ -103,7 +103,7 @@ async fn connect_returns_the_device_info_the_requests_and_the_reports() {
 
     // The end of the connection resolves with the reason; the requests do not keep it.
     tv.close_sessions();
-    let ended = tokio::time::timeout(WAIT, connection.ended)
+    let ended = tokio::time::timeout(WAIT, connection.session.closed())
         .await
         .expect("ended in time");
     assert_eq!(ended.kind(), ErrorKind::Lost, "{ended}");

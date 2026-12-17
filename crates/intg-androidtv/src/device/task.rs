@@ -37,7 +37,7 @@ use super::machine::{
     CommandId, Effect, Event, Fingerprint, Generation, Link, Machine, Notice, Present, Reason,
     Rejection, Report, Store, Target,
 };
-use super::network::{Connection, Ended, Network, TvRequests};
+use super::network::{Connection, Network, TvRequests, TvSession};
 use super::retry;
 use super::view::TvView;
 use crate::store::{DeviceInfo, StoredIdentity, Tv, TvStore};
@@ -149,13 +149,13 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
 }
 
 /// What the task learned, before it becomes an event.
-enum Input<R> {
+enum Input<R, S> {
     /// The stored TV changed.
     Target,
     /// The SDK's `wanted` or `woken`.
     Use { wanted: bool, woken: bool },
     /// The attempt of this generation returned.
-    Attempt(Generation, Result<Connection<R>, Error>),
+    Attempt(Generation, Result<Connection<R, S>, Error>),
     /// The session of this generation reported a change.
     Report(Generation),
     /// The session of this generation ended.
@@ -186,16 +186,17 @@ enum Found {
 }
 
 /// A boxed attempt, dropped to abort it.
-type Attempt<R> = Pin<Box<dyn Future<Output = Result<Connection<R>, Error>> + Send>>;
+type Attempt<R, S> = Pin<Box<dyn Future<Output = Result<Connection<R, S>, Error>> + Send>>;
 
 /// The session of a generation.
-struct Live<R> {
+struct Live<R, S> {
     generation: Generation,
     requests: R,
     state: watch::Receiver<State>,
     /// What was reported last; `None` before the first report.
     last: Option<State>,
-    ended: Ended,
+    /// Tells when the session has ended; dropping it closes the connection.
+    session: S,
 }
 
 /// A task of a [`JoinSet`] of the task: its generation, and what it does.
@@ -207,16 +208,16 @@ struct Spawned {
 }
 
 /// The I/O of the task, keyed by generation.
-struct Io<R> {
-    attempt: Option<(Generation, Attempt<R>)>,
-    session: Option<Live<R>>,
+struct Io<R, S> {
+    attempt: Option<(Generation, Attempt<R, S>)>,
+    session: Option<Live<R, S>>,
     lookups: JoinSet<Found>,
     looking: HashMap<tokio::task::Id, Spawned>,
     sending: JoinSet<()>,
     sent: HashMap<tokio::task::Id, Spawned>,
 }
 
-impl<R> Default for Io<R> {
+impl<R, S> Default for Io<R, S> {
     fn default() -> Self {
         Self {
             attempt: None,
@@ -229,7 +230,7 @@ impl<R> Default for Io<R> {
     }
 }
 
-impl<R> Io<R> {
+impl<R, S> Io<R, S> {
     /// Ends every piece of I/O of the generation.
     fn stop(&mut self, generation: Generation) {
         if self
@@ -343,7 +344,7 @@ struct Runner<N: Network, V: TvView> {
     changed: Wanted,
     /// Waits for a wake.
     woken: Wanted,
-    io: Io<N::Requests>,
+    io: Io<N::Requests, N::Session>,
     /// The commands the machine was asked about and has not answered yet.
     pending: HashMap<CommandId, Queued>,
     next_command: u64,
@@ -385,7 +386,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
     }
 
     /// Waits for the next input.
-    async fn next(&mut self) -> Input<N::Requests> {
+    async fn next(&mut self) -> Input<N::Requests, N::Session> {
         let Self {
             machine,
             target,
@@ -466,7 +467,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
     }
 
     /// The event of an input, after the I/O it needs.
-    fn event(&mut self, input: Input<N::Requests>) -> Option<Event> {
+    fn event(&mut self, input: Input<N::Requests, N::Session>) -> Option<Event> {
         match input {
             Input::Target => {
                 let tv = self.target.borrow_and_update().clone();
@@ -483,7 +484,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     info,
                     requests,
                     mut state,
-                    ended,
+                    session,
                 } = connection;
                 // What the TV reported while the session started is its first report.
                 state.mark_changed();
@@ -492,7 +493,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     requests,
                     state,
                     last: None,
-                    ended,
+                    session,
                 });
                 Some(Event::AttemptSucceeded { generation, info })
             }
@@ -565,7 +566,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 generation,
                 address,
             } => {
-                let attempt: Attempt<N::Requests> = match &self.identities.loaded {
+                let attempt: Attempt<N::Requests, N::Session> = match &self.identities.loaded {
                     Some(identity) => Box::pin(self.network.connect(
                         address,
                         identity.clone(),
@@ -824,9 +825,9 @@ fn now_or_never<F: Future>(future: F) -> Option<F::Output> {
 }
 
 /// The result of the attempt in the slot; waits forever without one.
-async fn attempt<R>(
-    slot: &mut Option<(Generation, Attempt<R>)>,
-) -> (Generation, Result<Connection<R>, Error>) {
+async fn attempt<R, S>(
+    slot: &mut Option<(Generation, Attempt<R, S>)>,
+) -> (Generation, Result<Connection<R, S>, Error>) {
     match slot {
         Some((generation, attempt)) => (*generation, attempt.await),
         None => std::future::pending().await,
@@ -842,7 +843,7 @@ enum Heard {
 }
 
 /// The next report or the end of the session, reports first; waits forever without one.
-async fn heard<R>(slot: &mut Option<Live<R>>) -> Heard {
+async fn heard<R, S: TvSession>(slot: &mut Option<Live<R, S>>) -> Heard {
     let Some(live) = slot else {
         return std::future::pending().await;
     };
@@ -851,7 +852,8 @@ async fn heard<R>(slot: &mut Option<Live<R>>) -> Heard {
         biased;
         // An error: the session's task has ended, and its end follows.
         Ok(()) = live.state.changed() => Heard::Report(generation),
-        reason = &mut live.ended => Heard::Ended(generation, reason),
+        // `closed()` is cancel-safe: a wait that loses to a report loses nothing.
+        reason = live.session.closed() => Heard::Ended(generation, reason),
     }
 }
 
@@ -915,15 +917,27 @@ mod tests {
         }
     }
 
+    /// A session that lasts until the task drops it; it keeps the state's sender until then.
+    struct StubSession {
+        _report: watch::Sender<State>,
+    }
+
+    impl TvSession for StubSession {
+        async fn closed(&self) -> Error {
+            std::future::pending().await
+        }
+    }
+
     impl Network for Stub {
         type Requests = StubRequests;
+        type Session = StubSession;
 
         fn connect(
             &self,
             address: String,
             _: Arc<Identity>,
             _: Options,
-        ) -> impl Future<Output = Result<Connection<StubRequests>, Error>> + Send + 'static
+        ) -> impl Future<Output = Result<Connection<StubRequests, StubSession>, Error>> + Send + 'static
         {
             let calls = self.0.clone();
             async move {
@@ -940,11 +954,7 @@ mod tests {
                     },
                     requests: StubRequests(calls),
                     state,
-                    ended: Box::pin(async move {
-                        // Up until the task drops it.
-                        let _report = report;
-                        std::future::pending().await
-                    }),
+                    session: StubSession { _report: report },
                 })
             }
         }

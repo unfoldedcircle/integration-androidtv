@@ -1102,7 +1102,9 @@ mod tests {
             (
                 "I/O error before ready",
                 false,
-                Error::Io(std::io::ErrorKind::ConnectionReset.into()),
+                Error::Io(std::sync::Arc::new(
+                    std::io::ErrorKind::ConnectionReset.into(),
+                )),
                 ErrorKind::Unreachable,
             ),
             ("error alert after ready", true, alert(), ErrorKind::Lost),

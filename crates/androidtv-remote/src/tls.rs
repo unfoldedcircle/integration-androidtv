@@ -141,12 +141,17 @@ pub async fn connect(
     timeout: Duration,
 ) -> Result<Connection, Error> {
     let config = client_config(identity)?;
-    let server_name = ServerName::try_from(host.to_owned())
-        .map_err(|e| Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, e)))?;
+    let server_name = ServerName::try_from(host.to_owned()).map_err(|e| {
+        Error::Io(Arc::new(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            e,
+        )))
+    })?;
 
     let handshake = async {
-        let tcp = TcpStream::connect((host, port)).await.map_err(Error::Io)?;
-        tcp.set_nodelay(true).map_err(Error::Io)?;
+        let io = |e| Error::Io(Arc::new(e));
+        let tcp = TcpStream::connect((host, port)).await.map_err(io)?;
+        tcp.set_nodelay(true).map_err(io)?;
         TlsConnector::from(Arc::new(config))
             .connect(server_name, tcp)
             .await

@@ -3,17 +3,22 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::AlertDescription;
 
 /// What can go wrong when talking to an Android TV.
-#[derive(Debug, thiserror::Error)]
+///
+/// The same type is the reason a session ended. It is `Clone`, so that
+/// [`Session::closed`](crate::session::Session::closed) can hand the reason out on every call;
+/// the I/O error is shared for that.
+#[derive(Debug, Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
     /// The TCP connection could not be established or broke.
     #[error("connection failed: {0}")]
-    Io(#[source] std::io::Error),
+    Io(#[source] Arc<std::io::Error>),
 
     /// The TLS handshake failed for a reason other than the TV rejecting the identity.
     #[error("TLS failed: {0}")]
@@ -141,7 +146,7 @@ impl Error {
         }
         match err.downcast::<rustls::Error>() {
             Ok(tls) => Self::from_tls(tls),
-            Err(err) => Self::Io(err),
+            Err(err) => Self::Io(Arc::new(err)),
         }
     }
 
