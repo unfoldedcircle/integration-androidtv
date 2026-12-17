@@ -7,6 +7,9 @@
     "not_paired": "nicht gekoppelt",
     "pair_again": "erneut koppeln: Der Fernseher hat die Kopplung abgelehnt"
   },
+  "entity": {
+    "remote": "{name} Fernbedienung"
+  },
   "error": {
     "cancelled": "Die Kopplung wurde am Fernseher abgebrochen.",
     "client_name": "Der Name der Remote kann nicht auf dem Fernseher angezeigt werden. UC_CLIENT_NAME auf einen Namen in einfachen lateinischen Buchstaben setzen.",

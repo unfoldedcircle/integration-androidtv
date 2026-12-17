@@ -7,6 +7,9 @@
     "not_paired": "ikke paret",
     "pair_again": "par på nytt: TV-en avviste paringen"
   },
+  "entity": {
+    "remote": "{name} fjernkontroll"
+  },
   "error": {
     "cancelled": "Paringen ble avbrutt på TV-en.",
     "client_name": "Navnet på Remote kan ikke vises på TV-en. Sett UC_CLIENT_NAME til et navn med vanlige latinske bokstaver.",

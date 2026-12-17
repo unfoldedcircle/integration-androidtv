@@ -7,6 +7,9 @@
     "not_paired": "ei pariliitetty",
     "pair_again": "muodosta pariliitos uudelleen: televisio hylkäsi pariliitoksen"
   },
+  "entity": {
+    "remote": "{name} kaukosäädin"
+  },
   "error": {
     "cancelled": "Pariliitos peruttiin televisiossa.",
     "client_name": "Remoten nimeä ei voi näyttää televisiossa. Aseta UC_CLIENT_NAME nimeksi, jossa on vain tavallisia latinalaisia kirjaimia.",

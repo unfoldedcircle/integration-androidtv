@@ -7,6 +7,9 @@
     "not_paired": "nincs párosítva",
     "pair_again": "párosítsd újra: a tévé elutasította a párosítást"
   },
+  "entity": {
+    "remote": "{name} távirányító"
+  },
   "error": {
     "cancelled": "A párosítást megszakították a tévén.",
     "client_name": "A Remote neve nem jeleníthető meg a tévén. Állítsd az UC_CLIENT_NAME értékét egy egyszerű latin betűs névre.",

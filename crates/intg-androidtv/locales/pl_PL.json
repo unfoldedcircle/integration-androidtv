@@ -7,6 +7,9 @@
     "not_paired": "niesparowany",
     "pair_again": "sparuj ponownie: telewizor odrzucił parowanie"
   },
+  "entity": {
+    "remote": "Pilot {name}"
+  },
   "error": {
     "cancelled": "Parowanie zostało anulowane na telewizorze.",
     "client_name": "Nazwy urządzenia Remote nie można wyświetlić na telewizorze. Ustaw UC_CLIENT_NAME na nazwę ze zwykłych liter alfabetu łacińskiego.",

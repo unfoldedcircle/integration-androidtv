@@ -7,6 +7,9 @@
     "not_paired": "nid kopplet",
     "pair_again": "nomal kopple: Dr Fernseh het d Kopplig abglehnt"
   },
+  "entity": {
+    "remote": "{name} Fernbedienung"
+  },
   "error": {
     "cancelled": "D Kopplig isch am Fernseh abbroche worde.",
     "client_name": "Dr Name vo dr Remote cha nid uf em Fernseh azeigt wärde. Setz UC_CLIENT_NAME uf e Name mit eifache lateinische Buechstabe.",
