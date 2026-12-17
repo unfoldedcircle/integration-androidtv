@@ -349,7 +349,9 @@ From the review of the baseline (2026-12-15):
 | — Python removed from `rust` | Merged (#202) |
 | 4 Migration changes | Gate G1 passed 2026-12-16. M1: merged (#214); tag path and device check open. M2: implementation in review (#216), device checks open. M3 split into M3a, M3b, M3c; M6 into M6a, M6b (2026-12-17); plans of M3b, M3a and M6a in progress. |
 
-Pull requests stay drafts while the migration is in progress.
+A pull request is a draft while a decision or an open point waits for the maintainers; otherwise it is
+ready for review. Work that can only be done later, such as a device check that needs a later
+change, is not an open point of the pull request.
 
 ### Open tasks
 
