@@ -171,7 +171,7 @@ design D2):
 | `Stop { generation }` | ends all I/O of that generation: aborts an attempt, identification or search; closes a session or Google Cast connection; aborts the commands in flight on it |
 | `Identify { generation, address }` | reads the certificate at the address |
 | `Search { generation }` | starts a search |
-| `Store(NeedsPairing(bool) / Address(String) / DeviceInfo { manufacturer, model })` | `DeviceStore::update` in place (D11) |
+| `Store(NeedsPairing(bool) / Address(String) / DeviceInfo { manufacturer, model })` | `TvStore`'s in-place methods (D11) |
 | `Present(Connected(info) / Report(report) / Ended / Released)` | passes it to the view of M3c (D13) |
 | `Execute { generation, id }` | sends the command on the session of that generation |
 | `Answer { id, rejection }` | replies at once: not connected, needs pairing, stopping |
@@ -410,28 +410,34 @@ command futures (a `JoinSet`), later the Google Cast client.
   `tasks.md`) returns a cloneable handle with `key` and `launch_app`; the task holds the
   `Session` for `closed()` and gives clones to the command futures.
 
-### D11 The stored TV: what M3a assumes from M3b (dependency)
+### D11 The stored TV: the interface of M3b (dependency)
 
-M3b (`device-store`) is planned in parallel. M3a assumes, and the two plans have to agree on:
+M3b (`device-store`, #218) offers the interface below in its design D9; M3a uses it as it is.
+The two plans were aligned on 2026-12-17.
 
-1. **A record type** that implements the SDK's `DeviceConfig`, with: `id` (the certificate MAC
-   without separators, as `device-pairing` defines), `name`, `address` (IP address or host
-   name), `manufacturer` and `model` (empty when unknown), `needs_pairing: bool`, the option
-   "Google Cast media information" (`use_chromecast`), and the client identity, from which an
-   `androidtv_remote::Identity` can be loaded (certificate and key in PEM). Its `Debug` does not
-   print the key.
-2. **The store** is the SDK's `DeviceStore<StoredTv>`, opened by M3b (with the import done)
-   before the registry starts, and shared by cloning.
-3. **M3a writes in place with `DeviceStore::update`**, only `address`, `needs_pairing`,
-   `manufacturer` and `model`, so a setup change stored meanwhile (a new identity) is never
-   overwritten with an old copy.
-4. **M3a's registry is the one reader of `changes()`** that adds and removes SDK devices; M3b does
-   not add devices itself. M3c adds entities through the registry's hooks (D12).
-5. **An identity fingerprint** to tell a new pairing: computed by M3a from the certificate (a
-   hash, never logged); M3b needs to offer nothing for it.
-
-If M3b chooses other names, M3a follows them; if it chooses another shape (for example its own
-store instead of `DeviceStore`), D10 to D12 adapt the input and the `Store` effect only.
+1. **The record `Tv`** implements the SDK's `DeviceConfig`, with `id()` (the certificate MAC
+   without separators, as `device-pairing` defines), `name()`, `address()` (IP address or host
+   name; empty means "search by identifier"), `manufacturer()` and `model()` (empty when
+   unknown), `needs_pairing()`, `options()` (among them "Google Cast media information") and
+   `identity() -> Option<&StoredIdentity>`. `StoredIdentity::load()` gives the
+   `androidtv_remote::Identity`; a missing or unloadable identity means "needs pairing" and no
+   attempt. Its `Debug` does not print the key.
+2. **The store** is M3b's `TvStore`, a clone of the SDK's `DeviceStore<Tv>`, opened by M3b (with
+   the import done) before the registry starts, and shared by cloning.
+3. **M3a writes only through `TvStore`'s in-place methods**, so a setup change stored meanwhile is
+   never overwritten with an old copy:
+   - `set_address(id, address)` after a search found the TV elsewhere;
+   - `mark_needs_pairing(id, used)` and `clear_needs_pairing(id, used)`, which apply only while
+     the stored identity is still the one the attempt `used`: a TV paired again meanwhile is
+     never marked;
+   - `complete_device_info(id, info)` on connection, which fills in manufacturer and model only
+     while they are empty.
+4. **M3a's registry is the one reader of `TvStore::changes()`** that adds and removes SDK devices;
+   M3b does not add devices itself. M3c adds entities through the registry's hooks (D12). `Tv::
+   changed(&old)` tells a connection change (address, identity) from a mark, device-info or
+   entity change.
+5. **A new pairing** shows as a changed `StoredIdentity` in `Configured`; the identity fingerprint
+   of D3 is computed by M3a from it (a hash, never logged), so M3b needs to offer nothing more.
 
 ### D12 The registry of device tasks
 
