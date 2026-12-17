@@ -25,6 +25,10 @@ const FILES: &[(&str, &[&str])] = &[
     ),
     ("src/device/retry.rs", &[]),
     ("src/device/sequencer.rs", &[]),
+    (
+        "src/profiles.rs",
+        &["use ucr_integration::entity::MediaPlayerFeature;"],
+    ),
 ];
 
 /// What they must not use.
