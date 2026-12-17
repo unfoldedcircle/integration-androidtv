@@ -40,7 +40,8 @@ and M6b (Google Cast) build on it.
   changed record passed on, a removed TV closed and its SDK device removed, all tasks closed at
   shutdown, a task that panics restarted within a bound. Entities are added through a hook that
   M3c fills.
-- **Google Cast designed in, implemented in M6b:** the machine's Google Cast part (its states,
+- **Google Cast states in M3a, the connection in M6b** (decided by the maintainers on
+  2026-12-17): the machine's Google Cast part (its states,
   events, effects, retry and the rule that it follows the remote connection) is implemented and
   tested here; the Google Cast client, the executor of its effects and the option wiring come
   with M6b. Until then no Google Cast connection is opened.
