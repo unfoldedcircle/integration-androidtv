@@ -11,6 +11,7 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 mod aside;
+mod checks;
 mod python;
 mod record;
 #[cfg(test)]
@@ -23,6 +24,7 @@ use time::OffsetDateTime;
 use tracing::{error, info, warn};
 use ucr_integration::config::{ConfigError, ConfigStore, DeviceChanges, DeviceStore};
 
+pub use checks::{Attention, BackupProblem, BackupRefused, check_backup};
 pub use record::{
     Changed, DEFAULT_VOLUME_STEP, IdentityError, Options, StoredIdentity, Tv, VOLUME_STEPS,
 };

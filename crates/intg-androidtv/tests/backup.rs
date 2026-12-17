@@ -1,5 +1,7 @@
 //! Capability `device-configuration`: the backup and the restore of the SDK's standard setup
-//! carry the stored TVs with their pairings, also between versions of the driver.
+//! carry the stored TVs with their pairings, also between versions of the driver. The store's
+//! check of a backup and its reason why a TV needs the user fit the SDK's hooks (change
+//! sdk-update, design D3 and D4); the texts here are the test's, M4 brings its own.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -9,16 +11,17 @@
 mod support;
 
 use intg_androidtv::metadata;
-use intg_androidtv::store::{FILE_NAME, StoredIdentity, Tv, TvStore};
+use intg_androidtv::store::{Attention, FILE_NAME, StoredIdentity, Tv, TvStore, check_backup};
 use serde_json::{Value, json};
 use support::{TestDir, fixture_text};
-use ucr_integration::Integration;
 use ucr_integration::setup::{
     Candidate, DeviceSetup, DeviceSetupFlow, Search, SetupError, SetupUi,
 };
+use ucr_integration::{Integration, Text};
 use ucr_integration_testing::{RemoteSimulator, SetupResult, SetupSession, SetupStep};
 
-/// A setup that finds and pairs nothing: these tests only back up and restore.
+/// A setup that finds and pairs nothing: these tests only back up and restore, with the store's
+/// check of a backup and its reason why a TV needs the user.
 struct OnlyStores;
 
 impl DeviceSetup for OnlyStores {
@@ -35,6 +38,24 @@ impl DeviceSetup for OnlyStores {
 
     fn merge(&self, before: Option<&Tv>, stored: &Tv, edited: Tv) -> Tv {
         Tv::merge(before, stored, edited)
+    }
+
+    async fn check_restore(&self, tvs: &[Tv]) -> Result<(), SetupError> {
+        check_backup(tvs).map_err(|refused| {
+            SetupError::invalid_input(format!(
+                "{} ({}): the pairing cannot be read.",
+                refused.name(),
+                refused.id()
+            ))
+        })
+    }
+
+    fn attention(&self, tv: &Tv) -> Option<Text> {
+        tv.attention().map(|reason| match reason {
+            Attention::NotPaired => Text::en("Not paired"),
+            Attention::PairingRejected => Text::en("Pair again"),
+            _ => Text::en("Needs attention"),
+        })
     }
 }
 
@@ -260,4 +281,80 @@ async fn a_text_that_is_not_a_list_is_refused() {
         assert_eq!(dir.read(FILE_NAME), before);
     }
     assert_eq!(store.all().len(), 2);
+}
+
+/// A backup with an identity that does not load is refused: the restore page again with a
+/// message that names the TV and no value, and the stored TVs stay.
+#[tokio::test]
+async fn a_backup_with_a_broken_identity_is_refused() {
+    let dir = TestDir::new();
+    let (store, mut remote) = driver(&dir).await;
+    let tvs = two_tvs();
+    store.devices().replace(tvs.clone()).await.expect("stored");
+    let before = dir.read(FILE_NAME);
+
+    // The key of another identity: it does not belong to the certificate.
+    let other_key = new_identity();
+    let other_key: Value = serde_json::to_value(&other_key).expect("JSON");
+    let backup = json!([
+        { "id": "0A1B2C3D4E07", "name": "Bedroom" },
+        {
+            "id": "AABBCCDDEEFF",
+            "name": "Living room",
+            "identity": {
+                "certificate": fixture_text("v0.4-single", "androidtv_remote_cert.pem"),
+                "key": other_key["key"],
+            },
+        },
+    ]);
+    let refused = restore(&mut remote, &backup.to_string())
+        .await
+        .expect_err("refused");
+    assert_eq!(
+        refused,
+        "Living room (AABBCCDDEEFF): the pairing cannot be read."
+    );
+    assert_eq!(dir.read(FILE_NAME), before);
+    assert_eq!(store.all(), tvs);
+}
+
+/// A TV that needs the user is marked on the device page with the reason.
+#[tokio::test]
+async fn a_tv_that_needs_the_user_is_marked_on_the_device_page() {
+    let dir = TestDir::new();
+    let (store, mut remote) = driver(&dir).await;
+    let mut tvs = two_tvs();
+    tvs[1].set_identity(None);
+    store.devices().replace(tvs).await.expect("stored");
+
+    let mut setup = remote
+        .start_setup(true, json!({ "uc.expert": "false" }))
+        .await
+        .expect("a setup");
+    setup
+        .expect_page("Configuration mode")
+        .await
+        .expect("the menu");
+    setup
+        .answer(json!({ "uc.action": "remove" }))
+        .await
+        .expect("answered");
+    let SetupStep::Page(page) = setup.next().await.expect("the device page") else {
+        panic!("not a page");
+    };
+    let items = &page.field("uc.device").expect("the devices")["field"]["dropdown"]["items"];
+    let labels: Vec<_> = items
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["label"]["en"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Living room (AABBCCDDEEFF)",
+            "! Bedroom (0A1B2C3D4E07): Not paired"
+        ]
+    );
+    setup.abort().await.expect("aborted");
 }
