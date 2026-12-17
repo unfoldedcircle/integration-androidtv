@@ -109,7 +109,8 @@ devices, no store, no entities. Dependencies (`Cargo.toml:12-16`): `rustls`, `to
 
 - `machine.rs`: `Machine`, `Event`, `Effect`, the states. No Tokio, no SDK, no protocol crate
   types except plain data; a test checks the imports, as M2's `core_has_no_io`.
-- `retry.rs`: the retry policy (D4) and the jitter source.
+- `retry.rs`: the retry policy (D4) and the jitter source; since the change `sdk-update` the
+  jitter source only, the policy being the SDK's.
 - `network.rs`: the trait the task uses for all I/O towards TVs, and its production
   implementation on the protocol crate and the SDK's discovery:
   - `connect(address, identity, options) -> Result<(SessionInfo, Requests, SessionEvents), Error>`
@@ -229,9 +230,11 @@ if the last attempt ended less than 50 ms ago, `Waiting` until then):
 A new address from the setup while connected does not end the working connection. A changed
 Google Cast option opens or closes Google Cast (D8).
 
-### D4 The retry policy: the SDK's supervisor, re-implemented
+### D4 The retry policy: the SDK's supervisor's
 
-Exactly the model of `supervisor.rs` (ADR 0003 item 4), as a pure function and a few fields:
+Exactly the model of `supervisor.rs` (ADR 0003 item 4). Built first as a pure function and a few
+fields; since the change `sdk-update` (D2 there) the machine takes the numbers and the formula from
+the SDK's `supervisor::RetryPolicy` (integration-rust-sdk#169) instead of that copy:
 
 - `delay(failed) = min(0.5 s × 2^(failed−1), 30 s) × (1 − jitter × 0.2)`, `jitter` in `0..1`.
 - After a failed attempt the next starts at `started + delay(failed)`, so the time of the attempt
@@ -249,7 +252,8 @@ Exactly the model of `supervisor.rs` (ADR 0003 item 4), as a pure function and a
 - No attempt in `Stopped` until a wake or a new identity.
 
 The tests take the supervisor's documented numbers and scenarios as a table, so a change in the
-SDK shows as a difference to review (Open Questions: an SDK type for the policy).
+SDK shows as a difference to review; a test compares the SDK's policy with the numbers of the
+spec.
 
 *Alternative:* the living spec as written, immediate after every loss. Rejected: no bound for a
 TV that drops connections; it would also differ from every other SDK driver.
@@ -467,8 +471,10 @@ The two plans were aligned on 2026-12-17.
   M3c's reducer turns reports into attribute changes (ADR 0003 item 6). What the entity shows at
   a subscription is the SDK's (kept attributes).
 - **M4:** re-pairing writes a new identity into the record; the task reconnects at once (D3). A
-  new TV from the setup is an `Added` change. The mark is in the record for the setup to show
-  once the SDK can (D-DS-15).
+  new TV from the setup is an `Added` change. The mark is in the record for the setup to show:
+  the SDK can mark a device since `54b7799` (`DeviceSetup::attention`, integration-rust-sdk#166),
+  and the store's `Tv::attention` gives the reason (change `sdk-update` D3); M4 shows it and
+  carries the spec delta of D-DS-15.
 - **M5:** a new `Command` variant for voice; the session's request handle gains voice calls in
   the protocol crate.
 - **M6b:** D8.
@@ -527,11 +533,12 @@ identifier and address are logged, as the Python driver does.
 
 ### What the SDK does not provide
 
-- **The retry policy as a type.** The supervisor's policy is private; ADR 0003 accepts
-  re-implementing it. Filed as integration-rust-sdk#169, low priority (a pure `RetryPolicy` the
-  supervisor and drivers share), not a blocker; the parity table of D4 catches a drift.
-- **A per-device mark for "needs pairing".** integration-rust-sdk#166 (D-DS-15). The mark is
-  stored and drives the 409 answer; nothing on the Remote shows it until the SDK can.
+- **The retry policy as a type.** Filed as integration-rust-sdk#169; resolved in the SDK at
+  `54b7799` by `supervisor::RetryPolicy`, which the machine uses since the change `sdk-update`
+  (D4).
+- **A per-device mark for "needs pairing".** integration-rust-sdk#166 (D-DS-15); resolved in the
+  SDK at `54b7799` by `DeviceSetup::attention`. The mark is stored and drives the 409 answer; the
+  setup of M4 shows it on the device page (D13).
 - **mDNS discovery is the SDK's** (decided by the maintainers on 2026-12-17): the driver only
   calls `Discovery::find`. Whether `avahi-browse` works in the sandbox of a custom integration is
   an open question of the SDK, which provides a fallback if it does not; M3a neither checks nor
@@ -593,8 +600,9 @@ shutdown, identities):
   is the only place that calls the crate.
 - [M3b's record differs from D11] → Only the target conversion, the `Store` effect and the
   registry touch it; the machine does not.
-- [The SDK changes the supervisor's policy] → The parity table (D4) fails on purpose; an SDK pin
-  bump is one change at a time (Q1).
+- [The SDK changes the supervisor's policy] → The machine follows the SDK's `RetryPolicy` (D4,
+  since `sdk-update`); the test that compares it with the numbers of the spec fails on purpose,
+  and an SDK pin bump is one change at a time (Q1).
 - Trade-off: more types than an async loop (events, effects, generations) and a re-implemented
   policy; accepted by ADR 0003.
 - Trade-off: Google Cast transitions are written before the client exists (D8); kept to the
@@ -720,5 +728,6 @@ so; the rest stays within the design.
 ## Open Questions
 
 - An SDK type for the retry policy:
-  [integration-rust-sdk#169](https://github.com/unfoldedcircle/integration-rust-sdk/issues/169)
-  (low priority). If it lands, D4 uses it instead of its copy; nothing else changes.
+  [integration-rust-sdk#169](https://github.com/unfoldedcircle/integration-rust-sdk/issues/169).
+  Answered: the SDK at `54b7799` has `supervisor::RetryPolicy`, and D4 uses it since the change
+  `sdk-update`; nothing else changed.

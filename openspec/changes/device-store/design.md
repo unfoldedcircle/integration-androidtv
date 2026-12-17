@@ -385,13 +385,12 @@ see that only the mark or the address it stored changed.
 - The file is written `0600` by the SDK; the record is never logged; `StoredIdentity` has a
   redacting `Debug`; errors carry positions and identifiers, not values.
 - **The backup text holds the private keys.** M3b states no requirement for the warning: the
-  warning is a text of the setup's backup and restore pages, which M4 owns with the text
-  catalogs (D-DS-6). M4 overrides the SDK's `setup.devices.backup.note` and
-  `setup.devices.restore.note` through `DeviceSetupFlow::with_texts` and adds the warning to
-  the docs, as Q6 and D-DC-1 already assign to it. No window without the warning: the backup
-  page exists only from M4 on. The SDK's own note says nothing about credentials, though its
-  store expects them (`config/mod.rs:51-52`); a generic sentence there would serve every driver (SDK
-  gaps).
+  warning is a text of the setup's backup page. Since the SDK at `54b7799`
+  (integration-rust-sdk#168, change `sdk-update` D5), the SDK's own `setup.devices.backup.note`
+  says in all its catalogs that the text can contain credentials such as pairing keys and is to
+  be kept private, so M4 keeps the SDK's note and needs no override; it adds the warning to the
+  docs, as Q6 and D-DC-1 assign to it. No window without the warning: the backup page exists only
+  from M4 on.
 - The Python PEM files stay on disk after the import, for a downgrade, until no TV uses them any
   more (D14).
 
@@ -492,8 +491,8 @@ No queue, timer or retry is added. The import reads local files only; it never w
 | Gap | Resolution |
 |---|---|
 | Setting a damaged file aside | Done by the driver, as D-DC-8 decided. A helper in the SDK could serve other drivers; a suggestion, not needed. |
-| A check of a restored backup by the driver (`DeviceSetup` has no hook) | Not worked around: lenient reading and normalisation (D3, D4); an unusable identity becomes "needs pairing" at the first attempt (M3a). SDK issue proposed: a `DeviceSetup` method that can refuse a restored list with a message. |
-| The backup note does not warn that a backup can hold credentials | M4 overrides the note through `with_texts` (supported API). SDK issue proposed: a generic warning in the library's note. |
+| A check of a restored backup by the driver (`DeviceSetup` has no hook) | Resolved by the SDK at `54b7799`: `DeviceSetup::check_restore` (integration-rust-sdk#167). The store's `check_backup` refuses a backup whose identity does not load (change `sdk-update` D4); M4 plugs it in. Lenient reading and normalisation (D3, D4) stay. |
+| The backup note does not warn that a backup can hold credentials | Resolved by the SDK at `54b7799` (integration-rust-sdk#168): its note warns; M4 needs no override (D12). |
 | No size limit when the store reads its file | Accepted: the file is written by the driver or by a restore that passed the 256 KiB message limit. Maintainer decision asked in review. |
 | No way to get an empty store when the file cannot be read | Not needed: the driver sets the file aside and opens again (D5, D7). |
 
@@ -533,13 +532,15 @@ Failure Mode Analysis (files written to the configuration directory, pairing ide
 - [A private key in the log] → Redacting `Debug`; no logging of records; the error text of
   `serde_json` reduced to a position; a test captures the log of an import with a damaged
   member and searches it for PEM markers and the member's value.
-- [Secrets in the backup] → M4's warning (D12). The backup is shown only in the advanced setup.
+- [Secrets in the backup] → The SDK's note warns (D12); M4's docs repeat it. The backup is shown
+  only in the advanced setup.
 - [A downgrade to Python, changes there, an upgrade again] → The Rust driver keeps its own file;
   changes made in Python are lost to it. A TV paired again in Python has a new identity; the
   Rust driver's old one is then rejected (#39), the TV is marked and paired again. Stated in
   the release notes of the cutover (M8).
-- [A restore of a backup with a broken identity] → Restored; M3a finds the identity unusable and
-  marks the TV; the user pairs it again. A refusal at restore needs the SDK hook (SDK gaps).
+- [A restore of a backup with a broken identity] → The store's `check_backup` refuses it through
+  the SDK's `check_restore` once M4 plugs it in (change `sdk-update` D4), naming the TV; nothing
+  is replaced. Until M4, no restore exists.
 - [A newer member kept by an older version has a value the newer version no longer accepts] →
   The rules of D3 forbid changing a member's type or meaning.
 - [The setup and M3a write the same TV at once] → The SDK serialises writes; updates in place
@@ -579,7 +580,8 @@ Verification target:
   `Identity::from_pem` since #216, so such an identity is imported as needing pairing.
 - **SDK issues**, filed: integration-rust-sdk#167 (a check of a backup before it is restored) and
   integration-rust-sdk#168 (the backup note does not say that a backup can hold credentials).
-  Neither blocks M3b.
+  Neither blocks M3b. Both are resolved in the SDK at `54b7799`, which the change `sdk-update`
+  pins.
 
 ## Deviations found while implementing
 
