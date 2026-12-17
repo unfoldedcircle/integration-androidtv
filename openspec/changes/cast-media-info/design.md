@@ -464,7 +464,8 @@ Maintainer decision of 2026-12-17 (Context).
 - **Image size.** Once integration-rust-sdk#180 is in the pinned SDK, the SDK asks a Plex,
   Jellyfin/Emby, Google or YouTube server for an image of the size it serves, which covers
   `cast-media-info` "Large Plex artwork is requested smaller". **Until then, images are
-  requested at their original size**, and the requirement is not met (Risks, task 7.3). M6b has
+  requested at their original size**, and the requirement is not met (Risks, task 7.3). *(#180
+  is pinned at `a27ce7a`; the Plex rule is checked with M7, task 7.3.)* M6b has
   no size rule of its own. If another app's server needs one (Kodi, for example), it is a
   `SizeRule` of the driver, registered with the artwork configuration, in a change of its own.
 - **Who wires it.** M7 owns `present`, the player artwork and the SDK features; M6b owns the

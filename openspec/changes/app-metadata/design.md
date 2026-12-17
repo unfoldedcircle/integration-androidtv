@@ -308,10 +308,14 @@ fn present(state: &PlayerState, option: bool, known: &Known) -> Presented
   screensaver) → `AndroidTv`.
 - **The updater** (M3c D10) also waits on the `watch` of `Known`, only while the TV's option is
   on. Per TV it holds a `PlayerArtwork` from `ArtworkStore::for_player`, created by the hooks'
-  `added`. `Media(url)` → `covers.clear()`, then `image_url(url)` in the update (SDK: a driver
-  that sets `image_url` itself clears first); `Icon(url)` →
+  `added`. `Media(url)` → `covers.show(ImageRequest::new(url).or(next))`, `next` being the icon
+  source below or the Android TV image (as implemented: the maintainers' decision of 2026-12-17 on
+  #241, design D11 of the change cast-media-info, replaced `clear` + `image_url`); `Icon(url)` →
   `covers.show(ImageRequest::new(url).or(ANDROID_TV))`; `AndroidTv` → `covers.show(ANDROID_TV)`.
-  `show` is idempotent and brings the image back after M3c's `clear_media()`.
+  `show` is idempotent and brings the image back after M3c's `clear_media()`. As implemented, the
+  updater clears the media attributes only when one of them loses its value
+  (`PlayerState::update_after`), because `clear_media()` also clears the image the artwork shows,
+  and an update of the volume would make the Remote's image blink.
 - **Timing** (spec "The foreground app is reported without waiting for a lookup"): the updater
   sends what `present` gives at once; when the snapshot of `Known` changes, it presents again, and
   because `present` reads the current package, a result for an app that is no longer in front
@@ -377,12 +381,15 @@ E.2 confirms it.
   dependency for the one page request (decided 2026-12-17, item 2). Not a workaround: a general HTTP
   client is not the SDK's scope, and a helper there would serve one driver. *Alternative:* an SDK
   function for text downloads. Rejected for that reason.
-- **Asking an image server for the size the SDK needs** is integration-rust-sdk#180 (open; item
-  4): built-in rules for Plex, Jellyfin/Emby, Google's image servers and YouTube, rules of a driver
-  through a `SizeRule`, the original URL as fallback. M7 relies on it and has no size rule of its
-  own; M6b relies on it for Plex and YouTube images. Until it is in the pinned SDK the icon is
-  loaded at its original size, which for Play Store icons is 512 × 512 and about 8 KB, so nothing
-  waits for it. Task 7.1 pins it and checks the icon request.
+- **Asking an image server for the size the SDK needs** is integration-rust-sdk#180 (item 4),
+  released with #181 and pinned at `a27ce7a`: built-in rules for Plex, Jellyfin/Emby, Google's
+  image servers and YouTube, rules of a driver through a `SizeRule`, the original URL as fallback.
+  M7 relies on it and has no size rule of its own; M6b relies on it for Plex and YouTube images.
+  The dependency is met. As implemented: the built-in rule for Google's image servers only lowers
+  a size the address asks for (`=s<n>`, `=w<n>-h<n>`), and the `image` of the store's page has no
+  such suffix (read on 2026-12-17), so a Play Store icon is requested as the page gives it, at its
+  original size (512 × 512, about 8 KB), and scaled by the SDK. That costs nothing that matters;
+  a rule that adds a suffix would be the SDK's (task 7.1).
 - Everything else is there: loading, scaling, caching and serving icons, the URL per Remote, the
   latest-wins player artwork, the fallback source, the provider check, a read-only text field.
 
@@ -445,8 +452,44 @@ leaves `app_names.json` and `artwork/` unread.
 - Device checks, separately (tasks E.*): on a Remote 3 with NVIDIA Shield, onn streamer and
   Chromecast with Google TV.
 
+## Implementation notes
+
+Deviations and details found while implementing (2026-12-17); none changes a requirement.
+
+- **D8, the media image** goes through the SDK's artwork as cast-media-info D11 decided, not
+  `clear` + `image_url` (see D8). **`update_after`**: the media attributes are cleared only when
+  one of them loses its value, so that the artwork's image does not blink at each update.
+- **D8, the hooks** take the artwork and the lookup service as builder steps
+  (`MediaPlayers::with_artwork`, `with_lookups`): `main` sets both; hooks without artwork show no
+  picture (tests of other changes). The Android TV image is `entities::present::ANDROID_TV`.
+  `Presented` carries the app icon next to the picture, the `next` source after a media image.
+- **D8, the updater** follows the TV's configuration too: switching the option off shows the
+  table's name or the package and the Android TV image at once.
+- **D3, when the updater asks**: once each time an app comes to the front, and when the option is
+  switched on, not at every report of the TV.
+- **D6, one request per package**: the service checks the snapshot again when it takes a package
+  from the queue; a package found or paused meanwhile is dropped without a request. A second
+  request for a queued package takes a place in the queue.
+- **D7, an icon that does not load**: the name is shown for the run, with the 15-minute pause, and
+  is not written to the kept file, so the app is looked up again after a restart. The 1000
+  packages are those found and those unknown together; `unknown` holds the time of the store's
+  answer. The first write after a change is at once, the next at most every 10 s.
+- **D5, the reader**: a `ld+json` element that is not JSON is passed over; the page is
+  `NotUnderstood` if no element of an app follows. An icon is accepted when its address starts
+  with `https://play-lh.googleusercontent.com/` (a parameter, for tests) and has only printable
+  characters: no user information, no port, no other host.
+- **D2, the image's file**: `config/icons/androidtv.png` of the `rust` branch is moved, not
+  copied, to `crates/intg-androidtv/assets/androidtv.png`; the archive's `config/` no longer has
+  it.
+- **The kept file's times** are RFC 3339 through the features `formatting` and `parsing` of the
+  `time` crate the driver already uses; no new crate.
+- **D9**: the note is a `Field::label` whose label is the option's label.
+- **Task 7.1**: the built-in size rule of Google's image servers depends on the host, so the fake
+  server of the tests cannot show it; the SDK's own tests cover it
+  (`size.rs`, `google_suffixes_are_lowered`), and a Play Store icon without a suffix is left as
+  it is (see "What the SDK does not provide").
+
 ## Open Questions
 
-None. The maintainers answered the four points on 2026-12-17 (Context). One dependency remains,
-which blocks nothing: integration-rust-sdk#180 (image sizes from the server); until it is in the
-pinned SDK, icons are loaded at their original size (task 7.1).
+None. The maintainers answered the four points on 2026-12-17 (Context). integration-rust-sdk#180
+(image sizes from the server) is in the pinned SDK (task 7.1).
