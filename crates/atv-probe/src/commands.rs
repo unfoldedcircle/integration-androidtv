@@ -199,7 +199,7 @@ pub(crate) async fn connect(
         voice,
         timeout: CONNECT_TIMEOUT,
     };
-    let mut session = open(host, identity, options).await?;
+    let session = open(host, identity, options).await?;
 
     let info = session.info();
     print_tls(REMOTE_PORT, &info.tls);

@@ -169,10 +169,7 @@ impl Network for TvNetwork {
             };
             let requests = session.requests();
             let state = session.state();
-            let ended: Ended = Box::pin(async move {
-                let mut session = session;
-                session.closed().await
-            });
+            let ended: Ended = Box::pin(async move { session.closed().await });
             Ok(Connection {
                 info,
                 requests,

@@ -7,6 +7,8 @@
 //! [`Session`]. It holds no protocol decision of its own. The session ends when the `Session` is
 //! dropped, when the TV closes the connection, when nothing was exchanged for [`IDLE_TIMEOUT`],
 //! or when the TV does not take a write within [`WRITE_TIMEOUT`]; [`Session::closed`] tells why.
+//! The task publishes the reason in a watch channel, so that `closed` can be called any number
+//! of times, and a wait that is dropped (a losing `select!` branch) loses nothing.
 //!
 //! [`Session::requests`] gives a cloneable [`Requests`] handle for key presses and app links, so
 //! that one future can wait for the end with [`Session::closed`] while others send requests
@@ -85,7 +87,9 @@ pub struct Session {
     requests: Requests,
     state: watch::Receiver<State>,
     info: SessionInfo,
-    task: Option<JoinHandle<Error>>,
+    /// The reason the session ended, once it has.
+    end: watch::Receiver<Option<Error>>,
+    task: JoinHandle<()>,
 }
 
 impl std::fmt::Debug for Command {
@@ -168,19 +172,14 @@ impl Session {
         let (state_tx, mut state) = watch::channel(State::default());
         let (commands, command_rx) = mpsc::channel(COMMAND_QUEUE);
         let (ready_tx, ready_rx) = oneshot::channel();
-        let mut task = Some(tokio::spawn(run(
-            machine, stream, command_rx, state_tx, ready_tx,
-        )));
-        let ready = match ready_rx.await {
-            Ok(ready) => ready,
-            // The task ended before the session was ready: its result says why.
-            Err(_) => {
-                let error = match task.take() {
-                    Some(handle) => handle.await.unwrap_or(Error::ConnectionClosed),
-                    None => Error::ConnectionClosed,
-                };
-                return Err(error);
-            }
+        let (end_tx, end) = watch::channel(None);
+        let task = tokio::spawn(async move {
+            let reason = run(machine, stream, command_rx, state_tx, ready_tx).await;
+            end_tx.send_replace(Some(reason));
+        });
+        let Ok(ready) = ready_rx.await else {
+            // The task ended before the session was ready: its end reason says why.
+            return Err(end_reason(&end).await);
         };
         // What the TV reported while connecting is the initial state, not a change.
         state.mark_unchanged();
@@ -196,6 +195,7 @@ impl Session {
                 active: ready.active,
                 tls,
             },
+            end,
             task,
         })
     }
@@ -280,11 +280,11 @@ impl Session {
 
     /// Waits until the session ends and returns why: an error whose [`Error::kind`] tells the
     /// owner what to do.
-    pub async fn closed(&mut self) -> Error {
-        match self.task.take() {
-            Some(task) => task.await.unwrap_or(Error::ConnectionClosed),
-            None => Error::ConnectionClosed,
-        }
+    ///
+    /// Cancel-safe: the reason stays with the session, so a wait that is dropped, for example
+    /// in a `select!` branch that loses, loses nothing, and every call returns the same reason.
+    pub async fn closed(&self) -> Error {
+        end_reason(&self.end).await
     }
 
     async fn request(&self, request: Request) -> Result<Reply, Error> {
@@ -295,9 +295,17 @@ impl Session {
 impl Drop for Session {
     /// Ends the task, also while [`Requests`] handles are left: they do not keep the connection.
     fn drop(&mut self) {
-        if let Some(task) = &self.task {
-            task.abort();
-        }
+        self.task.abort();
+    }
+}
+
+/// Waits until the task has published why the session ended. A task that ended without a
+/// reason (it panicked) counts as a closed connection.
+async fn end_reason(end: &watch::Receiver<Option<Error>>) -> Error {
+    let mut end = end.clone();
+    match end.wait_for(Option::is_some).await {
+        Ok(reason) => reason.clone().unwrap_or(Error::ConnectionClosed),
+        Err(_) => Error::ConnectionClosed,
     }
 }
 

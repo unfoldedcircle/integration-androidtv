@@ -266,7 +266,9 @@ impl Network for ScriptedNetwork {
                 (answer, script.certificates.get(&address).cloned())
             };
             let result = match answer.unwrap_or(Answer::Refuse) {
-                Answer::Refuse => Err(Error::Io(std::io::ErrorKind::ConnectionRefused.into())),
+                Answer::Refuse => Err(Error::Io(std::sync::Arc::new(
+                    std::io::ErrorKind::ConnectionRefused.into(),
+                ))),
                 Answer::Reject => Err(Error::Unauthorized(
                     rustls::AlertDescription::CertificateUnknown,
                 )),

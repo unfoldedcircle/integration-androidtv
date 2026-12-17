@@ -456,7 +456,7 @@ async fn pings_are_answered_with_their_value() {
 async fn the_session_ends_when_the_tv_closes_and_commands_then_fail() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
-    let ((tv_side, _), mut session) = tokio::join!(serve_session_start(&tv, TV_FEATURES), async {
+    let ((tv_side, _), session) = tokio::join!(serve_session_start(&tv, TV_FEATURES), async {
         Session::connect(
             "127.0.0.1",
             tv.port(),
@@ -489,7 +489,7 @@ async fn the_session_ends_when_the_tv_closes_and_commands_then_fail() {
 async fn a_silent_connection_is_closed_after_the_idle_timeout() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
-    let ((_tv_side, _), mut session) = tokio::join!(serve_session_start(&tv, TV_FEATURES), async {
+    let ((_tv_side, _), session) = tokio::join!(serve_session_start(&tv, TV_FEATURES), async {
         Session::connect(
             "127.0.0.1",
             tv.port(),
@@ -719,7 +719,7 @@ async fn voice_session(tv: &FakeTv, identity: &Identity) -> (Wire<RemoteMessage>
 async fn ended_session() -> Session {
     let tv = FakeTv::start().await;
     let identity = test_identity();
-    let (wire, mut session) = voice_session(&tv, &identity).await;
+    let (wire, session) = voice_session(&tv, &identity).await;
     drop(wire);
     let reason = tokio::time::timeout(TIMEOUT, session.closed())
         .await
@@ -806,7 +806,7 @@ async fn a_clean_close_before_ready_is_a_connection_failure() {
 async fn a_tv_that_stops_reading_ends_the_session_after_the_write_limit() {
     let tv = FakeTv::start_with_small_buffers().await;
     let identity = test_identity();
-    let (mut wire, mut session) = voice_session(&tv, &identity).await;
+    let (mut wire, session) = voice_session(&tv, &identity).await;
     // Open a voice session, then stop reading.
     let start = session.start_voice(Duration::from_secs(2));
     let serve = async {
@@ -914,7 +914,7 @@ async fn send_voice_chunk_requires_a_connection() {
 async fn send_chunk_raises_when_the_connection_is_gone() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
-    let (mut wire, mut session) = voice_session(&tv, &identity).await;
+    let (mut wire, session) = voice_session(&tv, &identity).await;
     let start = session.start_voice(Duration::from_secs(1));
     let serve = async {
         wire.next().await.expect("search key").expect("valid");
@@ -1015,10 +1015,10 @@ async fn plain_session(tv: &FakeTv, identity: &Identity) -> (Wire<RemoteMessage>
 async fn a_key_sent_through_a_clone_arrives_while_the_owner_waits_for_the_end() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
-    let (mut wire, mut session) = plain_session(&tv, &identity).await;
+    let (mut wire, session) = plain_session(&tv, &identity).await;
     let requests = session.requests().clone();
 
-    // `closed()` holds the session mutably for as long as it waits; the clone sends meanwhile.
+    // `closed()` waits on the session; the clone sends meanwhile.
     let send = async {
         requests
             .key("HOME".parse::<KeyCode>().expect("key"), Direction::Short)
@@ -1055,7 +1055,7 @@ async fn a_key_sent_through_a_clone_arrives_while_the_owner_waits_for_the_end() 
 async fn a_request_through_a_clone_after_the_tv_closed_the_connection_is_lost() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
-    let (wire, mut session) = plain_session(&tv, &identity).await;
+    let (wire, session) = plain_session(&tv, &identity).await;
     let requests = session.requests();
     drop(wire);
     let reason = tokio::time::timeout(TIMEOUT, session.closed())
@@ -1084,6 +1084,42 @@ async fn a_handle_does_not_keep_a_dropped_session_open() {
     tokio::time::timeout(TIMEOUT, async { while wire.next().await.is_some() {} })
         .await
         .expect("the connection is closed");
+}
+
+#[tokio::test]
+async fn a_wait_for_the_end_dropped_in_a_select_loses_nothing() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (wire, session) = plain_session(&tv, &identity).await;
+
+    // The wait loses to the timer and is dropped after it was polled.
+    tokio::select! {
+        reason = session.closed() => panic!("the session ended early: {reason:?}"),
+        () = tokio::time::sleep(Duration::from_millis(50)) => {}
+    }
+    drop(wire);
+    let reason = tokio::time::timeout(TIMEOUT, session.closed())
+        .await
+        .expect("the next wait gets the end");
+    assert_eq!(reason.kind(), ErrorKind::Lost, "{reason:?}");
+}
+
+#[tokio::test]
+async fn every_wait_for_the_end_gets_the_reason() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (wire, session) = plain_session(&tv, &identity).await;
+    drop(wire);
+
+    let first = tokio::time::timeout(TIMEOUT, session.closed())
+        .await
+        .expect("ends");
+    let second = tokio::time::timeout(TIMEOUT, session.closed())
+        .await
+        .expect("the reason is kept");
+    assert_eq!(first.kind(), ErrorKind::Lost, "{first:?}");
+    assert_eq!(second.kind(), first.kind());
+    assert_eq!(second.to_string(), first.to_string());
 }
 
 // --- Nothing secret and no audio in the log (M2 task 5.3, design D11) ---

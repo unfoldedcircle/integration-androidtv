@@ -131,7 +131,7 @@ async fn a_new_session_starts_with_what_the_tv_shows() {
 async fn closed_sessions_are_lost_and_the_tv_accepts_again() {
     let tv = SimulatedTv::start(TvConfig::default()).await;
     let identity = identity();
-    let mut session = connect(&tv, &identity).await.expect("connects");
+    let session = connect(&tv, &identity).await.expect("connects");
     tv.close_sessions();
     let reason = tokio::time::timeout(TIMEOUT, session.closed())
         .await
@@ -152,7 +152,7 @@ async fn sessions_are_closed_after_the_time_set() {
     let after = Duration::from_millis(200);
     tv.close_after(Some(after));
     let started = tokio::time::Instant::now();
-    let mut session = connect(&tv, &identity()).await.expect("connects");
+    let session = connect(&tv, &identity()).await.expect("connects");
     let reason = tokio::time::timeout(TIMEOUT, session.closed())
         .await
         .expect("ends");
@@ -255,7 +255,7 @@ async fn the_pairing_port_presents_the_chosen_name_and_mac_without_pairing() {
 #[tokio::test]
 async fn dropping_the_tv_ends_its_sessions() {
     let tv = SimulatedTv::start(TvConfig::default()).await;
-    let mut session = connect(&tv, &identity()).await.expect("connects");
+    let session = connect(&tv, &identity()).await.expect("connects");
     drop(tv);
     let reason = tokio::time::timeout(TIMEOUT, session.closed())
         .await
