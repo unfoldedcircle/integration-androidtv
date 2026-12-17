@@ -26,7 +26,7 @@ relative to `crates/intg-androidtv/` unless stated.
 
 ## 1. A request handle on the session (protocol crate)
 
-- [ ] 1.1 Add `Session::requests()` returning a cloneable handle with `key` and `launch_app` over the session's existing command queue (design D10); requests after the session ended fail as they do on `Session`; verify with tests against the simulated TV: a key sent through a clone arrives while another future waits on `closed()`, and a request through a clone after the TV closed the connection returns a lost connection.
+- [x] 1.1 Add `Session::requests()` returning a cloneable handle with `key` and `launch_app` over the session's existing command queue (design D10); requests after the session ended fail as they do on `Session`; verify with tests against the simulated TV: a key sent through a clone arrives while another future waits on `closed()`, and a request through a clone after the TV closed the connection returns a lost connection.
 
 ## 2. The simulated TV as a test crate
 

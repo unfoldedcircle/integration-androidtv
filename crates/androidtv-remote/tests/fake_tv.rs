@@ -1176,6 +1176,101 @@ async fn cancelling_async_connect_closes_protocol_and_idle_task() {
     tokio::join!(serve, connect);
 }
 
+// --- The request handle (M3a task 1.1, design D10 of the change device-connection) ---
+
+/// A session to a TV that granted every feature, without voice.
+async fn plain_session(tv: &FakeTv, identity: &Identity) -> (Wire<RemoteMessage>, Session) {
+    let ((wire, _), session) = tokio::join!(serve_session_start(tv, TV_FEATURES), async {
+        Session::connect(
+            "127.0.0.1",
+            tv.port(),
+            identity,
+            Options {
+                timeout: TIMEOUT,
+                ..Options::default()
+            },
+        )
+        .await
+        .expect("connects")
+    });
+    (wire, session)
+}
+
+#[tokio::test]
+async fn a_key_sent_through_a_clone_arrives_while_the_owner_waits_for_the_end() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (mut wire, mut session) = plain_session(&tv, &identity).await;
+    let requests = session.requests().clone();
+
+    // `closed()` holds the session mutably for as long as it waits; the clone sends meanwhile.
+    let send = async {
+        requests
+            .key("HOME".parse::<KeyCode>().expect("key"), Direction::Short)
+            .await
+            .expect("sent");
+        requests.launch_app("com.example.app").await.expect("sent");
+        let key = wire
+            .next()
+            .await
+            .expect("message")
+            .expect("valid")
+            .remote_key_inject
+            .expect("key press");
+        assert_eq!((key.key_code, key.direction), (3, Direction::Short as i32));
+        let launch = wire
+            .next()
+            .await
+            .expect("message")
+            .expect("valid")
+            .remote_app_link_launch_request
+            .expect("app link");
+        assert_eq!(launch.app_link, "market://launch?id=com.example.app");
+        // Then the TV closes the connection, which ends the wait.
+        drop(wire);
+    };
+    let (reason, ()) =
+        tokio::time::timeout(TIMEOUT, async { tokio::join!(session.closed(), send) })
+            .await
+            .expect("the session ends after the TV closed it");
+    assert_eq!(reason.kind(), ErrorKind::Lost, "{reason:?}");
+}
+
+#[tokio::test]
+async fn a_request_through_a_clone_after_the_tv_closed_the_connection_is_lost() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (wire, mut session) = plain_session(&tv, &identity).await;
+    let requests = session.requests();
+    drop(wire);
+    let reason = tokio::time::timeout(TIMEOUT, session.closed())
+        .await
+        .expect("ends");
+    assert_eq!(reason.kind(), ErrorKind::Lost, "{reason:?}");
+
+    let key = "HOME".parse::<KeyCode>().expect("key");
+    assert!(is_lost(&requests.key(key, Direction::Short).await));
+    assert!(is_lost(
+        &requests.clone().launch_app("com.example.app").await
+    ));
+}
+
+#[tokio::test]
+async fn a_handle_does_not_keep_a_dropped_session_open() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (mut wire, session) = plain_session(&tv, &identity).await;
+    let requests = session.requests();
+    drop(session);
+
+    let key = "HOME".parse::<KeyCode>().expect("key");
+    assert!(is_lost(&requests.key(key, Direction::Short).await));
+    // The TV sees the connection end although a handle is left.
+    tokio::time::timeout(TIMEOUT, async { while wire.next().await.is_some() {} })
+        .await
+        .expect("the connection is closed");
+}
+
 // --- Nothing secret and no audio in the log (M2 task 5.3, design D11) ---
 
 /// Collects what the log subscriber writes.
