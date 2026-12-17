@@ -528,8 +528,8 @@ identifier and address are logged, as the Python driver does.
 ### What the SDK does not provide
 
 - **The retry policy as a type.** The supervisor's policy is private; ADR 0003 accepts
-  re-implementing it. Raised as an SDK question (a pure `RetryPolicy` the supervisor and drivers
-  share), not a blocker; the parity table of D4 catches a drift.
+  re-implementing it. Filed as integration-rust-sdk#169, low priority (a pure `RetryPolicy` the
+  supervisor and drivers share), not a blocker; the parity table of D4 catches a drift.
 - **A per-device mark for "needs pairing".** integration-rust-sdk#166 (D-DS-15). The mark is
   stored and drives the 409 answer; nothing on the Remote shows it until the SDK can.
 - **mDNS discovery is the SDK's** (decided by the maintainers on 2026-12-17): the driver only
@@ -637,5 +637,5 @@ need M3b's record type merged (D11). The device checks run on the first build wi
 
 ## Open Questions
 
-- An SDK type for the retry policy (What the SDK does not provide): asked upstream; no change here
-  either way.
+- An SDK type for the retry policy: integration-rust-sdk#169 (low priority). If it lands, D4
+  uses it instead of its copy; nothing else changes.
