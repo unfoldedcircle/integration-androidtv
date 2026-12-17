@@ -19,10 +19,10 @@ publish = false
 androidtv-remote = { version = "0.1.0", path = "crates/androidtv-remote" }
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
-futures-util = { version = "0.3.34", default-features = false }
 mdns-sd = "0.23.0"
 prost = "0.14.6"
 prost-build = "0.14.6"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 protox = "0.10.0"
 rcgen = { version = "0.14.12", default-features = false }
 rustls = { version = "0.23.49", default-features = false }
@@ -33,7 +33,6 @@ thiserror = "2.0.21"
 time = "0.3.55"
 tokio = "1.54.2"
 tokio-rustls = { version = "0.26.6", default-features = false }
-tokio-util = "0.7.20"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false }
 # The SDK, pinned to a revision while it is unreleased (ADR 0002). Bump on purpose, one change at a

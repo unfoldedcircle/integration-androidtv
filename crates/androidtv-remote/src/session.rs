@@ -1,203 +1,67 @@
-//! A session with the remote service of an Android TV.
+//! A session with the remote service of an Android TV: the Tokio layer around the session core
+//! (design D5, D6, D10 of the change protocol-crate).
 //!
 //! [`Session::connect`] establishes the connection and returns once the TV is ready for
-//! commands. A task then owns the connection: it answers the TV's pings, keeps the
-//! [`State`] up to date and sends the commands given to the [`Session`]. The session ends when
-//! the `Session` is dropped, when the TV closes the connection, or when nothing was exchanged
-//! for [`IDLE_TIMEOUT`]; [`Session::closed`] tells why.
+//! commands. A task then owns the connection: it feeds the core what the TV sends, executes what
+//! the core asks for, keeps the [`State`] up to date and answers the requests of the
+//! [`Session`]. It holds no protocol decision of its own. The session ends when the `Session` is
+//! dropped, when the TV closes the connection, when nothing was exchanged for [`IDLE_TIMEOUT`],
+//! or when the TV does not take a write within [`WRITE_TIMEOUT`]; [`Session::closed`] tells why.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
-use std::fmt;
+use std::collections::HashMap;
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use bytes::Bytes;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_rustls::client::TlsStream;
-use tokio_util::codec::Framed;
 use tracing::{debug, warn};
 
-use crate::framing::ProtobufCodec;
+use crate::core::session::{Input, Output, Reply, Report, Request, RequestId, SessionMachine};
+use crate::framing::FrameDecoder;
 use crate::keycode::{Direction, KeyCode};
-use crate::proto::remote::{
-    RemoteAppLinkLaunchRequest, RemoteConfigure, RemoteDeviceInfo, RemoteKeyInject, RemoteMessage,
-    RemotePingResponse, RemoteSetActive,
-};
 use crate::tls::TlsInfo;
 use crate::{Error, Identity, tls};
 
-/// The connection is closed when no message was received or sent for this long.
-///
-/// The TV pings every five seconds while no command is sent, and itself closes a connection
-/// after three unanswered pings.
-pub const IDLE_TIMEOUT: Duration = Duration::from_secs(16);
+pub use crate::core::session::{
+    CONNECT_TIMEOUT, DeviceInfo, Features, IDLE_TIMEOUT, Options, Volume,
+};
+pub use crate::core::voice::DEFAULT_START_TIMEOUT as VOICE_START_TIMEOUT;
 
-/// Commands waiting to be written. A command is a few bytes; the bound only limits how far a
-/// caller can run ahead of a stalled connection.
+/// How long the TV may take to accept one write before the connection counts as lost.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Requests waiting for the task. A request is a few bytes or one piece of audio; the bound
+/// makes a caller wait when the connection stalls instead of queueing without limit.
 const COMMAND_QUEUE: usize = 16;
 
-/// What the client says about itself, as the reference clients do.
-const CLIENT_PACKAGE: &str = "atvremote";
-const CLIENT_VERSION: &str = "1.0.0";
+/// Size of one read from the connection.
+const READ_SIZE: usize = 8 * 1024;
 
-/// Prefix that turns an app identifier into a link the TV can launch.
-const MARKET_LINK: &str = "market://launch?id=";
-
-/// A set of protocol features, as negotiated with the TV.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub struct Features(i32);
-
-impl Features {
-    /// Keep-alive pings.
-    pub const PING: Self = Self(1 << 0);
-    /// Key presses.
-    pub const KEY: Self = Self(1 << 1);
-    /// Text input state, which is also how the foreground app is reported.
-    pub const IME: Self = Self(1 << 2);
-    /// Voice sessions.
-    pub const VOICE: Self = Self(1 << 3);
-    /// Power state.
-    pub const POWER: Self = Self(1 << 5);
-    /// Volume state.
-    pub const VOLUME: Self = Self(1 << 6);
-    /// Launching apps by link.
-    pub const APP_LINK: Self = Self(1 << 9);
-
-    const NAMES: [(Self, &'static str); 7] = [
-        (Self::PING, "ping"),
-        (Self::KEY, "key"),
-        (Self::IME, "ime"),
-        (Self::VOICE, "voice"),
-        (Self::POWER, "power"),
-        (Self::VOLUME, "volume"),
-        (Self::APP_LINK, "app_link"),
-    ];
-
-    /// Whether every feature of `other` is in this set.
-    #[must_use]
-    pub fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-
-    /// The raw bits as exchanged with the TV.
-    #[must_use]
-    pub fn bits(self) -> i32 {
-        self.0
-    }
-}
-
-impl std::ops::BitOr for Features {
-    type Output = Self;
-    fn bitor(self, rhs: Self) -> Self {
-        Self(self.0 | rhs.0)
-    }
-}
-
-impl std::ops::BitAnd for Features {
-    type Output = Self;
-    fn bitand(self, rhs: Self) -> Self {
-        Self(self.0 & rhs.0)
-    }
-}
-
-impl fmt::Debug for Features {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: Vec<&str> = Self::NAMES
-            .iter()
-            .filter(|(flag, _)| self.contains(*flag))
-            .map(|(_, n)| *n)
-            .collect();
-        let known = Self::NAMES.iter().fold(0, |bits, (flag, _)| bits | flag.0);
-        write!(f, "{}", names.join(" "))?;
-        if self.0 & !known != 0 {
-            write!(f, " +{:#x}", self.0 & !known)?;
-        }
-        Ok(())
-    }
-}
-
-/// What to ask the TV for when connecting.
-#[derive(Debug, Clone, Copy)]
-pub struct Options {
-    /// Ask for text input state. Needed to learn the foreground app. Some devices then show a
-    /// hint to use the keyboard of the mobile device.
-    pub ime: bool,
-    /// Ask for voice sessions.
-    pub voice: bool,
-    /// Limit for connecting and for the TV to become ready.
-    pub timeout: Duration,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            ime: true,
-            voice: false,
-            timeout: Duration::from_secs(10),
-        }
-    }
-}
-
-impl Options {
-    fn features(self) -> Features {
-        let mut features = Features::PING
-            | Features::KEY
-            | Features::POWER
-            | Features::VOLUME
-            | Features::APP_LINK;
-        if self.ime {
-            features = features | Features::IME;
-        }
-        if self.voice {
-            features = features | Features::VOICE;
-        }
-        features
-    }
-}
-
-/// What the TV reports about itself when a session starts.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DeviceInfo {
-    /// Manufacturer, for example `NVIDIA`.
-    pub manufacturer: String,
-    /// Model, for example `SHIELD Android TV`.
-    pub model: String,
-    /// Version of the remote service on the TV.
-    pub software_version: String,
-}
-
-/// Volume as the TV reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Volume {
-    /// Current level, between 0 and `max`.
-    pub level: u32,
-    /// Highest level.
-    pub max: u32,
-    /// Whether the TV is muted.
-    pub muted: bool,
-}
-
-/// The state of the TV, kept up to date while the session lasts.
+/// What the TV reported last.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
     /// Whether the TV is on.
     pub is_on: bool,
-    /// Package name of the app in the foreground; empty until the TV reported one.
+    /// Package name of the app in the foreground. Only known when the input method feature is
+    /// active; empty otherwise.
     pub current_app: String,
-    /// Volume; `None` until the TV reported it.
+    /// Volume, once the TV reported it.
     pub volume: Option<Volume>,
 }
 
-/// What is known once a session is established.
+/// What was negotiated when the session started.
 #[derive(Debug, Clone)]
 pub struct SessionInfo {
     /// What the TV reports about itself.
     pub device: DeviceInfo,
-    /// Features the TV supports.
+    /// Features the TV supports, unknown bits included.
     pub supported: Features,
     /// Features in use: the supported ones that were asked for.
     pub active: Features,
@@ -205,8 +69,10 @@ pub struct SessionInfo {
     pub tls: TlsInfo,
 }
 
-enum Command {
-    Send(Box<RemoteMessage>, oneshot::Sender<Result<(), Error>>),
+/// A request of the [`Session`] for the task, with where to send the answer.
+struct Command {
+    request: Request,
+    reply: oneshot::Sender<Result<Reply, Error>>,
 }
 
 /// An established session. Dropping it closes the connection.
@@ -215,85 +81,81 @@ pub struct Session {
     commands: mpsc::Sender<Command>,
     state: watch::Receiver<State>,
     info: SessionInfo,
-    task: JoinHandle<Error>,
+    task: Option<JoinHandle<Error>>,
 }
 
-impl fmt::Debug for Command {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Command::Send")
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Command")
     }
 }
 
 impl Session {
     /// Connects to the remote service of the TV at `host` and waits until it is ready.
     ///
-    /// `port` is [`REMOTE_PORT`](crate::REMOTE_PORT) on a real TV.
+    /// `port` is [`REMOTE_PORT`](crate::REMOTE_PORT) on a real TV. `options.timeout` limits
+    /// connecting, the TLS handshake and the negotiation together. Dropping the future closes
+    /// whatever it opened.
     ///
     /// # Errors
     ///
-    /// The errors of [`tls::connect`]; [`Error::Unauthorized`] if the TV does not know the
-    /// identity; [`Error::Timeout`] if the TV does not become ready within `options.timeout`.
+    /// The errors of [`tls::connect`]; [`Error::Unauthorized`] if the TV ends the connection
+    /// with an error alert before it is ready (it does not know the identity);
+    /// [`Error::Timeout`] if it does not become ready in time; [`Error::ConnectionClosed`] if it
+    /// closes the connection before.
     pub async fn connect(
         host: &str,
         port: u16,
         identity: &Identity,
         options: Options,
     ) -> Result<Self, Error> {
-        let deadline = Instant::now() + options.timeout;
+        // The core's deadline covers connecting as well.
+        let machine = SessionMachine::new(options, Instant::now().into_std());
         let tls::Connection { stream, info: tls } =
             tls::connect(host, port, identity, options.timeout).await?;
         let (state_tx, mut state) = watch::channel(State::default());
-        let mut connection = Connection {
-            framed: Framed::new(stream, ProtobufCodec::default()),
-            state: state_tx,
-            requested: options.features(),
-            configured: None,
-            started: false,
+        let (commands, command_rx) = mpsc::channel(COMMAND_QUEUE);
+        let (ready_tx, ready_rx) = oneshot::channel();
+        let mut task = Some(tokio::spawn(run(
+            machine, stream, command_rx, state_tx, ready_tx,
+        )));
+        let ready = match ready_rx.await {
+            Ok(ready) => ready,
+            // The task ended before the session was ready: its result says why.
+            Err(_) => {
+                let error = match task.take() {
+                    Some(handle) => handle.await.unwrap_or(Error::ConnectionClosed),
+                    None => Error::ConnectionClosed,
+                };
+                return Err(error);
+            }
         };
-
-        // The TV opens with its configuration and reports its power state once it accepts
-        // commands. A TV that does not know the identity closes the connection here instead.
-        while !connection.started {
-            let msg = tokio::time::timeout_at(deadline, connection.framed.next())
-                .await
-                .map_err(|_| Error::Timeout(options.timeout, "waiting for the TV to become ready"))?
-                .ok_or(Error::ConnectionClosed)??;
-            connection.handle(msg).await?;
-        }
-        let Configured {
-            device,
-            supported,
-            active,
-        } = connection.configured.clone().ok_or_else(|| {
-            Error::Protocol("the TV became ready without sending its configuration".into())
-        })?;
-
         // What the TV reported while connecting is the initial state, not a change.
         state.mark_unchanged();
-
-        let (commands, command_rx) = mpsc::channel(COMMAND_QUEUE);
-        let task = tokio::spawn(connection.run(command_rx));
+        if !ready.missing.is_empty() {
+            warn!(missing = ?ready.missing, "the TV lacks features for key presses or app links");
+        }
         Ok(Self {
             commands,
             state,
             info: SessionInfo {
-                device,
-                supported,
-                active,
+                device: ready.device,
+                supported: ready.supported,
+                active: ready.active,
                 tls,
             },
             task,
         })
     }
 
-    /// What was learned while connecting.
+    /// What was negotiated when the session started.
     #[must_use]
     pub fn info(&self) -> &SessionInfo {
         &self.info
     }
 
-    /// The state of the TV. The receiver sees every later change; when the session has ended,
-    /// waiting for a change returns an error.
+    /// The latest state the TV reported. Changes after the session became ready are marked as
+    /// changed; what the TV reported while connecting is the initial value.
     #[must_use]
     pub fn state(&self) -> watch::Receiver<State> {
         self.state.clone()
@@ -301,316 +163,255 @@ impl Session {
 
     /// Sends a key press.
     ///
-    /// Returns once the key press was written to the connection. The protocol has no
-    /// acknowledgement: `Ok` does not mean the TV acted on it.
-    ///
     /// # Errors
     ///
-    /// The reason the session ended, if it has.
+    /// [`Error::Lost`] if the session has ended.
     pub async fn key(&self, key: KeyCode, direction: Direction) -> Result<(), Error> {
-        self.send(RemoteMessage {
-            remote_key_inject: Some(RemoteKeyInject {
-                key_code: key.value(),
-                direction: direction as i32,
-            }),
-            ..Default::default()
-        })
-        .await
+        self.request(Request::Key { key, direction })
+            .await
+            .map(|_| ())
     }
 
-    /// Launches an app. `app` is a link the TV understands (`https://…`, `market://…`, an app's
-    /// own scheme) or an app identifier such as `com.netflix.ninja`.
+    /// Asks the TV to open an app by a link or a package identifier (spec "Apps are opened by a
+    /// link"). The TV does not answer.
     ///
     /// # Errors
     ///
-    /// The reason the session ended, if it has.
+    /// [`Error::Lost`] if the session has ended.
     pub async fn launch_app(&self, app: &str) -> Result<(), Error> {
-        self.send(RemoteMessage {
-            remote_app_link_launch_request: Some(RemoteAppLinkLaunchRequest {
-                app_link: app_link(app),
-            }),
-            ..Default::default()
-        })
-        .await
-    }
-
-    /// Waits for the session to end and returns the reason.
-    pub async fn closed(&mut self) -> Error {
-        match (&mut self.task).await {
-            Ok(reason) => reason,
-            Err(join) => Error::Protocol(format!("the session task failed: {join}")),
-        }
-    }
-
-    async fn send(&self, msg: RemoteMessage) -> Result<(), Error> {
-        let (done, written) = oneshot::channel();
-        // Both channels close only when the task has ended.
-        if self
-            .commands
-            .send(Command::Send(Box::new(msg), done))
+        self.request(Request::LaunchApp(app.to_owned()))
             .await
-            .is_err()
-        {
-            return Err(Error::ConnectionClosed);
+            .map(|_| ())
+    }
+
+    /// Starts a voice session: sends the search key and waits up to `timeout` for the TV to begin
+    /// one. Returns the identifier of the voice session.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::VoiceNotGranted`], [`Error::VoiceBusy`], [`Error::RequestTimedOut`] if the TV did
+    /// not begin a voice session in time (none is left open), [`Error::Lost`] if the session has
+    /// ended.
+    pub async fn start_voice(&self, timeout: Duration) -> Result<i32, Error> {
+        match self.request(Request::StartVoice { timeout }).await? {
+            Reply::VoiceStarted(id) => Ok(id),
+            Reply::Sent => Err(Error::Protocol("no voice session was begun".into())),
         }
-        written.await.unwrap_or(Err(Error::ConnectionClosed))
+    }
+
+    /// Sends audio of the open voice session: 16-bit, 8 kHz, mono samples. Large audio is split,
+    /// short pieces are filled, as the protocol needs.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoVoiceSession`] if `session` is not the open voice session, [`Error::Lost`] if
+    /// the session has ended.
+    pub async fn send_voice(&self, session: i32, audio: Bytes) -> Result<(), Error> {
+        self.request(Request::VoiceAudio { session, audio })
+            .await
+            .map(|_| ())
+    }
+
+    /// Ends the open voice session. A second end does nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Lost`] if the session has ended.
+    pub async fn end_voice(&self, session: i32) -> Result<(), Error> {
+        self.request(Request::EndVoice { session })
+            .await
+            .map(|_| ())
+    }
+
+    /// Waits until the session ends and returns why: an error whose [`Error::kind`] tells the
+    /// owner what to do.
+    pub async fn closed(&mut self) -> Error {
+        match self.task.take() {
+            Some(task) => task.await.unwrap_or(Error::ConnectionClosed),
+            None => Error::ConnectionClosed,
+        }
+    }
+
+    async fn request(&self, request: Request) -> Result<Reply, Error> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command { request, reply })
+            .await
+            .map_err(|_| Error::Lost(Box::new(Error::ConnectionClosed)))?;
+        answer
+            .await
+            .map_err(|_| Error::Lost(Box::new(Error::ConnectionClosed)))?
     }
 }
 
 impl Drop for Session {
-    /// Ends the session task. It would end by itself once the command channel is closed; aborting
-    /// makes the connection close without waiting for the task to be scheduled.
     fn drop(&mut self) {
-        self.task.abort();
+        if let Some(task) = &self.task {
+            task.abort();
+        }
     }
 }
 
-#[derive(Debug, Clone)]
-struct Configured {
-    device: DeviceInfo,
-    supported: Features,
-    active: Features,
-}
-
-/// The connection and what the task that owns it keeps track of.
-struct Connection {
-    framed: Framed<TlsStream<TcpStream>, ProtobufCodec<RemoteMessage>>,
+/// The task that owns the session's connection.
+async fn run(
+    mut machine: SessionMachine,
+    mut stream: TlsStream<TcpStream>,
+    mut commands: mpsc::Receiver<Command>,
     state: watch::Sender<State>,
-    requested: Features,
-    configured: Option<Configured>,
-    started: bool,
-}
+    ready: oneshot::Sender<crate::core::session::Ready>,
+) -> Error {
+    let mut ready = Some(ready);
+    let mut pending: HashMap<RequestId, oneshot::Sender<Result<Reply, Error>>> = HashMap::new();
+    let mut next_id: RequestId = 0;
+    let mut decoder = FrameDecoder::new();
+    let mut buf = vec![0u8; READ_SIZE];
+    let mut outputs = machine.handle(Input::Tick, Instant::now().into_std());
 
-impl Connection {
-    /// Serves the connection until it ends, and returns why.
-    async fn run(mut self, mut commands: mpsc::Receiver<Command>) -> Error {
-        let idle = tokio::time::sleep(IDLE_TIMEOUT);
-        tokio::pin!(idle);
-        loop {
-            tokio::select! {
-                received = self.framed.next() => {
-                    let result = match received {
-                        Some(Ok(msg)) => self.handle(msg).await,
-                        Some(Err(e)) => Err(e),
-                        None => Err(Error::ConnectionClosed),
+    loop {
+        for output in outputs.drain(..) {
+            match output {
+                Output::Send { kind, frame } => {
+                    debug!(sent = kind, bytes = frame.len(), "session");
+                    let write = tokio::time::timeout(WRITE_TIMEOUT, stream.write_all(&frame));
+                    let failed = match write.await {
+                        Ok(Ok(())) => None,
+                        Ok(Err(e)) => Some(Error::from_io(e)),
+                        Err(_) => Some(Error::WriteStalled(WRITE_TIMEOUT)),
                     };
-                    if let Err(e) = result {
-                        return e;
+                    if let Some(error) = failed {
+                        // The core decides what the failure means and ends the session; what
+                        // it still has to say comes in the next round.
+                        let more = machine
+                            .handle(Input::ConnectionEnded(error), Instant::now().into_std());
+                        return finish(more, &mut pending, &state, &mut ready, stream).await;
                     }
                 }
-                command = commands.recv() => {
-                    let Some(Command::Send(msg, done)) = command else {
-                        // The session was dropped.
-                        return Error::ConnectionClosed;
-                    };
-                    match self.framed.send(*msg).await {
-                        Ok(()) => {
-                            // The caller may have given up waiting; that is not an error here.
-                            let _ = done.send(Ok(()));
-                        }
-                        Err(e) => {
-                            let _ = done.send(Err(Error::ConnectionClosed));
-                            return e;
-                        }
+                Output::Report(report) => apply(report, &state, &mut ready),
+                Output::Result(id, result) => {
+                    if let Some(reply) = pending.remove(&id) {
+                        let _ = reply.send(result);
                     }
                 }
-                () = &mut idle => return Error::Idle(IDLE_TIMEOUT),
+                Output::Close(reason) => {
+                    debug!(%reason, "session ended");
+                    fail_pending(&mut pending);
+                    close(stream).await;
+                    return reason;
+                }
             }
-            idle.as_mut().reset(Instant::now() + IDLE_TIMEOUT);
         }
-    }
 
-    /// Acts on a message from the TV: updates the state and sends the answer, if it needs one.
-    async fn handle(&mut self, msg: RemoteMessage) -> Result<(), Error> {
-        if let Some(configure) = msg.remote_configure {
-            let device = configure.device_info.unwrap_or_default();
-            let supported = Features(configure.code1);
-            let active = self.requested & supported;
-            if !supported.contains(Features::KEY) || !supported.contains(Features::APP_LINK) {
-                warn!(
-                    ?supported,
-                    "the TV does not support key presses or app links"
-                );
-            }
-            debug!(?supported, ?active, "configured");
-            self.configured = Some(Configured {
-                device: DeviceInfo {
-                    manufacturer: device.vendor,
-                    model: device.model,
-                    software_version: device.app_version,
+        let deadline = machine.deadline().map(Instant::from_std);
+        let input = tokio::select! {
+            read = stream.read(&mut buf) => match read {
+                Ok(0) => Input::ConnectionEnded(Error::ConnectionClosed),
+                Ok(n) => match decoder.decode(&buf[..n]) {
+                    Ok(frames) => {
+                        let now = Instant::now().into_std();
+                        outputs = frames
+                            .into_iter()
+                            .flat_map(|frame| machine.handle(Input::Frame(frame), now))
+                            .collect();
+                        continue;
+                    }
+                    Err(error) => Input::ConnectionEnded(error),
                 },
-                supported,
-                active,
-            });
-            return self
-                .reply(RemoteMessage {
-                    remote_configure: Some(RemoteConfigure {
-                        code1: active.bits(),
-                        device_info: Some(RemoteDeviceInfo {
-                            unknown1: 1,
-                            unknown2: "1".to_owned(),
-                            package_name: CLIENT_PACKAGE.to_owned(),
-                            app_version: CLIENT_VERSION.to_owned(),
-                            ..Default::default()
-                        }),
-                    }),
-                    ..Default::default()
-                })
-                .await;
-        }
-        if msg.remote_set_active.is_some() {
-            let active = self
-                .configured
-                .as_ref()
-                .map_or(self.requested, |c| c.active);
-            return self
-                .reply(RemoteMessage {
-                    remote_set_active: Some(RemoteSetActive {
-                        active: active.bits(),
-                    }),
-                    ..Default::default()
-                })
-                .await;
-        }
-        if let Some(ping) = msg.remote_ping_request {
-            return self
-                .reply(RemoteMessage {
-                    remote_ping_response: Some(RemotePingResponse { val1: ping.val1 }),
-                    ..Default::default()
-                })
-                .await;
-        }
-        if let Some(start) = msg.remote_start {
-            self.started = true;
-            self.state
-                .send_if_modified(|state| replace(&mut state.is_on, start.started));
-        } else if let Some(inject) = msg.remote_ime_key_inject {
-            let app = inject
-                .app_info
-                .map(|info| info.app_package)
-                .unwrap_or_default();
-            self.state
-                .send_if_modified(|state| replace(&mut state.current_app, app));
-        } else if let Some(volume) = msg.remote_set_volume_level {
-            let volume = Some(Volume {
-                level: volume.volume_level,
-                max: volume.volume_max,
-                muted: volume.volume_muted,
-            });
-            self.state
-                .send_if_modified(|state| replace(&mut state.volume, volume));
-        } else if let Some(error) = msg.remote_error {
-            warn!(?error, "the TV reported an error");
-        } else {
-            debug!(?msg, "message not handled");
-        }
-        Ok(())
-    }
-
-    async fn reply(&mut self, msg: RemoteMessage) -> Result<(), Error> {
-        self.framed.send(msg).await
+                Err(e) => Input::ConnectionEnded(Error::from_io(e)),
+            },
+            command = commands.recv() => match command {
+                Some(Command { request, reply }) => {
+                    next_id += 1;
+                    pending.insert(next_id, reply);
+                    Input::Request(next_id, request)
+                }
+                // The Session was dropped.
+                None => Input::ConnectionEnded(Error::ConnectionClosed),
+            },
+            () = sleep_until(deadline) => Input::Tick,
+        };
+        outputs = machine.handle(input, Instant::now().into_std());
     }
 }
 
-/// Stores `new` in `slot` and tells whether that changed the value.
-fn replace<T: PartialEq>(slot: &mut T, new: T) -> bool {
-    if *slot == new {
-        false
-    } else {
-        *slot = new;
-        true
-    }
-}
-
-/// Turns an app identifier into a link; a link is passed on unchanged.
-fn app_link(app: &str) -> String {
-    if has_scheme(app) {
-        app.to_owned()
-    } else {
-        format!("{MARKET_LINK}{app}")
-    }
-}
-
-/// Whether `text` starts with a URI scheme (RFC 3986): a letter, then letters, digits, `+`, `-`
-/// or `.`, then a colon.
-fn has_scheme(text: &str) -> bool {
-    let Some((scheme, _)) = text.split_once(':') else {
-        return false;
-    };
-    let mut chars = scheme.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_app_identifier_becomes_a_market_link() {
-        assert_eq!(
-            app_link("com.netflix.ninja"),
-            "market://launch?id=com.netflix.ninja"
-        );
-    }
-
-    #[test]
-    fn a_link_is_passed_on_unchanged() {
-        for link in [
-            "https://www.netflix.com/title",
-            "market://launch?id=x",
-            "vnd.youtube:abc",
-        ] {
-            assert_eq!(app_link(link), link);
-        }
-    }
-
-    #[test]
-    fn a_colon_alone_does_not_make_a_scheme() {
-        assert_eq!(app_link("1app:x"), "market://launch?id=1app:x");
-        assert_eq!(app_link(":x"), "market://launch?id=:x");
-    }
-
-    #[test]
-    fn requested_features_follow_the_options() {
-        let base = Options {
-            ime: false,
-            voice: false,
-            ..Options::default()
-        }
-        .features();
-        assert!(base.contains(
-            Features::KEY
-                | Features::PING
-                | Features::POWER
-                | Features::VOLUME
-                | Features::APP_LINK
-        ));
-        assert!(!base.contains(Features::IME) && !base.contains(Features::VOICE));
-        assert!(
-            Options {
-                voice: true,
-                ..Options::default()
+/// Executes the outputs after the connection failed: answers, reports and the reason the core
+/// gives. Nothing is written any more.
+async fn finish(
+    outputs: Vec<Output>,
+    pending: &mut HashMap<RequestId, oneshot::Sender<Result<Reply, Error>>>,
+    state: &watch::Sender<State>,
+    ready: &mut Option<oneshot::Sender<crate::core::session::Ready>>,
+    stream: TlsStream<TcpStream>,
+) -> Error {
+    let mut reason = Error::ConnectionClosed;
+    for output in outputs {
+        match output {
+            Output::Send { .. } => {}
+            Output::Report(report) => apply(report, state, ready),
+            Output::Result(id, result) => {
+                if let Some(reply) = pending.remove(&id) {
+                    let _ = reply.send(result);
+                }
             }
-            .features()
-            .contains(Features::VOICE | Features::IME)
-        );
+            Output::Close(error) => reason = error,
+        }
     }
+    fail_pending(pending);
+    close(stream).await;
+    reason
+}
 
-    #[test]
-    fn features_print_their_names_and_unknown_bits() {
-        assert_eq!(
-            format!("{:?}", Features::KEY | Features::VOICE),
-            "key voice"
-        );
-        assert_eq!(format!("{:?}", Features(0b1_0010)), "key +0x10");
+/// Applies a report: the ready information once, the state as it changes.
+fn apply(
+    report: Report,
+    state: &watch::Sender<State>,
+    ready: &mut Option<oneshot::Sender<crate::core::session::Ready>>,
+) {
+    match report {
+        Report::Ready(info) => {
+            if let Some(ready) = ready.take() {
+                let _ = ready.send(info);
+            }
+        }
+        Report::Power(is_on) => {
+            state.send_if_modified(|s| std::mem::replace(&mut s.is_on, is_on) != is_on);
+        }
+        Report::CurrentApp(app) => {
+            state.send_if_modified(|s| {
+                if s.current_app == app {
+                    false
+                } else {
+                    s.current_app = app;
+                    true
+                }
+            });
+        }
+        Report::Volume(volume) => {
+            state.send_if_modified(|s| s.volume.replace(volume) != Some(volume));
+        }
     }
+}
 
-    #[test]
-    fn replace_reports_changes_only() {
-        let mut value = 1;
-        assert!(!replace(&mut value, 1));
-        assert!(replace(&mut value, 2));
-        assert_eq!(value, 2);
+/// Answers requests the core did not answer before the end: the session is gone.
+fn fail_pending(pending: &mut HashMap<RequestId, oneshot::Sender<Result<Reply, Error>>>) {
+    for (_, reply) in pending.drain() {
+        let _ = reply.send(Err(Error::Lost(Box::new(Error::ConnectionClosed))));
+    }
+}
+
+/// How long closing waits for the TV to take the TLS close message. A TV that stopped reading
+/// would otherwise keep the task forever; after the limit the connection is simply dropped.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Closes the connection: a graceful TLS close if the TV takes it within [`CLOSE_TIMEOUT`], else
+/// the connection is dropped.
+async fn close(mut stream: TlsStream<TcpStream>) {
+    let _ = tokio::time::timeout(CLOSE_TIMEOUT, stream.shutdown()).await;
+}
+
+/// Sleeps until the deadline, or forever without one.
+async fn sleep_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
     }
 }

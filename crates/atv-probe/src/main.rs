@@ -8,6 +8,7 @@
 
 mod commands;
 mod files;
+mod wav;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -76,6 +77,19 @@ enum Command {
         /// Hold the key for 0.8 seconds instead of a short press.
         #[arg(long)]
         long: bool,
+        #[command(flatten)]
+        identity: IdentityFiles,
+    },
+    /// Send a spoken search to a paired TV: a voice session with the audio of a WAV file (PCM,
+    /// 16-bit, 8 kHz, mono). Prints how long the TV takes to begin the session.
+    Voice {
+        /// Address or host name of the TV.
+        host: String,
+        /// WAV file with the spoken search.
+        file: PathBuf,
+        /// How long to wait for the TV to begin the voice session, in milliseconds.
+        #[arg(long, default_value_t = 2000)]
+        wait: u64,
         #[command(flatten)]
         identity: IdentityFiles,
     },
@@ -157,6 +171,12 @@ async fn main() -> ExitCode {
             app,
             identity,
         } => commands::app(&host, &app, &identity).await,
+        Command::Voice {
+            host,
+            file,
+            wait,
+            identity,
+        } => commands::voice(&host, &file, wait, &identity).await,
     };
 
     match result {

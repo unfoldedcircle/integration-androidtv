@@ -5,16 +5,12 @@
 
 use std::time::Duration;
 
-use androidtv_remote::framing::ProtobufCodec;
 use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::pairing::Pairing;
-use androidtv_remote::proto::remote::RemoteMessage;
 use androidtv_remote::session::{Features, Options, Session, State};
 use androidtv_remote::tls::{self, TlsInfo};
 use androidtv_remote::{DeviceCertificate, Identity, MDNS_SERVICE_TYPE, PAIRING_PORT, REMOTE_PORT};
-use futures_util::StreamExt;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio_util::codec::Framed;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
 use crate::{Error, IdentityFiles, files};
 
@@ -129,14 +125,11 @@ pub(crate) async fn tls(host: &str) -> Result<(), Error> {
     match tls::connect(host, REMOTE_PORT, &identity, CONNECT_TIMEOUT).await {
         Ok(connection) => {
             print_tls(REMOTE_PORT, &connection.info);
-            let mut framed =
-                Framed::new(connection.stream, ProtobufCodec::<RemoteMessage>::default());
-            let reaction = match tokio::time::timeout(REJECTION_WAIT, framed.next()).await {
-                Ok(Some(Err(e))) => format!("{e}\n    detail: {e:?}"),
-                Ok(Some(Ok(_))) => {
-                    "the TV sent a message although the identity is not paired".to_owned()
-                }
-                Ok(None) => "the TV closed the connection without a TLS alert".to_owned(),
+            let mut stream = connection.stream;
+            let mut buf = [0u8; 1024];
+            let read = tokio::time::timeout(REJECTION_WAIT, stream.read(&mut buf)).await;
+            let reaction = match read {
+                Ok(read) => reaction(read),
                 Err(_) => format!("no reaction within {REJECTION_WAIT:?}"),
             };
             println!("  unknown identity: {reaction}");
@@ -160,7 +153,7 @@ pub(crate) async fn pair(host: &str, name: &str, identity: &IdentityFiles) -> Re
         println!("using the identity in {}", identity.cert.display());
     }
 
-    let pairing = Pairing::start(host, PAIRING_PORT, &id, name, CONNECT_TIMEOUT).await?;
+    let mut pairing = Pairing::start(host, PAIRING_PORT, &id, name, CONNECT_TIMEOUT).await?;
     print_tls(PAIRING_PORT, pairing.tls());
 
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -294,5 +287,87 @@ mod tests {
     fn anything_else_is_not_printed() {
         assert_eq!(masked("short"), "(not a MAC address)");
         assert_eq!(masked("ÄÄ:BB:CC:DD:EE:FF"), "(not a MAC address)");
+    }
+}
+
+/// How the remote service reacted to an identity it does not know: the first read after the
+/// handshake. A TLS alert is printed by name; it is what the driver takes as "pairing needed".
+fn reaction(read: std::io::Result<usize>) -> String {
+    match read {
+        Err(e) => match androidtv_remote::Error::from_io(e) {
+            androidtv_remote::Error::Unauthorized(alert) => {
+                format!("TLS alert {alert:?}: the TV rejects the identity")
+            }
+            other => format!("{other}\n    detail: {other:?}"),
+        },
+        Ok(0) => "the TV closed the connection without a TLS alert".to_owned(),
+        Ok(_) => "the TV sent a message although the identity is not paired".to_owned(),
+    }
+}
+
+pub(crate) async fn voice(
+    host: &str,
+    file: &std::path::Path,
+    wait_ms: u64,
+    identity: &IdentityFiles,
+) -> Result<(), Error> {
+    let bytes = tokio::fs::read(file).await.map_err(|source| Error::File {
+        path: file.to_owned(),
+        source,
+    })?;
+    let audio = crate::wav::samples(&bytes)
+        .map_err(|why| {
+            Error::Input(format!(
+                "{}: {why}\n{}",
+                file.display(),
+                crate::wav::CONVERT_HINT
+            ))
+        })?
+        .to_vec();
+    let options = Options {
+        voice: true,
+        ..Options::default()
+    };
+    let session = open(host, identity, options).await?;
+    if !session.info().active.contains(Features::VOICE) {
+        return Err(Error::Input(
+            "the TV did not grant voice for this connection".to_owned(),
+        ));
+    }
+    let started = std::time::Instant::now();
+    let id = session.start_voice(Duration::from_millis(wait_ms)).await?;
+    println!(
+        "voice session {id} began after {} ms",
+        started.elapsed().as_millis()
+    );
+    let seconds = audio.len() as f64 / 16_000.0;
+    session.send_voice(id, bytes::Bytes::from(audio)).await?;
+    session.end_voice(id).await?;
+    println!("sent {seconds:.1} s of audio and ended the voice session");
+    Ok(())
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::reaction;
+    use rustls::AlertDescription;
+
+    #[test]
+    fn an_alert_is_printed_by_name() {
+        let alert = std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::AlertReceived(AlertDescription::CertificateUnknown),
+        );
+        let text = reaction(Err(alert));
+        assert!(text.contains("CertificateUnknown"), "{text}");
+        assert!(text.contains("rejects the identity"), "{text}");
+    }
+
+    #[test]
+    fn a_close_without_an_alert_says_so() {
+        assert_eq!(
+            reaction(Ok(0)),
+            "the TV closed the connection without a TLS alert"
+        );
     }
 }

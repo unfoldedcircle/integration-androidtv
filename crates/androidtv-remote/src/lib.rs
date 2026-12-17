@@ -1,5 +1,8 @@
 //! Client for the Android TV Remote Service v2 protocol.
 //!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+//!
 //! The protocol has two TLS services on the TV. The client authenticates with a self-signed
 //! certificate, its [`Identity`]:
 //!
@@ -11,13 +14,34 @@
 //!
 //! Messages are protobuf, each prefixed with its length as a varint ([`framing`]).
 //!
-//! The protocol is not published. The message definitions in `proto/` come from
-//! <https://github.com/tronikos/androidtvremote2> (Apache-2.0), whose behaviour this crate
-//! follows.
+//! # Core and layer
 //!
-//! :copyright: (c) 2026 by Unfolded Circle ApS.
-//! :license: MPL-2.0, see LICENSE for more details.
+//! The protocol decisions live in [`core`]: state machines without I/O that take what happened
+//! and the current time, and return what to do (ADR 0005). [`pairing::Pairing`] and
+//! [`session::Session`] are thin Tokio layers: one task per connection that executes the core's
+//! outputs and holds no protocol decision. The crate never reconnects; a session ends with an
+//! [`Error`] whose [`Error::kind`] tells its owner what to do.
+//!
+//! # Bounds
+//!
+//! | What | Limit | When exceeded |
+//! |---|---|---|
+//! | One message | 256 KiB ([`framing::MAX_MESSAGE_LEN`]) | The connection is closed |
+//! | Connecting up to "remote start" | `Options::timeout`, 10 s by default | [`Error::Timeout`] |
+//! | Each answer of the TV while pairing | 10 s ([`pairing::STEP_TIMEOUT`]) | The pairing ends |
+//! | Silence on a session | 16 s ([`session::IDLE_TIMEOUT`]) | The session is lost |
+//! | One write | 10 s ([`session::WRITE_TIMEOUT`]) | The session is lost |
+//! | Requests waiting for a session | 16 | The caller waits |
+//! | One voice payload | 20,480 bytes; a shorter last one is filled to 8,192 | Split; filled |
+//!
+//! # The parent
+//!
+//! The protocol is not published. This crate rebuilds what the Python library
+//! [androidtvremote2](https://github.com/tronikos/androidtvremote2) (Apache-2.0) does, and tracks
+//! it as its parent (ADR 0008): `PARENT.md` lists what was taken over, the ported tests and the
+//! deliberate differences. The message definitions in `proto/` come from it.
 
+pub mod core;
 pub mod device_cert;
 mod error;
 pub mod framing;
@@ -41,7 +65,7 @@ pub mod proto {
 }
 
 pub use device_cert::DeviceCertificate;
-pub use error::Error;
+pub use error::{Error, ErrorKind};
 pub use identity::Identity;
 
 /// Port of the remote service on the TV.

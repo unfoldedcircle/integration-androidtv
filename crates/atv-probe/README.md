@@ -41,6 +41,7 @@ atv-probe connect 192.168.1.20     # what the TV supports; watches power, app an
 atv-probe key 192.168.1.20 HOME    # send a key press
 atv-probe key 192.168.1.20 DPAD_CENTER --long
 atv-probe app 192.168.1.20 com.google.android.youtube.tv
+atv-probe voice 192.168.1.20 search.wav   # a spoken search; see below
 ```
 
 `pair` creates a client identity and stores it in `atv-probe-cert.pem` and `atv-probe-key.pem` in
@@ -48,6 +49,24 @@ the current directory; the later commands use it. The key file is secret; delete
 paired remotes on the TV if it lists them.
 
 Add `-v` to see protocol details.
+
+`tls` also tries the remote service with the temporary identity, which the TV does not know, and
+prints how the TV refuses it, for example `TLS alert CertificateUnknown`. The driver treats such an
+alert as "pairing needed", so this line is especially useful in a report.
+
+### A spoken search
+
+`voice` sends the audio of a WAV file to the TV as a voice search, the way the Remote's microphone
+does, and prints how long the TV took to begin the voice session. The file must be PCM, 16-bit,
+8 kHz, mono; another format is refused with a hint. To record or convert one:
+
+```shell
+say -o search.wav --data-format=LEI16@8000 "YouTube"                    # macOS, spoken by the computer
+ffmpeg -i recording.m4a -ar 8000 -ac 1 -c:a pcm_s16le search.wav       # from a recording
+sox recording.wav -r 8000 -c 1 -b 16 -e signed-integer search.wav
+```
+
+The TV needs to support voice (not every model does). The audio is not stored or logged.
 
 ## What to report
 
