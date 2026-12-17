@@ -10,6 +10,7 @@ Dispositions are those of the archived baseline
 | Requirement | Evidence | Disposition |
 |---|---|---|
 | The introduction offers an advanced setup (MODIFIED: backup, restore, log level) | SDK `DeviceSetupFlow::advanced_field`, `docs/book/setup/standard-flow.md` (backup, restore, log level only in the advanced menu); `driver-runtime` "The log level can be changed in the advanced setup"; the Python driver has no advanced setup (`src/setup_flow.py:131-262`) | D-DS-11, D-DS-12 (advanced only); Q6 (backup) |
+| The setup is shown in the language of the Remote (MODIFIED: every language of the SDK's setup) | Maintainer decision (review of the baseline, PLAN §8a; repeated on #237): every language the Remote and the SDK offer, not a subset; SDK `crates/ucr-integration/locales/` (15 languages); Python `src/setup_flow.py:55` (`TODO #9`) | D-DS-6 |
 | A reconfiguration offers the available actions (MODIFIED: scenarios with backup, restore, log level) | SDK menu (`standard-flow.md`, table of actions); Python menu `src/setup_flow.py:170-252` | D-DS-1, D-DS-14 |
 | The configured TVs can be backed up | Decision Q6 (PLAN §8a); SDK `backup` page and note (integration-rust-sdk#168); M3b's stored form with the identity (`device-configuration` "What is stored for a TV") | New (does not exist in Python) |
 | A backup can be restored | SDK `restore`; M3b D3 (lenient record, unknown members kept); `device-configuration` scenario "Backup and restore" | New |
@@ -30,12 +31,18 @@ Dispositions are those of the archived baseline
 |---|---|---|
 | A preview pairs under a client name of its own | Decision Q14 (PLAN §8); #39 (a second pairing under the same name invalidates the first); ADR 0002 item 7; Python `src/tv.py:206` | New, until M8 |
 
+## driver-runtime
+
+| Requirement | Evidence | Disposition |
+|---|---|---|
+| Every text for a user is available in every language of the Remote (MODIFIED: no "for which the driver has a translation") | Maintainer decision as above; SDK ADR 0009; Python `driver.json:6-10`, `:17-43` (three languages) | D-DS-6, D-VA-7 |
+
 ## Dispositions resolved or confirmed without a spec change
 
 | Disposition | Where in this change |
 |---|---|
 | D-DS-2, D-DP-5 (a first setup deletes everything) | The SDK replaces the TVs only at the end (design D1, D12); already in `driver-setup` |
-| D-DS-6 (texts and languages, #9) | Design D10; already in `driver-setup` and `driver-runtime` |
+| D-DS-6 (texts and languages, #9) | Design D10; the language requirements of `driver-setup` and `driver-runtime` MODIFIED above |
 | D-DS-7 (one-second waits) | Dropped; device check 8.7 |
 | D-DS-13 (nothing found) | SDK "No device found" page (design D2); already in `driver-setup` |
 | D-DP-1 (identity of the pairing in progress) | Design D4 |

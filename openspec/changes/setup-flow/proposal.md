@@ -5,8 +5,8 @@
 The Rust driver has stored TVs (M3b) and connects to them (M3a), but no setup: nobody can add,
 pair, configure, back up or remove a TV with it. M4 builds the setup on the SDK's standard device
 setup flow (decision Q5), fixes the defects the baseline recorded against the Python setup (a
-first setup that deletes every pairing, a search that ends in an error, texts in three languages
-in code, #9), and resolves the last open disposition the driver can resolve, D-DS-15: a TV that
+first setup that deletes every pairing, a search that ends in an error, texts written into the code
+in a fixed set of languages, #9), and resolves the last open disposition the driver can resolve, D-DS-15: a TV that
 needs pairing is marked where the user chooses a TV. The SDK now offers all of it (`attention`,
 `check_restore`, the backup note, the catalogs of its ADR 0009), and the store prepared the
 reasons and the check of a backup (change `sdk-update`).
@@ -43,11 +43,11 @@ reasons and the check of a backup (change `sdk-update`).
   text, with the SDK's warning that it holds pairing keys (Q6); a restore replaces the TVs, and a
   backup whose pairing does not load is refused with the TV named and nothing changed.
 - **The log level** in the advanced setup, as `driver-runtime` already requires.
-- **Texts from catalogs** (D-DS-6, #9): one JSON document per language in ICU MessageFormat, built
-  into the driver; English, German and French at first, further languages as files. The pages of
-  the SDK come in its 15 languages. The texts of `driver.json` (the introduction with the
-  checkbox of the advanced setup, the description) come from the same catalog (open decision,
-  design D10).
+- **Texts in every language of the Remote** (D-DS-6, #9): one catalog per language the SDK
+  offers (15 at `3dea021`), each with every text, in ICU MessageFormat, built into the driver;
+  a CI test fails the build when the SDK has a language without a catalog or a catalog lacks a
+  key. The texts of `driver.json` (the introduction with the checkbox of the advanced setup, the
+  description) come from the same catalogs (open decision, design D10).
 
 ## Capabilities
 
@@ -63,6 +63,10 @@ None.
 - `device-discovery`: a TV at an entered address that does not answer shows the address page
   again; ADDED: a found TV is identified by its certificate before it is offered.
 - `device-pairing`: ADDED: the preview pairs under a client name of its own (Q14).
+- `driver-runtime`: every text of the driver in every language the SDK's standard setup offers;
+  English only for a language added after a release, until the next one (closes "for which the
+  driver has a translation").
+- `driver-setup` (also): the language requirement of the setup, likewise.
 
 ## Impact
 

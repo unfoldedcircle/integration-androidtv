@@ -82,7 +82,8 @@ Inputs:
   and nothing a page of the SDK already does done again by the driver.
 - One identity per pairing in progress, never shared files; nothing configured deleted before a
   new TV is paired.
-- Every text the driver adds from its catalog; `driver.json` in the languages of the catalog.
+- Every text the driver adds from its catalogs, in every language the SDK's standard setup
+  offers; `driver.json` in the same languages.
 - Testable without a TV: a simulated TV that pairs, the SDK's `SetupScript` and simulator.
 
 **Non-Goals:**
@@ -90,7 +91,6 @@ Inputs:
 - New options. The options are M3b's, M3d's long-press duration and those M3c may add; M4 only
   shows them.
 - A change of M3a's device task or of the store's API: M4 uses the seams they offer.
-- Translations beyond English, German and French: further languages are files (D10).
 - `enable_ime` (D-DS-9, deferred), ADB, an app list editor.
 - The cutover's client name and driver identifier (M8).
 
@@ -319,19 +319,31 @@ are not needed to choose.
 ### D10 Texts and catalogs
 
 - **Where.** `crates/intg-androidtv/locales/<language>.json`, one document per language named by
-  the Remote's code (`en_US`, `de_DE`, `fr_FR`), ICU MessageFormat values, nested keys; English
-  is the source and the fallback (SDK ADR 0009). The form SimpleLocalize exchanges.
+  the Remote's code, ICU MessageFormat values, nested keys; English (`en_US`) is the source
+  (SDK ADR 0009). The form SimpleLocalize exchanges.
 - **Built in.** `build.rs` writes the list of every document of the directory into the build, as
   the SDK does for its own (`include!` of a generated `locales.rs`), so a language is added with
   a file and no code change (`driver-runtime` "Texts are kept in catalogs for a translation
   service"). Read once at the start with `Catalog::builder()`; a unit test reads every document,
   so a broken one fails CI, not a Remote.
-- **Languages at M4.** `en_US`, `de_DE`, `fr_FR`, taken over from the Python texts and reworded
-  where they change; the wrong French label (`src/setup_flow.py:251`) is corrected. Further
-  languages arrive as files from the translation service; the SDK's pages are in its 15
-  languages already.
-- **The SDK's texts** are kept, except two notes the driver words for Android TVs in every
-  language it ships (`with_texts` replaces a library text only in the driver's languages):
+- **Languages: every language of the SDK's standard setup, from M4 on.** At `3dea021` these are
+  the 15 of `crates/ucr-integration/locales/`: `da_DK`, `de_CH`, `de_DE`, `en_US`, `es_ES`,
+  `fi_FI`, `fr_FR`, `hu_HU`, `it_IT`, `nl_NL`, `no_NO`, `pl_PL`, `pt_PT`, `sk_SK`, `sv_SE`. M4
+  ships a catalog for each, with every key (`driver-runtime`, `driver-setup`, MODIFIED in this
+  change). The English texts start from the Python texts, reworded where the flow changes; the
+  German and French Python texts are the starting point of those two (the wrong French label,
+  `src/setup_flow.py:251`, corrected). Every text of every other language is translated as part
+  of M4's implementation: an initial translation, marked for review in the translation service
+  once the catalogs are registered there (maintainer point 3). English is the fallback only for
+  a text of a language the Remote or the SDK adds after a release, until the next release.
+- **The CI test.** A unit test compares the languages of the pinned SDK's library catalog
+  (`Catalog::library()`) with the driver's catalogs and fails when the SDK has a language the
+  driver has no catalog for; and fails when a catalog lacks a key of `en_US`, has a key `en_US`
+  does not have, or differs in a placeholder. A new language in an SDK bump or a missing key
+  fails the build, not a Remote.
+- **The SDK's texts** are kept, except two notes the driver words for Android TVs, in all 15
+  languages (`with_texts` replaces a library text only in the languages of the driver's
+  catalog, so a language without it would show the library's generic note):
   `setup.devices.not_found.note` (turn the TV on, same network, the Android TV Remote Service)
   and `setup.devices.address.note` (the IP address or host name of the TV).
 - **Keys of the driver** (English shown in the catalog, not here): `intro.title`, `intro.label`,
@@ -456,13 +468,13 @@ the backup note (#168), `with_texts`, `with_log_level`, `MenuAction::for_device`
 1. **The texts of `driver.json` from the catalog** (D10). Proposed: the catalog is their source; a
    unit test compares `driver.json` with it and rewrites it with `UPDATE_DRIVER_JSON=1`; an SDK
    issue asks for a helper. Alternatives: (a) wait for the SDK before M4's implementation;
-   (b) keep `driver.json` written by hand in the catalog's languages, which breaks "a language is
+   (b) keep `driver.json` written by hand in all 15 languages, which breaks "a language is
    added by changing a catalog only" for the introduction. The answer changes task 6.3 only.
 2. **The wording of the preview's client name** (D4): ` (Rust preview)` after the host name, as
    the driver's name in the preview archive. Any other suffix works the same; the answer changes
    one constant and the spec delta's scenario.
-3. **Registering the driver's catalog with the translation service** (D10), so that the
-   languages beyond English, German and French arrive as files. Not blocking: M4 ships three.
+3. **Registering the driver's catalogs with the translation service** (D10), where the initial
+   translations of M4 are reviewed. Not blocking: M4 ships all 15 languages either way.
 
 ## Risks / Trade-offs
 
@@ -511,8 +523,11 @@ Failure Mode Analysis (pairing and identities, the setup flow, files of the conf
   message naming `UC_CLIENT_NAME`; test.
 - [A catalog document is broken] → a unit test reads every document; the release cannot carry
   one.
-- [A text missing in German or French] → the SDK gives English for it (`driver-runtime`
-  "Missing translation"); the catalog test reports keys missing from a language as a warning.
+- [A text missing in a language, or an SDK bump that adds a language] → the CI test fails the
+  build; no release has a language with a missing text. A language the Remote adds between
+  releases shows English until the next release (`driver-runtime`).
+- [An initial translation is wrong] → marked for review in the translation service; a
+  correction is a change of a catalog only.
 - [A panic in the setup] → the SDK catches it as an error of the flow (unwinding; the workspace
   does not set `panic = "abort"`); the driver keeps running (`driver-runtime`).
 - [Pairing a connected TV drops its connection] → entities unavailable until the setup ends;
@@ -535,8 +550,11 @@ entries on the TV's list of paired remotes.
   "A reconfiguration offers the available actions" is not touched by another open change.
 - **Verification target.**
   - Unit tests: client name (env, host name, suffix, ASCII), settings form and values (ranges,
-    expert only, voice left out), the attention texts, catalog documents (every key of `en_US`,
-    valid ICU, the same keys in each language), `driver.json` against the catalog.
+    expert only, voice left out), the attention texts, the catalogs (every SDK language has one,
+    every key of `en_US` in each, valid ICU, the same placeholders), `driver.json` against the
+    catalogs.
+  - The Remote simulator runs a setup in `pl_PL` and `it_IT` and finds the driver's pages in that
+    language, with no English text of the driver.
   - Setup tests with the SDK's `SetupScript` against a `SimulatedTv` that pairs and the SDK's
     test discovery provider: search, identification, nothing found, a TV that does not answer,
     the address path, pairing, a mistyped code, a refused code, a dismissed dialog, a timeout,
@@ -551,8 +569,9 @@ entries on the TV's list of paired remotes.
   on the TV and both drivers staying paired (Q14); pair again after removing the pairings on the
   TV; whether a second connection to the pairing port closes the dialog (D12); whether a new
   pairing invalidates the old one; three TVs set up one after the other (D-DP-2); the setup in
-  the web configurator without the Python driver's one-second waits (D-DS-7); the texts in
-  German and French; backup on one Remote and restore after a reset.
+  the web configurator without the Python driver's one-second waits (D-DS-7); the texts in a
+  non-English language on the Remote (Polish and German); backup on one Remote and restore after
+  a reset.
 - **Rollback.** Revert the change: the driver binds without a setup again; stored TVs are
   untouched.
 

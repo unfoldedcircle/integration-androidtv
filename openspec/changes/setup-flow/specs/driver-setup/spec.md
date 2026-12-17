@@ -52,6 +52,31 @@ and only a removal SHALL still be confirmed by choosing it.
 - **WHEN** the user opens the setup of the configured integration
 - **THEN** "add" is offered and preselected, and none of the actions for a configured TV
 
+### Requirement: The setup is shown in the language of the Remote
+
+Every text the setup shows — titles, labels, options, hints and error texts — SHALL be shown in
+the language of the user interface, in every language the SDK's standard setup offers, as the
+`driver-runtime` capability defines for every text of the driver. The setup SHALL NOT hold a text
+of its own outside the text catalogs.
+
+#### Scenario: Any language of the Remote
+
+- **GIVEN** the Remote is set to Polish
+- **WHEN** a user configures a TV
+- **THEN** the titles, labels, options, hints and error texts of the driver and the pages of the setup are shown in Polish
+
+#### Scenario: A language added later
+
+- **GIVEN** a catalog for a further language was added to the driver
+- **WHEN** a user whose Remote is set to that language runs the setup
+- **THEN** every page of the setup is shown in that language
+
+#### Scenario: A language without a translation
+
+- **GIVEN** the Remote and the SDK offer a language added after the release of the driver
+- **WHEN** a user with that language runs the setup
+- **THEN** the driver's texts are shown in English until the next release of the driver
+
 ## ADDED Requirements
 
 ### Requirement: The configured TVs can be backed up
