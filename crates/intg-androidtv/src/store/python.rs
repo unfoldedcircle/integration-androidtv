@@ -1,19 +1,21 @@
 //! The one-time import of the Python driver's configuration (design D6 of the change
-//! `device-store`).
+//! `device-store`), and the deletion of its files when the user removes the TVs (design D14).
 //!
 //! A pure part turns the bytes of `config.json` and of the PEM files into records and a report;
-//! a thin part reads the files, read-only and with their bounds. Nothing here writes, renames or
-//! deletes a file.
+//! a thin part reads the files, read-only and with their bounds. The import writes, renames and
+//! deletes nothing. Files are deleted only when the user removed the TVs they belong to, and only
+//! by the names the Python driver gave them.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Map, Value};
 use tracing::{info, warn};
+use ucr_integration::config::{DeviceChange, DeviceStore};
 
 use super::record::{
     DEFAULT_VOLUME_STEP, Member, StoredIdentity, Tv, take_bool, take_text, take_volume_step,
@@ -411,6 +413,127 @@ pub(crate) fn log_damaged(damaged: &Damaged) {
         problem = %damaged,
         "the device list of the Python driver cannot be read: nothing is imported, the file is left as it is"
     );
+}
+
+/// Whether `name` is a name the Python driver gave an identity file: `androidtv_<id>_remote_cert.pem`,
+/// `androidtv_<id>_remote_key.pem`, or one of the shared pair, in the directory itself.
+fn is_identity_file_name(name: &str) -> bool {
+    if plain_file_name(name).is_none() {
+        return false;
+    }
+    if name == SHARED_CERTIFICATE || name == SHARED_KEY {
+        return true;
+    }
+    let Some(rest) = name.strip_prefix("androidtv_") else {
+        return false;
+    };
+    let id = rest
+        .strip_suffix("_remote_cert.pem")
+        .or_else(|| rest.strip_suffix("_remote_key.pem"));
+    id.is_some_and(|id| !id.is_empty())
+}
+
+/// A file the deletion of design D14 touched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Deletion {
+    /// The file was deleted.
+    Deleted(String),
+    /// The file is still there: its name and the kind of error.
+    Failed(String, io::ErrorKind),
+}
+
+/// Deletes the file `name` of `dir`; a symbolic link is removed, not followed. A file that is
+/// gone already is no deletion.
+fn delete(dir: &Path, name: &str) -> Option<Deletion> {
+    match fs::remove_file(dir.join(name)) {
+        Ok(()) => Some(Deletion::Deleted(name.to_owned())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => Some(Deletion::Failed(name.to_owned(), error.kind())),
+    }
+}
+
+/// Deletes the Python files of a removed TV: the names it recorded, as far as they are names
+/// of the Python driver's identity files. A name from elsewhere, such as a restored backup, is
+/// not touched.
+pub(crate) fn delete_files_of(dir: &Path, names: &[String]) -> Vec<Deletion> {
+    names
+        .iter()
+        .filter(|name| is_identity_file_name(name))
+        .filter_map(|name| delete(dir, name))
+        .collect()
+}
+
+/// Deletes `config.json` and every identity file of the Python driver's names in `dir`. No
+/// other file is touched.
+pub(crate) fn delete_all(dir: &Path) -> Vec<Deletion> {
+    let mut deletions: Vec<Deletion> = delete(dir, CONFIG_JSON).into_iter().collect();
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            deletions.push(Deletion::Failed("androidtv_*.pem".to_owned(), error.kind()));
+            return deletions;
+        }
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_identity_file_name(name))
+        .collect();
+    names.sort();
+    deletions.extend(names.iter().filter_map(|name| delete(dir, name)));
+    deletions
+}
+
+/// Follows the stored TVs and deletes the Python driver's files as it did (design D14): a
+/// removed TV's files, and when no TV is left, `config.json` and the remaining identity files.
+/// Runs as long as the store.
+pub(crate) async fn delete_with_removed_tvs(dir: PathBuf, devices: DeviceStore<Tv>) {
+    let mut changes = devices.changes();
+    while let Some(change) = changes.next().await {
+        let DeviceChange::Removed(tv) = change else {
+            continue;
+        };
+        let names = tv.python_files().to_vec();
+        let none_left = devices.is_empty();
+        if names.is_empty() && !none_left {
+            continue;
+        }
+        let in_dir = dir.clone();
+        let deleted = tokio::task::spawn_blocking(move || {
+            let mut deletions = delete_files_of(&in_dir, &names);
+            if none_left {
+                deletions.extend(delete_all(&in_dir));
+            }
+            deletions
+        })
+        .await;
+        match deleted {
+            Ok(deletions) => log_deletions(tv.id(), &deletions),
+            Err(error) => {
+                warn!(id = tv.id(), %error, "the files of the Python driver could not be deleted")
+            }
+        }
+    }
+}
+
+/// Logs what the deletion of design D14 did.
+fn log_deletions(id: &str, deletions: &[Deletion]) {
+    for deletion in deletions {
+        match deletion {
+            Deletion::Deleted(file) => {
+                info!(
+                    id,
+                    file, "a file of the Python driver is deleted with the TV"
+                );
+            }
+            Deletion::Failed(file, kind) => warn!(
+                id,
+                file,
+                error = %kind,
+                "a file of the Python driver cannot be deleted; it is left"
+            ),
+        }
+    }
 }
 
 #[cfg(test)]

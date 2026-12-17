@@ -26,6 +26,19 @@ impl TestDir {
         Self(dir)
     }
 
+    /// A copy of the fixture `name` of the Python driver's configuration directories.
+    pub(crate) fn fixture(name: &str) -> Self {
+        let dir = Self::new();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/python")
+            .join(name);
+        for entry in fs::read_dir(fixture).expect("the fixture") {
+            let entry = entry.expect("an entry");
+            fs::copy(entry.path(), dir.0.join(entry.file_name())).expect("copied");
+        }
+        dir
+    }
+
     pub(crate) fn path(&self) -> &Path {
         &self.0
     }
@@ -70,6 +83,29 @@ pub(crate) fn capture_log<R>(run: impl FnOnce() -> R) -> (R, String) {
     let result = tracing::subscriber::with_default(Capture(log.clone()), run);
     let text = log.lock().unwrap_or_else(PoisonError::into_inner).clone();
     (result, text)
+}
+
+/// Captures the log of the current thread until the guard is dropped, for an asynchronous
+/// test on a runtime with one thread. Read it with [`CapturedLog::text`].
+pub(crate) fn capture_async_log() -> CapturedLog {
+    let log = Arc::new(Mutex::new(String::new()));
+    let guard = tracing::subscriber::set_default(Capture(log.clone()));
+    CapturedLog { log, _guard: guard }
+}
+
+/// The log captured by [`capture_async_log`].
+pub(crate) struct CapturedLog {
+    log: Arc<Mutex<String>>,
+    _guard: tracing::subscriber::DefaultGuard,
+}
+
+impl CapturedLog {
+    pub(crate) fn text(&self) -> String {
+        self.log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// A subscriber that writes each event as a line of `name=value` pairs.
