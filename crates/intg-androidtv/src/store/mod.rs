@@ -14,7 +14,7 @@ mod aside;
 mod python;
 mod record;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 use std::io;
 use std::path::{Path, PathBuf};

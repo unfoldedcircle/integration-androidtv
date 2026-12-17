@@ -1,8 +1,12 @@
-//! The connections of a TV: the machine that decides (ADR 0003) and its retry policy.
+//! The connections of a TV: the machine that decides (ADR 0003), its retry policy, the network
+//! it uses, the commands of the entities and the view of what the TV reports.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+pub mod commands;
 pub mod machine;
 pub mod network;
 pub mod retry;
+pub mod task;
+pub mod view;

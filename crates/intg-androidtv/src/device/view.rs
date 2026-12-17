@@ -1,0 +1,105 @@
+//! The seam between the connections of a TV and its entities (design D12 and D13 of the change
+//! device-connection).
+//!
+//! The entities are not part of this change. The registry asks the [`DeviceHooks`] to add,
+//! update and remove the entities of a TV when the configured TVs change, and gives each TV's
+//! task the [`TvView`] the hooks make for it. The task tells the view, in order, what the
+//! connection learns: a session is ready, the TV reported a change, the session ended, or it was
+//! closed because nobody uses the TV. What a Remote sees when it subscribes is the SDK's: it keeps
+//! the attributes of the entities.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+use std::future::Future;
+
+use ucr_integration::DeviceHandle;
+
+use super::commands::DeviceCommands;
+use super::machine::{Report, TvInfo};
+use crate::store::Tv;
+
+/// What the connection of one TV tells its entities, called by the TV's task in the order it
+/// happens.
+///
+/// The calls are synchronous and must not wait: the task executes the connection's decisions
+/// one after the other, and a view that waits holds them all. A view that has to send updates
+/// to the SDK hands them to a task of its own, in order (ADR 0003 item 6: the reducer of the
+/// reports has no I/O).
+pub trait TvView: Send + 'static {
+    /// A session is ready: what the TV told about itself. The reports of its state follow; the
+    /// first one carries everything the TV reported while the session started.
+    fn connected(&mut self, info: &TvInfo);
+
+    /// The ready session reported a change: only the fields that changed are set.
+    fn report(&mut self, report: &Report);
+
+    /// The session ended while the TV is used; the task connects again. What the SDK shows
+    /// meanwhile follows from the device's connection.
+    fn ended(&mut self);
+
+    /// The session was closed because nobody uses the TV anymore, or the task ends.
+    fn released(&mut self);
+}
+
+/// What the registry asks of the entities of the TVs (M3c). One value serves every TV.
+///
+/// Each call may wait, for example to add entities to the SDK, and logs its own failures: the
+/// registry goes on with the TV in any case.
+pub trait DeviceHooks: Send + Sync + 'static {
+    /// The view the task of a TV reports to.
+    type View: TvView;
+
+    /// A TV was configured, or found at the start: add its entities to `device`. `commands`
+    /// sends their commands to the TV's task, also after the task was started again.
+    fn added(
+        &self,
+        device: &DeviceHandle,
+        tv: &Tv,
+        commands: DeviceCommands,
+    ) -> impl Future<Output = ()> + Send;
+
+    /// The stored TV changed, for example its name or an option.
+    fn updated(&self, device: &DeviceHandle, old: &Tv, new: &Tv)
+    -> impl Future<Output = ()> + Send;
+
+    /// The TV was removed. Its task has ended; the SDK removes the device and its entities
+    /// right after this call.
+    fn removed(&self, device: &DeviceHandle, tv: &Tv) -> impl Future<Output = ()> + Send;
+
+    /// A view for a task of the TV that starts. A task started again after a failure gets a new
+    /// one.
+    fn view(&self, tv: &Tv) -> Self::View;
+}
+
+/// Hooks that add no entity: the driver connects to no TV, because no Remote can use one.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoEntities;
+
+/// A view that shows nothing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoView;
+
+impl TvView for NoView {
+    fn connected(&mut self, _: &TvInfo) {}
+
+    fn report(&mut self, _: &Report) {}
+
+    fn ended(&mut self) {}
+
+    fn released(&mut self) {}
+}
+
+impl DeviceHooks for NoEntities {
+    type View = NoView;
+
+    async fn added(&self, _: &DeviceHandle, _: &Tv, _: DeviceCommands) {}
+
+    async fn updated(&self, _: &DeviceHandle, _: &Tv, _: &Tv) {}
+
+    async fn removed(&self, _: &DeviceHandle, _: &Tv) {}
+
+    fn view(&self, _: &Tv) -> NoView {
+        NoView
+    }
+}
