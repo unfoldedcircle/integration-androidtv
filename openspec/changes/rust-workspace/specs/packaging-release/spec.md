@@ -13,7 +13,7 @@ preview)`, in place of the values for a custom archive. Its version SHALL be `0.
 
 - **GIVEN** a Remote with the built-in Android TV driver and the custom archive of the Python driver
 - **WHEN** the archive of the Rust driver is installed
-- **THEN** the Remote lists a third integration, `Android TV (Rust preview)`, and the other two keep their TVs
+- **THEN** the Remote lists a third integration, `Android TV (Preview)`, and the other two keep their TVs
 
 #### Scenario: Version of a pre-release
 

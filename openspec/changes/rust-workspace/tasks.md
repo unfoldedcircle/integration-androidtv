@@ -26,7 +26,7 @@ context (`cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -
 
 ## 4. Packaging and workflows
 
-- [x] 4.1 Add `tools/package.sh` (design D5): archive layout, rewritten `driver.json` (`androidtv_rs`, `Android TV (Rust preview)`, version, release date), `version.txt`, `THIRD-PARTY-LICENSES.md`, the hash file, the 20-character check; verify by building locally in `rust:1.99.1-alpine` and reading back the archive's `driver.json` and file list.
+- [x] 4.1 Add `tools/package.sh` (design D5): archive layout, rewritten `driver.json` (`androidtv_rs`, `Android TV (Preview)`, version, release date), `version.txt`, `THIRD-PARTY-LICENSES.md`, the hash file, the 20-character check; verify by building locally in `rust:1.99.1-alpine` and reading back the archive's `driver.json` and file list.
 - [x] 4.2 Add `.github/workflows/ci.yml` (design D9) and remove the check job from `atv-probe.yml`; verify the pull request runs every check green and `atv-probe` still builds.
 - [x] 4.3 Add `.github/workflows/build.yml` (design D9) with the version derivation of design D4; verify the pull request's run uploads `uc-intg-androidtv-<version>-aarch64.tar.gz` with a version that names the commit.
 - [x] 4.4 Add the tag path of `build.yml` (tag check against `Cargo.toml`, pre-release with archive and hash file); verify the tag check with `tools/test-build-version.sh` (matching and non-matching tags in a throwaway repository), the workflow with `actionlint`, and the release steps (hash check, refused release tag) against an archive of `tools/package.sh`; pull requests and pushes build as before.
@@ -34,7 +34,7 @@ context (`cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -
 
 ## 5. Device check and records
 
-- [ ] 5.1 Device check by a maintainer, on a Remote 3 and a Remote Two: install the archive of the pull request; it starts, is listed as `Android TV (Rust preview)` with the build version next to the Python driver, the log export shows its start lines; note the memory from the Remote's process list in the pull request.
+- [ ] 5.1 Device check by a maintainer, on a Remote 3 and a Remote Two: install the archive of the pull request; it starts, is listed as `Android TV (Preview)` with the build version next to the Python driver, the log export shows its start lines; note the memory from the Remote's process list in the pull request.
 - [x] 5.2 `CHANGELOG.md`: an entry under "Unreleased" for the preview archive of the Rust driver.
 - [x] 5.3 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict` passes.
 

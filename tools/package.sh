@@ -10,7 +10,7 @@ exe=${1:?executable of the driver}
 version=${2:?version of the build}
 out=${3:-target/dist}
 id=${DRIVER_ID:-androidtv_rs}
-name=${DRIVER_NAME:-Android TV (Rust preview)}
+name=${DRIVER_NAME:-Android TV (Preview)}
 
 cd "$(dirname "$0")/.."
 if [ "${#version}" -gt 20 ]; then

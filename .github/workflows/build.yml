@@ -164,7 +164,7 @@ jobs:
             --verify-tag \
             --prerelease \
             --latest=false \
-            --title "Android TV (Rust preview) $VERSION" \
+            --title "Android TV (Preview) $VERSION" \
             --notes "A pre-release of the Rust rewrite of the Android TV integration. It installs as the custom integration \"Android TV (Rust preview)\" next to the Python driver and does not replace it. Install uc-intg-androidtv-$VERSION-aarch64.tar.gz; uc-intg-androidtv.hash holds its SHA-256." \
             ${PREVIOUS:+--notes-start-tag "$PREVIOUS"} \
             --generate-notes
