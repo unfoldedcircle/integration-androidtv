@@ -13,6 +13,7 @@
 pub mod error;
 pub mod framing;
 pub mod message;
+pub mod status;
 
 /// Generated protobuf types. Regenerate with `cargo run -p protogen`.
 #[allow(missing_docs, clippy::all)]

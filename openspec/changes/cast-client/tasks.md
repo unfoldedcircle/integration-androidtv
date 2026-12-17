@@ -35,10 +35,10 @@ warnings` and `cargo test --locked` passing. A ported test carries the doc comme
 
 ## 2. Status values and the merge
 
-- [ ] 2.1 Implement the receiver status of design D9 in `src/status.rs`: the first application, its namespaces, session and transport; volume level, mute, control type and step interval; standby and active input; an absent or mistyped value is no value. Verify with table tests, including a status without `applications`, a volume without `level` (no level, not 1.0) and the parent's field names.
-- [ ] 2.2 Implement the media status and its merge of design D8: `status: []` changes nothing; absent fields keep their value; `idleReason` is cleared when absent; `metadata` replaced as a whole when present; `extendedStatus.media` used when `media` is absent; an unknown `playerState` kept as `Other`. Verify with table tests, including the spec scenarios "A report with the position only" and "Next item without an album" of `cast-media-info`.
-- [ ] 2.3 Give `MediaStatus` a `Debug` that prints image addresses without query and fragment (design D14); verify a test with `X-Plex-Token` in an image address fails when the token is printed.
-- [ ] 2.4 Add property tests: arbitrary JSON values never panic in either parser, and merging a status into itself changes nothing; verify with `cargo test --locked -p google-cast status`.
+- [x] 2.1 Implement the receiver status of design D9 in `src/status.rs`: the first application, its namespaces, session and transport; volume level, mute, control type and step interval; standby and active input; an absent or mistyped value is no value. Verify with table tests, including a status without `applications`, a volume without `level` (no level, not 1.0) and the parent's field names.
+- [x] 2.2 Implement the media status and its merge of design D8: `status: []` changes nothing; absent fields keep their value; `idleReason` is cleared when absent; `metadata` replaced as a whole when present; `extendedStatus.media` used when `media` is absent; an unknown `playerState` kept as `Other`. Verify with table tests, including the spec scenarios "A report with the position only" and "Next item without an album" of `cast-media-info`.
+- [x] 2.3 Give `MediaStatus` a `Debug` that prints image addresses without query and fragment (design D14); verify a test with `X-Plex-Token` in an image address fails when the token is printed.
+- [x] 2.4 Add property tests: arbitrary JSON values never panic in either parser, and merging a status into itself changes nothing; verify with `cargo test --locked -p google-cast status`.
 
 ## 3. The core
 
