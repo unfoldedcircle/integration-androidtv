@@ -39,7 +39,8 @@ atv-probe tls 192.168.1.20         # what TLS negotiates; does not pair, stores 
 atv-probe pair 192.168.1.20        # pair; enter the code the TV shows
 atv-probe connect 192.168.1.20     # what the TV supports; watches power, app and volume for 20 s
 atv-probe key 192.168.1.20 HOME    # send a key press
-atv-probe key 192.168.1.20 DPAD_CENTER --long
+atv-probe key 192.168.1.20 DPAD_CENTER --long          # a long press of 0.8 s
+atv-probe key 192.168.1.20 VOLUME_DOWN --hold 3000     # a long press of 3 s; see below
 atv-probe app 192.168.1.20 com.google.android.youtube.tv
 atv-probe voice 192.168.1.20 search.wav   # a spoken search; see below
 atv-probe cast 192.168.1.20        # the Google Cast receiver; needs no pairing; see below
@@ -54,6 +55,34 @@ Add `-v` to see protocol details.
 `tls` also tries the remote service with the temporary identity, which the TV does not know, and
 prints how the TV refuses it, for example `TLS alert CertificateUnknown`. The driver treats such an
 alert as "pairing needed", so this line is especially useful in a report.
+
+### Holding a key
+
+`key --hold <ms>` holds the key as one native long press of the protocol: it sends the start of
+the long press, waits the given milliseconds (1 to 10000), then sends its end, and prints when it
+sent each. `--long` is the same as `--hold 800`, the long press of the driver; the two cannot be
+given together.
+
+```text
+sent KEYCODE_MEDIA_FAST_FORWARD (90) as a long press
+  START_LONG sent at      2 ms
+  END_LONG   sent at   3004 ms
+  held for            3002 ms
+```
+
+It answers two questions about a TV without the driver: whether the TV keeps acting after the end
+of a long press, and whether a held key speeds up as with the TV's own remote
+([#98](https://github.com/unfoldedcircle/integration-androidtv/issues/98)). Please report, with
+the make, model and Android version of the TV:
+
+1. **Seek:** start a video in YouTube, then hold `MEDIA_FAST_FORWARD` for 1, 3 and 6 seconds
+   (`--hold 1000`, `--hold 3000`, `--hold 6000`). Does the seek speed up the longer it is held,
+   as with the TV's own remote? Does it stop at the end?
+2. **After-run:** hold `VOLUME_DOWN` for 1, 3 and 6 seconds, with the TV's own speakers and, if
+   there is one, with an AV receiver over HDMI-CEC. Note how long the volume keeps falling after
+   the `END_LONG` line was printed.
+3. **Long-press menu:** hold `DPAD_CENTER` on an app tile for 1 second: does the tile's long-press
+   menu open? If it does not, try longer holds and note the shortest that works.
 
 ### A spoken search
 
@@ -111,7 +140,7 @@ a device prints its own values.
 1. **TLS and the receiver status:** `atv-probe cast <host>`.
 
    ```text
-   atv-probe 0.3.0 — Google Cast report for 192.168.1.20
+   atv-probe 0.4.0 — Google Cast report for 192.168.1.20
    port 8009: TLS handshake ok
      protocol        TLSv1_3
      cipher suite    TLS13_AES_256_GCM_SHA384

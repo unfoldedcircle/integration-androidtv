@@ -78,9 +78,13 @@ enum Command {
         // Not named `key`: `--key` of the identity is an argument of this command too.
         #[arg(value_name = "KEY")]
         code: String,
-        /// Hold the key for 0.8 seconds instead of a short press.
-        #[arg(long)]
+        /// Hold the key for 0.8 seconds instead of a short press: the same as `--hold 800`.
+        #[arg(long, conflicts_with = "hold")]
         long: bool,
+        /// Hold the key for this many milliseconds (1 to 10000) as one native long press: the
+        /// start of the long press, the wait, its end. Prints when each was sent.
+        #[arg(long, value_name = "MS", value_parser = clap::value_parser!(u64).range(1..=10_000))]
+        hold: Option<u64>,
         #[command(flatten)]
         identity: IdentityFiles,
     },
@@ -131,6 +135,12 @@ enum Command {
 enum Switch {
     On,
     Off,
+}
+
+/// How long `key` holds its key: `--hold`, `--long` as `--hold 800`, or `None` for a short press.
+fn held(long: bool, hold: Option<u64>) -> Option<std::time::Duration> {
+    let millis = hold.or(long.then_some(commands::LONG_PRESS_MS))?;
+    Some(std::time::Duration::from_millis(millis))
 }
 
 /// A position in seconds: a number, not negative.
@@ -207,8 +217,9 @@ async fn main() -> ExitCode {
             host,
             code,
             long,
+            hold,
             identity,
-        } => commands::key(&host, &code, long, &identity).await,
+        } => commands::key(&host, &code, held(long, hold), &identity).await,
         Command::App {
             host,
             app,
@@ -255,6 +266,8 @@ async fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     /// clap checks the definition of every command and its arguments only when one is used; a
@@ -283,17 +296,51 @@ mod tests {
             host,
             code,
             long,
+            hold,
             identity,
         } = cli.command
         else {
             panic!("not the key command");
         };
         assert_eq!(
-            (host.as_str(), code.as_str(), long),
-            ("192.0.2.1", "HOME", true)
+            (host.as_str(), code.as_str(), long, hold),
+            ("192.0.2.1", "HOME", true, None)
         );
         assert_eq!(identity.key, std::path::PathBuf::from("k.pem"));
         assert_eq!(identity.cert, std::path::PathBuf::from("c.pem"));
+    }
+
+    fn key(args: &[&str]) -> Result<Command, clap::Error> {
+        let mut all = vec!["atv-probe", "key", "192.0.2.1", "VOLUME_DOWN"];
+        all.extend_from_slice(args);
+        Cli::try_parse_from(all).map(|cli| cli.command)
+    }
+
+    #[test]
+    fn key_holds_from_1_to_10000_ms() {
+        for (ok, millis) in [("1", 1), ("3000", 3000), ("10000", 10_000)] {
+            let Ok(Command::Key { long, hold, .. }) = key(&["--hold", ok]) else {
+                panic!("{ok} parses");
+            };
+            assert_eq!(held(long, hold), Some(Duration::from_millis(millis)));
+        }
+        for bad in ["0", "10001", "-1", "1.5", "long", ""] {
+            assert!(key(&["--hold", bad]).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn key_long_is_a_hold_of_800_ms_and_not_given_with_hold() {
+        let Ok(Command::Key { long, hold, .. }) = key(&["--long"]) else {
+            panic!("--long parses");
+        };
+        assert_eq!(held(long, hold), Some(Duration::from_millis(800)));
+        let Ok(Command::Key { long, hold, .. }) = key(&[]) else {
+            panic!("a short press parses");
+        };
+        assert_eq!(held(long, hold), None);
+        let both = key(&["--long", "--hold", "1000"]).expect_err("refused");
+        assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     fn cast(args: &[&str]) -> Result<Command, clap::Error> {

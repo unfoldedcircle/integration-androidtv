@@ -26,8 +26,8 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 
 ## 1. `atv-probe key --hold`
 
-- [ ] 1.1 Add `--hold <ms>` (1 to 10 000) to `atv-probe key` in `crates/atv-probe/src/main.rs` and `src/commands.rs` (design D12): `START_LONG`, the wait, `END_LONG`, the two times printed; `--long` becomes `--hold 800`; `--hold` and `--long` together are refused by the argument parser; verify with a test against `fake-tv` that the TV receives `START_LONG` and `END_LONG` of the key about the given time apart, and that `--hold 0` and `--hold 10001` are refused.
-- [ ] 1.2 Bump `atv-probe` to 0.4.0, document `--hold` and a check for the after-run and #98 in `crates/atv-probe/README.md` (hold `MEDIA_FAST_FORWARD` in YouTube for 1, 3 and 6 s; hold `VOLUME_DOWN` and note how long the volume keeps falling after the end), and add the `CHANGELOG.md` entry under "Unreleased"; verify `cargo run -p atv-probe -- key --help` shows the option.
+- [x] 1.1 Add `--hold <ms>` (1 to 10 000) to `atv-probe key` in `crates/atv-probe/src/main.rs` and `src/commands.rs` (design D12): `START_LONG`, the wait, `END_LONG`, the two times printed; `--long` becomes `--hold 800`; `--hold` and `--long` together are refused by the argument parser; verify with a test against `fake-tv` that the TV receives `START_LONG` and `END_LONG` of the key about the given time apart, and that `--hold 0` and `--hold 10001` are refused.
+- [x] 1.2 Bump `atv-probe` to 0.4.0, document `--hold` and a check for the after-run and #98 in `crates/atv-probe/README.md` (hold `MEDIA_FAST_FORWARD` in YouTube for 1, 3 and 6 s; hold `VOLUME_DOWN` and note how long the volume keeps falling after the end), and add the `CHANGELOG.md` entry under "Unreleased"; verify `cargo run -p atv-probe -- key --help` shows the option.
 
 ## 2. The sequencer (pure)
 
