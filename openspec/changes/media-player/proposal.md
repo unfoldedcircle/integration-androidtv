@@ -44,7 +44,14 @@ with it the first build a user can try: power, keys, volume keys, apps and sourc
 
 Not in this change: Google Cast media information, volume and seek (M6b); app names and icons
 from the internet and the Android TV image (M7, D-AM-5, D-AM-7); the remote entity (M3d); voice
-(M5); the setup (M4).
+(M5); the setup (M4); **custom profiles a user uploads**, a planned feature for after the
+cutover, for which the design leaves room (where they live, which one wins, validation, reload;
+decided by the maintainers 2026-12-17). M3c adds no text for users: the entity is named after the
+TV, so no key in the catalogs (in all languages the SDK offers) is needed.
+
+A known limitation, not an SDK gap: the Integration API has no value for "no volume" once a volume
+was sent, so a TV whose volume range disappears while connected keeps showing its last volume
+(SDK change `media-clear-and-command-log`, Non-Goals).
 
 ## Capabilities
 
@@ -87,6 +94,7 @@ written. A downgrade to the Python driver is unaffected.
 - `src/main.rs`: the media-player hooks instead of `NoEntities`.
 - `config/apps.json` (new) and `tools/package.sh` (checks it is packed).
 - `openspec/changes/remote-entity/tasks.md`: phases 2 and 3 name the sequencer core M3c builds.
+- `docs/specs/rust-migration/PLAN.md`: custom profiles uploaded by a user named as later work.
 - `CHANGELOG.md`.
 
 **Dependencies between changes.** M3a and M3b are merged. The SDK pin moves to `3dea021` in a

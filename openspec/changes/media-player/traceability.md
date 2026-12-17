@@ -62,7 +62,7 @@ completes it. Every requirement is taken over from the baseline as it stands.
 | Volume commands fall back to keys | M3c: always keys until M6b | `src/tv.py:1114-1115` |
 | Setting a volume needs Google Cast | M3c answers 503; M6b sets it | `src/tv.py:1161-1173` |
 | Volume and mute are reported | M3c (D9, D-PV-5) | `src/tv.py:827-832` |
-| A TV without a volume range reports no volume | M3c when the TV never reported a range; a range that disappears needs the SDK (D9, task 10.2) | `src/tv.py:831` |
+| A TV without a volume range reports no volume | M3c when the TV never reported a range; a range that disappears keeps the last value, a known limitation of the Integration API (D9) | `src/tv.py:831` |
 | A failed Google Cast command is an error | M6b | `src/tv.py:1124-1126` |
 
 ### app-launching

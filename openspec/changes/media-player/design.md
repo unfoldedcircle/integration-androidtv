@@ -21,6 +21,14 @@ See proposal.md for why. Constraints:
   `Tv::changed`. M3d `remote-entity` (planned, #225): its design D4 lists what it needs from M3c,
   D7 the sequencer, D15 the long-press duration.
 
+### Decisions of the maintainers (2026-12-17, on #239)
+
+| # | Answer | Where |
+|---|---|---|
+| 1 | Profiles and the app list stay files read from the configuration directory, not compiled into the program: a planned feature lets a user upload custom profiles. The built-in copy of `apps.json` as a fallback stays. The design must not block the upload; the upload itself is a later change. | D3, D4 |
+| 2 | `volume`, `source` and `muted` that cannot be cleared are not an SDK gap: the Integration API does not define `null` for them, which needs system changes, and the SDK answered it already (SDK change `media-clear-and-command-log`, Non-Goals). A known limitation; no SDK issue. | D9 |
+| 3 | Every text for a user that M3c adds is in every language the SDK offers (15 at `3dea021`), through the driver's catalogs. Never a subset. | D14 |
+
 ### Current State Analysis
 
 Measured against `rust` at `9570f06` (#232), the SDK at `3dea021` (integration-rust-sdk `main`;
@@ -222,8 +230,33 @@ then the TV has the default profile.
 simple commands per profile, the rest skipped with a `warn`. The shipped default profile has 59
 simple commands and 3 entries.
 
+**Ready for profiles a user uploads** (maintainers, 2026-12-17; the upload is a later change,
+not this one). M3c builds nothing for it, but nothing in M3c has to change for it:
+
+- **Where.** Shipped profiles stay in `profiles/` of the configuration directory; an uploaded one
+  goes into a directory of its own next to it, `custom_profiles/`, which M3c neither reads nor
+  writes. So an upgrade of the driver, which brings a new `profiles/`, never touches what a user
+  uploaded, and a backup can hold the custom profiles without the shipped ones.
+- **Which one wins.** M3c gives every loaded profile its origin (shipped, or later custom) and
+  selects by a ranking key: origin, then specificity (a model before none), then file name. In
+  M3c only `shipped` exists. The proposal for the upload change: a matching custom profile wins
+  over every matching shipped one, and a custom `default` replaces the shipped default. That
+  change decides it and carries its `command-mapping` delta.
+- **Validation and bounds.** The parser is one pure function from the bytes of a file to a
+  profile and the list of what it skipped (entries, simple commands, features), the same for both
+  origins and with the same bounds (64 KiB per file, 256 entries, 256 simple commands; the 64
+  files count per directory). The upload can show that list to the user before it stores a file.
+- **A profile that fails to load** is skipped and logged, whatever its origin; the TV then uses
+  the next matching profile in the ranking, in the end the default. A broken upload therefore can
+  never leave a TV without a profile.
+- **Read at start, reloadable later.** M3c reads the profiles once at start and keeps them as one
+  immutable set (`Arc<Profiles>`) that the hooks hold. A reload, which the upload needs, replaces
+  that set and runs for every TV the same re-selection and `redefine` as a change of its
+  manufacturer or model (D11); no restart and no other part changes. The spec's "read at start"
+  is changed by the upload change.
+
 *Alternatives:* profiles embedded at build time only. Rejected: a custom archive could not add a
-profile without a build (spec). Reading at every connection. Rejected: the spec says "at start";
+profile without a build (spec), and a user could never upload one (maintainers, 2026-12-17). Reading at every connection. Rejected: the spec says "at start";
 the Remote's user cannot change them anyway (D-CM-10).
 
 ### D4 App tables: a data file; inputs in the program
@@ -264,7 +297,11 @@ source list (D-AL-5).
   order"; the internet step is M7's and plugs in between, D12).
 - `kind(package) -> Home | Screensaver | App`.
 
-*Alternatives:* tables in the program (as Python). Rejected by D-AL-2. Only the file, without a
+Decided by the maintainers on 2026-12-17: a file in the configuration directory, with the
+built-in copy as the fallback. A user-editable app list (#50) stays after the cutover; it would
+use a directory of its own as custom profiles do (D3), not the shipped file.
+
+*Alternatives:* tables in the program (as Python). Rejected by D-AL-2 and by the maintainers. Only the file, without a
 built-in copy. Rejected: the profiles have a built-in default by spec; the apps deserve the same
 robustness, and the copy is the same file of the same build.
 
@@ -453,11 +490,13 @@ fn report(&mut self, report: &Report)   // merge the changed fields, derive
   position, duration, type and image are cleared (D-MP-10). `media_image_url` has no value until
   M7 (D12).
 
-**The SDK cannot clear `volume`** (`MediaPlayerUpdate` has no `clear_volume`; `clear` is
-private). A TV that never reported a range never gets a `volume`, as the spec asks. A TV that had
-a range and then reports 0 of 0 (switched to an AV receiver while connected) keeps showing its
-last percentage until the SDK can clear it. Raised as a question (Open Questions); not worked
-around with a `Raw` entity.
+**Known limitation: `volume`, `muted` and `source` cannot be cleared once set** (decided
+2026-12-17). The Integration API does not define `null` for them, and changing that needs changes
+of the system, not of the SDK; the SDK answered it already: SDK change `media-clear-and-command-log` (`openspec/changes/archive/2026-12-14-media-clear-and-command-log/design.md`, Non-Goals: "`null` for volume and muted, which the Integration API does not define"). A TV that never
+reported a range never gets a `volume`, as `power-and-volume` asks. A TV that had a range and
+then reports 0 of 0 while connected (its sound moved to an AV receiver) keeps showing **the last
+percentage** it had; the same holds for `muted` and for `source`, which always has a value once an
+app was reported. Not worked around (no `Raw` entity, no fake value such as `0`).
 
 ### D10 The view and the updater
 
@@ -550,6 +589,27 @@ be read, an entity the SDK refused. `debug`: each report applied and the snapsho
 planned (steps, waits), a release before a close. Package names and command names come from the
 TV or the Remote and are logged through `tracing`'s escaping; nothing secret is involved.
 
+### D14 Texts for users in every language
+
+`driver-runtime` asks that every text a user reads is available in every language of the Remote,
+from catalogs; decided again by the maintainers on 2026-12-17: **every language the SDK offers,
+never a subset**. At `3dea021` these are the 15 catalogs of the SDK
+(`crates/ucr-integration/locales/`): `da_DK`, `de_CH`, `de_DE`, `en_US`, `es_ES`, `fi_FI`,
+`fr_FR`, `hu_HU`, `it_IT`, `nl_NL`, `no_NO`, `pl_PL`, `pt_PT`, `sk_SK`, `sv_SE`. The driver's
+catalogs, one file per language, are built by M4.
+
+- **M3c adds no catalog key.** The media-player entity is named with the TV's name as the user
+  entered it, without a suffix (Python `src/media_player.py:39`); M3c shows no setup page and no
+  other entity name. M3d's suffix "Remote" is M3d's key (its D1), M5's "Voice Command" M5's.
+- **Attribute values are not catalog texts.** `source`, `media_title` and `source_list` are one
+  plain string for every Remote in the Integration API, not a text per language; they carry the
+  names of apps as `app-launching` lists them, and a selection by name must match the stored
+  button (`source_list`). Log lines and the messages of command results are for the maintainers,
+  in English, as everywhere in the driver.
+- If an implementation phase finds a text for a user that M3c must add after all, it gets a key
+  in the catalog of M4 in all 15 languages, or English only until M4 lands and a task of M4 adds
+  the 14 others; never a subset in the end.
+
 ### Bounds
 
 | Bound | Value | When exceeded |
@@ -570,12 +630,9 @@ TV or the Remote and are logged through `tracing`'s escaping; nothing secret is 
 
 ### What the SDK does not provide
 
-- **Clearing `volume`** (and `source`, `muted`) of a media player: `MediaPlayerUpdate` offers no
-  way to send `null` for them (D9). Needed for `power-and-volume` "A TV without a volume range
-  reports no volume" when the range goes away while connected. Question to the SDK maintainers
-  (proposed: `clear_volume()`, or a public `clear(attribute)`); not worked around. Until it is
-  answered, the case is listed as a known gap of the pre-release.
-- Everything else is there: the typed media player, its parameter checks, the device lane and
+- Nothing this change needs. Clearing `volume`, `muted` or `source` is not an SDK gap: the
+  Integration API does not define it (D9, known limitation, SDK change `media-clear-and-command-log` (`openspec/changes/archive/2026-12-14-media-clear-and-command-log/design.md`, Non-Goals: "`null` for volume and muted, which the Integration API does not define")).
+- Everything this change uses is there: the typed media player, its parameter checks, the device lane and
   deadline, `redefine`, kept attributes, availability from the device link, the Remote simulator.
 
 ## Risks / Trade-offs
@@ -618,7 +675,7 @@ configuration directory are touched):
   `device_info` changes and the entity is redefined with the matching profile (D3, D11). The
   Remote may need to fetch the entity again to show new features (SDK: Remotes that support it
   are told).
-- [A volume range disappears while connected] → The last percentage stays visible (SDK gap, D9).
+- [A volume range disappears while connected] → The last percentage stays visible; the Integration API has no value for "no volume" once one was sent (known limitation, D9).
 - Trade-off: every command of the TV is now one at a time with the sequencer; the media player
   already ran one at a time in the SDK's lane, so nothing slows down.
 - Trade-off: `search` is not a feature of the API; profiles that list it lose nothing, as in the
@@ -671,7 +728,5 @@ gate G2's release candidate.
 
 ## Open Questions
 
-- **Clearing `volume` in the SDK** (D9, "What the SDK does not provide"): the SDK maintainers are
-  asked for a way to clear `volume` (and `source`, `muted`) of a media player. The answer does not
-  change the specs, the approach or the tasks; task 10.2 files the issue and task 7.4 uses the
-  method once it exists.
+None. The answers of the maintainers on the pull request (2026-12-17) are recorded in D3, D4, D9
+and D14.

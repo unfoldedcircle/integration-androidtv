@@ -2,8 +2,7 @@
 
 Order and dependencies. Phases 1, 2 and 3 are independent and can run in parallel worktrees.
 Phase 4 needs 1 and 3; phase 5 needs 2; phase 6 needs 3; phase 7 needs 1 to 6; phase 8 needs 7.
-Phase 9 (device checks) needs a pre-release with phase 7. Phase 10 comes last, except 10.2, which
-can be done at once.
+Phase 9 (device checks) needs a pre-release with phase 7. Phase 10 comes last.
 
 File ownership, so parallel worktrees do not collide (paths relative to `crates/intg-androidtv/`
 unless stated): phase 1 owns `src/profiles.rs`; phase 2 owns `src/apps.rs`, `config/apps.json`
@@ -56,7 +55,7 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 - [ ] 7.1 Change `DeviceHooks` in `src/device/view.rs` to the form of design D11 (`type Entities`, `added` returns it, `updated` and `removed` and `view` take it) and keep it per TV in `src/device/registry.rs`; adapt `NoEntities` and the test hooks of `tests/support/devices.rs`; verify every existing test of `tests/registry.rs` and `tests/device_task.rs` passes unchanged in what it asserts.
 - [ ] 7.2 Create `src/entities/media_player.rs` with the definition (design D2: identifier, name, class, features per profile and per option, simple commands, initial attributes), the handler (design D8) and the view with its updater (design D10); verify with unit tests: the definition for every shipped profile and the built-in default is accepted by the SDK's checks; the seven Cast features only for a TV with the option, `volume` exactly with "Google Cast volume", two TVs with one profile and the option for one only (D-MP-1); no simple commands option for the onn profile; the handler with a test `EntityHandle` and a fake `DeviceCommands`: each `CommandError` → 503, 409, 400; `volume` and `seek` → 503; an unknown command → 400 and nothing sent.
 - [ ] 7.3 Create `src/entities/mod.rs` with the production hooks `MediaPlayers` and `TvEntities` (design D11): `added` adds the entity and starts the updater; `updated` selects the profile again on `entities` or `device_info` and redefines when the definition changed; `removed` stops the updater; `view` starts from the current snapshot; use them in `src/main.rs` with the profiles and app tables loaded from the configuration directory at start (before the registry); verify with a unit test that a TV whose manufacturer becomes known gets the matching profile's features, and that the driver still starts with an empty configuration directory (`tests/registry.rs` start test).
-- [ ] 7.4 When the SDK can clear `volume` (task 10.2), report a vanished volume range as no value (design D9); until then, verify a unit test documents the gap (`#[ignore]` with the issue link) and the pre-release's `CHANGELOG.md` entry names it.
+- [ ] 7.4 Pin the known limitation of design D9 with a test: a TV that reported 10 of 25 and then 0 of 0 keeps `volume` 40, and a TV that only ever reported 0 of 0 has no `volume`; verify the test passes and its doc comment cites the SDK change `media-clear-and-command-log` (Non-Goals).
 
 ## 8. The driver with the Remote simulator
 
@@ -83,9 +82,8 @@ change has been verified on a device. This build is also the one M3a's device ch
 
 ## 10. Records
 
-- [ ] 10.1 `CHANGELOG.md`: an entry under "Unreleased", "Added": the Rust preview offers a media-player entity for each TV, with the identifier of the Python driver, power, keys, volume keys, apps and inputs, the TV's state, app, volume and mute, and the source list from the start; "Known issues": Google Cast media information, volume and seek, app icons and the Android TV image come later, and a volume range that disappears while connected stays shown; verify the entry follows Keep a Changelog and names no file of the source tree.
-- [ ] 10.2 Ask the SDK maintainers for a way to clear `volume`, `source` and `muted` of a media player (design "What the SDK does not provide"), and record the issue link in `design.md`; verify the link is in the design.
-- [ ] 10.3 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the results of phase 9 in the pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
+- [ ] 10.1 `CHANGELOG.md`: an entry under "Unreleased", "Added": the Rust preview offers a media-player entity for each TV, with the identifier of the Python driver, power, keys, volume keys, apps and inputs, the TV's state, app, volume and mute, and the source list from the start; "Known issues": Google Cast media information, volume and seek, app icons and the Android TV image come later, and a TV whose volume range disappears while connected keeps showing its last volume (the Integration API has no value for "no volume"); verify the entry follows Keep a Changelog and names no file of the source tree.
+- [ ] 10.2 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the results of phase 9 in the pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
 
 ## Workflow follow-up
 
