@@ -7,6 +7,16 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# The Python library this crate rebuilds (ADR 0008). Cargo ignores the table;
+# tools/parent-version.py reads it. PARENT.md lists what was taken over.
+[package.metadata.parent]
+package = "PyChromecast"
+index = "pypi"
+repository = "https://github.com/home-assistant-libs/pychromecast"
+license = "MIT"
+version = "14.1.1"
+commit = "ef0ac3f"
+
 # No provider feature of rustls or tokio-rustls: the caller passes the TLS configuration with its
 # provider (design D5, ADR 0006).
 [dependencies]

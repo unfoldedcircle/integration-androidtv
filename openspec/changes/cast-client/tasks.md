@@ -65,8 +65,8 @@ warnings` and `cargo test --locked` passing. A ported test carries the doc comme
 
 ## 6. Parent tracking (ADR 0008)
 
-- [ ] 6.1 Add `[package.metadata.parent]` to `crates/google-cast/Cargo.toml` (package `PyChromecast`, index `pypi`, repository `https://github.com/home-assistant-libs/pychromecast`, licence `MIT`, version `14.1.1`, commit `ef0ac3f`) (design D15); verify `cargo metadata --format-version 1` shows the table.
-- [ ] 6.2 Write `crates/google-cast/PARENT.md`: the parent and its MIT licence, what was taken over, the ported and the not ported tests with reasons (design D16), the deliberate differences with their dispositions, and the credit to `oxicast` (MIT OR Apache-2.0) if its test structure is adapted; verify every test name in it exists in the parent at tag `14.1.1`.
+- [x] 6.1 Add `[package.metadata.parent]` to `crates/google-cast/Cargo.toml` (package `PyChromecast`, index `pypi`, repository `https://github.com/home-assistant-libs/pychromecast`, licence `MIT`, version `14.1.1`, commit `ef0ac3f`) (design D15); verify `cargo metadata --format-version 1` shows the table.
+- [x] 6.2 Write `crates/google-cast/PARENT.md`: the parent and its MIT licence, what was taken over, the ported and the not ported tests with reasons (design D16), the deliberate differences with their dispositions, and the credit to `oxicast` (MIT OR Apache-2.0) if its test structure is adapted; verify every test name in it exists in the parent at tag `14.1.1`.
 - [ ] 6.3 Add `crates/google-cast/**` to the paths of `.github/workflows/parent-version.yml` and name `PyChromecast` for `crates/google-cast` as a second example in the description of `.agents/skills/parent-sync/SKILL.md`; verify the workflow runs on this pull request and `python3 tools/parent-version.py --latest` reports PyChromecast with the latest release on PyPI.
 - [ ] 6.4 After phases 3 and 5, run `python3 tools/parent-version.py`; verify it finds every ported test named in `PARENT.md` and fails when one of their doc comments is removed.
 
