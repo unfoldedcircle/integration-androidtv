@@ -30,7 +30,7 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 
 ## 2. The client name
 
-- [ ] 2.1 Add `src/setup/client_name.rs` (design D4): `UC_CLIENT_NAME` when set and not empty, else `/proc/sys/kernel/hostname` up to the first `.`, else `Unfolded Circle Remote`; the preview suffix ` (Rewrite preview)` after a host name, not after `UC_CLIENT_NAME`; a name that is not ASCII is an error naming `UC_CLIENT_NAME`; the environment and the file passed in, so tests need neither; verify with unit tests for each case, including `remote-3.local` → `remote-3 (Rewrite preview)` and `Kitchen Remote` unchanged.
+- [ ] 2.1 Add `src/setup/client_name.rs` (design D4): `UC_CLIENT_NAME` when set and not empty, else `/proc/sys/kernel/hostname` up to the first `.`, else `Unfolded Circle Remote`; the preview suffix ` (Preview)` after a host name, not after `UC_CLIENT_NAME`; a name that is not ASCII is an error naming `UC_CLIENT_NAME`; the environment and the file passed in, so tests need neither; verify with unit tests for each case, including `remote-3.local` → `remote-3 (Preview)` and `Kitchen Remote` unchanged.
 
 ## 3. A simulated TV that pairs
 
@@ -66,7 +66,7 @@ Run by a maintainer on a **Remote 3** with the preview archive of 7.2, each with
 TV / Google TV version and the Remote's firmware noted in the pull request, the log at `debug`.
 Nothing of this change is verified on a device until then.
 
-- [ ] 8.1 On **NVIDIA SHIELD**, **onn 4K streamer** and **Chromecast with Google TV**: a first setup finds the TV with its name, pairs it with the code shown on the TV, and the media-player entity works; the TV shows `<host name> (Rewrite preview)` while pairing.
+- [ ] 8.1 On **NVIDIA SHIELD**, **onn 4K streamer** and **Chromecast with Google TV**: a first setup finds the TV with its name, pairs it with the code shown on the TV, and the media-player entity works; the TV shows `<host name> (Preview)` while pairing.
 - [ ] 8.2 With the Python driver paired to the same TV: after pairing the preview, both drivers control the TV (Q14), on SHIELD and Chromecast.
 - [ ] 8.3 A mistyped code is asked again while the TV keeps showing it; dismissing the dialog on the TV ends the setup with "connection refused"; on one device.
 - [ ] 8.4 Remove the paired remotes on the TV: the TV is marked in the setup with "pair again", pair again restores it with the same entity in an activity; on SHIELD.
@@ -78,7 +78,7 @@ Nothing of this change is verified on a device until then.
 
 ## 9. Records
 
-- [ ] 9.1 `CHANGELOG.md`: an entry under "Unreleased", "Added": the Rust preview has a setup: search, pairing with the code on the TV, pair again, the options in the advanced setup, backup and restore, the log level, texts in every language of the Remote (#9); "Changed" or "Fixed" for what differs from the Python driver (a first setup no longer deletes the configuration, a search that finds nothing searches again, a mistyped code is asked again); verify the entry follows Keep a Changelog and names no source file.
+- [ ] 9.1 `CHANGELOG.md`: an entry under "Unreleased", "Added": the preview has a setup: search, pairing with the code on the TV, pair again, the options in the advanced setup, backup and restore, the log level, texts in every language of the Remote (#9); "Changed" or "Fixed" for what differs from the Python driver (a first setup no longer deletes the configuration, a search that finds nothing searches again, a mistyped code is asked again); verify the entry follows Keep a Changelog and names no source file.
 - [ ] 9.2 `docs/settings.md`: the advanced setup (address, options, backup and restore with the warning that a backup holds the pairing keys, the log level), pair again and the mark, the preview's client name; verify the links resolve.
 - [ ] 9.3 `docs/specs/rust-migration/PLAN.md`: M4's progress, D-DS-15 resolved, and M8's task to remove the preview suffix of the client name (design D4); verify the open dispositions list no longer names D-DS-15.
 - [ ] 9.4 Feed every deviation found while implementing, and the results of phase 8, back into `design.md` and, where behaviour changed, the spec deltas, in the same pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
