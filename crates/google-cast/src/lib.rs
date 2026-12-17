@@ -7,9 +7,44 @@
 //! connection and does not reconnect: the owner of the connection, the device task of the driver,
 //! decides when to open it again (ADR 0003).
 //!
-//! The crate is built in layers, as the protocol crate `androidtv-remote` (ADR 0005); the full
-//! documentation follows with the layers.
+//! # Layers
+//!
+//! As the protocol crate `androidtv-remote` (ADR 0005):
+//!
+//! | Layer | Modules | What it does |
+//! |---|---|---|
+//! | Wire, without state | [`framing`], [`message`], [`status`], `proto` | Frames of a 4-byte length; `CastMessage` built and read; receiver and media status parsed and merged |
+//! | Core, without I/O | [`core`] | One machine per connection: `handle(input, now)` returns what to send, the state, the replies and the end; `deadline()` says when to look again |
+//! | Tokio layer | [`client`] | One task per connection that runs the core over a TLS stream |
+//! | What the driver uses | [`api`] | [`api::CastConnector`] and [`api::CastSession`], implemented by [`api::TlsConnector`] and [`client::Client`] |
+//!
+//! The crate enables no crypto provider: the caller passes the TLS configuration, normally
+//! `androidtv_remote::tls::config_without_identity()` (ADR 0006).
+//!
+//! # Bounds
+//!
+//! | Bound | Value | When exceeded |
+//! |---|---|---|
+//! | Frame | 1 to [`MAX_FRAME`] bytes | The connection ends, kind `Protocol` |
+//! | Connect: TCP, TLS, first receiver status | [`CONNECT_TIMEOUT`] by default | Kind `Unreachable` |
+//! | PING | [`PING_INTERVAL`] after the last | — |
+//! | PONG | [`PONG_TIMEOUT`] after the last | The connection ends, kind `Lost` |
+//! | One write | [`WRITE_TIMEOUT`] | The connection ends, kind `Lost` |
+//! | Request | [`REQUEST_TIMEOUT`] | The request fails, kind `Timeout`; the connection stays |
+//! | Pending requests of the caller | [`COMMAND_QUEUE`] | The caller waits |
+//! | Closing | [`CLOSE_TIMEOUT`] | The stream is dropped |
+//!
+//! Nothing of a message's payload is logged; a media status prints image addresses without
+//! their query (design D14).
+//!
+//! # Parent
+//!
+//! The crate rebuilds the part of PyChromecast 14.1.1 the Python driver used (ADR 0008):
+//! [`PARENT.md`](https://github.com/unfoldedcircle/integration-androidtv/blob/rust/crates/google-cast/PARENT.md)
+//! lists what was taken over, the ported tests and the deliberate differences.
 
+pub mod api;
+pub mod client;
 pub mod core;
 pub mod error;
 pub mod framing;

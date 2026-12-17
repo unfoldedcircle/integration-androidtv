@@ -563,5 +563,20 @@ delta stays as it is unless a line says otherwise.
   from M6b on, when the driver uses the crate.
 - **TLS (D5):** the function is `androidtv_remote::tls::config_without_identity()`; one builder
   serves both configurations of the protocol crate.
+- **The core (D6, D7, D10):** an app is followed only when it names a transport and a session (the
+  parent needs the transport only; SEEK needs both). PING carries no `requestId` (the parent adds
+  one). The PONG limit holds once the connection is ready; before, the connect limit decides. A
+  receiver status counts only from `receiver-0`. `Refresh` is answered with the receiver's
+  answer; its media GET_STATUS is a request of the core and is skipped while one is pending; a
+  new receiver GET_STATUS of the core replaces a pending one. An answer to a request made for an
+  earlier app or session is never taken as status, also after the gate of D7 opened. A message
+  too large to encode ends the connection with `FrameSize`. The PONG limit ends with
+  `NoHeartbeat` itself (kind `Lost`), not wrapped. A request before ready or beyond the 16 fails
+  with `InvalidRequest`; the layer reads a command only below the 16, so the caller waits.
+- **The layer (D11):** `Client::over(stream, options)` starts the client over a stream that is
+  already open, for the tests over an in-memory stream and for a caller with its own transport.
+  After a failed write nothing more is written; the outputs the core returned before stay and its
+  answer to the failure follows them. A test found the bug this prevents: the end of the core was
+  lost and the task waited without a deadline.
 - **Stacked on M2:** the implementation started before #216 was merged, on its branch, as the
   maintainers asked; task 0.1's "after #216 is merged" holds for the merge, not for the start.
