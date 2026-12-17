@@ -29,8 +29,9 @@ part of gate G2 that can be tested.
 - **The one-time import of the Python driver's configuration.** When the driver has never
   stored a configuration of its own and finds `config.json`, it imports the TVs of every
   historic form with their identities (`androidtv_<id>_remote_*.pem`, or the files of the
-  first single-device versions), independent of the driver identifier. The Python files are
-  only read: never changed, moved or deleted.
+  first single-device versions), independent of the driver identifier. The import only reads
+  the Python files. They are deleted as the Python driver did: a TV's PEM files when the user
+  removes it, `config.json` and the rest when the user resets or removes the last TV.
 - **A damaged configuration.** The driver's own file that cannot be read is kept under another
   name, the driver starts without TVs and logs the reason. A damaged `config.json` is not
   imported and not changed.
@@ -52,6 +53,9 @@ None.
 ### Modified Capabilities
 
 - `device-configuration`:
+  - RENAMED and MODIFIED "The files of the Python driver are left unchanged" to "… are kept
+    until the user removes the TVs": deleted as the Python driver did, the files of a removed
+    TV, and all of them on a reset or when the last TV is removed (decided 2026-12-17).
   - MODIFIED "The configuration of the Python driver is imported once": the import runs only
     while the driver has never stored a configuration of its own; an emptied list and a
     configuration kept apart after damage do not import again.

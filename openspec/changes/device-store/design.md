@@ -60,7 +60,7 @@ identity in the Python form that connects to the simulated TV (`tests/fake_tv.rs
 | `assign_default_certs_to_device` (renames the shared files) | `src/config.py:348-390` | The single-device identity, taken by reading only (D6) |
 | `migration_required`, `migrate` at start and in the setup | `src/config.py:286-346`; `src/driver.py:422-425`; `src/setup_flow.py:154-155` | The file part is the import; the network part (manufacturer and model) moves to M3a's connection (D-DC-5) through `complete_device_info` (D9) |
 | Address, mark set and cleared | `src/driver.py:196-202`, `:184-190`, `:166-168` | Updates in place (D9) |
-| `clear`, `remove_certificates` (delete `*.pem`) | `src/config.py:189-236` | Nothing to delete: the identity is in the record; the Python files are never touched |
+| `clear`, `remove_certificates` (delete `*.pem`) | `src/config.py:189-236` | The same deletions, for the Python files a TV was imported from (D14); the identity itself is in the record |
 
 **The historic forms of `config.json`** (from the history of `config.py`; every version writes a
 JSON array with `json.dump`, `ensure_ascii=False`):
@@ -144,6 +144,7 @@ One JSON object per TV. Members, all but `id` optional with their default:
 | `internet_metadata` | bool | `false` | `use_external_metadata` |
 | `voice` | bool | `false` | `use_voice` |
 | `identity` | object `{certificate, key}`, PEM text each, or absent | absent | the two PEM files (D6) |
+| `python_files` | list of file names | empty | the names of the PEM files the identity was read from (D14); not shown in the setup |
 
 Rules for every version that follows (the contract of "A backup of another version of the
 driver can be restored"):
@@ -212,9 +213,14 @@ until the driver has stored once. That is the MODIFIED requirement. A `devices.j
 left by a crash before the first rename counts as absent; the import is repeated, which is the
 same result.
 
-The trigger does not look at the driver identifier: a pre-release under `androidtv_rs` has a
-configuration directory without `config.json`; the firmware build and a custom archive under
-`androidtv` have the Python driver's directory.
+The trigger does not look at the driver identifier. Which directory the driver gets was
+confirmed by the maintainers on 2026-12-17:
+- **Built-in driver:** the firmware keeps the configuration directory when it replaces the Python
+  driver by the Rust one, so the import finds the Python files.
+- **Custom archive:** the directory is kept only when the archive is installed as an **update**
+  of the custom Python driver with the **same driver identifier**. A new installation, or another
+  identifier such as the pre-release `androidtv_rs`, gets a new directory without `config.json`:
+  nothing is imported and the TVs are paired again. The release notes say how to update.
 
 A failed write of the import (a full disk) leaves `devices.json` absent: the driver starts
 without TVs, logs it, and imports again at the next start.
@@ -384,8 +390,33 @@ see that only the mark or the address it stored changed.
   page exists only from M4 on. The SDK's own note says nothing about credentials, though its
   store expects them (`config/mod.rs:51-52`); a generic sentence there would serve every driver (SDK
   gaps).
-- The Python PEM files stay on disk after the import and after a TV is removed in the Rust
-  driver ("The files of the Python driver are left unchanged"). See Open Questions.
+- The Python PEM files stay on disk after the import, for a downgrade, until the user removes the
+  TV or resets the configuration (D14).
+
+### D14 Deleting the Python files when the user removes the TVs
+
+Decided by the maintainers on 2026-12-17: the driver deletes the Python files as the Python
+driver did, which removed a TV's two PEM files with the TV and, on reset, `config.json` and every
+PEM file (`src/config.py:189-236`).
+
+- **What is remembered:** the import records, per TV, the names of the Python files its identity
+  came from, in a member of the record (`python_files`, never shown, carried by the backup
+  like any member). A TV paired in the Rust driver has none.
+- **A TV removed** (`Removed` of the store's changes, which also covers a reset): its recorded
+  files are deleted. The shared pair of the single-device forms is deleted with the TV that took
+  it.
+- **The list empty** after a removal: `config.json` and the remaining files of the Python driver's
+  own names (`androidtv_*_remote_cert.pem`, `androidtv_*_remote_key.pem`,
+  `androidtv_remote_cert.pem`, `androidtv_remote_key.pem`) are deleted. Unlike the Python
+  driver's reset, no other `*.pem` of the directory is touched.
+- **Only exact names** in the configuration directory; a symbolic link is removed as a link,
+  never followed. A file that is already gone is fine; a file that cannot be deleted is logged
+  with its name and the error kind and left (nothing retries it; the start does not fail).
+- **Why not keep them:** they hold the private keys of TVs the user removed; the Python driver
+  did not keep them either. **Why not earlier:** keeping them until the user removes the TV
+  keeps the downgrade to the Python driver working for every TV still configured.
+- A downgrade after a removal finds the removed TV in `config.json` without identity files; the
+  Python driver then asks to pair it. After a reset it finds nothing.
 
 ### D13 Fixtures and tests
 
@@ -493,7 +524,8 @@ Failure Mode Analysis (files written to the configuration directory, pairing ide
   and `merge` work on the stored device; the mark is tied to the identity (D9).
 - Trade-off: keeping unknown members means a record can carry data no version reads any more.
   Accepted; it is small and the alternative loses user settings on a downgrade.
-- Trade-off: the Python PEM files, with their private keys, stay after the import (rollback).
+- Trade-off: the Python PEM files, with their private keys, stay after the import until the TV
+  is removed or the configuration reset (rollback; D14).
 
 ## Migration Plan
 
@@ -519,14 +551,10 @@ Verification target:
 
 ## Open Questions
 
-- **When are the Python files removed?** They stay for a downgrade, with private keys of TVs that
-  may be removed in the Rust driver. A later release, after the rollback window, could delete
-  them; that is a spec change of its own. Not needed before the cutover.
-- **Does the firmware's built-in driver keep its configuration directory** when the firmware
-  replaces the Python driver by the Rust one? The import assumes it does (D5). To be confirmed
-  with the firmware maintainers before the RC test; it changes no code here.
-- **A key that does not belong to its certificate** passes `Identity::from_pem`. Whether the
-  protocol crate checks the pair when loading, or M3a treats the handshake failure as a
-  rejected identity, is for M2 or M3a; M3b would call the check if it exists.
-- **SDK issues** to file: a check hook for a restored backup; a warning about credentials in the
-  library's backup note. Neither blocks M3b.
+- Resolved on 2026-12-17: the Python files are deleted when the user removes the TVs (D14); the
+  firmware keeps the built-in driver's directory, and a custom archive gets it on an update with
+  the same identifier (D5); a key that does not belong to its certificate is refused by
+  `Identity::from_pem` since #216, so such an identity is imported as needing pairing.
+- **SDK issues**, filed: integration-rust-sdk#167 (a check of a backup before it is restored) and
+  integration-rust-sdk#168 (the backup note does not say that a backup can hold credentials).
+  Neither blocks M3b.

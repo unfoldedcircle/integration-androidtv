@@ -1,4 +1,39 @@
+## RENAMED Requirements
+
+- FROM: `### Requirement: The files of the Python driver are left unchanged`
+- TO: `### Requirement: The files of the Python driver are kept until the user removes the TVs`
+
 ## MODIFIED Requirements
+
+### Requirement: The files of the Python driver are kept until the user removes the TVs
+
+The driver SHALL NOT change or move the device list or the identity files of the Python driver. It SHALL delete them only as the Python driver did: the identity files of a TV when the user removes that TV, and the device list with the remaining identity files of the Python driver when the user resets the configuration or removes the last TV. It SHALL NOT delete a file with another name.
+
+#### Scenario: Downgrade
+
+- **GIVEN** the Rust driver imported two TVs and the user changed an option of one of them
+- **WHEN** the Python driver is installed again
+- **THEN** it has both TVs, paired, with the options they had at the upgrade
+
+#### Scenario: A removed TV
+
+- **GIVEN** the Rust driver imported two TVs with their identity files
+- **WHEN** the user removes one TV in the setup
+- **THEN** the two identity files of that TV are deleted
+- **AND** the identity files of the other TV and the device list of the Python driver stay as they are
+
+#### Scenario: Reset
+
+- **GIVEN** the Rust driver imported TVs from the Python driver
+- **WHEN** the user resets the configuration
+- **THEN** the device list and every identity file of the Python driver are deleted
+- **AND** other files in the configuration directory stay
+
+#### Scenario: A TV added in the Rust driver
+
+- **GIVEN** a TV that was paired in the Rust driver and has no files of the Python driver
+- **WHEN** the user removes it
+- **THEN** no file of the Python driver is deleted
 
 ### Requirement: The configuration of the Python driver is imported once
 

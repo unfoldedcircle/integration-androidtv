@@ -41,6 +41,8 @@ identity, address or name of a real installation.
 - [ ] 5.1 Write `TvStore::open` in `src/store/mod.rs` with the start table of design D5: own file, set-aside then `[]`, import in one `replace`, the error when the own file can neither be read nor renamed, and `Opened`. Verify with unit tests on temporary directories for each row of the table, including: an own `[]` with a `config.json` beside it imports nothing; a failed write of the import (the configuration directory made read-only by the test, skipped when run as root) leaves `devices.json` absent and returns `Opened::Empty` with the error logged.
 - [ ] 5.2 Add the API of design D9: `devices`, `changes`, `get`, `all`, `set_address`, `mark_needs_pairing`, `clear_needs_pairing`, `complete_device_info`. Verify with unit tests: each returns `false` for an unknown id; an unchanged value writes nothing (file modification time unchanged); `mark_needs_pairing` with an identity that is no longer stored changes nothing; `clear_needs_pairing` likewise; `complete_device_info` does nothing once a manufacturer is stored and turns voice off for `voice: Some(false)`; a change made by another clone of the store meanwhile (a new name) is kept by each update; the changes stream shows `Updated` with the expected `Changed` flags for each.
 
+- [ ] 5.3 Delete the Python files of design D14 in `src/store/python.rs`: on `Removed` the TV's `python_files`, and when the list is empty afterwards `config.json` and the remaining files of the Python driver's own names; exact names only, links not followed, a missing file fine, a failure logged by name and error kind. Verify with fixture tests of the spec scenarios "A removed TV", "Reset" and "A TV added in the Rust driver", a test that a foreign `other.pem` and a symbolic link's target stay, and that a file that cannot be deleted is logged and leaves the store working.
+
 ## 6. Start of the driver and end-to-end tests
 
 - [ ] 6.1 Open the store in `src/main.rs` with `ucr_integration::config::config_dir()` before the integration is built, log what `Opened` reports, and stop with the error of 5.1 when the store cannot be opened. Verify the existing `tests/remote.rs` still passes and that `UC_CONFIG_HOME=<copy of a fixture> cargo run -p intg-androidtv` logs the import and creates `devices.json` (manual run, result noted in the pull request).
@@ -51,7 +53,7 @@ identity, address or name of a real installation.
 ## 7. Changelog and hand-offs
 
 - [ ] 7.1 Add to `CHANGELOG.md` under `## Unreleased`, `### Added`: the Rust preview stores the configured TVs with their pairings in its own file and imports the Python driver's configuration once, without changing it. Verify the entry is there and names no file of the source tree.
-- [ ] 7.2 Draft the two SDK issues of design "What the SDK does not provide" (a check hook for a restored backup; a warning about credentials in the library's backup note) in the pull request description for the maintainers to file. Verify the description has both.
+- [x] 7.2 The two SDK issues of design "What the SDK does not provide" are filed: integration-rust-sdk#167 (a check of a backup before it is restored) and integration-rust-sdk#168 (the backup note and credentials).
 - [ ] 7.3 Run `npx --yes @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` and the verification lines of the project context; verify all pass and report any failure verbatim.
 
 ## Device checks
