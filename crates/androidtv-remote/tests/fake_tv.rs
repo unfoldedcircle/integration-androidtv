@@ -16,7 +16,7 @@ use androidtv_remote::proto::polo::{
 };
 use androidtv_remote::proto::remote::{
     RemoteAppInfo, RemoteConfigure, RemoteDeviceInfo, RemoteImeKeyInject, RemoteMessage,
-    RemotePingRequest, RemoteSetActive, RemoteSetVolumeLevel, RemoteStart,
+    RemotePingRequest, RemoteSetActive, RemoteSetVolumeLevel, RemoteStart, RemoteVoiceBegin,
 };
 use androidtv_remote::session::{Features, Options, Session, Volume};
 use androidtv_remote::{DeviceCertificate, Error, ErrorKind, Identity};
@@ -63,6 +63,18 @@ impl<M: prost::Message + Default> Wire<M> {
         self.stream.write_all(&encode(&msg)).await
     }
 
+    /// Writes bytes as they are: a frame that is not a valid message, for example.
+    async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), std::io::Error> {
+        use tokio::io::AsyncWriteExt;
+        self.stream.write_all(bytes).await
+    }
+
+    /// Ends the connection cleanly, with `close_notify`.
+    async fn close(mut self) {
+        use tokio::io::AsyncWriteExt;
+        let _ = self.stream.shutdown().await;
+    }
+
     /// The next message, `None` when the client closed the connection, an error when the bytes
     /// are not a message.
     async fn next(&mut self) -> Option<Result<M, Error>> {
@@ -84,7 +96,11 @@ impl<M: prost::Message + Default> Wire<M> {
 
 /// Accepts every client certificate, as a TV does on its pairing port.
 #[derive(Debug)]
-struct AnyClient(WebPkiSupportedAlgorithms);
+struct AnyClient {
+    algorithms: WebPkiSupportedAlgorithms,
+    /// Refuse every client certificate, as a TV that does not know the identity.
+    reject: bool,
+}
 
 impl ClientCertVerifier for AnyClient {
     fn root_hint_subjects(&self) -> &[TlsName] {
@@ -96,6 +112,11 @@ impl ClientCertVerifier for AnyClient {
         _intermediates: &[CertificateDer<'_>],
         _now: UnixTime,
     ) -> Result<ClientCertVerified, rustls::Error> {
+        if self.reject {
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ));
+        }
         Ok(ClientCertVerified::assertion())
     }
     fn verify_tls12_signature(
@@ -104,7 +125,7 @@ impl ClientCertVerifier for AnyClient {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        verify_tls12_signature(message, cert, dss, &self.0)
+        verify_tls12_signature(message, cert, dss, &self.algorithms)
     }
     fn verify_tls13_signature(
         &self,
@@ -112,10 +133,10 @@ impl ClientCertVerifier for AnyClient {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        verify_tls13_signature(message, cert, dss, &self.0)
+        verify_tls13_signature(message, cert, dss, &self.algorithms)
     }
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.supported_schemes()
+        self.algorithms.supported_schemes()
     }
 }
 
@@ -128,6 +149,27 @@ struct FakeTv {
 
 impl FakeTv {
     async fn start() -> Self {
+        Self::start_with(false).await
+    }
+
+    /// A TV whose connections take only a few kilobytes before the client's writes stall.
+    async fn start_with_small_buffers() -> Self {
+        let mut tv = Self::start_with(false).await;
+        let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+        socket.set_recv_buffer_size(4096).expect("buffer size");
+        socket
+            .bind("127.0.0.1:0".parse().expect("address"))
+            .expect("bind");
+        tv.listener = socket.listen(1).expect("listen");
+        tv
+    }
+
+    /// A TV that refuses every client certificate with a TLS alert.
+    async fn start_rejecting() -> Self {
+        Self::start_with(true).await
+    }
+
+    async fn start_with(reject: bool) -> Self {
         let key = KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_2048).expect("key");
         let mut params = CertificateParams::default();
         let mut name = DistinguishedName::new();
@@ -139,7 +181,10 @@ impl FakeTv {
         let certificate = params.self_signed(&key).expect("certificate").der().clone();
 
         let provider: Arc<CryptoProvider> = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let verifier = AnyClient(provider.signature_verification_algorithms);
+        let verifier = AnyClient {
+            algorithms: provider.signature_verification_algorithms,
+            reject,
+        };
         let config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .expect("versions")
@@ -159,6 +204,12 @@ impl FakeTv {
 
     fn port(&self) -> u16 {
         self.listener.local_addr().expect("address").port()
+    }
+
+    /// Accepts one connection and runs the handshake; its result, for a TV that may refuse it.
+    async fn accept_any(&self) -> Result<TlsStream<TcpStream>, std::io::Error> {
+        let (tcp, _) = self.listener.accept().await.expect("accept");
+        self.acceptor.accept(tcp).await
     }
 
     async fn accept(&self) -> TlsStream<TcpStream> {
@@ -698,4 +749,539 @@ async fn an_identity_stored_by_the_python_driver_connects() {
         .await
     });
     assert!(session.is_ok(), "{:?}", session.err());
+}
+
+// --- Pairing over the Tokio layer (M2 task 5.1) ---
+
+/// Runs the pairing exchange up to the code the TV shows and returns the connection.
+async fn serve_pairing_until_code(tv: &FakeTv) -> Wire<OuterMessage> {
+    let mut wire = Wire::<OuterMessage>::new(tv.accept().await);
+    for answer in [
+        OuterMessage {
+            pairing_request_ack: Some(PairingRequestAck::default()),
+            ..Default::default()
+        },
+        OuterMessage {
+            options: Some(PoloOptions::default()),
+            ..Default::default()
+        },
+        OuterMessage {
+            configuration_ack: Some(ConfigurationAck::default()),
+            ..Default::default()
+        },
+    ] {
+        wire.next().await.expect("message").expect("valid");
+        wire.send(ok(answer)).await.expect("send");
+    }
+    wire
+}
+
+fn tv_key(tv: &FakeTv) -> RsaPublicKey {
+    DeviceCertificate::parse(&tv.certificate)
+        .expect("TV certificate")
+        .public_key
+}
+
+#[tokio::test]
+async fn a_mistyped_code_and_then_the_right_one_pair_over_one_connection() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (code, secret) = code_for(identity.public_key(), &tv_key(&tv), [0x12, 0xAB]);
+    let mistyped = format!(
+        "{:02X}{}",
+        u8::from_str_radix(&code[..2], 16).expect("hex") ^ 1,
+        &code[2..]
+    );
+
+    let (received, result) = tokio::join!(serve_pairing(&tv), async {
+        let mut pairing = Pairing::start("127.0.0.1", tv.port(), &identity, "Test Remote", TIMEOUT)
+            .await
+            .expect("starts");
+        let first = pairing.finish(&mistyped).await;
+        assert_eq!(first.expect_err("refused").kind(), ErrorKind::InvalidCode);
+        pairing.finish(&code).await
+    });
+    assert_eq!(
+        received, secret,
+        "the TV got the secret of the right code only"
+    );
+    result.expect("pairs");
+}
+
+#[tokio::test]
+async fn the_tv_closing_while_the_code_is_shown_ends_the_pairing() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (code, _) = code_for(identity.public_key(), &tv_key(&tv), [0x12, 0xAB]);
+    let (wire, pairing) = tokio::join!(serve_pairing_until_code(&tv), async {
+        Pairing::start("127.0.0.1", tv.port(), &identity, "Test Remote", TIMEOUT)
+            .await
+            .expect("starts")
+    });
+    let mut pairing = pairing;
+    // The user dismissed the dialog on the TV.
+    wire.close().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let result = pairing.finish(&code).await;
+    assert!(matches!(result, Err(Error::ConnectionClosed)), "{result:?}");
+}
+
+/// Ported from androidtvremote2 0.3.3, tests/test_pairing.py::test_pairing_requires_a_connection
+#[tokio::test]
+async fn pairing_requires_a_connection() {
+    // Nothing listens on the port any more.
+    let port = {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        listener.local_addr().expect("address").port()
+    };
+    let identity = test_identity();
+    let result = Pairing::start("127.0.0.1", port, &identity, "Test Remote", TIMEOUT).await;
+    assert_eq!(
+        result.expect_err("no connection").kind(),
+        ErrorKind::Unreachable
+    );
+}
+
+/// Ported from androidtvremote2 0.3.3, tests/test_pairing.py::test_connection_lost_while_pairing
+#[tokio::test]
+async fn connection_lost_while_pairing() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let serve = async {
+        let mut wire = Wire::<OuterMessage>::new(tv.accept().await);
+        wire.next().await.expect("pairing request").expect("valid");
+        wire.close().await;
+    };
+    let ((), result) = tokio::join!(
+        serve,
+        Pairing::start("127.0.0.1", tv.port(), &identity, "Test Remote", TIMEOUT)
+    );
+    assert!(matches!(result, Err(Error::ConnectionClosed)), "{result:?}");
+}
+
+/// Ported from androidtvremote2 0.3.3, tests/test_androidtv_remote.py::test_finish_pairing_after_disconnect_raises
+#[tokio::test]
+async fn finish_pairing_after_disconnect_raises() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (code, _) = code_for(identity.public_key(), &tv_key(&tv), [0x12, 0xAB]);
+    let (wire, pairing) = tokio::join!(serve_pairing_until_code(&tv), async {
+        Pairing::start("127.0.0.1", tv.port(), &identity, "Test Remote", TIMEOUT)
+            .await
+            .expect("starts")
+    });
+    let mut pairing = pairing;
+    drop(wire);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(matches!(
+        pairing.finish(&code).await,
+        Err(Error::ConnectionClosed)
+    ));
+    // And again: the pairing stays over.
+    assert!(matches!(
+        pairing.finish(&code).await,
+        Err(Error::ConnectionClosed)
+    ));
+}
+
+// --- The session over the Tokio layer (M2 task 5.2) ---
+
+/// A session with voice asked for, connected to a TV that grants it.
+async fn voice_session(tv: &FakeTv, identity: &Identity) -> (Wire<RemoteMessage>, Session) {
+    let ((wire, _), session) = tokio::join!(serve_session_start(tv, TV_FEATURES), async {
+        Session::connect(
+            "127.0.0.1",
+            tv.port(),
+            identity,
+            Options {
+                timeout: TIMEOUT,
+                voice: true,
+                ..Options::default()
+            },
+        )
+        .await
+        .expect("connects")
+    });
+    (wire, session)
+}
+
+/// A session whose TV closed the connection, after the session saw it end.
+async fn ended_session() -> Session {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (wire, mut session) = voice_session(&tv, &identity).await;
+    drop(wire);
+    let reason = tokio::time::timeout(TIMEOUT, session.closed())
+        .await
+        .expect("ends");
+    assert_eq!(reason.kind(), ErrorKind::Lost);
+    session
+}
+
+fn is_lost<T: std::fmt::Debug>(result: &Result<T, Error>) -> bool {
+    matches!(result, Err(error) if error.kind() == ErrorKind::Lost)
+}
+
+#[tokio::test]
+async fn an_undecodable_message_keeps_the_session() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (mut wire, session) = voice_session(&tv, &identity).await;
+    let mut state = session.state();
+    // A frame of three bytes that are not a message, then a volume report.
+    wire.send_raw(&[0x03, 0xff, 0xff, 0xff])
+        .await
+        .expect("send");
+    wire.send(RemoteMessage {
+        remote_set_volume_level: Some(RemoteSetVolumeLevel {
+            volume_max: 100,
+            volume_level: 42,
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .await
+    .expect("send");
+    tokio::time::timeout(TIMEOUT, state.changed())
+        .await
+        .expect("in time")
+        .expect("open");
+    assert_eq!(state.borrow().volume.map(|v| v.level), Some(42));
+}
+
+#[tokio::test]
+async fn an_error_alert_before_ready_rejects_the_identity_and_carries_the_alert() {
+    let tv = FakeTv::start_rejecting().await;
+    let identity = test_identity();
+    let (refused, result) = tokio::join!(
+        tv.accept_any(),
+        Session::connect(
+            "127.0.0.1",
+            tv.port(),
+            &identity,
+            Options {
+                timeout: TIMEOUT,
+                ..Options::default()
+            }
+        )
+    );
+    assert!(refused.is_err(), "the TV refused the identity");
+    let error = result.expect_err("rejected");
+    assert_eq!(error.kind(), ErrorKind::IdentityRejected, "{error:?}");
+    assert!(matches!(error, Error::Unauthorized(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_clean_close_before_ready_is_a_connection_failure() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let serve = async { Wire::<RemoteMessage>::new(tv.accept().await).close().await };
+    let ((), result) = tokio::join!(
+        serve,
+        Session::connect(
+            "127.0.0.1",
+            tv.port(),
+            &identity,
+            Options {
+                timeout: TIMEOUT,
+                ..Options::default()
+            }
+        )
+    );
+    let error = result.expect_err("no session");
+    assert_eq!(error.kind(), ErrorKind::Unreachable, "{error:?}");
+}
+
+#[tokio::test]
+async fn a_tv_that_stops_reading_ends_the_session_after_the_write_limit() {
+    let tv = FakeTv::start_with_small_buffers().await;
+    let identity = test_identity();
+    let (mut wire, mut session) = voice_session(&tv, &identity).await;
+    // Open a voice session, then stop reading.
+    let start = session.start_voice(Duration::from_secs(2));
+    let serve = async {
+        wire.next().await.expect("search key").expect("valid");
+        wire.send(RemoteMessage {
+            remote_voice_begin: Some(RemoteVoiceBegin {
+                session_id: 7,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("send");
+        wire.next().await.expect("voice begin").expect("valid");
+    };
+    let (id, ()) = tokio::join!(start, serve);
+    let id = id.expect("voice starts");
+    // Audio far beyond what the socket buffers take: the writes stall.
+    tokio::time::pause();
+    let sent = session
+        .send_voice(id, bytes::Bytes::from(vec![0x55; 16 * 1024 * 1024]))
+        .await;
+    assert!(is_lost(&sent), "{sent:?}");
+    let reason = session.closed().await;
+    assert!(
+        matches!(&reason, Error::Lost(cause) if matches!(**cause, Error::WriteStalled(_))),
+        "{reason:?}"
+    );
+    drop(wire);
+}
+
+/// Ported from androidtvremote2 0.3.3, tests/test_androidtv_remote.py::test_voice_round_trip_through_the_facade
+#[tokio::test]
+async fn voice_round_trip_through_the_facade() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (mut wire, session) = voice_session(&tv, &identity).await;
+    for session_id in [1, 2] {
+        let start = session.start_voice(Duration::from_secs(1));
+        let serve = async {
+            let search = wire.next().await.expect("search key").expect("valid");
+            assert!(
+                search.remote_key_inject.is_some(),
+                "the search key opens a voice session"
+            );
+            wire.send(RemoteMessage {
+                remote_voice_begin: Some(RemoteVoiceBegin {
+                    session_id,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .await
+            .expect("send");
+            let answer = wire.next().await.expect("voice begin").expect("valid");
+            assert_eq!(
+                answer.remote_voice_begin.map(|b| b.session_id),
+                Some(session_id)
+            );
+        };
+        let (id, ()) = tokio::join!(start, serve);
+        assert_eq!(id.expect("starts"), session_id);
+        if session_id == 1 {
+            session
+                .send_voice(1, bytes::Bytes::from(vec![b'a'; 8192]))
+                .await
+                .expect("audio");
+            let payload = wire.next().await.expect("payload").expect("valid");
+            assert_eq!(
+                payload.remote_voice_payload.map(|p| p.samples.len()),
+                Some(8192)
+            );
+            session.end_voice(1).await.expect("ends");
+            let end = wire.next().await.expect("voice end").expect("valid");
+            assert_eq!(end.remote_voice_end.map(|e| e.session_id), Some(1));
+        }
+    }
+}
+
+/// Ported from androidtvremote2 0.3.3, tests/test_remote.py::test_start_voice_requires_a_connection
+#[tokio::test]
+async fn start_voice_requires_a_connection() {
+    let session = ended_session().await;
+    assert!(is_lost(&session.start_voice(Duration::from_secs(1)).await));
+}
+
+/// Ported from androidtvremote2 0.3.3, tests/test_remote.py::test_send_voice_chunk_requires_a_connection
+#[tokio::test]
+async fn send_voice_chunk_requires_a_connection() {
+    let session = ended_session().await;
+    assert!(is_lost(
+        &session
+            .send_voice(77, bytes::Bytes::from(vec![b'a'; 8192]))
+            .await
+    ));
+}
+
+/// Ported from androidtvremote2 0.3.3, tests/test_voice_stream.py::test_send_chunk_raises_when_the_connection_is_gone
+#[tokio::test]
+async fn send_chunk_raises_when_the_connection_is_gone() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (mut wire, mut session) = voice_session(&tv, &identity).await;
+    let start = session.start_voice(Duration::from_secs(1));
+    let serve = async {
+        wire.next().await.expect("search key").expect("valid");
+        wire.send(RemoteMessage {
+            remote_voice_begin: Some(RemoteVoiceBegin {
+                session_id: 3,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("send");
+        wire.next().await.expect("voice begin").expect("valid");
+    };
+    let (id, ()) = tokio::join!(start, serve);
+    let id = id.expect("starts");
+    drop(wire);
+    tokio::time::timeout(TIMEOUT, session.closed())
+        .await
+        .expect("ends");
+    assert!(is_lost(
+        &session
+            .send_voice(id, bytes::Bytes::from(vec![b'a'; 8192]))
+            .await
+    ));
+}
+
+/// Ported from androidtvremote2 0.3.3, tests/test_androidtv_remote.py::test_commands_after_disconnect_raise
+#[tokio::test]
+async fn commands_after_disconnect_raise() {
+    let session = ended_session().await;
+    let key = "HOME".parse::<KeyCode>().expect("key");
+    assert!(is_lost(&session.key(key, Direction::Short).await));
+    assert!(is_lost(
+        &session.launch_app("https://www.youtube.com").await
+    ));
+    assert!(is_lost(&session.end_voice(1).await));
+}
+
+/// Ported from androidtvremote2 0.3.3, tests/test_androidtv_remote.py::test_start_voice_after_disconnect_raises
+#[tokio::test]
+async fn start_voice_after_disconnect_raises() {
+    let session = ended_session().await;
+    let result = session.start_voice(Duration::from_secs(1)).await;
+    assert!(is_lost(&result), "{result:?}");
+}
+
+/// Ported from androidtvremote2 0.3.3, tests/test_androidtv_remote.py::test_cancelling_async_connect_closes_protocol_and_idle_task
+#[tokio::test]
+async fn cancelling_async_connect_closes_protocol_and_idle_task() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let serve = async {
+        let mut wire = Wire::<RemoteMessage>::new(tv.accept().await);
+        wire.send(configure(TV_FEATURES)).await.expect("send");
+        // The client gives up before "remote start": its side of the connection closes.
+        tokio::time::timeout(TIMEOUT, async { while wire.next().await.is_some() {} })
+            .await
+            .expect("the connection is closed when connect is dropped");
+    };
+    let connect = async {
+        let connect = Session::connect(
+            "127.0.0.1",
+            tv.port(),
+            &identity,
+            Options {
+                timeout: TIMEOUT,
+                ..Options::default()
+            },
+        );
+        // Dropped while waiting for the TV to become ready.
+        let _ = tokio::time::timeout(Duration::from_millis(300), connect).await;
+    };
+    tokio::join!(serve, connect);
+}
+
+// --- Nothing secret and no audio in the log (M2 task 5.3, design D11) ---
+
+/// Collects what the log subscriber writes.
+#[derive(Clone, Default)]
+struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("log buffer").extend_from_slice(data);
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Ported from androidtvremote2 0.3.3, tests/test_base.py::test_send_message_can_suppress_debug_logging
+///
+/// The parent keeps voice payloads out of its debug log on request; here nothing secret and no
+/// audio reaches the log at any level, while the messages are logged by their kind.
+#[tokio::test(flavor = "current_thread")]
+async fn the_log_holds_no_code_no_secret_no_key_and_no_audio() {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    // Process-wide: a subscriber for this thread only can miss events whose call sites other
+    // tests of this binary registered first. Only this test installs one; the log of the other
+    // tests running meanwhile is checked as well.
+    tracing::subscriber::set_global_default(subscriber).expect("the only log subscriber");
+
+    // Pairing: the code and the secret.
+    let tv = FakeTv::start().await;
+    let generated = Identity::generate("Test Remote").expect("identity");
+    let identity = generated.identity;
+    let key_pem = generated.key_pem.clone();
+    let (code, secret) = code_for(identity.public_key(), &tv_key(&tv), [0x5A, 0xC3]);
+    let (_, paired) = tokio::join!(serve_pairing(&tv), async {
+        let mut pairing = Pairing::start("127.0.0.1", tv.port(), &identity, "Test Remote", TIMEOUT)
+            .await
+            .expect("starts");
+        pairing.finish(&code).await
+    });
+    paired.expect("pairs");
+
+    // Audio: a pattern that cannot come from anywhere else.
+    let pattern = b"AUDIO-PATTERN-7Q";
+    let audio: Vec<u8> = pattern.iter().copied().cycle().take(20_000).collect();
+    let tv = FakeTv::start().await;
+    let (mut wire, session) = voice_session(&tv, &identity).await;
+    let start = session.start_voice(Duration::from_secs(1));
+    let serve = async {
+        wire.next().await.expect("search key").expect("valid");
+        wire.send(RemoteMessage {
+            remote_voice_begin: Some(RemoteVoiceBegin {
+                session_id: 9,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("send");
+        wire.next().await.expect("voice begin").expect("valid");
+    };
+    let (id, ()) = tokio::join!(start, serve);
+    let id = id.expect("voice starts");
+    session
+        .send_voice(id, bytes::Bytes::from(audio))
+        .await
+        .expect("audio");
+    wire.next().await.expect("payload").expect("valid");
+    drop(session);
+
+    let log = String::from_utf8(captured.0.lock().expect("log buffer").clone()).expect("text");
+    let secret_hex: String = secret.iter().map(|b| format!("{b:02x}")).collect();
+    let secret_debug = format!("{:?}", &secret[..4])
+        .trim_end_matches(']')
+        .to_owned();
+    let pattern_debug = format!("{:?}", &pattern[..4])
+        .trim_end_matches(']')
+        .to_owned();
+    let key_line = key_pem
+        .lines()
+        .find(|line| line.len() > 40 && !line.starts_with("-----"))
+        .expect("a line of the key");
+    for (what, needle) in [
+        ("the code", code.as_str()),
+        ("the code in lower case", code.to_lowercase().as_str()),
+        ("the secret in hex", secret_hex.as_str()),
+        ("the secret as bytes", secret_debug.as_str()),
+        ("the private key", key_line),
+        ("the audio", "AUDIO-PATTERN"),
+        ("the audio as bytes", pattern_debug.as_str()),
+    ] {
+        assert!(!log.contains(needle), "{what} is in the log");
+    }
+    // The messages themselves are logged, by kind.
+    assert!(
+        log.contains("secret"),
+        "the pairing messages are logged by kind:\n{log}"
+    );
+    assert!(
+        log.contains("voice"),
+        "the voice messages are logged by kind:\n{log}"
+    );
 }

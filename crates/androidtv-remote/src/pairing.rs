@@ -204,7 +204,7 @@ async fn run(
             }
         }
         if ended {
-            let _ = stream.shutdown().await;
+            close(stream).await;
             return;
         }
 
@@ -223,7 +223,7 @@ async fn run(
                     }
                     Err(error) => {
                         finish_with(&mut shown, &mut pending, Err(error));
-                        let _ = stream.shutdown().await;
+                        close(stream).await;
                         return;
                     }
                 },
@@ -239,7 +239,7 @@ async fn run(
                 }
                 // The Pairing was dropped: close the connection.
                 None => {
-                    let _ = stream.shutdown().await;
+                    close(stream).await;
                     return;
                 }
             },
@@ -260,6 +260,16 @@ fn finish_with(
     } else if let Some(reply) = pending.take() {
         let _ = reply.send(result);
     }
+}
+
+/// How long closing waits for the TV to take the TLS close message. A TV that stopped reading
+/// would otherwise keep the task forever; after the limit the connection is simply dropped.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Closes the connection: a graceful TLS close if the TV takes it within [`CLOSE_TIMEOUT`], else
+/// the connection is dropped.
+async fn close(mut stream: TlsStream<TcpStream>) {
+    let _ = tokio::time::timeout(CLOSE_TIMEOUT, stream.shutdown()).await;
 }
 
 /// Sleeps until the deadline, or forever without one.

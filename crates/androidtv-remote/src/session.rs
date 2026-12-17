@@ -295,7 +295,7 @@ async fn run(
                 Output::Close(reason) => {
                     debug!(%reason, "session ended");
                     fail_pending(&mut pending);
-                    let _ = stream.shutdown().await;
+                    close(stream).await;
                     return reason;
                 }
             }
@@ -340,7 +340,7 @@ async fn finish(
     pending: &mut HashMap<RequestId, oneshot::Sender<Result<Reply, Error>>>,
     state: &watch::Sender<State>,
     ready: &mut Option<oneshot::Sender<crate::core::session::Ready>>,
-    mut stream: TlsStream<TcpStream>,
+    stream: TlsStream<TcpStream>,
 ) -> Error {
     let mut reason = Error::ConnectionClosed;
     for output in outputs {
@@ -356,7 +356,7 @@ async fn finish(
         }
     }
     fail_pending(pending);
-    let _ = stream.shutdown().await;
+    close(stream).await;
     reason
 }
 
@@ -396,6 +396,16 @@ fn fail_pending(pending: &mut HashMap<RequestId, oneshot::Sender<Result<Reply, E
     for (_, reply) in pending.drain() {
         let _ = reply.send(Err(Error::Lost(Box::new(Error::ConnectionClosed))));
     }
+}
+
+/// How long closing waits for the TV to take the TLS close message. A TV that stopped reading
+/// would otherwise keep the task forever; after the limit the connection is simply dropped.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Closes the connection: a graceful TLS close if the TV takes it within [`CLOSE_TIMEOUT`], else
+/// the connection is dropped.
+async fn close(mut stream: TlsStream<TcpStream>) {
+    let _ = tokio::time::timeout(CLOSE_TIMEOUT, stream.shutdown()).await;
 }
 
 /// Sleeps until the deadline, or forever without one.
