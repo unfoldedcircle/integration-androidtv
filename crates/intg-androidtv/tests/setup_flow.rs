@@ -1,17 +1,23 @@
-//! The setup of the driver end to end (task 6.4 of the change setup-flow): the SDK's standard
-//! flow with the driver's part, run by the Remote simulator against simulated TVs that pair, with
-//! the registry of the device tasks following the store.
+//! The setup of the driver end to end (tasks 6.4 and 7.1 of the change setup-flow): the SDK's
+//! standard flow with the driver's part, run by the Remote simulator against simulated TVs that
+//! pair, with the registry of the device tasks following the store, and the media players of the
+//! TVs the setup stores.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
 mod support;
 
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use fake_tv::{PairingMode, Rejection, SimulatedTv, TvConfig};
+use intg_androidtv::apps::Apps;
 use intg_androidtv::device::registry::Devices;
+use intg_androidtv::device::view::DeviceHooks;
+use intg_androidtv::entities::MediaPlayers;
+use intg_androidtv::profiles::Profiles;
 use intg_androidtv::setup::flow;
 use intg_androidtv::store::{StoredIdentity, Tv, TvStore};
 use serde_json::{Value, json};
@@ -59,18 +65,35 @@ async fn pairing_tv(name: &str, id: &str) -> SimulatedTv {
     tv
 }
 
-/// The driver with its setup flow, the store and the registry of the device tasks.
-struct Running {
+/// The driver with its setup flow, the store and the registry of the device tasks with their
+/// hooks: the test entities, or the driver's media players.
+struct Running<H = TestHooks> {
     addr: std::net::SocketAddr,
     store: TvStore,
-    hooks: TestHooks,
+    hooks: H,
     devices: Option<Devices>,
     shutdown: Option<oneshot::Sender<()>>,
     _dir: TestDir,
 }
 
 impl Running {
+    /// The driver with the test entities.
     async fn start(tvs: Vec<Tv>, network: &Routed) -> Self {
+        Self::with_hooks(tvs, network, TestHooks::default()).await
+    }
+}
+
+impl Running<MediaPlayers> {
+    /// The driver with its media players, the shipped profiles and app tables.
+    async fn with_media_players(tvs: Vec<Tv>, network: &Routed) -> Self {
+        let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config");
+        let hooks = MediaPlayers::new(Profiles::load(&config), Apps::load(&config));
+        Self::with_hooks(tvs, network, hooks).await
+    }
+}
+
+impl<H: DeviceHooks + Clone> Running<H> {
+    async fn with_hooks(tvs: Vec<Tv>, network: &Routed, hooks: H) -> Self {
         let dir = TestDir::new();
         let (store, _) = TvStore::open(dir.path()).await.expect("a store");
         store.devices().replace(tvs).await.expect("stored");
@@ -85,7 +108,6 @@ impl Running {
             .expect("bind");
         let addr = integration.local_addr();
         let handle = integration.handle();
-        let hooks = TestHooks::default();
         let devices = Devices::start(
             handle.clone(),
             store.clone(),
@@ -692,6 +714,190 @@ async fn a_restored_tv_without_a_pairing_is_marked_not_paired() {
         [format!("! Kitchen ({KITCHEN}): not paired")]
     );
     setup.abort().await.expect("aborted");
+    running.stop().await;
+}
+
+/// The media player of `id` as a Remote gets it, once `condition` holds for it.
+async fn media_player(
+    remote: &mut RemoteSimulator,
+    id: &str,
+    condition: impl Fn(&Value) -> bool,
+) -> Value {
+    let mut last = Value::Null;
+    for _ in 0..250 {
+        let response = remote
+            .request("get_available_entities", None)
+            .await
+            .expect("entities");
+        last = response["msg_data"]["available_entities"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .find(|entity| entity["entity_id"] == id)
+            .cloned()
+            .unwrap_or_default();
+        if condition(&last) {
+            return last;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the media player of {id}: {last}");
+}
+
+/// Whether the entity has the feature.
+fn has(entity: &Value, feature: &str) -> bool {
+    entity["features"]
+        .as_array()
+        .is_some_and(|features| features.contains(&json!(feature)))
+}
+
+/// A Remote that uses the media player of the TV, so that its task connects.
+async fn use_media_player<H>(running: &Running<H>, id: &str) -> RemoteSimulator
+where
+    H: DeviceHooks + Clone,
+{
+    let mut remote = running.remote().await;
+    media_player(&mut remote, id, |entity| !entity.is_null()).await;
+    let subscribe = json!({ "entity_ids": [id] });
+    let response = remote
+        .request("subscribe_events", Some(subscribe))
+        .await
+        .expect("subscribed");
+    assert_eq!(response["code"], 200, "{response}");
+    remote
+}
+
+/// Waits until the state of the media player is `state`, as a Remote that uses it gets it.
+async fn wait_state(remote: &mut RemoteSimulator, id: &str, state: &str) {
+    let mut last = Value::Null;
+    for _ in 0..250 {
+        let response = remote
+            .request("get_entity_states", None)
+            .await
+            .expect("states");
+        last = response["msg_data"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .find(|entity| entity["entity_id"] == id)
+            .map(|entity| entity["attributes"]["state"].clone())
+            .unwrap_or_default();
+        if last == state {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the state of {id} is {last}, not {state}");
+}
+
+#[tokio::test]
+async fn a_completed_setup_offers_the_media_player_of_the_tv() {
+    let tv = pairing_tv("Living room", LIVING).await;
+    let network = Routed::new();
+    network.route(A, &tv);
+    network.announce("Living room", A);
+    let running = Running::with_media_players(Vec::new(), &network).await;
+    let mut remote = running.remote().await;
+    media_player(&mut remote, LIVING, Value::is_null).await;
+
+    let mut setup = remote.start_setup(false, json!({})).await.expect("started");
+    page(&mut setup, "Select your device").await;
+    setup
+        .answer(json!({ "uc.choice": LIVING }))
+        .await
+        .expect("chosen");
+    enter_code(&mut setup, &tv).await;
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+
+    // The entity of the TV the setup stored, with the profile of the model read after pairing.
+    let entity = media_player(&mut remote, LIVING, |entity| !entity.is_null()).await;
+    assert_eq!(entity["entity_type"], "media_player");
+    assert_eq!(entity["name"]["en"], "Living room");
+    assert_eq!(entity["device_class"], "tv");
+    assert_eq!(
+        entity["options"]["simple_commands"],
+        json!(["APPS", "APP_SWITCHER"]),
+        "the SHIELD's profile"
+    );
+    assert!(!has(&entity, "volume"), "{entity}");
+    drop(remote);
+
+    // A Remote that uses it: the TV is connected with the pairing of the setup.
+    let mut remote = use_media_player(&running, LIVING).await;
+    tokio::time::timeout(SOON, tv.wait_for(|record| record.open == 1))
+        .await
+        .expect("connected");
+    wait_state(&mut remote, LIVING, "ON").await;
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn configuring_google_cast_reaches_the_media_player_without_a_restart() {
+    let network = Routed::new();
+    let mut tv = paired(LIVING, "Living room", A, 0);
+    tv.set_manufacturer("NVIDIA");
+    tv.set_model("SHIELD Android TV");
+    let running = Running::with_media_players(vec![tv], &network).await;
+    let mut remote = running.remote().await;
+    let before = media_player(&mut remote, LIVING, |entity| !entity.is_null()).await;
+    assert!(!has(&before, "volume") && !has(&before, "seek"), "{before}");
+
+    let mut setup = remote.start_setup(true, advanced()).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "configure" }))
+        .await
+        .expect("configure");
+    page(&mut setup, "TV options").await;
+    setup
+        .answer(json!({
+            "cast_media_info": "true",
+            "cast_volume": "true",
+            "volume_step": "10"
+        }))
+        .await
+        .expect("answered");
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+
+    // The same driver redefines the entity: the features of Google Cast are there.
+    let after = media_player(&mut remote, LIVING, |entity| {
+        has(entity, "volume") && has(entity, "seek")
+    })
+    .await;
+    assert_eq!(after["name"]["en"], "Living room");
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn pairing_a_marked_tv_again_makes_its_media_player_available_again() {
+    let bedroom = pairing_tv("Bedroom", BEDROOM).await;
+    // The TV forgot the driver's pairing: it rejects the stored identity.
+    bedroom.reject(Some(Rejection::CertificateUnknown));
+    let network = Routed::new();
+    network.route(C, &bedroom);
+    let running =
+        Running::with_media_players(vec![paired(BEDROOM, "Bedroom", C, 1)], &network).await;
+    let mut user = use_media_player(&running, BEDROOM).await;
+    support::eventually("the TV is marked", || running.get(BEDROOM).needs_pairing()).await;
+    wait_state(&mut user, BEDROOM, "UNAVAILABLE").await;
+
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "pair_again" }))
+        .await
+        .expect("pair again");
+    // One TV: no device page.
+    enter_code(&mut setup, &bedroom).await;
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    drop(remote);
+
+    // The device task connects with the new pairing at once; the entity is the same.
+    wait_state(&mut user, BEDROOM, "ON").await;
+    assert!(!running.get(BEDROOM).needs_pairing());
+    let entity = media_player(&mut user, BEDROOM, |entity| !entity.is_null()).await;
+    assert_eq!(entity["name"]["en"], "Bedroom");
     running.stop().await;
 }
 
