@@ -1,9 +1,9 @@
 //! The seam between the connections of a TV and its entities (design D12 and D13 of the change
-//! device-connection).
+//! device-connection, design D11 of the change media-player).
 //!
-//! The entities are not part of this change. The registry asks the [`DeviceHooks`] to add,
-//! update and remove the entities of a TV when the configured TVs change, and gives each TV's
-//! task the [`TvView`] the hooks make for it. The task tells the view, in order, what the
+//! The registry asks the [`DeviceHooks`] to add, update and remove the entities of a TV when the
+//! configured TVs change, keeps what they return for each TV, and gives each TV's task the
+//! [`TvView`] the hooks make from it. The task tells the view, in order, what the
 //! connection learns: a session is ready, the TV reported a change, the session ended, or it was
 //! closed because nobody uses the TV. What a Remote sees when it subscribes is the SDK's: it keeps
 //! the attributes of the entities.
@@ -42,13 +42,18 @@ pub trait TvView: Send + 'static {
     fn released(&mut self);
 }
 
-/// What the registry asks of the entities of the TVs (M3c). One value serves every TV.
+/// What the registry asks of the entities of the TVs. One value serves every TV; what belongs to
+/// one TV is its [`Entities`](Self::Entities), which the registry keeps with the TV, so that no
+/// map behind a lock is needed (ADR 0002).
 ///
 /// Each call may wait, for example to add entities to the SDK, and logs its own failures: the
 /// registry goes on with the TV in any case.
 pub trait DeviceHooks: Send + Sync + 'static {
     /// The view the task of a TV reports to.
     type View: TvView;
+
+    /// What the hooks keep for one TV: its entities and what they share with its view.
+    type Entities: Send + 'static;
 
     /// A TV was configured, or found at the start: add its entities to `device`. `commands`
     /// sends their commands to the TV's task, also after the task was started again.
@@ -57,19 +62,29 @@ pub trait DeviceHooks: Send + Sync + 'static {
         device: &DeviceHandle,
         tv: &Tv,
         commands: DeviceCommands,
-    ) -> impl Future<Output = ()> + Send;
+    ) -> impl Future<Output = Self::Entities> + Send;
 
-    /// The stored TV changed, for example its name or an option.
-    fn updated(&self, device: &DeviceHandle, old: &Tv, new: &Tv)
-    -> impl Future<Output = ()> + Send;
+    /// The stored TV changed, for example its name, an option, or its manufacturer and model.
+    fn updated(
+        &self,
+        entities: &mut Self::Entities,
+        device: &DeviceHandle,
+        old: &Tv,
+        new: &Tv,
+    ) -> impl Future<Output = ()> + Send;
 
     /// The TV was removed. Its task has ended, and its device and the entities of the device
     /// were removed from the SDK.
-    fn removed(&self, device: &DeviceHandle, tv: &Tv) -> impl Future<Output = ()> + Send;
+    fn removed(
+        &self,
+        entities: Self::Entities,
+        device: &DeviceHandle,
+        tv: &Tv,
+    ) -> impl Future<Output = ()> + Send;
 
     /// A view for a task of the TV that starts. A task started again after a failure gets a new
     /// one.
-    fn view(&self, tv: &Tv) -> Self::View;
+    fn view(&self, entities: &Self::Entities) -> Self::View;
 }
 
 /// Hooks that add no entity: the driver connects to no TV, because no Remote can use one.
@@ -92,14 +107,15 @@ impl TvView for NoView {
 
 impl DeviceHooks for NoEntities {
     type View = NoView;
+    type Entities = ();
 
     async fn added(&self, _: &DeviceHandle, _: &Tv, _: DeviceCommands) {}
 
-    async fn updated(&self, _: &DeviceHandle, _: &Tv, _: &Tv) {}
+    async fn updated(&self, (): &mut (), _: &DeviceHandle, _: &Tv, _: &Tv) {}
 
-    async fn removed(&self, _: &DeviceHandle, _: &Tv) {}
+    async fn removed(&self, (): (), _: &DeviceHandle, _: &Tv) {}
 
-    fn view(&self, _: &Tv) -> NoView {
+    fn view(&self, (): &()) -> NoView {
         NoView
     }
 }

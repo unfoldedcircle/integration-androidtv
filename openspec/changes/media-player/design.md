@@ -730,3 +730,63 @@ gate G2's release candidate.
 
 None. The answers of the maintainers on the pull request (2026-12-17) are recorded in D3, D4, D9
 and D14.
+
+## Deviations found while implementing
+
+Found while implementing phases 1 to 8 (branch `feat/media-player`), against the SDK at
+`3dea021`. None changes what a Remote, a TV or a user observes beyond the spec delta of this
+change; each stays within the design or narrows it.
+
+**Profiles and app tables (phases 1 and 2):**
+
+1. **Only `manufacturer` is required in a profile file** (D3). A missing `model`,
+   `features`, `simple_commands` or `command_map` is read as empty; a member of the wrong type
+   makes the file invalid, and it is skipped and logged. The Python driver skipped a file with
+   any of the five missing. `command-mapping` "A mandatory member is missing" names only
+   `manufacturer`.
+2. **A feature the API does not have is logged at `debug`**, not `warn` (D13): every shipped
+   profile lists `search`. A skipped `command_map` entry is an `error` and a skipped simple
+   command or a bound a `warn`, as D13 states.
+3. **Of several files whose manufacturer is `default`, the first by file name replaces the
+   built-in default** (D3: the ranking); the Python driver took the last one it loaded.
+4. **`command_map` is read in the order of its names**, so the bound of 256 entries keeps the
+   first 256 names; JSON objects have no order the driver could keep without a new dependency.
+5. **`apps.json` with a member the driver does not know is not valid** and the built-in copy is
+   used (D4), so a later format is never half read.
+
+**The sequencer and the task (phases 3 and 6):**
+
+6. **`connection_ended(now)` takes the time and `release()` returns the `EndLong` commands**
+   (D7 named `connection_ended()` and `release(now) -> Vec<Step>`): the next waiting run starts
+   at once and its first step is answered by the gate. M3d's design D7 calls the end of a hold
+   `release(entity)`; it needs another name next to this one, for example `release_hold`.
+7. **A key whose `StartLong` is in flight counts as held**, and before the release the executor
+   of `Stop` waits for the step in flight, within the same 1 s, so that the end follows its start
+   on the wire (D7).
+8. **The task takes every command from the queue at once**; the sequencer answers the ninth
+   waiting run `Busy` (D7, Bounds). `IN_FLIGHT` is 1.
+9. **A `Command::Run` inside a run is refused** with "bad request" (D7); the planning never
+   makes one.
+10. **The task test of the sequencer's effects installs a log subscriber of its own** (test
+    only): without one, its log lines raced with the interest of the log test that runs next to
+    it in the same program and that test saw an empty log.
+
+**Resolution, planning, reducer and entity (phases 4, 5 and 7):**
+
+11. **`plan(resolved, &PlayerState, long_press)`** takes the state and the duration instead of
+    the whole configuration (D6); `EntityConfig` is in `entities::media_player`, and `presses()`
+    and `select_source()` are public for M3d. The handler passes `EntityConfig::long_press`.
+12. **The reducer's module imports `MediaPlayerState` and `MediaPlayerUpdate`** (D1 named the
+    feature and command names only): task 5.1 puts the conversion into an update there. The
+    import check lists the allowed lines per file.
+13. **A report of an empty foreground app keeps `source` and clears the title** (D9): `source`
+    cannot be cleared (known limitation), and an empty package names no app.
+14. **The registry keeps `Entities` per TV, and the test hooks' value is the TV's identifier**
+    (D11); the test hooks also keep the commands of each TV for the tests of the sequencer.
+15. **The test of the driver as a program now expects a media player for each stored TV**
+    (`tests/registry.rs`); before this change it expected none.
+
+**Tests with the Remote simulator (phase 8):** the simulated TV runs over TLS in real time, so
+the waits are short real waits and a key is checked once the TV recorded it; "while
+connecting" is a TV that takes the connection and never answers, "cannot be reached" one at a
+closed port.

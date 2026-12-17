@@ -3,9 +3,11 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+use intg_androidtv::apps::Apps;
 use intg_androidtv::device::network::TvNetwork;
 use intg_androidtv::device::registry::Devices;
-use intg_androidtv::device::view::NoEntities;
+use intg_androidtv::entities::MediaPlayers;
+use intg_androidtv::profiles::Profiles;
 use intg_androidtv::setup::search::SetupNetwork;
 use intg_androidtv::setup::{TvSetup, client_name, flow, texts};
 use intg_androidtv::store::{Opened, TvStore};
@@ -37,6 +39,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     log_opened(&opened);
+    // Read once at start (design D3, D4 of the change media-player).
+    let hooks = MediaPlayers::new(Profiles::load(&config_dir), Apps::load(&config_dir));
 
     // The setup on the SDK's standard flow (the change setup-flow, design D1).
     let client_name = client_name::from_system();
@@ -55,9 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     let handle = integration.handle();
     let network = TvNetwork::new(handle.discovery());
-    // No entity yet (the change device-connection, design D15): no Remote uses a TV, so none
-    // is connected.
-    let devices = Devices::start(handle, tvs, NoEntities, network);
+    let devices = Devices::start(handle, tvs, hooks, network);
     info!(version = VERSION, address = %integration.local_addr(), "Android TV driver started");
     let result = integration.run_until(signal).await;
     devices.stop().await;
