@@ -53,7 +53,7 @@ warnings` and `cargo test --locked` passing. A ported test carries the doc comme
 
 ## 4. The TLS configuration without identity
 
-- [ ] 4.1 Add to `crates/androidtv-remote/src/tls.rs` a public function that returns the existing configuration without a client certificate (same verifier, `aws-lc-rs` passed explicitly, TLS 1.2 and 1.3) and document it (design D5); verify with a test against a TLS server with a self-signed certificate that the handshake succeeds and no client certificate is sent, and that the protocol crate's existing tests still pass.
+- [x] 4.1 Add to `crates/androidtv-remote/src/tls.rs` a public function that returns the existing configuration without a client certificate (same verifier, `aws-lc-rs` passed explicitly, TLS 1.2 and 1.3) and document it (design D5); verify with a test against a TLS server with a self-signed certificate that the handshake succeeds and no client certificate is sent, and that the protocol crate's existing tests still pass.
 
 ## 5. The Tokio layer and the trait
 
