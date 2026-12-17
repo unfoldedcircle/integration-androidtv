@@ -550,6 +550,7 @@ dependencies = [
  "prost",
  "rcgen",
  "rustls",
+ "sha2",
  "tokio",
  "tokio-rustls",
 ]

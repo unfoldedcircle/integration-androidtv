@@ -9,7 +9,7 @@ use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::pairing::Pairing;
 use androidtv_remote::session::{Options, Session, Volume};
 use androidtv_remote::{DeviceCertificate, Error, ErrorKind, Identity, tls};
-use fake_tv::{FakeTv, KeyPress, Rejection, SimulatedTv, TvConfig};
+use fake_tv::{FakeTv, KeyPress, PairingMode, Rejection, SimulatedTv, TvConfig};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -261,4 +261,102 @@ async fn dropping_the_tv_ends_its_sessions() {
         .await
         .expect("ends");
     assert_eq!(reason.kind(), ErrorKind::Lost, "{reason:?}");
+}
+
+/// Starts a pairing with the TV.
+async fn start_pairing(tv: &SimulatedTv, identity: &Identity) -> Result<Pairing, Error> {
+    Pairing::start(
+        tv.address(),
+        tv.pairing_port(),
+        identity,
+        "Test Remote",
+        TIMEOUT,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_tv_in_pairing_mode_pairs_with_the_code_it_shows() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    tv.set_pairing(PairingMode::Pairs);
+    let identity = identity();
+    // The TV does not know the client: it rejects it on the remote service.
+    tv.reject(Some(Rejection::CertificateUnknown));
+    assert!(connect(&tv, &identity).await.is_err());
+
+    let mut pairing = start_pairing(&tv, &identity)
+        .await
+        .expect("the code is shown");
+    let code = tv.shown_code().expect("a code on the screen");
+    assert!(pairing.check_code(&code).is_ok(), "{code}");
+    let device = pairing.finish(&code).await.expect("paired");
+    assert_eq!(device.device_id(), tv.device_id());
+    assert_eq!(tv.record().paired, 1);
+
+    // The paired certificate is accepted, also while the TV rejects others.
+    connect(&tv, &identity)
+        .await
+        .expect("connects after pairing");
+    assert!(connect(&tv, &self::identity()).await.is_err());
+    // A TV whose paired remotes were removed rejects it again.
+    tv.forget_pairings();
+    assert!(connect(&tv, &identity).await.is_err());
+}
+
+#[tokio::test]
+async fn a_refused_code_and_a_dismissed_dialog_end_the_pairing() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    tv.set_pairing(PairingMode::Pairs);
+    let identity = identity();
+
+    let mut pairing = start_pairing(&tv, &identity)
+        .await
+        .expect("the code is shown");
+    tv.refuse_next_code();
+    let code = tv.shown_code().expect("a code");
+    let refused = pairing.finish(&code).await;
+    assert!(
+        matches!(refused, Err(Error::PairingRejected(_))),
+        "{refused:?}"
+    );
+
+    let mut pairing = start_pairing(&tv, &identity)
+        .await
+        .expect("the code is shown");
+    let code = tv.shown_code().expect("a code");
+    tv.dismiss();
+    tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.pairing_open == 0))
+        .await
+        .expect("the dialog is closed");
+    assert_eq!(tv.shown_code(), None, "no code after the dialog closed");
+    let dismissed = pairing.finish(&code).await;
+    assert!(
+        matches!(dismissed, Err(Error::ConnectionClosed)),
+        "{dismissed:?}"
+    );
+    assert_eq!(tv.record().paired, 0);
+}
+
+#[tokio::test]
+async fn a_silent_tv_never_answers_a_pairing_request() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    tv.silent_pairing();
+    let identity = identity();
+    let started = tokio::time::timeout(Duration::from_millis(300), start_pairing(&tv, &identity));
+    assert!(started.await.is_err(), "no answer");
+    assert_eq!(tv.record().pairing_requests, 1);
+}
+
+#[tokio::test]
+async fn dropping_a_pairing_closes_its_connection() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    tv.set_pairing(PairingMode::Pairs);
+    let pairing = start_pairing(&tv, &identity())
+        .await
+        .expect("the code is shown");
+    assert_eq!(tv.record().pairing_open, 1);
+    drop(pairing);
+    tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.pairing_open == 0))
+        .await
+        .expect("closed");
 }

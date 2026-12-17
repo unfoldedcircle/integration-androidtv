@@ -34,7 +34,7 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 
 ## 3. A simulated TV that pairs
 
-- [ ] 3.1 Extend `crates/fake-tv/src/simulated.rs` with a pairing mode (design D13): the pairing port answers the exchange of the protocol crate, shows a code the test reads (`SimulatedTv::shown_code`), accepts the right secret and then accepts the client's certificate on the remote service, refuses a secret on request (`refuse_next_code`), closes the connection on request as a dismissed dialog (`dismiss`), or never answers (`silent_pairing`); the default stays "never pairs" for the existing tests; verify with tests in `crates/fake-tv` that the protocol crate's `Pairing::start` and `finish` pair against it, that a refused and a dismissed pairing give `PairingRejected` and `ConnectionClosed`, and that the existing tests of the workspace pass unchanged.
+- [x] 3.1 Extend `crates/fake-tv/src/simulated.rs` with a pairing mode (design D13): the pairing port answers the exchange of the protocol crate, shows a code the test reads (`SimulatedTv::shown_code`), accepts the right secret and then accepts the client's certificate on the remote service, refuses a secret on request (`refuse_next_code`), closes the connection on request as a dismissed dialog (`dismiss`), or never answers (`silent_pairing`); the default stays "never pairs" for the existing tests; verify with tests in `crates/fake-tv` that the protocol crate's `Pairing::start` and `finish` pair against it, that a refused and a dismissed pairing give `PairingRejected` and `ConnectionClosed`, and that the existing tests of the workspace pass unchanged.
 
 ## 4. The settings page
 

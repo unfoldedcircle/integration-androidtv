@@ -17,7 +17,9 @@
 //!   remote service accepts sessions, rejects the client's identity with a chosen alert, closes
 //!   sessions now or after a time, reports power, app and volume, and records the keys and app
 //!   links it receives. Its pairing port presents the same certificate, with a chosen name and
-//!   MAC, and records whether a pairing was started.
+//!   MAC, and records whether a pairing was started. In a [`PairingMode`] it pairs: it shows a
+//!   code the test reads, refuses a code on request, closes as a dismissed dialog, or stays
+//!   silent.
 //!
 //! Both present a certificate as an NVIDIA SHIELD does ([`TvCertificate`]) and accept every
 //! client certificate unless told to reject it with one of the alerts of [`Rejection`].
@@ -29,7 +31,7 @@ mod wire;
 
 pub use certificate::{DEFAULT_MAC, DEFAULT_NAME, Rejection, TvCertificate};
 pub use scripted::FakeTv;
-pub use simulated::{KeyPress, PING_INTERVAL, Record, SimulatedTv, TvConfig};
+pub use simulated::{KeyPress, PING_INTERVAL, PairingMode, Record, SimulatedTv, TvConfig};
 pub use wire::Wire;
 
 /// Every feature a current TV reports, including one the client does not know (bit 4).

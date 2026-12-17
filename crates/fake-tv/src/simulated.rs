@@ -6,13 +6,19 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use androidtv_remote::proto::polo::OuterMessage;
+use androidtv_remote::DeviceCertificate;
+use androidtv_remote::device_cert::RsaPublicKey;
+use androidtv_remote::proto::polo::outer_message::Status;
+use androidtv_remote::proto::polo::{
+    ConfigurationAck, Options as PoloOptions, OuterMessage, PairingRequestAck, SecretAck,
+};
 use androidtv_remote::proto::remote::{
     RemoteAppInfo, RemoteConfigure, RemoteDeviceInfo, RemoteImeKeyInject, RemoteMessage,
     RemotePingRequest, RemoteSetActive, RemoteSetVolumeLevel, RemoteStart,
 };
 use androidtv_remote::session::Volume;
 use rustls::pki_types::CertificateDer;
+use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
@@ -92,6 +98,35 @@ pub struct Record {
     pub pairing_connections: usize,
     /// Pairing requests the pairing port received: a client started a pairing.
     pub pairing_requests: usize,
+    /// Connections of the pairing port open now.
+    pub pairing_open: usize,
+    /// Pairings that ended with the right secret: the client's certificate is paired.
+    pub paired: usize,
+}
+
+/// What the pairing port does with a pairing request.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PairingMode {
+    /// Closes the connection: the TV never pairs. The default.
+    #[default]
+    Never,
+    /// Pairs as a TV does: shows a code ([`SimulatedTv::shown_code`]), accepts the secret of
+    /// that code and from then on accepts the client's certificate on the remote service.
+    Pairs,
+    /// Takes the request and never answers, as a TV with an old pairing dialog open.
+    Silent,
+}
+
+/// The state of the pairing port.
+#[derive(Debug, Default)]
+struct Pairing {
+    mode: PairingMode,
+    /// The next secret is answered with an error status.
+    refuse_next: bool,
+    /// The code shown now.
+    shown: Option<String>,
+    /// The random part of the next code.
+    nonce: u16,
 }
 
 /// What the TV reports to its sessions.
@@ -110,6 +145,13 @@ struct Shared {
     /// Every change closes the sessions that are open.
     close: watch::Sender<u64>,
     record: watch::Sender<Record>,
+    pairing: Mutex<Pairing>,
+    /// Every change closes the pairing connections that are open, as a dismissed dialog.
+    dismiss: watch::Sender<u64>,
+    /// The client certificates paired with the TV, as DER.
+    paired: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// The key of the TV's certificate, part of the pairing secret.
+    key: RsaPublicKey,
 }
 
 /// A TV on the loopback interface that serves by itself: the remote service and the pairing port,
@@ -119,7 +161,8 @@ struct Shared {
 /// [`reject`](Self::reject) them; it starts each session as a TV does, pings it every
 /// [`PING_INTERVAL`], reports power, app and volume, and records the keys and app links it
 /// receives. The pairing port accepts every client certificate and closes the connection when a
-/// pairing request arrives: it never pairs. Dropping the TV closes every connection.
+/// pairing request arrives: it never pairs, unless [`set_pairing`](Self::set_pairing) makes it
+/// pair. Dropping the TV closes every connection.
 pub struct SimulatedTv {
     certificate: TvCertificate,
     remote_port: u16,
@@ -147,6 +190,10 @@ impl SimulatedTv {
     /// If no loopback port can be bound.
     pub async fn start(config: TvConfig) -> Self {
         let certificate = TvCertificate::generate(&config.name, &config.mac);
+        let key = DeviceCertificate::parse(certificate.der())
+            .expect("the TV's own certificate")
+            .public_key;
+        let paired = Arc::new(Mutex::new(Vec::new()));
         let (record, _) = watch::channel(Record::default());
         let shared = Arc::new(Shared {
             reported: watch::channel(Reported {
@@ -158,6 +205,13 @@ impl SimulatedTv {
             close_after: Mutex::new(None),
             close: watch::channel(0).0,
             record,
+            pairing: Mutex::new(Pairing {
+                nonce: 0x12AB,
+                ..Pairing::default()
+            }),
+            dismiss: watch::channel(0).0,
+            paired: Arc::clone(&paired),
+            key,
             config,
         });
 
@@ -165,12 +219,15 @@ impl SimulatedTv {
         let counter = Arc::clone(&shared);
         let remote = TlsAcceptor::from(Arc::new(certificate.server_config(
             Arc::clone(&rejection),
+            paired,
             Box::new(move || counter.record.send_modify(|r| r.rejected += 1)),
         )));
         // The pairing port takes every client certificate, as on a TV.
-        let pairing = TlsAcceptor::from(Arc::new(
-            certificate.server_config(Arc::new(Mutex::new(None)), Box::new(|| {})),
-        ));
+        let pairing = TlsAcceptor::from(Arc::new(certificate.server_config(
+            Arc::new(Mutex::new(None)),
+            Arc::default(),
+            Box::new(|| {}),
+        )));
         let remote_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let pairing_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let remote_port = remote_listener.local_addr().expect("address").port();
@@ -278,6 +335,49 @@ impl SimulatedTv {
         self.shared
             .reported
             .send_modify(|r| r.volume = Some(volume));
+    }
+
+    /// What the pairing port does with the next pairing request.
+    pub fn set_pairing(&self, mode: PairingMode) {
+        self.pairing().mode = mode;
+    }
+
+    /// The pairing port takes pairing requests and never answers them.
+    pub fn silent_pairing(&self) {
+        self.set_pairing(PairingMode::Silent);
+    }
+
+    /// The code the TV shows now, while a pairing waits for it.
+    #[must_use]
+    pub fn shown_code(&self) -> Option<String> {
+        self.pairing().shown.clone()
+    }
+
+    /// The next secret a client sends is answered with an error status, as a TV that refuses
+    /// the code, and the connection is closed.
+    pub fn refuse_next_code(&self) {
+        self.pairing().refuse_next = true;
+    }
+
+    /// Closes the open pairing connections, as a user who dismisses the pairing dialog.
+    pub fn dismiss(&self) {
+        self.shared.dismiss.send_modify(|n| *n += 1);
+    }
+
+    /// Forgets every paired client certificate, as a user who removes the paired remotes.
+    pub fn forget_pairings(&self) {
+        self.shared
+            .paired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    fn pairing(&self) -> std::sync::MutexGuard<'_, Pairing> {
+        self.shared
+            .pairing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What happened so far.
@@ -546,29 +646,158 @@ fn record(shared: &Shared, message: RemoteMessage) {
     }
 }
 
-/// Serves one connection of the pairing port: counts it, and closes it when a pairing request
-/// arrives, as the TV does not pair.
+/// Counts an open pairing connection in the record while it lives, and takes the code off the
+/// screen when it ends.
+struct PairingOpen(Arc<Shared>);
+
+impl PairingOpen {
+    fn new(shared: &Arc<Shared>) -> Self {
+        shared.record.send_modify(|r| {
+            r.pairing_connections += 1;
+            r.pairing_open += 1;
+        });
+        Self(Arc::clone(shared))
+    }
+}
+
+impl Drop for PairingOpen {
+    fn drop(&mut self) {
+        self.0
+            .pairing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .shown = None;
+        self.0.record.send_modify(|r| r.pairing_open -= 1);
+    }
+}
+
+/// A message of the pairing protocol with version 2 and the status.
+fn polo(status: Status, message: OuterMessage) -> OuterMessage {
+    OuterMessage {
+        protocol_version: 2,
+        status: status as i32,
+        ..message
+    }
+}
+
+/// Serves one connection of the pairing port: counts it, and answers a pairing request as the
+/// [`PairingMode`] says: closes the connection, pairs, or stays silent. A dismissal closes it.
 async fn serve_pairing(
     shared: Arc<Shared>,
     stream: TlsStream<TcpStream>,
     mut close: watch::Receiver<u64>,
 ) {
-    shared.record.send_modify(|r| r.pairing_connections += 1);
+    let _open = PairingOpen::new(&shared);
+    let mut dismiss = shared.dismiss.subscribe();
+    // The client's certificate: its key is part of the secret, and it is paired at the end.
+    let client = stream
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(<[_]>::first)
+        .map(|der| der.as_ref().to_vec());
     let mut wire = Wire::<OuterMessage>::new(stream);
+    let mut secret = None;
     loop {
-        tokio::select! {
+        let message = tokio::select! {
             message = wire.next() => match message {
-                Some(Ok(message)) if message.pairing_request.is_some() => {
-                    shared.record.send_modify(|r| r.pairing_requests += 1);
-                    break;
-                }
-                Some(Ok(_)) => {}
+                Some(Ok(message)) => message,
                 None | Some(Err(_)) => break,
             },
             _ = close.changed() => break,
+            _ = dismiss.changed() => break,
+        };
+        let mode = shared
+            .pairing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .mode;
+        let answer = if message.pairing_request.is_some() {
+            shared.record.send_modify(|r| r.pairing_requests += 1);
+            match mode {
+                PairingMode::Never => break,
+                PairingMode::Silent => continue,
+                PairingMode::Pairs => OuterMessage {
+                    pairing_request_ack: Some(PairingRequestAck::default()),
+                    ..Default::default()
+                },
+            }
+        } else if mode != PairingMode::Pairs {
+            continue;
+        } else if message.options.is_some() {
+            OuterMessage {
+                options: Some(PoloOptions::default()),
+                ..Default::default()
+            }
+        } else if message.configuration.is_some() {
+            // The code is on the screen before the client learns that it is.
+            secret = client
+                .as_deref()
+                .and_then(|client| show_code(&shared, client));
+            OuterMessage {
+                configuration_ack: Some(ConfigurationAck::default()),
+                ..Default::default()
+            }
+        } else if let Some(sent) = message.secret {
+            let refuse = std::mem::take(
+                &mut shared
+                    .pairing
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .refuse_next,
+            );
+            if refuse || secret.as_deref() != Some(sent.secret.as_slice()) {
+                let status = if refuse {
+                    Status::Error
+                } else {
+                    Status::BadSecret
+                };
+                let _ = wire.send(polo(status, OuterMessage::default())).await;
+                break;
+            }
+            if let Some(client) = client.clone() {
+                shared
+                    .paired
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(client);
+            }
+            shared.record.send_modify(|r| r.paired += 1);
+            OuterMessage {
+                secret_ack: Some(SecretAck { secret: Vec::new() }),
+                ..Default::default()
+            }
+        } else {
+            continue;
+        };
+        if wire.send(polo(Status::Ok, answer)).await.is_err() {
+            break;
         }
     }
     close_wire(wire).await;
+}
+
+/// Shows a new code for the client with the certificate `client` (DER) and returns the secret
+/// that belongs to it; `None` if the certificate has no RSA key.
+fn show_code(shared: &Shared, client: &[u8]) -> Option<Vec<u8>> {
+    let client = DeviceCertificate::parse(&CertificateDer::from(client.to_vec()))
+        .ok()?
+        .public_key;
+    let mut pairing = shared
+        .pairing
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let nonce = pairing.nonce.to_be_bytes();
+    pairing.nonce = pairing.nonce.wrapping_add(0x0101);
+    let secret = Sha256::new()
+        .chain_update(&client.modulus)
+        .chain_update(&client.exponent)
+        .chain_update(&shared.key.modulus)
+        .chain_update(&shared.key.exponent)
+        .chain_update(nonce)
+        .finalize();
+    pairing.shown = Some(format!("{:02X}{:02X}{:02X}", secret[0], nonce[0], nonce[1]));
+    Some(secret.to_vec())
 }
 
 /// Closes a connection with a TLS close, or drops it if the client does not take it in time.
