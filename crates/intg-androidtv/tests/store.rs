@@ -106,6 +106,9 @@ fn tv(members: Value, identity: Option<(Value, Value)>) -> Value {
         "volume_step": 10,
         "internet_metadata": false,
         "voice": false,
+        // An imported TV has the default long-press duration (design D15 of the change
+        // remote-entity).
+        "long_press_ms": 800,
     });
     let object = tv.as_object_mut().expect("an object");
     for (name, value) in members.as_object().expect("an object") {

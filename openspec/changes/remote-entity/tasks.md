@@ -58,9 +58,9 @@ checks of holds and of commands of both entities.
 
 ## 5. The long-press duration in the stored TV
 
-- [ ] 5.1 Add the member `long_press_ms` to M3b's record (design D15): default 800, a value outside 500–3000 read as 800 in the own file, a backup and a restore, 800 for a TV imported from the Python driver, reported by `Tv::changed` under `entities`; verify with unit tests: a record without the member reads 800; 1500 is kept through a write, a backup and a restore; 4000 and 100 read as 800; an older record with an unknown member keeps it next to the new one.
-- [ ] 5.2 Pass the duration to M3c's planning of `LONG` actions (design D4 item 6) if M3c does not take it from the record already; verify with an M3c test that a media-player command mapped to `LONG` lasts 1500 ms for a TV with 1500.
-- [ ] 5.3 Ask M4 (or, if M4 is merged, add to its expert page) the field "long-press duration", 500–3000 ms, refused out of range on the same page (`driver-setup` delta); verify the field and its refusal with M4's `SetupScript` test, or record the hand-over in M4's plan.
+- [x] 5.1 Add the member `long_press_ms` to M3b's record (design D15): default 800, a value outside 500–3000 read as 800 in the own file, a backup and a restore, 800 for a TV imported from the Python driver, reported by `Tv::changed` under `entities`; verify with unit tests: a record without the member reads 800; 1500 is kept through a write, a backup and a restore; 4000 and 100 read as 800; an older record with an unknown member keeps it next to the new one.
+- [x] 5.2 Pass the duration to M3c's planning of `LONG` actions (design D4 item 6) if M3c does not take it from the record already; verify with an M3c test that a media-player command mapped to `LONG` lasts 1500 ms for a TV with 1500.
+- [x] 5.3 Ask M4 (or, if M4 is merged, add to its expert page) the field "long-press duration", 500–3000 ms, refused out of range on the same page (`driver-setup` delta); verify the field and its refusal with M4's `SetupScript` test, or record the hand-over in M4's plan.
 
 ## 6. The remote entity (needs SDK #170)
 

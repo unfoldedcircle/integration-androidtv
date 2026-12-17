@@ -47,7 +47,7 @@ pub struct EntityConfig {
     pub profile: Arc<Profile>,
     /// The TV's options.
     pub options: Options,
-    /// How long a `LONG` action holds its key. M3d fills it from the record.
+    /// How long a `LONG` action holds its key: the TV's long-press duration.
     pub long_press: Duration,
 }
 

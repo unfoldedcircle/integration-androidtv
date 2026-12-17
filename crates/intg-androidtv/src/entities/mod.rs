@@ -24,7 +24,6 @@ use ucr_integration::DeviceHandle;
 use ucr_integration::entity::{EntityHandle, MediaPlayer};
 
 use self::media_player::{EntityConfig, MediaPlayerHandler, MediaPlayerView, definition, updater};
-use self::plan::LONG_PRESS_DEFAULT;
 use self::state::PlayerState;
 use crate::apps::Apps;
 use crate::device::commands::DeviceCommands;
@@ -56,9 +55,14 @@ impl MediaPlayers {
             name: tv.name().to_owned(),
             profile: self.profiles.select(tv.manufacturer(), tv.model()),
             options: *tv.options(),
-            long_press: LONG_PRESS_DEFAULT,
+            long_press: long_press(tv),
         }
     }
+}
+
+/// The long-press duration of `tv` (design D15 of the change remote-entity).
+fn long_press(tv: &Tv) -> std::time::Duration {
+    std::time::Duration::from_millis(u64::from(tv.options().long_press_ms()))
 }
 
 /// What the hooks keep for one TV.
@@ -250,5 +254,47 @@ mod tests {
             json!(["APPS", "APP_SWITCHER"])
         );
         hooks.removed(entities, &device, &tv).await;
+    }
+
+    #[test]
+    fn a_long_action_lasts_the_long_press_duration_of_the_tv() {
+        use androidtv_remote::keycode::Direction;
+
+        use crate::device::commands::{Command, Step};
+        use crate::entities::plan::plan;
+        use crate::entities::resolve::resolve;
+
+        let hooks = MediaPlayers::new(
+            Profiles::new(vec![shipped("Google_Chromecast.json")]),
+            Apps::built_in(),
+        );
+        let mut tv = Tv::new("0A1B2C3D4E01");
+        tv.set_manufacturer("Google");
+        tv.set_model("Chromecast");
+        let wait_of = |tv: &Tv| {
+            let config = hooks.config(tv);
+            let resolved = resolve(&config.profile, "context_menu").expect("resolved");
+            let state = PlayerState::new(Vec::<String>::new());
+            plan(resolved, &state, config.long_press).steps().to_vec()
+        };
+        let center = |direction| {
+            Step::Send(Command::Key {
+                key: "DPAD_CENTER".parse().expect("a key"),
+                direction,
+            })
+        };
+        assert_eq!(
+            wait_of(&tv)[1],
+            Step::Wait(std::time::Duration::from_millis(800))
+        );
+        tv.options_mut().set_long_press_ms(1500);
+        assert_eq!(
+            wait_of(&tv),
+            [
+                center(Direction::StartLong),
+                Step::Wait(std::time::Duration::from_millis(1500)),
+                center(Direction::EndLong)
+            ]
+        );
     }
 }
