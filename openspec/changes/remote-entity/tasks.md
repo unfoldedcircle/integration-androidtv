@@ -31,11 +31,22 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 
 ## 2. The sequencer (pure)
 
+M3c (`media-player`, design D7) builds the core of the sequencer before this change: `Command::Run`,
+`Run` (through `Run::new`), `Step::{Send, Wait, Check}`, `AnswerWhen::Done`, one active run in
+arrival order with at most 8 waiting, `submit`, `sent`, `tick`, `abandoned`, `connection_ended`,
+the held key of a `LONG` or `BEGIN` and its `release()`, with their table and property tests and the
+import test in `tests/machine_has_no_io.rs`. The tasks of this phase add what M3c's design D7 lists
+under "What M3d adds"; a check M3c's tests already cover is not repeated.
+
 - [ ] 2.1 Add `Command::Run(Run)`, `Command::Hold(Run)` and `Command::Release(EntityId)` with `Run`, `Step`, `AnswerWhen` and `SameKey` to `src/device/commands.rs` (design D6, D7); verify `cargo doc --no-deps -p intg-androidtv` builds without warnings and the existing command tests pass unchanged.
 - [ ] 2.2 Create `src/device/sequencer.rs` with the sequencer of design D7 (submit, hold, release, sent, tick, abandoned, connection ended, release at stop, deadline; one active run, at most 8 waiting); verify with table tests over events and times: arrival order; `Started` answered after the first step and `Done` after the last; a failed step ends the run and answers it if not answered; reset by an identical `send_cmd` keeps the pace and releases a held key first; another command waits behind a planned run; `release` during a hold sends `EndLong`; another command of the TV during a hold sends `EndLong` first; `release` before the hold's `StartLong` was sent drops it; `release` without a hold drops the rest of the entity's run and does nothing when nothing runs; nothing sent after `connection_ended`; an abandoned waiting run is never sent; the ninth waiting run is answered `Busy`.
 - [ ] 2.3 Add property tests (`proptest`) of the sequencer over random runs, holds, releases, results and time steps: never two steps in flight; every `StartLong` followed by its `EndLong` or a connection end; every hold ended by its `release`, another command or a connection end; no step of a run after its connection ended; no key of a planned run held longer than 8 s plus one tick; `deadline()` never in the past after an event; add `tests/sequencer_has_no_io.rs` (no Tokio, no SDK); verify both pass.
 
 ## 3. The sequencer in the device task
+
+M3c routes every command through the sequencer in the task and sends the release before a close
+(its design D7, tasks 6.1 to 6.3). This phase adds the routing of `Hold` and `Release` and the
+checks of holds and of commands of both entities.
 
 - [ ] 3.1 Route every command of `src/device/task.rs` through the sequencer, its `Send` effects to the machine as `Command { id }`, its deadline into the task's `select!`; watch the replies of waiting runs and feed `abandoned`; in the executor of `Stop` for the session's generation, send the sequencer's release first, at most 1 s (design D7); verify the M3a test that every `Effect` is executed still passes and a new one that every sequencer effect is executed.
 - [ ] 3.2 Add to `tests/device_task.rs`, with the scripted network and paused time: the steps of a run reach the session at the planned times; a media-player key sent during a remote run arrives after its last step, and during a hold after the hold's `END_LONG`; `enter_standby` during a hold sends `END_LONG` before the session is closed; removal and `stop()` during a hold do the same within the 2 s shutdown bound; a lost connection during a sequence sends nothing more, also after the reconnect; a waiting command whose reply was dropped is not sent.
