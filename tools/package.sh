@@ -40,7 +40,7 @@ packed_id=$(tar -xOzf "$out/$archive" ./driver.json | jq -r .driver_id)
 packed_version=$(tar -xOzf "$out/$archive" ./driver.json | jq -r .version)
 [ "$packed_id" = "$id" ] || { echo "driver_id is $packed_id, not $id, in the archive" >&2; exit 1; }
 [ "$packed_version" = "$version" ] || { echo "version is $packed_version, not $version, in the archive" >&2; exit 1; }
-for f in ./bin/driver ./driver.json ./LICENSE ./THIRD-PARTY-LICENSES.md ./version.txt ./config/profiles/default.json; do
+for f in ./bin/driver ./driver.json ./LICENSE ./THIRD-PARTY-LICENSES.md ./version.txt ./config/profiles/default.json ./config/apps.json; do
     tar -tzf "$out/$archive" | grep -qx "$f" || { echo "$f missing in the archive" >&2; exit 1; }
 done
 echo "$out/$archive"
