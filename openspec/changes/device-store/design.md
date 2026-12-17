@@ -464,9 +464,9 @@ Each fixture test copies the directory to a fresh temporary directory (a small h
 SDK's `TestDir`, no new dependency), runs `TvStore::open`, compares the records, checks that each
 identity loads, and checks that every Python file is byte for byte unchanged and the only new
 file is `devices.json` (mode `0600`). A second `open` checks "Second start", "All TVs removed"
-and "Damaged own configuration". One test connects with an imported identity to the protocol
-crate's simulated TV, if M2's test support exposes it to other crates; otherwise the protocol
-crate's own test of the Python identity covers the key form.
+and "Damaged own configuration". One test connects with an identity imported from
+`v0.10-voice` to the simulated TV of the workspace crate `fake-tv` (`SimulatedTv`), which M2's
+test support became; the session becomes ready without a pairing.
 
 `tests/backup.rs` drives the SDK's standard flow with `SetupScript` and a test `DeviceSetup`
 that only stores: backup of two TVs with identities, restore of that text, restore of a text
