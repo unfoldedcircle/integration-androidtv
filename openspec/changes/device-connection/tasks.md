@@ -26,11 +26,11 @@ relative to `crates/intg-androidtv/` unless stated.
 
 ## 1. A request handle on the session (protocol crate)
 
-- [ ] 1.1 Add `Session::requests()` returning a cloneable handle with `key` and `launch_app` over the session's existing command queue (design D10); requests after the session ended fail as they do on `Session`; verify with tests against the simulated TV: a key sent through a clone arrives while another future waits on `closed()`, and a request through a clone after the TV closed the connection returns a lost connection.
+- [x] 1.1 Add `Session::requests()` returning a cloneable handle with `key` and `launch_app` over the session's existing command queue (design D10); requests after the session ended fail as they do on `Session`; verify with tests against the simulated TV: a key sent through a clone arrives while another future waits on `closed()`, and a request through a clone after the TV closed the connection returns a lost connection.
 
 ## 2. The simulated TV as a test crate
 
-- [ ] 2.1 Move the simulated TV out of `crates/androidtv-remote/tests/fake_tv.rs` into a new workspace crate `crates/fake-tv` (`publish = false`, development use only, MPL-2.0 headers): the remote service (accept, reject the identity with a chosen alert, close after a time, report power, app and volume, record received keys and app links) and the pairing port (present a certificate with a chosen name and MAC); the protocol crate's tests use it as a development dependency; verify every existing test of `cargo test --locked -p androidtv-remote --test fake_tv` passes unchanged in what it checks.
+- [x] 2.1 Move the simulated TV out of `crates/androidtv-remote/tests/fake_tv.rs` into a new workspace crate `crates/fake-tv` (`publish = false`, development use only, MPL-2.0 headers): the remote service (accept, reject the identity with a chosen alert, close after a time, report power, app and volume, record received keys and app links) and the pairing port (present a certificate with a chosen name and MAC); the protocol crate's tests use it as a development dependency; verify every existing test of `cargo test --locked -p androidtv-remote --test fake_tv` passes unchanged in what it checks.
 
 ## 3. The machine: remote connection and retry policy
 
