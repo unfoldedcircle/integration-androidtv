@@ -1,0 +1,342 @@
+# Spec Delta
+
+## Purpose
+
+A configured TV also appears on the Remote as a remote entity, next to its media-player entity.
+It sends the keys of the TV by name, repeats them at a pace, holds them as a native long press,
+and proposes a button mapping and pages that the user can change on the Remote.
+
+## ADDED Requirements
+
+### Requirement: Every configured TV has one remote entity
+
+The driver SHALL offer one remote entity for every configured TV, without a setup option, for a
+TV added in the setup as for one imported from the Python driver. Its identifier SHALL be
+`remote.` followed by the identifier of the TV. Its name SHALL be the name of the TV with the text
+for "Remote" in the language of the Remote, in English ` Remote` after the name.
+
+#### Scenario: Entity of a configured TV
+
+- **GIVEN** a configured TV with the identifier `0123456789ab` and the name `Living room`
+- **WHEN** the Remote asks for the available entities
+- **THEN** the list holds a remote entity `remote.0123456789ab` whose English name is `Living room Remote`
+- **AND** the media-player entity `0123456789ab` is listed as before
+
+#### Scenario: Upgrade from the Python driver
+
+- **GIVEN** a Remote with activities that use the media-player entity of an imported TV
+- **WHEN** the driver is upgraded
+- **THEN** the remote entity of the TV is available and not configured on the Remote
+- **AND** the activities work without a change
+
+#### Scenario: No option in the setup
+
+- **WHEN** a user adds a TV in the advanced setup
+- **THEN** no option for the remote entity is offered, and the TV has a remote entity
+
+### Requirement: The remote entity can switch the TV
+
+The remote entity SHALL have the features `send_cmd`, `on_off` and `toggle`. The commands `on`,
+`off` and `toggle` SHALL be carried out and answered as the same commands of the media-player
+entity of the TV, as the `power-and-volume` capability defines.
+
+#### Scenario: On while on
+
+- **GIVEN** the TV reports that it is on
+- **WHEN** the Remote sends `on` to the remote entity
+- **THEN** nothing is sent and the result is "ok"
+
+#### Scenario: Toggle
+
+- **WHEN** the Remote sends `toggle` to the remote entity of a connected TV
+- **THEN** one short press of the power key is sent
+
+### Requirement: The state of the remote entity follows the TV
+
+The state of the remote entity SHALL be `OFF` while the media-player entity of the TV is `OFF`,
+`UNAVAILABLE` while it is `UNAVAILABLE`, `UNKNOWN` while it is `UNKNOWN`, and `ON` in every other
+state. It SHALL change when the state of the media-player entity changes, and only then.
+
+#### Scenario: TV plays
+
+- **GIVEN** the media-player entity is `PLAYING`
+- **WHEN** the Remote reads the remote entity
+- **THEN** its state is `ON`
+
+#### Scenario: Screensaver
+
+- **WHEN** the media-player entity changes from `PLAYING` to `STANDBY`
+- **THEN** the remote entity stays `ON` and no change is sent for it
+
+#### Scenario: Connection lost
+
+- **WHEN** the entities of the TV become unavailable
+- **THEN** the remote entity is `UNAVAILABLE` too
+
+### Requirement: The remote entity offers the keys of the TV as simple commands
+
+The simple commands of the remote entity SHALL be the names of the media-player commands of the
+built-in mapping of the `command-mapping` capability in upper case, `DIGIT_0` to `DIGIT_9`, and
+the simple commands of the device profile of the TV. The commands `on`, `off` and `toggle` SHALL
+NOT be simple commands.
+
+#### Scenario: SHIELD
+
+- **GIVEN** a TV that uses the NVIDIA SHIELD profile
+- **WHEN** the Remote asks for the available entities
+- **THEN** the simple commands of its remote entity include `CURSOR_UP`, `PLAY_PAUSE`, `VOLUME_UP`, `DIGIT_5`, `APPS` and `APP_SWITCHER`
+
+#### Scenario: Default profile
+
+- **GIVEN** a TV that uses the shipped default profile
+- **WHEN** the Remote asks for the available entities
+- **THEN** the simple commands of its remote entity include `HOME_LONG` and `KEYCODE_A`
+
+### Requirement: A remote command does what the media-player command does
+
+The driver SHALL resolve a command name of `send_cmd` and `send_cmd_sequence` in this order: an
+entry of the profile with exactly that name; a media-player command of that name in any case,
+carried out as that command of the media-player entity; a `KEYCODE_` name; a key code number.
+A name that none of these resolves SHALL be answered "bad request".
+
+#### Scenario: The profile entry of a media-player command applies
+
+- **GIVEN** a TV that uses the Chromecast with Google TV profile, which maps `context_menu` to a long press of `DPAD_CENTER`
+- **WHEN** the Remote sends `send_cmd` with `command: "CONTEXT_MENU"`
+- **THEN** a long press of `KEYCODE_DPAD_CENTER` is sent
+
+#### Scenario: Built-in mapping in upper case
+
+- **WHEN** the Remote sends `send_cmd` with `command: "CURSOR_UP"`
+- **THEN** one short press of `KEYCODE_DPAD_UP` is sent
+
+#### Scenario: Volume through Google Cast
+
+- **GIVEN** a TV with the options "Google Cast media information" and "Google Cast volume" and a Google Cast connection
+- **WHEN** the Remote sends `send_cmd` with `command: "VOLUME_UP"`
+- **THEN** the volume is raised through Google Cast by the volume step, as for `volume_up` of the media-player entity
+
+#### Scenario: Key code number
+
+- **WHEN** the Remote sends `send_cmd` with `command: "243"`
+- **THEN** one short press of the key with the code 243 is sent
+
+#### Scenario: Unknown name
+
+- **WHEN** the Remote sends `send_cmd` with `command: "MAKE_COFFEE"`
+- **THEN** the result is "bad request" and nothing is sent
+
+### Requirement: A command is checked before anything is sent
+
+The driver SHALL resolve every name of a `send_cmd_sequence` before it sends anything. When one
+name cannot be resolved, the driver SHALL answer "bad request" and SHALL NOT send any of the
+others.
+
+#### Scenario: One unknown name in a sequence
+
+- **WHEN** the Remote sends `send_cmd_sequence` with `sequence: ["HOME", "MAKE_COFFEE", "CURSOR_ENTER"]`
+- **THEN** the result is "bad request"
+- **AND** `KEYCODE_HOME` is not sent
+
+### Requirement: Repetitions and sequences keep a pause
+
+The driver SHALL send a command `repeat` times, and a sequence `repeat` times as a whole, in its
+order. Between two consecutive commands it SHALL wait the `delay` the Remote gives, measured from
+the end of one to the start of the next, or 200 milliseconds when the Remote gives none. A
+`repeat` of 0 or a missing one SHALL mean once.
+
+#### Scenario: Repeated command
+
+- **WHEN** the Remote sends `send_cmd` with `command: "VOLUME_DOWN"` and `repeat: 3`
+- **THEN** three short presses of the volume-down key are sent, 200 milliseconds apart
+
+#### Scenario: Repeated sequence
+
+- **WHEN** the Remote sends `send_cmd_sequence` with `sequence: ["CURSOR_DOWN", "CURSOR_ENTER"]`, `repeat: 2` and `delay: 500`
+- **THEN** down, enter, down, enter are sent in this order, 500 milliseconds apart
+
+### Requirement: A held command is a native long press
+
+For a command with a `hold` time that resolves to one short key press, the driver SHALL send the
+start of a long press of that key and its end when the hold time is over, not a series of short
+presses. For a command that resolves to anything else, the driver SHALL carry it out as without a
+`hold` time.
+
+#### Scenario: Hold the enter key
+
+- **WHEN** the Remote sends `send_cmd` with `command: "CURSOR_ENTER"` and `hold: 1000`
+- **THEN** the start of a long press of `KEYCODE_DPAD_CENTER` is sent
+- **AND** its end is sent one second later
+
+#### Scenario: Repeated hold
+
+- **WHEN** the Remote sends `send_cmd` with `command: "CURSOR_RIGHT"`, `repeat: 2`, `hold: 500` and `delay: 300`
+- **THEN** a long press of half a second is sent, then after 300 milliseconds a second one
+
+#### Scenario: A profile action is not held
+
+- **GIVEN** the profile maps `HOME_LONG` to key `HOME` with action `LONG`
+- **WHEN** the Remote sends `send_cmd` with `command: "HOME_LONG"` and `hold: 3000`
+- **THEN** a long press of `KEYCODE_HOME` of 0.8 seconds is sent
+
+### Requirement: A remote command is bounded
+
+The driver SHALL answer "bad request" and send nothing for a `send_cmd_sequence` with more than
+50 names, for a command that would send more than 100 key presses, and for a command whose hold
+times and pauses add up to more than 8 seconds.
+
+#### Scenario: Too long
+
+- **WHEN** the Remote sends `send_cmd` with `command: "VOLUME_DOWN"` and `repeat: 50` without a delay
+- **THEN** the result is "bad request", since the pauses add up to 9.8 seconds, and nothing is sent
+
+#### Scenario: Shorter pause
+
+- **WHEN** the Remote sends `send_cmd` with `command: "VOLUME_DOWN"`, `repeat: 50` and `delay: 100`
+- **THEN** 50 presses are sent within 4.9 seconds
+
+#### Scenario: Too many presses
+
+- **WHEN** the Remote sends `send_cmd_sequence` with 30 names and `repeat: 4` and `delay: 0`
+- **THEN** the result is "bad request" and nothing is sent
+
+### Requirement: A remote command is answered when it has started
+
+The driver SHALL answer `send_cmd` and `send_cmd_sequence` with "ok" once the first key press
+of the command was handed to the connection to the TV, and carry out the rest afterwards. It
+SHALL answer "service unavailable" and "conflict" as the `command-mapping` capability defines
+when the first key press cannot be sent. A failure after the first press SHALL end the command.
+
+#### Scenario: Long command
+
+- **GIVEN** a connected TV
+- **WHEN** the Remote sends `send_cmd` with `command: "CURSOR_DOWN"`, `repeat: 10` and `delay: 500`
+- **THEN** the result "ok" arrives before the second press is sent
+
+#### Scenario: Not connected
+
+- **GIVEN** the connection to the TV is being established
+- **WHEN** the Remote sends `send_cmd` with `command: "HOME"`
+- **THEN** the result is "service unavailable" and the key is not sent once the connection is back
+
+### Requirement: The commands of a TV are sent in the order they arrive
+
+The driver SHALL send the commands of all entities of a TV in the order they arrive. A command
+that arrives while a remote command is carried out SHALL be sent after the last key press of that
+command, unless it replaces it. A waiting command the Remote no longer waits for SHALL NOT be
+sent.
+
+#### Scenario: Media-player command during a repetition
+
+- **GIVEN** the remote entity carries out `VOLUME_DOWN` with `repeat: 5`
+- **WHEN** the Remote sends `cursor_up` to the media-player entity of the same TV
+- **THEN** `KEYCODE_DPAD_UP` is sent after the fifth volume-down press
+
+#### Scenario: A sequence after a sequence
+
+- **WHEN** the Remote sends two `send_cmd_sequence` commands one right after the other
+- **THEN** every key of the first is sent before the first key of the second
+
+### Requirement: The same command again replaces what is left of it
+
+When a `send_cmd` arrives while a `send_cmd` with the same command name and the same `hold` time
+is carried out, the driver SHALL drop what is left of the earlier one and carry out the new one
+at the pace of the earlier one, without a burst of presses.
+
+#### Scenario: A held volume button
+
+- **GIVEN** the Remote sends `send_cmd` with `command: "VOLUME_DOWN"` and `repeat: 4` again and again while a button is held
+- **WHEN** the user lets the button go
+- **THEN** no volume-down press is sent later than 0.8 seconds after the last of these commands arrived
+
+#### Scenario: Another command does not replace
+
+- **GIVEN** the remote entity carries out `VOLUME_DOWN` with `repeat: 4`
+- **WHEN** the Remote sends `send_cmd` with `command: "VOLUME_UP"`
+- **THEN** the four volume-down presses are sent first, then volume up
+
+### Requirement: A started long press is always ended
+
+When a command that holds a key is ended before its hold time is over, because no Remote uses the
+TV any longer, the TV is removed or the driver stops, the driver SHALL send the end of the long
+press before it closes the connection. A key SHALL NOT be held after the end of a command.
+
+#### Scenario: The Remote enters standby during a hold
+
+- **GIVEN** the remote entity holds `CURSOR_ENTER` for 5 seconds
+- **WHEN** the only Remote enters standby after one second
+- **THEN** the end of the long press is sent, then the connection is closed
+
+#### Scenario: The driver stops during a hold
+
+- **GIVEN** the remote entity holds a key
+- **WHEN** the driver is asked to stop
+- **THEN** the end of the long press is sent before the driver ends
+
+### Requirement: A remote command does not outlive the connection
+
+When the connection to the TV ends while a remote command is carried out, the driver SHALL send
+nothing more of it, also not after the connection is back.
+
+#### Scenario: Connection lost during a sequence
+
+- **GIVEN** the remote entity carries out a sequence of five commands
+- **WHEN** the connection is lost after the second
+- **THEN** the other three are not sent, neither now nor after the reconnection
+
+### Requirement: The remote entity proposes a button mapping
+
+The remote entity SHALL propose the button mapping of the table below for the physical buttons
+of the Remote. It SHALL NOT map the voice button. A "held" command is sent with a hold time of
+one second.
+
+#### Scenario: Buttons
+
+- **WHEN** the Remote reads the options of the remote entity
+- **THEN** the button mapping is
+
+| Button | Short press | Long press |
+|---|---|---|
+| `BACK` | `BACK` | — |
+| `HOME` | `HOME` | `HOME` held |
+| `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT` | `CURSOR_UP`, `CURSOR_DOWN`, `CURSOR_LEFT`, `CURSOR_RIGHT` | — |
+| `DPAD_MIDDLE` | `CURSOR_ENTER` | `CURSOR_ENTER` held |
+| `VOLUME_UP`, `VOLUME_DOWN` | `VOLUME_UP`, `VOLUME_DOWN` | — |
+| `MUTE` | `MUTE_TOGGLE` | — |
+| `CHANNEL_UP`, `CHANNEL_DOWN` | `CHANNEL_UP`, `CHANNEL_DOWN` | — |
+| `PREV` | `PREVIOUS` | `REWIND` |
+| `PLAY` | `PLAY_PAUSE` | — |
+| `NEXT` | `NEXT` | `FAST_FORWARD` |
+| `STOP` | `STOP` | — |
+| `RECORD` | `RECORD` | — |
+| `MENU` | `CONTEXT_MENU` | — |
+| `RED`, `GREEN`, `YELLOW`, `BLUE` | `FUNCTION_RED`, `FUNCTION_GREEN`, `FUNCTION_YELLOW`, `FUNCTION_BLUE` | — |
+| `POWER` | `toggle` | — |
+
+### Requirement: The remote entity proposes pages without words
+
+The remote entity SHALL propose two pages: one with icon buttons for commands that have no
+physical button, among them `SETTINGS`, `SEARCH` and `INFO`, and one with the digits 1 to 9 and 0
+that send `DIGIT_1` to `DIGIT_9` and `DIGIT_0`. The buttons of the pages SHALL show icons or
+digits only, because the Remote takes one text for every language.
+
+#### Scenario: Numbers
+
+- **WHEN** the user presses the button `7` on the numbers page
+- **THEN** one short press of `KEYCODE_7` is sent
+
+#### Scenario: Functions
+
+- **WHEN** the Remote reads the options of the remote entity
+- **THEN** a page holds icon buttons for `SETTINGS`, `SEARCH` and `INFO`, and no button with a word on it
+
+### Requirement: The press mode of a held button is not offered
+
+The driver SHALL answer the command `stop_send` of the remote entity with "not implemented". A
+`send_cmd` SHALL be carried out with its `repeat`, `delay` and `hold`, whatever other parameters
+it has.
+
+#### Scenario: Stop sending
+
+- **WHEN** the Remote sends `stop_send` to the remote entity
+- **THEN** the result is "not implemented" and nothing is sent

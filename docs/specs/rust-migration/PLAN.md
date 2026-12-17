@@ -173,7 +173,8 @@ own migration change.
 Each is one OpenSpec change (proposal → spec deltas → design → ADR review → tasks) and
 one or a few PRs. Order is by dependency; M5–M7 are independent of each other. M3 is split in three
 (decided 2026-12-17): M3b and M3a first, then M3c; M6a (the Cast client crate) needs no driver and
-can run in parallel.
+can run in parallel. M3d, a remote entity per TV, was added by the maintainers on 2026-12-17; it
+follows M3c.
 
 | Change | Content | Spec impact |
 |---|---|---|
@@ -182,6 +183,7 @@ can run in parallel.
 | **M3a** `device-connection` | The device task with the connection state machine of ADR 0003 on the SDK's device lifecycle: connecting and retrying, the end reasons of the protocol crate, the mark "needs pairing", the search for a new address, the availability of the entities | `connection-lifecycle` (none if parity) |
 | **M3b** `device-store` | The stored TVs with their client identities (D-DC-1) in the SDK's device store; the one-time import of `config.json` and the PEM files, the files left unchanged; a damaged configuration kept apart (D-DC-8) | `device-configuration` (none if parity) |
 | **M3c** `media-player` | The media-player entity, profiles and command mapping, power, key volume, app launching and sources | `media-player-entity`, `command-mapping`, `power-and-volume`, `app-launching` (none if parity) |
+| **M3d** `remote-entity` | A remote entity per TV next to the media-player entity (decided 2026-12-17): the TV's keys as simple commands through M3c's command mapping, repeat and delay, `hold` as the protocol's native long press (#91), a default button mapping and pages; the commands of a TV sequenced in its device task (PR 90, #98) | `remote-entity` ADDED |
 | **M4** `setup-flow` | Discovery, manual address, PIN pairing, reconfigure, per-device options, auth-error re-pairing, translations via SDK catalog (#9) | `driver-setup` MODIFIED; backup/restore ADDED (does not exist today) |
 | **M5** `voice` | Voice-assistant entity and transport | per S5 |
 | **M6a** `cast-client` | The own passive Google Cast client of ADR 0004 as a crate of its own, with its parent `pychromecast` (ADR 0008) | new protocol capability if needed |
@@ -257,7 +259,7 @@ Then: release, with Python kept on a maintenance branch for one release cycle as
 | Every foreground app reported as PLAYING; raw un-normalised key volume | Decide per item in Stage 2; both are user-visible |
 | Command before wake (#108) | Decide in S2 |
 | Setup strings not translatable (#9) | Fix in M4 via SDK catalog |
-| Remote entity / press-and-hold (PR 90, #91, #98), ADB (#49, PR 77), user-editable app list (#50), text input (#163) | Out of scope for the migration; backlog after cutover |
+| ADB (#49, PR 77), user-editable app list (#50), text input (#163) | Out of scope for the migration; backlog after cutover. The remote entity and press-and-hold (PR 90, #91, #98) were taken into the migration on 2026-12-17 as M3d; the press mode of the Integration API draft waits for the API. |
 | HDMI input "test function" | Keep as is or drop; decide in Stage 2 |
 
 ## 8a. Decisions taken (2026-12-15)
