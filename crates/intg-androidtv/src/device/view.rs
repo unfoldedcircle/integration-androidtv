@@ -5,8 +5,8 @@
 //! configured TVs change, keeps what they return for each TV, and gives each TV's task the
 //! [`TvView`] the hooks make from it. The task tells the view, in order, what the
 //! connection learns: a session is ready, the TV reported a change, the session ended, or it was
-//! closed because nobody uses the TV; and what Google Cast reports, or that it was lost. What a Remote sees when it subscribes is the SDK's: it keeps
-//! the attributes of the entities.
+//! closed because nobody uses the TV; and what Google Cast reports, or that it was lost. What a
+//! Remote sees when it subscribes is the SDK's: it keeps the attributes of the entities.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.

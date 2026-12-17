@@ -12,8 +12,8 @@
 //! end of the session, the Google Cast attempt with the snapshots and the end of its session
 //! (design D2 of the change cast-media-info), the identifications and the search, the commands of
 //! the entities, the results of the steps, the replies nobody waits for, and the deadlines of the
-//! machine and the sequencer. It ends when the registry closes the stored TV's channel, when the SDK stops the
-//! device, or when the SDK cannot be told the connection any more.
+//! machine and the sequencer. It ends when the registry closes the stored TV's channel, when the
+//! SDK stops the device, or when the SDK cannot be told the connection any more.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -1283,16 +1283,20 @@ async fn attempt_cast<C>(
 /// The next snapshot or the end of the Google Cast session, snapshots first; waits forever
 /// without one.
 async fn heard_cast<C: CastSession>(slot: &mut Option<CastLive<C>>) -> Heard<google_cast::Error> {
-    let Some(live) = slot else {
+    let Some(CastLive {
+        generation,
+        session,
+        state,
+        ..
+    }) = slot
+    else {
         return std::future::pending().await;
     };
-    let generation = live.generation;
-    let session = live.session.clone();
     tokio::select! {
         biased;
         // An error: the client's task has ended, and its end follows.
-        Ok(()) = live.state.changed() => Heard::Report(generation),
-        reason = session.closed() => Heard::Ended(generation, reason),
+        Ok(()) = state.changed() => Heard::Report(*generation),
+        reason = session.closed() => Heard::Ended(*generation, reason),
     }
 }
 
