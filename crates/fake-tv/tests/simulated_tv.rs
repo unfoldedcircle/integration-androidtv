@@ -382,3 +382,42 @@ async fn a_code_dismissed_at_once_ends_the_pairing() {
         "{dismissed:?}"
     );
 }
+
+#[tokio::test]
+async fn a_tv_with_google_cast_answers_on_both_ports_at_one_address() {
+    use google_cast::api::{CastConnector, TlsConnector};
+
+    let plain = SimulatedTv::start(TvConfig::default()).await;
+    assert!(plain.cast().is_none());
+    assert_eq!(plain.cast_port(), None);
+
+    let tv = SimulatedTv::start(TvConfig {
+        cast: true,
+        ..TvConfig::default()
+    })
+    .await;
+    let cast = tv.cast().expect("Google Cast");
+    assert_eq!(cast.address(), tv.address());
+    let port = tv.cast_port().expect("a Cast port");
+    assert_ne!(port, tv.remote_port());
+    assert_ne!(port, tv.pairing_port());
+    cast.set_app(Some(fake_tv::CastApp::new("CC1AD845", "Video", "s1")));
+
+    let identity = identity();
+    let session = connect(&tv, &identity).await.expect("the remote service");
+    let tls = tls::config_without_identity().expect("a TLS configuration");
+    let connector = TlsConnector {
+        port,
+        ..TlsConnector::new(std::sync::Arc::new(tls))
+    };
+    let address = tv.address().parse().expect("an address");
+    let client = connector.connect(address).await.expect("Google Cast");
+    let app = client.state().borrow().receiver.clone().and_then(|r| r.app);
+    assert_eq!(
+        app.and_then(|app| app.display_name).as_deref(),
+        Some("Video")
+    );
+    assert_eq!(cast.record().open, 1);
+    assert_eq!(tv.record().open, 1);
+    drop(session);
+}

@@ -26,6 +26,7 @@ use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
+use crate::cast::SimulatedCast;
 use crate::{DEFAULT_MAC, DEFAULT_NAME, Rejection, TV_FEATURES, TvCertificate, Wire};
 
 /// How often the TV pings an open session, as a real TV does. The client answers; its idle limit
@@ -55,10 +56,13 @@ pub struct TvConfig {
     pub features: i32,
     /// Whether the TV is on when it starts.
     pub is_on: bool,
+    /// Whether the TV also offers Google Cast, on a port of its own ([`SimulatedTv::cast`]).
+    pub cast: bool,
 }
 
 impl Default for TvConfig {
-    /// A TV named [`DEFAULT_NAME`] with [`DEFAULT_MAC`], made by "Acme", every feature, on.
+    /// A TV named [`DEFAULT_NAME`] with [`DEFAULT_MAC`], made by "Acme", every feature, on,
+    /// without Google Cast.
     fn default() -> Self {
         Self {
             name: DEFAULT_NAME.to_owned(),
@@ -68,6 +72,7 @@ impl Default for TvConfig {
             software_version: "9.9".to_owned(),
             features: TV_FEATURES,
             is_on: true,
+            cast: false,
         }
     }
 }
@@ -164,11 +169,13 @@ struct Shared {
 /// [`PING_INTERVAL`], reports power, app and volume, and records the keys and app links it
 /// receives. The pairing port accepts every client certificate and closes the connection when a
 /// pairing request arrives: it never pairs, unless [`set_pairing`](Self::set_pairing) makes it
-/// pair. Dropping the TV closes every connection.
+/// pair. With [`TvConfig::cast`] it also runs a Google Cast receiver at the same address. Dropping
+/// the TV closes every connection.
 pub struct SimulatedTv {
     certificate: TvCertificate,
     remote_port: u16,
     pairing_port: u16,
+    cast: Option<SimulatedCast>,
     rejection: Arc<Mutex<Option<Rejection>>>,
     shared: Arc<Shared>,
     tasks: [JoinHandle<()>; 2],
@@ -234,6 +241,11 @@ impl SimulatedTv {
         let pairing_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let remote_port = remote_listener.local_addr().expect("address").port();
         let pairing_port = pairing_listener.local_addr().expect("address").port();
+        let cast = if shared.config.cast {
+            Some(SimulatedCast::start(&certificate).await)
+        } else {
+            None
+        };
 
         let tasks = [
             tokio::spawn(accept_loop(
@@ -253,6 +265,7 @@ impl SimulatedTv {
             certificate,
             remote_port,
             pairing_port,
+            cast,
             rejection,
             shared,
             tasks,
@@ -275,6 +288,18 @@ impl SimulatedTv {
     #[must_use]
     pub fn pairing_port(&self) -> u16 {
         self.pairing_port
+    }
+
+    /// The Google Cast receiver of a TV with [`TvConfig::cast`], at the same address.
+    #[must_use]
+    pub fn cast(&self) -> Option<&SimulatedCast> {
+        self.cast.as_ref()
+    }
+
+    /// The port of Google Cast, for a TV with [`TvConfig::cast`].
+    #[must_use]
+    pub fn cast_port(&self) -> Option<u16> {
+        self.cast.as_ref().map(SimulatedCast::port)
     }
 
     /// The certificate both ports present.

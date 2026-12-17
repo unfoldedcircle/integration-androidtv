@@ -112,6 +112,21 @@ impl TvCertificate {
             )
             .expect("server configuration")
     }
+
+    /// A TLS server configuration presenting this certificate that asks for no client
+    /// certificate, as the Google Cast port of a TV does.
+    pub(crate) fn cast_server_config(&self) -> ServerConfig {
+        let provider: Arc<CryptoProvider> = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![self.der.clone()],
+                PrivateKeyDer::Pkcs8(self.key.clone_key()),
+            )
+            .expect("server configuration")
+    }
 }
 
 impl Default for TvCertificate {
