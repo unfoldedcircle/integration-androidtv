@@ -7,6 +7,7 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+pub mod device;
 pub mod version;
 
 use ucr_integration::{DriverMetadata, Error};
