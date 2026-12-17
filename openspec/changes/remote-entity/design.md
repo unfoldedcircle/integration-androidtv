@@ -357,7 +357,8 @@ task next to M3a's machine and M3c's reducer (ADR 0003's pattern; ADR 0009 makes
   burst; and a release without a hold also drops a waiting run that was answered this way. The
   spec's "A long repetition is answered when it has started" says so. A sequencer test plays
   identical commands every 100 ms (`identical_commands_faster_than_the_pace_end_soon_after_the_last`),
-  the Remote simulator test does the same over TLS.
+  the Remote simulator test does the same over TLS. Accepted by the maintainers on 2026-12-17: a
+  replacing command is answered before its first press is sent.
 - **Holds.** A held button (D9) is a run whose `StartLong` has no planned end: answered when the
   `StartLong` was handed over, active until `release`, which sends its `EndLong`. A hold does not
   keep later commands waiting: any other command of the TV that arrives during a hold, from any
@@ -577,6 +578,10 @@ and the API cannot carry translations; whether it should is a question to the ma
 pages: the Remote then builds pages from the simple-command names it knows. Possible, but it
 would not lay out the digits or the functions without a physical button.
 
+*Decided 2026-12-17:* the page name `Android TV` is a product name and is not translated, and
+`123` needs no translation. The buttons stay icons without words, so no text on the pages needs a
+language.
+
 ### D12 `atv-probe key --hold <ms>`
 
 `atv-probe key <host> <key> --hold <ms>` (1 to 10 000) sends `START_LONG`, waits, sends
@@ -776,4 +781,4 @@ the name is English.
   volume keys) as repeated short presses. The second is a spec delta of `command-mapping` in a
   follow-up change; nothing in this change depends on the answer.
 - ~~**The exact names of #170's types**~~: answered by the release, see D9.
-- **Page texts per language** (D11): only matters if the maintainers want words on the pages.
+- ~~**Page texts per language**~~ (D11): answered 2026-12-17, see D11.
