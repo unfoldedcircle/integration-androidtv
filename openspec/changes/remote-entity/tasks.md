@@ -90,8 +90,8 @@ need no driver; the rest run on the first pre-release with phase 6.
 
 ## 8. Records
 
-- [ ] 8.1 `CHANGELOG.md`: an entry under "Unreleased", "Added": the preview offers a remote entity per TV with the TV's keys as simple commands, a default button mapping and pages, repeat and delay, and holds as a native long press; credit PR 90 (albaintor) for the first remote entity; verify the entry follows Keep a Changelog.
-- [ ] 8.2 `README.md`, `docs/command_mapping.md` and `docs/settings.md`: the remote entity, its command names (upper-case media-player names, `_LONG` names, profile commands, `KEYCODE_…`, numbers), hold, repeat and delay, the long-press duration, the bounds and that a long sequence belongs in a macro of the Remote; verify the links resolve.
+- [x] 8.1 `CHANGELOG.md`: an entry under "Unreleased", "Added": the preview offers a remote entity per TV with the TV's keys as simple commands, a default button mapping and pages, repeat and delay, and holds as a native long press; credit PR 90 (albaintor) for the first remote entity; verify the entry follows Keep a Changelog.
+- [x] 8.2 `README.md`, `docs/command_mapping.md` and `docs/settings.md`: the remote entity, its command names (upper-case media-player names, `_LONG` names, profile commands, `KEYCODE_…`, numbers), hold, repeat and delay, the long-press duration, the bounds and that a long sequence belongs in a macro of the Remote; verify the links resolve.
 - [ ] 8.3 Align `design.md` D9 with the names #170 released (types and variants) and record the maintainers' answer about texts per language for page names (design D11); verify `design.md` holds both.
 - [ ] 8.4 Feed every deviation found while implementing, and the results of phase 7 (the after-run, #98, the pause, the holds), back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
 

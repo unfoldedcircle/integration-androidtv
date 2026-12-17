@@ -44,6 +44,55 @@ in the default device profile:
 
 - Available Android remote keycodes are defined in: https://github.com/tronikos/androidtvremote2/blob/v0.0.14/src/androidtvremote2/remotemessage.proto#L90
 
+## Remote Entity
+
+The preview of the Rust rewrite exposes a
+[remote entity](https://github.com/unfoldedcircle/core-api/blob/main/doc/entities/entity_remote.md) per Android TV
+device, `remote.<identifier of the TV>`, named `<name of the TV> Remote` in the language of the Remote. It has the
+features `send_cmd`, `on_off` and `toggle`, and reports a held button (`stop_send`). `on`, `off` and `toggle` do what
+they do on the media-player entity; its state is `ON` while the TV is on, whatever plays.
+
+### Command names
+
+A command name of `send_cmd` and `send_cmd_sequence` is resolved in this order:
+
+1. An entry of the device profile with exactly that name, for example `APPS` on the NVIDIA SHIELD.
+2. A media-player command of the table above in any case, carried out as that command with the device profile:
+   `CURSOR_UP`, `VOLUME_DOWN`, `CONTEXT_MENU` (a long press of `DPAD_CENTER` on a Chromecast), `DIGIT_5`.
+3. A name ending in `_LONG` whose rest is one short key press: a long press of that key, of the
+   [long-press duration](settings.md#setup-of-the-preview) of the TV, for example `CURSOR_ENTER_LONG`, `HOME_LONG` or
+   `KEYCODE_F12_LONG`. A power command has no long variant.
+4. An Android remote keycode name starting with `KEYCODE_`, for example `KEYCODE_TAB`.
+5. A keycode number, for example `243`.
+
+Any other name is answered "bad request", and a sequence with one such name sends nothing at all. The simple commands
+the Remote offers are the upper-case media-player commands without `ON`, `OFF` and `TOGGLE`, `DIGIT_0` to `DIGIT_9`,
+`CURSOR_ENTER_LONG`, `HOME_LONG`, `BACK_LONG`, and the simple commands of the device profile.
+
+### Repeat, delay and hold
+
+- `repeat` sends a command, or a whole sequence, that many times; `delay` is the pause between two commands, from
+  the end of one to the start of the next. Without a `delay` the pause is 200 ms; `delay: 0` means none.
+- `hold` holds a command that is one short key press as one native long press of that length: the start of the long
+  press, the hold time, its end. Any other command (a profile action, a long variant, power) ignores `hold`.
+- A `send_cmd` with a `repeat` over 2 is answered once its first key press was sent, and the rest follows. The same
+  `send_cmd` again replaces what is left of it, at the same pace, and a `stop_send` ends it: a button held on the
+  activity screen stops soon after it is let go.
+- A button held on the remote screen or on a page holds its key on the TV as one long press until it is let go. A held
+  command that is not one key press, such as `HOME_LONG` or `APPS`, is sent once.
+- Bounds: at most 50 commands in a sequence, 100 key presses and 8 seconds of holds and pauses per command. A command
+  over a bound is answered "bad request" and nothing is sent. A longer sequence belongs in a macro of the Remote.
+- The commands of both entities of a TV are sent in the order they arrive: a command waits until a running repetition
+  or sequence is done, and ends a held button first.
+
+### Proposed button mapping and pages
+
+When the remote entity is added on the Remote, it proposes a mapping of the physical buttons (`HOME` long:
+`HOME_LONG`, `DPAD_MIDDLE` long: `CURSOR_ENTER_LONG`, `PREV`/`NEXT` long: `REWIND`/`FAST_FORWARD`, `MENU`:
+`CONTEXT_MENU`, `POWER`: `toggle`; the voice button is left to the voice-assistant entity) and two pages: icon buttons
+for settings, search, info, guide, subtitles, audio track, live TV and recordings, and the digits. Both can be changed
+on the Remote.
+
 ## Device Profiles
 
 Unfortunately, the keycode support of Android TV devices is very limited and device- (and probably even app-) specific.

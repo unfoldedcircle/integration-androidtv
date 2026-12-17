@@ -6,13 +6,9 @@
 //! and the wait before it is over. It keeps the keys whose long press it started and did not end
 //! yet, so that the task can end them before it closes the connection on purpose.
 //!
-//! The remote entity (design D7 of the change remote-entity) adds four exceptions to the order,
-//! each from the rules of the Integration API: a run of an entity with the same [`SameKey`] as
-//! the active run replaces what is left of it, at its pace; a [held button](Sequencer::hold) is
-//! a run whose long press lasts until its [release](Sequencer::release_entity) and that any other
-//! command of the TV ends first; a release without a held button ends what is left of the
-//! entity's run; and a run answered at its start ([`AnswerWhen::Started`]) carries on after its
-//! answer. Whenever a run is ended early, the long presses it started are ended first.
+//! The remote entity adds (design D7 of the change remote-entity): runs answered at their start,
+//! a run that replaces one with its [`SameKey`], [held buttons](Sequencer::hold) that the next
+//! command ends first, and [releases](Sequencer::release_entity); an early end ends long presses.
 //!
 //! It is pure, like the machine: the device task hands it the runs, the results of the steps it
 //! sent and the current time, and executes the [`Effect`]s it returns in order; it sleeps until
