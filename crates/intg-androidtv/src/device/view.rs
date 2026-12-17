@@ -63,8 +63,8 @@ pub trait DeviceHooks: Send + Sync + 'static {
     fn updated(&self, device: &DeviceHandle, old: &Tv, new: &Tv)
     -> impl Future<Output = ()> + Send;
 
-    /// The TV was removed. Its task has ended; the SDK removes the device and its entities
-    /// right after this call.
+    /// The TV was removed. Its task has ended, and its device and the entities of the device
+    /// were removed from the SDK.
     fn removed(&self, device: &DeviceHandle, tv: &Tv) -> impl Future<Output = ()> + Send;
 
     /// A view for a task of the TV that starts. A task started again after a failure gets a new

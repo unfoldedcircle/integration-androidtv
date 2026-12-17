@@ -76,6 +76,8 @@ pub enum Answer {
     Reject,
     /// Takes the connection and never answers.
     Hang,
+    /// Makes the attempt panic, and with it the task of the TV.
+    Panic,
 }
 
 /// What happened in the scripted network.
@@ -269,6 +271,10 @@ impl Network for ScriptedNetwork {
                     rustls::AlertDescription::CertificateUnknown,
                 )),
                 Answer::Hang => std::future::pending().await,
+                Answer::Panic => {
+                    dropped.0 = None;
+                    panic!("the scripted attempt to {address} panics");
+                }
                 Answer::Accept => {
                     let (state, state_rx) = watch::channel(State {
                         is_on: true,

@@ -63,8 +63,8 @@ relative to `crates/intg-androidtv/` unless stated.
 
 ## 8. The registry and the driver
 
-- [ ] 8.1 Create `src/device/registry.rs` with the registry of design D12 on M3b's store (`Added`, `Updated`, `Removed`, hooks, restart of a panicking task at most 3 times in 10 minutes, `stop()` within 2 s); verify in `tests/registry.rs` with the Remote simulator and a store in a temporary directory: a TV added to the store gets an SDK device and a task; an address changed in the store reaches the task; a removed TV closes its connection and its device is removed ("The TV is removed"); a task that panics is restarted and the fourth panic leaves the TV unreachable; `stop()` closes all sessions of `fake-tv` within 2 s.
-- [ ] 8.2 Start the registry in `src/main.rs` on the store M3b opens, with hooks that add no entity, and stop it after `run_until` returns; export the device module from `src/lib.rs`; verify the existing test `tests/remote.rs` still passes and a new test that the driver starts and stops with two stored TVs and no network ("The driver starts without the network and without a TV").
+- [x] 8.1 Create `src/device/registry.rs` with the registry of design D12 on M3b's store (`Added`, `Updated`, `Removed`, hooks, restart of a panicking task at most 3 times in 10 minutes, `stop()` within 2 s); verify in `tests/registry.rs` with the Remote simulator and a store in a temporary directory: a TV added to the store gets an SDK device and a task; an address changed in the store reaches the task; a removed TV closes its connection and its device is removed ("The TV is removed"); a task that panics is restarted and the fourth panic leaves the TV unreachable; `stop()` closes all sessions of `fake-tv` within 2 s.
+- [x] 8.2 Start the registry in `src/main.rs` on the store M3b opens, with hooks that add no entity, and stop it after `run_until` returns; export the device module from `src/lib.rs`; verify the existing test `tests/remote.rs` still passes and a new test that the driver starts and stops with two stored TVs and no network ("The driver starts without the network and without a TV").
 
 ## 9. Device checks
 

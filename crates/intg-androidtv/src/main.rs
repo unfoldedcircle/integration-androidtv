@@ -3,6 +3,9 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+use intg_androidtv::device::network::TvNetwork;
+use intg_androidtv::device::registry::Devices;
+use intg_androidtv::device::view::NoEntities;
 use intg_androidtv::store::{Opened, TvStore};
 use intg_androidtv::{VERSION, metadata};
 use tracing::{error, info, warn};
@@ -24,7 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Before the integration is bound, so that no setup runs while the store starts.
     let config_dir = ucr_integration::config::config_dir();
-    let (_tvs, opened) = match TvStore::open(&config_dir).await {
+    let (tvs, opened) = match TvStore::open(&config_dir).await {
         Ok(opened) => opened,
         Err(failed) => {
             error!(error = %failed, "the driver cannot start");
@@ -34,8 +37,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     log_opened(&opened);
 
     let integration = Integration::builder(metadata()?).bind().await?;
+    let handle = integration.handle();
+    let network = TvNetwork::new(handle.discovery());
+    // No entity yet (the change device-connection, design D15): no Remote uses a TV, so none
+    // is connected.
+    let devices = Devices::start(handle, tvs, NoEntities, network);
     info!(version = VERSION, address = %integration.local_addr(), "Android TV driver started");
-    integration.run_until(signal).await?;
+    let result = integration.run_until(signal).await;
+    devices.stop().await;
+    result?;
     Ok(())
 }
 

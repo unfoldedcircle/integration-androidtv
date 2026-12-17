@@ -7,6 +7,7 @@
 pub mod commands;
 pub mod machine;
 pub mod network;
+pub mod registry;
 pub mod retry;
 pub mod task;
 pub mod view;
