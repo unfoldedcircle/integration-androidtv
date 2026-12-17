@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 _Changes in the next release_
 
 ### Added
+- Preview of the Rust rewrite: a setup on the Remote's standard setup flow. It searches the network and identifies each Android TV found by its certificate, pairs a TV with the code the TV shows, and pairs a TV again whose pairing was removed; a TV that needs pairing is marked with the reason where a TV is chosen. The advanced setup adds the address of a TV, the options of a TV, a backup and a restore of the configured TVs with their pairings, and the log level. Every text of the driver is shown in every language of the Remote ([#9](https://github.com/unfoldedcircle/integration-androidtv/issues/9)). The preview pairs as `<host name> (Preview)`, so that a TV keeps the pairing of the released driver.
 - Preview of the Rust rewrite: the driver connects to the configured TVs while a Remote uses them, and reconnects with one retry policy: at once after a wake, then with growing delays up to 30 seconds. It finds a TV at a new address by the identifier in its certificate, and marks a TV whose pairing was removed on the TV instead of retrying. The preview has no entities yet, so no Remote uses a TV.
 - Preview of the Rust rewrite: the configured TVs are stored with their pairings in a file of the driver's own. On its first start in the configuration directory of the Python driver, it imports that driver's TVs and pairings once, without changing its files; each is deleted once no configured TV uses it any more. A damaged configuration is kept apart and the driver starts without TVs.
 - `atv-probe` 0.3.0: the `cast` command connects to the Google Cast receiver of a device (port 8009) without pairing, reports the TLS version and cipher suite, watches the receiver and media status, and can seek, set the volume and mute (`--seek`, `--volume`, `--mute`), for the device checks of the Google Cast client.
@@ -20,6 +21,7 @@ _Changes in the next release_
 - `atv-probe` archives contain `THIRD-PARTY-LICENSES.md`: the licences of the crates the program is built from and the notices of the Android TV and Google Cast protocol definitions compiled into it. Archives up to 0.2.0 had only the project's own licence.
 
 ### Changed
+- Preview of the Rust rewrite, compared with the released driver's setup: a first setup or a reset no longer deletes the configured TVs before a new TV is paired, an aborted setup changes nothing; a search that finds nothing says how to make a TV findable and searches again instead of ending the setup; a mistyped code is asked again while the TV keeps showing it; the code field is empty; the address of a TV and the options are in the advanced setup only.
 - Development: SDK updated (its retry policy, the mark of a device that needs the user, the check of a backup before a restore, a backup note that warns about credentials); the preview retries with the SDK's retry policy, with the same timings.
 - Development: plan work with OpenSpec and Architecture Decision Records; add the roadmap for the migration to Rust.
 

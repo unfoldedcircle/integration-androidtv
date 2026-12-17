@@ -192,7 +192,7 @@ and the SDK's artwork is available for M7.
 | **M6a** `cast-client` | The own passive Google Cast client of ADR 0004 as a crate of its own, with its parent `pychromecast` (ADR 0008) | new protocol capability if needed |
 | **M6b** `cast-media-info` | Cast status, metadata, seek and Cast volume in the driver, through the client of M6a | per S4 |
 | **M7** `app-metadata` | Play Store lookup, icon cache, image delivery per S6; the SDK's artwork (SDK ADR 0011, features `artwork` and `artwork-download`) is available on the pinned SDK since `sdk-update` | per S6 |
-| **M8** `cutover` | Switch to the real driver id and client name, release pipeline, docs and README, changelog, version; take a maintenance branch off `main` and merge `rust` into `main` | `driver-runtime`, `packaging-release` |
+| **M8** `cutover` | Switch to the real driver id and client name (remove the preview suffix ` (Preview)` of M4), release pipeline, docs and README, changelog, version; take a maintenance branch off `main` and merge `rust` into `main` | `driver-runtime`, `packaging-release` |
 
 Pre-releases are custom-integration archives under a distinct `driver_id`, installable
 next to the Python driver: alphas from M3/M4, betas once M5–M7 are in. The final
@@ -349,10 +349,10 @@ From the review of the baseline (2026-12-15):
 | Stage | State |
 |---|---|
 | 1 OpenSpec bootstrap | Merged to `rust` (#198) |
-| 2 Baseline specs | Merged to `rust` (#199) and archived into the living specs `openspec/specs/` (15 capabilities, 186 requirements). Open dispositions: D-RP-1, D-DS-15 (unblocked by integration-rust-sdk#166, resolved in M4). |
+| 2 Baseline specs | Merged to `rust` (#199) and archived into the living specs `openspec/specs/` (15 capabilities, 186 requirements). Open disposition: D-RP-1. D-DS-15 is resolved by M4 (`setup-flow`). |
 | 3 Spikes | S1: merged to `rust` (#200) — protocol crate and `atv-probe`, tested against a simulated TV only. Device runs are open, see below. S1 ADRs 0005 (protocol crate) and 0006 (crypto provider) accepted 2026-12-16. S2: ADR 0003 accepted 2026-12-16 (one state machine without I/O per TV, the SDK's device lifecycle without its `Supervisor`); the skeleton and a run on a Remote verify it in M3. S4: ADR 0004 accepted 2026-12-16 (own passive Cast client, its own crate). S6: answered by the SDK's artwork (SDK ADR 0011; D-AM-7), no own ADR. S3: ADR 0007 accepted 2026-12-16 (static musl executable built on arm64; skeleton 7.8 MB, 3.9 MB memory idle against 53 MB for Python 0.10.1, measured in a container). S5 not started. |
 | — Python removed from `rust` | Merged (#202) |
-| 4 Migration changes | Gate G1 passed 2026-12-16. M1: merged (#214); tag path and device check open. M2: implementation in review (#216), device checks open. M3 split into M3a, M3b, M3c; M6 into M6a, M6b (2026-12-17); plans of M3b, M3a and M6a in progress. |
+| 4 Migration changes | Gate G1 passed 2026-12-16. M1: merged (#214); tag path and device check open. M2: implementation in review (#216), device checks open. M3 split into M3a, M3b, M3c; M6 into M6a, M6b (2026-12-17); plans of M3b, M3a and M6a in progress. M4 (`setup-flow`): part 1 implemented (the setup without the media-player entity); part 2 (a completed setup offers the entity, the preview archive, the device checks) follows M3c. |
 
 A pull request is a draft while a decision or an open point waits for the maintainers; otherwise it is
 ready for review. Work that can only be done later, such as a device check that needs a later
@@ -364,4 +364,5 @@ change, is not an open point of the pull request.
 |---|---|
 | **Find community developers with older Android TV devices** to run `atv-probe` | The priority of S1: older TVs (Sony, Philips/TPV and similar) are where rustls may fail (disposition D-RP-1). CI builds the binaries for Linux and Windows (#204); the tag `atv-probe-v0.1.0` publishes them as a pre-release. Outstanding: the call for testers, asking above all for the output of `atv-probe tls` (D-RP-1, narrowed 2026-12-16). `atv-probe` pairs on its own; testers need nothing from an existing installation. |
 | Run `atv-probe` on SHIELD, onn and Chromecast | Expected to work; still needed for the existing-pairing check and the parallel-pairing check (Q14). Not possible at the moment. |
-| Open dispositions of the baseline | D-RP-1 (TLS gap of older TVs; waits for `atv-probe` reports) and D-DS-15 (mark of a TV that needs pairing). D-DS-15 is unblocked: the SDK at `54b7799` marks a device (integration-rust-sdk#166) and the store gives the reason (`sdk-update`); M4 resolves it and carries its spec delta. A change that resolves one carries a spec delta. |
+| Open dispositions of the baseline | D-RP-1 (TLS gap of older TVs; waits for `atv-probe` reports). A change that resolves one carries a spec delta. |
+| M8: remove the preview suffix of the client name | The preview pairs as `<host> (Preview)` (M4 design D4, Q14). M8 removes the constant `PREVIEW_SUFFIX` with the switch of the driver identifier, so that the identities imported from the Python driver stay valid, and removes the requirement "A preview pairs under a client name of its own". |

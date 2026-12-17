@@ -57,7 +57,7 @@ warnings`, `cargo test --locked` and `cargo deny check licenses sources` passing
 
 ## 7. With M3c
 
-- [ ] 7.1 After M3c is merged: extend `tests/setup_flow.rs` so that a completed setup offers the media-player entity, a configure of Google Cast reaches the entity without a restart, and pair again of a marked TV makes the entity available again; add M3c's per-device options, if any, to the settings page with their defaults and texts in every catalog; verify the tests pass.
+- [ ] 7.1 *(Part 2, after M3c.)* After M3c is merged: extend `tests/setup_flow.rs` so that a completed setup offers the media-player entity, a configure of Google Cast reaches the entity without a restart, and pair again of a marked TV makes the entity available again; add M3c's per-device options, if any, to the settings page with their defaults and texts in every catalog; verify the tests pass.
 - [ ] 7.2 Build the preview archive with `tools/package.sh` and install it on a Remote next to the Python driver; verify the setup appears with the introduction and the checkbox of the advanced setup.
 
 ## 8. Device checks
@@ -78,10 +78,10 @@ Nothing of this change is verified on a device until then.
 
 ## 9. Records
 
-- [ ] 9.1 `CHANGELOG.md`: an entry under "Unreleased", "Added": the preview has a setup: search, pairing with the code on the TV, pair again, the options in the advanced setup, backup and restore, the log level, texts in every language of the Remote (#9); "Changed" or "Fixed" for what differs from the Python driver (a first setup no longer deletes the configuration, a search that finds nothing searches again, a mistyped code is asked again); verify the entry follows Keep a Changelog and names no source file.
-- [ ] 9.2 `docs/settings.md`: the advanced setup (address, options, backup and restore with the warning that a backup holds the pairing keys, the log level), pair again and the mark, the preview's client name; verify the links resolve.
-- [ ] 9.3 `docs/specs/rust-migration/PLAN.md`: M4's progress, D-DS-15 resolved, and M8's task to remove the preview suffix of the client name (design D4); verify the open dispositions list no longer names D-DS-15.
-- [ ] 9.4 Feed every deviation found while implementing, and the results of phase 8, back into `design.md` and, where behaviour changed, the spec deltas, in the same pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
+- [x] 9.1 `CHANGELOG.md`: an entry under "Unreleased", "Added": the preview has a setup: search, pairing with the code on the TV, pair again, the options in the advanced setup, backup and restore, the log level, texts in every language of the Remote (#9); "Changed" or "Fixed" for what differs from the Python driver (a first setup no longer deletes the configuration, a search that finds nothing searches again, a mistyped code is asked again); verify the entry follows Keep a Changelog and names no source file.
+- [x] 9.2 `docs/settings.md`: the advanced setup (address, options, backup and restore with the warning that a backup holds the pairing keys, the log level), pair again and the mark, the preview's client name; verify the links resolve.
+- [x] 9.3 `docs/specs/rust-migration/PLAN.md`: M4's progress, D-DS-15 resolved, and M8's task to remove the preview suffix of the client name (design D4); verify the open dispositions list no longer names D-DS-15.
+- [x] 9.4 *(Part 1: the deviations, in design "As implemented (part 1)"; the results of phase 8 follow with part 2.)* Feed every deviation found while implementing, and the results of phase 8, back into `design.md` and, where behaviour changed, the spec deltas, in the same pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
 
 ## Workflow follow-up
 
