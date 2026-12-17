@@ -150,7 +150,7 @@ integration-rust-sdk#180, open.
 
 - Every requirement of `cast-media-info` and the Google Cast requirements of `power-and-volume`
   and `media-player-entity` are met. Each is covered by a test of a pure part, of the device
-  task with a fake connector, or of the driver with a simulated TV and the SDK's test client.
+  task with a fake connector, or of the driver with a simulated TV and the Remote simulator.
 - Google Cast never delays the remote connection or a key command (ADR 0003, `cast-media-info`
   "Google Cast never blocks the remote control").
 - No new policy in the task: the machine decides where a command goes, and the reducer decides
@@ -649,8 +649,8 @@ smaller" is not met, and images are loaded at their original size.
 - **The device task with a fake connector** and paused time: open, report, present, lost,
   immediate re-open, a failed re-open, commands on both generations, the 5 s limit, stop and
   shutdown.
-- **The driver against `fake-tv` with the simulated receiver** over TLS and the **SDK's test
-  client**: a Remote subscribes, sees media information, a switch of apps, a seek, the volume
+- **The driver against `fake-tv` with the simulated receiver** over TLS and the **SDK's Remote
+  simulator**: a Remote subscribes, sees media information, a switch of apps, a seek, the volume
   steps, a fixed volume, and the loss of Google Cast.
 - **Device checks** (tasks phase 9) by the maintainers, after M6a's device checks with
   `atv-probe cast` (M6a tasks 8.1 to 8.9), on NVIDIA SHIELD, onn 4K streamer and Chromecast with

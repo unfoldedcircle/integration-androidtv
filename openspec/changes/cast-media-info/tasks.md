@@ -219,12 +219,12 @@ Every phase ends with these passing:
   a Cast image wins over the icon and the Android TV image, a hidden session shows the icon or
   the Android TV image, and the source has no header and does not accept invalid certificates.
 
-## 7. The driver with the simulated TV and the SDK's test client
+## 7. The driver with the simulated TV and the Remote simulator
 
 - [ ] 7.1 Add a test to `tests/network.rs`: `TvNetwork::with_cast_port` connects to `fake-tv`'s
   simulated receiver over TLS with the driver's configuration and sees its status.
 - [ ] 7.2 Create `tests/cast.rs` with `SimulatedTv` (`cast: true`), the production hooks and the
-  SDK's test client. Each case is checked against the attributes and results the test client
+  SDK's Remote simulator. Each case is checked against the attributes and results the simulator
   receives:
   - the Remote subscribes and gets title, artist, album, type, image, duration, position with
     its time, and `PLAYING`;

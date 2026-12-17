@@ -136,7 +136,7 @@ What does not fit:
 **Goals:**
 
 - Every requirement of the `remote-entity` delta is decided by a pure part (the planner of D6,
-  the sequencer of D7) and tested there, or by the entity with the SDK's test client.
+  the sequencer of D7) and tested there, or by the entity with the Remote simulator.
 - A key is never held after its command ended while the connection is open, whoever ends it.
 - The remote entity and the media-player entity of a TV resolve a command name in one place.
 
@@ -611,7 +611,7 @@ profiles (D-CM-10), and the report is about a device whose profile is shared wit
 - **A result after the answer**: a failure after the first press cannot be reported to the
   Remote; it is logged (D14). The API draft accepts this for long commands.
 - Everything else is there: the entity kind, typed commands, the checks of mapping and pages, the
-  per-device lane and the SDK's test client.
+  per-device lane and the Remote simulator.
 
 ## Risks / Trade-offs
 
@@ -699,10 +699,10 @@ the name is English.
   standby during a hold sends `END_LONG` before the close.
 - **The simulated TV** (`fake-tv`): the directions and their order on the wire for a hold, a
   repeated hold and a release at stop.
-- **The SDK's test client:** the entity in `available_entities` with its options; `send_cmd` and
+- **The Remote simulator:** the entity in `available_entities` with its options; `send_cmd` and
   `send_cmd_sequence` results 200, 400, 409, 503; the state follows the media-player entity.
   `send_cmd` with `press: true` and its keep-alives give one `START_LONG`; `stop_send`
-  without parameters, 300 ms of silence, a disconnect of the test client and `enter_standby` each
+  without parameters, 300 ms of silence, a disconnect of the simulator and `enter_standby` each
   give one `END_LONG`; `stop_send` without a hold stops a running `send_cmd` and is 200 also with
   nothing running.
 - **Device checks** (`tasks.md` phase 7): NVIDIA SHIELD, onn, Chromecast with Google TV; a Philips
