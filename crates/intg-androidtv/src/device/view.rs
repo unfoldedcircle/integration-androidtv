@@ -5,14 +5,15 @@
 //! configured TVs change, keeps what they return for each TV, and gives each TV's task the
 //! [`TvView`] the hooks make from it. The task tells the view, in order, what the
 //! connection learns: a session is ready, the TV reported a change, the session ended, or it was
-//! closed because nobody uses the TV. What a Remote sees when it subscribes is the SDK's: it keeps
-//! the attributes of the entities.
+//! closed because nobody uses the TV; and what Google Cast reports, or that it was lost. What a
+//! Remote sees when it subscribes is the SDK's: it keeps the attributes of the entities.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use std::future::Future;
 
+use google_cast::api::CastState;
 use ucr_integration::DeviceHandle;
 
 use super::commands::DeviceCommands;
@@ -40,6 +41,16 @@ pub trait TvView: Send + 'static {
 
     /// The session was closed because nobody uses the TV anymore, or the task ends.
     fn released(&mut self);
+
+    /// The Google Cast session reported a snapshot: the receiver and the media status, each
+    /// complete (design D2 of the change cast-media-info). Nothing by default.
+    fn cast(&mut self, state: &CastState) {
+        let _ = state;
+    }
+
+    /// Google Cast ended and is not re-opened at once: what it showed is cleared (design D10 of
+    /// the change cast-media-info). Nothing by default.
+    fn cast_lost(&mut self) {}
 }
 
 /// What the registry asks of the entities of the TVs. One value serves every TV; what belongs to

@@ -1,5 +1,5 @@
-//! A simulated Android TV for tests: the remote service and the pairing port over TLS on the
-//! loopback interface.
+//! A simulated Android TV for tests: the remote service, the pairing port and Google Cast over TLS
+//! on the loopback interface.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -21,14 +21,20 @@
 //!   code the test reads, refuses a code on request, closes as a dismissed dialog, or stays
 //!   silent.
 //!
+//! A [`SimulatedTv`] with [`TvConfig::cast`] also runs a [`SimulatedCast`]: a Google Cast receiver
+//! on a port of its own, driven by the app, the media status and the volume the test sets, built on
+//! the frames and messages of the crate `google-cast`.
+//!
 //! Both present a certificate as an NVIDIA SHIELD does ([`TvCertificate`]) and accept every
 //! client certificate unless told to reject it with one of the alerts of [`Rejection`].
 
+mod cast;
 mod certificate;
 mod scripted;
 mod simulated;
 mod wire;
 
+pub use cast::{CastApp, CastMedia, CastMetadata, CastRecord, CastVolume, SimulatedCast};
 pub use certificate::{DEFAULT_MAC, DEFAULT_NAME, Rejection, TvCertificate};
 pub use scripted::FakeTv;
 pub use simulated::{KeyPress, PING_INTERVAL, PairingMode, Record, SimulatedTv, TvConfig};

@@ -59,7 +59,9 @@ pub fn remote_state(state: State) -> RemoteState {
     match state {
         State::Unknown => RemoteState::Unknown,
         State::Off => RemoteState::Off,
-        State::On | State::Standby | State::Playing => RemoteState::On,
+        State::On | State::Standby | State::Playing | State::Paused | State::Buffering => {
+            RemoteState::On
+        }
     }
 }
 
@@ -628,7 +630,13 @@ mod tests {
     fn the_state_follows_the_media_player_and_changes_only_with_it() {
         assert_eq!(remote_state(State::Unknown), RemoteState::Unknown);
         assert_eq!(remote_state(State::Off), RemoteState::Off);
-        for on in [State::On, State::Standby, State::Playing] {
+        for on in [
+            State::On,
+            State::Standby,
+            State::Playing,
+            State::Paused,
+            State::Buffering,
+        ] {
             assert_eq!(remote_state(on), RemoteState::On, "{on:?}");
         }
         let mut follower = Follower::new(State::Unknown);

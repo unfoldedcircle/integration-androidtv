@@ -240,3 +240,46 @@ async fn a_failing_search_finds_nothing() {
     let network = TvNetwork::new(discovery_with(Fails).await);
     assert!(network.search().await.is_empty());
 }
+
+/// The connector of Google Cast reaches the simulated receiver over TLS with the driver's
+/// configuration and sees its status (task 7.1 of the change cast-media-info).
+#[tokio::test]
+async fn google_cast_connects_to_the_simulated_receiver_with_the_drivers_configuration() {
+    use fake_tv::{CastApp, CastMedia, CastMetadata};
+    use google_cast::api::{CastConnector, PlayerState};
+
+    let tv = SimulatedTv::start(TvConfig {
+        cast: true,
+        ..TvConfig::default()
+    })
+    .await;
+    let cast = tv.cast().expect("Google Cast");
+    cast.set_app(Some(CastApp::new("CC1AD845", "Video", "s1")));
+    cast.set_media(Some(CastMedia {
+        metadata: Some(CastMetadata {
+            title: Some("Clip".to_owned()),
+            ..CastMetadata::default()
+        }),
+        ..CastMedia::default()
+    }));
+    let network = network_for(&tv)
+        .await
+        .with_cast_port(tv.cast_port().expect("a Cast port"));
+    let address = tv.address().parse().expect("an address");
+    let session = tokio::time::timeout(WAIT, network.cast().connect(address))
+        .await
+        .expect("in time")
+        .expect("connected");
+    let mut state = session.state();
+    let seen = tokio::time::timeout(WAIT, state.wait_for(|s| s.media.is_some()))
+        .await
+        .expect("in time")
+        .expect("the session runs")
+        .clone();
+    let media = seen.media.expect("media");
+    assert_eq!(media.status.player_state, Some(PlayerState::Playing));
+    let title = media.status.metadata.and_then(|m| m.title);
+    assert_eq!(title.as_deref(), Some("Clip"));
+    assert_eq!(cast.record().connections, 1);
+    session.close().await;
+}

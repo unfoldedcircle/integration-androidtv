@@ -1,6 +1,7 @@
 //! The one seam between the device task and the network (design D1 of the change
 //! device-connection): connecting to the remote service of a TV, reading the identifier in the
-//! certificate of the device at an address, and searching the network for Android TVs.
+//! certificate of the device at an address, searching the network for Android TVs, and the
+//! connector of Google Cast (design D1 of the change cast-media-info).
 //!
 //! The task uses only the [`Network`] trait, so its tests run against a scripted network in
 //! memory with paused time. [`TvNetwork`] is the production implementation on the protocol crate
@@ -19,6 +20,7 @@ use androidtv_remote::session::{Options, Requests, Session, State};
 use androidtv_remote::{
     DeviceCertificate, Error, Identity, MDNS_SERVICE_TYPE, PAIRING_PORT, REMOTE_PORT, tls,
 };
+use google_cast::api::{CastConnector, TlsConnector};
 use tokio::sync::watch;
 use tracing::debug;
 use ucr_integration::discovery::{Discovery, MdnsQuery};
@@ -81,6 +83,9 @@ pub trait Network: Send + Sync + 'static {
     type Requests: TvRequests;
     /// The session of a connection.
     type Session: TvSession;
+    /// The connector of Google Cast (design D1 of the change cast-media-info). The task clones it
+    /// into each attempt, so that the attempt owns what it needs.
+    type Cast: CastConnector + Clone;
 
     /// Connects to the remote service at `address` with the `identity` and returns once the
     /// TV is ready for commands.
@@ -103,6 +108,9 @@ pub trait Network: Send + Sync + 'static {
     /// fails is logged and finds nothing (`device-discovery` "A failing search is an empty
     /// result").
     fn search(&self) -> impl Future<Output = Vec<String>> + Send + 'static;
+
+    /// The connector of Google Cast.
+    fn cast(&self) -> &Self::Cast;
 }
 
 impl TvRequests for Requests {
@@ -126,23 +134,34 @@ impl TvSession for Session {
     }
 }
 
-/// The network of the driver: the protocol crate towards the TVs, and the SDK's discovery.
+/// The network of the driver: the protocol crate towards the TVs, the SDK's discovery, and the
+/// Google Cast client.
 #[derive(Debug, Clone)]
 pub struct TvNetwork {
     discovery: Discovery,
     remote_port: u16,
     pairing_port: u16,
+    cast: TlsConnector,
 }
 
 impl TvNetwork {
     /// The network with the SDK's discovery and the ports of a real TV:
-    /// [`REMOTE_PORT`] and [`PAIRING_PORT`].
+    /// [`REMOTE_PORT`], [`PAIRING_PORT`], and [`google_cast::PORT`] for Google Cast, which it
+    /// reaches with the protocol crate's TLS configuration without a client certificate (ADR
+    /// 0006, design D5 of the change cast-client).
+    ///
+    /// # Panics
+    ///
+    /// Never: the TLS configuration fails only for a crypto provider without TLS versions, and
+    /// the driver's provider `aws-lc-rs` has both.
     #[must_use]
     pub fn new(discovery: Discovery) -> Self {
+        let tls = tls::config_without_identity().expect("aws-lc-rs offers TLS 1.2 and 1.3");
         Self {
             discovery,
             remote_port: REMOTE_PORT,
             pairing_port: PAIRING_PORT,
+            cast: TlsConnector::new(Arc::new(tls)),
         }
     }
 
@@ -153,11 +172,23 @@ impl TvNetwork {
         self.pairing_port = pairing_port;
         self
     }
+
+    /// The same network with another port of Google Cast, for a simulated TV.
+    #[must_use]
+    pub fn with_cast_port(mut self, port: u16) -> Self {
+        self.cast.port = port;
+        self
+    }
 }
 
 impl Network for TvNetwork {
     type Requests = Requests;
     type Session = Session;
+    type Cast = TlsConnector;
+
+    fn cast(&self) -> &TlsConnector {
+        &self.cast
+    }
 
     fn connect(
         &self,

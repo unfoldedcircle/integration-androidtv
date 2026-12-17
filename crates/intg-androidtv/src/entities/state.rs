@@ -2,14 +2,21 @@
 //! 6; design D9 of the change media-player). Pure: the device task applies each report, and the
 //! snapshot is published for the entity.
 //!
+//! What Google Cast reports is reduced by the [`CastView`] it owns (design D6 to D10 of the change
+//! cast-media-info): while a Cast session is shown, its playback state, title, artist, album,
+//! type, duration and position are the entity's, and with "Google Cast volume" its volume.
+//!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use androidtv_remote::session::Volume;
+use google_cast::api::CastState;
 use ucr_integration::entity::{MediaPlayerState, MediaPlayerUpdate};
 
+use super::cast::{CastView, Front, Moment, Playback};
 use crate::apps::{Apps, Kind};
 use crate::device::machine::Report;
 
@@ -24,8 +31,12 @@ pub enum State {
     Off,
     /// On, the screensaver in the foreground.
     Standby,
-    /// On, any other app in the foreground.
+    /// On, any other app in the foreground; or Google Cast reports that it plays.
     Playing,
+    /// Google Cast reports that the media is paused.
+    Paused,
+    /// Google Cast reports that the media is loading.
+    Buffering,
 }
 
 impl From<State> for MediaPlayerState {
@@ -36,6 +47,8 @@ impl From<State> for MediaPlayerState {
             State::Off => MediaPlayerState::Off,
             State::Standby => MediaPlayerState::Standby,
             State::Playing => MediaPlayerState::Playing,
+            State::Paused => MediaPlayerState::Paused,
+            State::Buffering => MediaPlayerState::Buffering,
         }
     }
 }
@@ -52,13 +65,37 @@ pub struct PlayerState {
     app: Option<String>,
     /// The volume last reported.
     volume: Option<Volume>,
+    /// The state by app, without Google Cast.
+    app_state: State,
+    /// The title by app, without Google Cast.
+    app_title: Option<String>,
+    /// The volume in percent the remote connection reported.
+    remote_volume: Option<u8>,
+    /// The mute state the remote connection reported.
+    remote_muted: Option<bool>,
+    /// What Google Cast reports.
+    cast: CastView,
     /// The state.
     pub state: State,
     /// The name of the foreground app.
     pub source: Option<String>,
-    /// The title: the name of the foreground app, none for home screen and screensaver.
+    /// The title: the title Google Cast reports, else the name of the foreground app, none for
+    /// home screen and screensaver.
     pub title: Option<String>,
-    /// The volume in percent of the TV's range.
+    /// The artist Google Cast reports.
+    pub artist: Option<String>,
+    /// The album Google Cast reports.
+    pub album: Option<String>,
+    /// The media type of what Google Cast reports.
+    pub media_type: Option<&'static str>,
+    /// The address of the media image Google Cast reports, as it reports it. Not published here:
+    /// the SDK's artwork shows it (design D11 of the change cast-media-info, wired by M7).
+    pub image: Option<String>,
+    /// The duration in seconds Google Cast reports.
+    pub duration: Option<u32>,
+    /// The position in seconds Google Cast reports, and the time it was valid.
+    pub position: Option<(u32, SystemTime)>,
+    /// The volume in percent of the TV's range, or of Google Cast while its volume applies.
     pub volume_percent: Option<u8>,
     /// Whether the TV is muted.
     pub muted: Option<bool>,
@@ -74,9 +111,20 @@ impl PlayerState {
             power: None,
             app: None,
             volume: None,
+            app_state: State::Unknown,
+            app_title: None,
+            remote_volume: None,
+            remote_muted: None,
+            cast: CastView::new(),
             state: State::Unknown,
             source: None,
             title: None,
+            artist: None,
+            album: None,
+            media_type: None,
+            image: None,
+            duration: None,
+            position: None,
             volume_percent: None,
             muted: None,
             source_list: source_list.into(),
@@ -96,7 +144,19 @@ impl PlayerState {
     /// Known limitation: the Integration API has no value for "no volume", so a TV that reports a
     /// range of 0 after one with a range keeps its last percentage; one that never reported a
     /// range has none.
+    ///
+    /// Without a time, an app that comes to the foreground does not take over a Google Cast
+    /// session seen just before; the view of the entity uses [`report_at`](Self::report_at).
     pub fn report(&mut self, report: &Report, apps: &Apps) {
+        self.apply(report, apps, None);
+    }
+
+    /// Applies a report the view read at `now` (design D7 of the change cast-media-info).
+    pub fn report_at(&mut self, report: &Report, apps: &Apps, now: Moment) {
+        self.apply(report, apps, Some(now));
+    }
+
+    fn apply(&mut self, report: &Report, apps: &Apps, now: Option<Moment>) {
         if let Some(power) = report.power {
             self.power = Some(power);
         }
@@ -106,13 +166,13 @@ impl PlayerState {
         if let Some(volume) = report.volume {
             self.volume = Some(volume);
             if let Some(percent) = percent(volume) {
-                self.volume_percent = Some(percent);
+                self.remote_volume = Some(percent);
             }
-            self.muted = Some(volume.muted);
+            self.remote_muted = Some(volume.muted);
         }
         let kind = self.app.as_deref().map(|app| apps.kind(app));
-        self.state = match (self.power, kind) {
-            (None, _) => self.state,
+        self.app_state = match (self.power, kind) {
+            (None, _) => self.app_state,
             (Some(false), _) => State::Off,
             (Some(true), None | Some(Kind::Home)) => State::On,
             (Some(true), Some(Kind::Screensaver)) => State::Standby,
@@ -122,17 +182,74 @@ impl PlayerState {
             match &self.app {
                 Some(app) => {
                     let name = apps.name(app);
-                    self.title = (kind == Some(Kind::App)).then(|| name.clone());
+                    self.app_title = (kind == Some(Kind::App)).then(|| name.clone());
                     self.source = Some(name);
                 }
-                None => self.title = None,
+                None => self.app_title = None,
+            }
+        }
+        let front = Front {
+            app: self.app.clone(),
+            kind,
+            power: self.power,
+        };
+        self.cast.front(front, now);
+        self.derive(apps);
+    }
+
+    /// Whether "Google Cast volume" is enabled for the TV; read at each report and snapshot.
+    pub fn set_cast_volume(&mut self, enabled: bool) {
+        self.cast.set_volume_option(enabled);
+    }
+
+    /// Applies a snapshot of Google Cast the view read at `now` (design D6 to D9 of the change
+    /// cast-media-info).
+    pub fn cast(&mut self, state: &CastState, apps: &Apps, now: Moment) {
+        self.cast.cast(state, now);
+        self.derive(apps);
+    }
+
+    /// Google Cast ended and is not re-opened at once: the entity shows the TV by its app again
+    /// (design D10 of the change cast-media-info).
+    pub fn cast_lost(&mut self, apps: &Apps) {
+        self.cast.lost();
+        self.derive(apps);
+    }
+
+    /// What the entity shows: the app's, with what Google Cast shows of its session over it.
+    fn derive(&mut self, apps: &Apps) {
+        let shown = self.cast.shown(apps).unwrap_or_default();
+        self.state = match shown.state {
+            Some(Playback::Playing) => State::Playing,
+            Some(Playback::Paused) => State::Paused,
+            Some(Playback::Buffering) => State::Buffering,
+            Some(Playback::On) => State::On,
+            None => self.app_state,
+        };
+        self.title = shown.title.or_else(|| self.app_title.clone());
+        self.artist = shown.artist;
+        self.album = shown.album;
+        self.media_type = shown.media_type;
+        self.image = shown.image;
+        self.duration = shown.duration;
+        self.position = shown.position;
+        match self.cast.volume() {
+            Some((volume, muted)) => {
+                self.volume_percent = Some(volume);
+                self.muted = muted.or(self.remote_muted);
+            }
+            None => {
+                self.volume_percent = self.remote_volume;
+                self.muted = self.remote_muted;
             }
         }
     }
 
     /// The whole state as an update of the entity. The SDK sends only what changed: the state,
-    /// the media attributes cleared and then the title, the source, the source list, the volume
-    /// and mute when known.
+    /// the media attributes cleared and then the title, what Google Cast shows (artist, album,
+    /// type, duration, the position with its time), the source, the source list, the volume and
+    /// mute when known. The media image is not set here (design D11 of the change
+    /// cast-media-info).
     #[must_use]
     pub fn update(&self) -> MediaPlayerUpdate {
         let mut update = MediaPlayerUpdate::new()
@@ -140,6 +257,21 @@ impl PlayerState {
             .clear_media();
         if let Some(title) = &self.title {
             update = update.title(title.clone());
+        }
+        if let Some(artist) = &self.artist {
+            update = update.artist(artist.clone());
+        }
+        if let Some(album) = &self.album {
+            update = update.album(album.clone());
+        }
+        if let Some(media_type) = self.media_type {
+            update = update.media_type(media_type);
+        }
+        if let Some(duration) = self.duration {
+            update = update.duration(duration);
+        }
+        if let Some((position, at)) = self.position {
+            update = update.position_at(position, at);
         }
         if let Some(source) = &self.source {
             update = update.source(source.clone());
@@ -379,6 +511,217 @@ mod tests {
         let first = state.update();
         state.report(&app(NETFLIX), &apps);
         assert_eq!(state.update(), first);
+    }
+
+    // --- cast-media-info 6.2: the Google Cast part --------------------------------------------
+
+    mod cast {
+        use std::time::{Duration, Instant, SystemTime};
+
+        use google_cast::api::{
+            App, CastState, ControlType, Media, MediaStatus, Metadata, MetadataType,
+            PlayerState as Player, ReceiverStatus, Volume as CastVolume,
+        };
+
+        use super::*;
+
+        const YOUTUBE: &str = "com.google.android.youtube.tv";
+
+        struct Clock {
+            start: Instant,
+            wall: SystemTime,
+            at: Duration,
+        }
+
+        impl Clock {
+            fn new() -> Self {
+                Self {
+                    start: Instant::now(),
+                    wall: SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+                    at: Duration::ZERO,
+                }
+            }
+
+            fn now(&self) -> Moment {
+                Moment {
+                    instant: self.start + self.at,
+                    wall: self.wall + self.at,
+                }
+            }
+
+            fn pass(&mut self, secs: u64) {
+                self.at += Duration::from_secs(secs);
+            }
+        }
+
+        fn snapshot(state: Player, position: f64, clock: &Clock) -> CastState {
+            CastState {
+                receiver: Some(ReceiverStatus {
+                    app: Some(App {
+                        display_name: Some("YouTube".to_owned()),
+                        session_id: Some("s1".to_owned()),
+                        transport_id: Some("t1".to_owned()),
+                        ..App::default()
+                    }),
+                    volume: CastVolume {
+                        level: Some(0.3),
+                        muted: Some(true),
+                        control_type: Some(ControlType::Attenuation),
+                        step_interval: None,
+                    },
+                    ..ReceiverStatus::default()
+                }),
+                media: Some(Media {
+                    transport: "t1".to_owned(),
+                    session: "s1".to_owned(),
+                    taken: clock.now().instant,
+                    status: MediaStatus {
+                        player_state: Some(state),
+                        current_time: Some(position),
+                        media_session_id: Some(1),
+                        duration: Some(600.5),
+                        metadata: Some(Metadata {
+                            metadata_type: Some(MetadataType::Movie),
+                            title: Some("Video".to_owned()),
+                            artist: Some("Channel".to_owned()),
+                            album_name: None,
+                            images: vec!["http://192.0.2.5/thumb.jpg".to_owned()],
+                        }),
+                        ..MediaStatus::default()
+                    },
+                }),
+            }
+        }
+
+        /// A TV that plays a video of a Google Cast session in YouTube.
+        fn casting(clock: &Clock) -> (PlayerState, Apps) {
+            let (mut state, apps) = player();
+            state.report_at(&power(true), &apps, clock.now());
+            state.report_at(&app(YOUTUBE), &apps, clock.now());
+            state.report_at(&volume(10, 25, false), &apps, clock.now());
+            state.cast(&snapshot(Player::Playing, 42.0, clock), &apps, clock.now());
+            (state, apps)
+        }
+
+        #[test]
+        fn a_shown_session_is_the_media_of_the_entity() {
+            let clock = Clock::new();
+            let (state, apps) = casting(&clock);
+            assert_eq!(state.state, State::Playing);
+            assert_eq!(state.image.as_deref(), Some("http://192.0.2.5/thumb.jpg"));
+            assert_eq!(
+                state.update(),
+                MediaPlayerUpdate::new()
+                    .state(MediaPlayerState::Playing)
+                    .clear_media()
+                    .title("Video")
+                    .artist("Channel")
+                    .media_type("movie")
+                    .duration(600)
+                    .position_at(42, clock.now().wall)
+                    .source("YouTube")
+                    .source_list(apps.source_list())
+                    .volume(40)
+                    .muted(false)
+            );
+        }
+
+        /// "Back to the home screen" and "From one app to another" with Google Cast.
+        #[test]
+        fn media_information_does_not_outlive_what_it_describes() {
+            let mut clock = Clock::new();
+            let (mut home, apps) = casting(&clock);
+            clock.pass(10);
+            home.report_at(&app(HOME), &apps, clock.now());
+            assert_eq!(home.state, State::On);
+            assert_eq!(
+                home.update(),
+                MediaPlayerUpdate::new()
+                    .state(MediaPlayerState::On)
+                    .clear_media()
+                    .source("Android TV")
+                    .source_list(apps.source_list())
+                    .volume(40)
+                    .muted(false)
+            );
+            let (mut other, apps) = casting(&clock);
+            clock.pass(10);
+            other.report_at(&app(NETFLIX), &apps, clock.now());
+            // The session still reports: it stays hidden.
+            other.cast(&snapshot(Player::Playing, 52.0, &clock), &apps, clock.now());
+            assert_eq!(other.title.as_deref(), Some("Netflix"));
+            assert_eq!((other.artist.as_ref(), other.image.as_ref()), (None, None));
+            assert_eq!(other.position, None);
+            assert_eq!(other.state, State::Playing);
+        }
+
+        /// "The state follows the TV" with a paused session, and the TV off with one that plays.
+        #[test]
+        fn the_state_follows_the_tv_and_google_cast() {
+            let mut clock = Clock::new();
+            let (mut state, apps) = casting(&clock);
+            clock.pass(5);
+            state.cast(&snapshot(Player::Paused, 47.0, &clock), &apps, clock.now());
+            assert_eq!(state.state, State::Paused);
+            assert_eq!(state.position, Some((47, clock.now().wall)));
+            state.cast(
+                &snapshot(Player::Buffering, 47.0, &clock),
+                &apps,
+                clock.now(),
+            );
+            assert_eq!(state.state, State::Buffering);
+            state.cast(&snapshot(Player::Playing, 47.0, &clock), &apps, clock.now());
+            state.report_at(&power(false), &apps, clock.now());
+            assert_eq!(state.state, State::Off);
+            assert_eq!(state.title.as_deref(), Some("YouTube"), "the title by app");
+            assert_eq!(
+                state.update(),
+                MediaPlayerUpdate::new()
+                    .state(MediaPlayerState::Off)
+                    .clear_media()
+                    .title("YouTube")
+                    .source("YouTube")
+                    .source_list(apps.source_list())
+                    .volume(40)
+                    .muted(false)
+            );
+        }
+
+        #[test]
+        fn the_cast_volume_is_shown_while_the_option_is_on() {
+            let clock = Clock::new();
+            let (mut state, apps) = casting(&clock);
+            assert_eq!((state.volume_percent, state.muted), (Some(40), Some(false)));
+            state.set_cast_volume(true);
+            state.cast(&snapshot(Player::Playing, 42.0, &clock), &apps, clock.now());
+            assert_eq!((state.volume_percent, state.muted), (Some(30), Some(true)));
+            // The remote connection's reports are kept, not shown.
+            state.report_at(&volume(5, 25, false), &apps, clock.now());
+            assert_eq!(state.volume_percent, Some(30));
+            state.set_cast_volume(false);
+            state.report_at(&power(true), &apps, clock.now());
+            assert_eq!((state.volume_percent, state.muted), (Some(20), Some(false)));
+        }
+
+        /// "Google Cast cannot be re-established".
+        #[test]
+        fn a_lost_google_cast_shows_the_app_again() {
+            let mut clock = Clock::new();
+            let (mut state, apps) = casting(&clock);
+            clock.pass(5);
+            state.cast(&snapshot(Player::Paused, 47.0, &clock), &apps, clock.now());
+            state.cast_lost(&apps);
+            assert_eq!(state.state, State::Playing);
+            assert_eq!(state.title.as_deref(), Some("YouTube"));
+            assert_eq!(state.artist, None);
+            assert_eq!(state.update(), {
+                let (mut plain, apps) = player();
+                plain.report(&power(true), &apps);
+                plain.report(&app(YOUTUBE), &apps);
+                plain.report(&volume(10, 25, false), &apps);
+                plain.update()
+            });
+        }
     }
 
     #[test]

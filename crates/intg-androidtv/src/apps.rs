@@ -248,6 +248,13 @@ impl Apps {
             .map_or_else(|| package.to_owned(), |(_, name)| name.clone())
     }
 
+    /// The name of exactly this package in the table of packages, if it has one: for a name that
+    /// Google Cast reports (design D6 of the change cast-media-info).
+    #[must_use]
+    pub fn package_name(&self, package: &str) -> Option<&str> {
+        self.packages.get(package).map(String::as_str)
+    }
+
     /// Whether the package is the home screen, the screensaver or another app.
     #[must_use]
     pub fn kind(&self, package: &str) -> Kind {

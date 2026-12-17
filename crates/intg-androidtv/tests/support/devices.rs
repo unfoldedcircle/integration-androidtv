@@ -1,13 +1,13 @@
-//! Helpers of the tests of the device task and the registry: a network scripted in memory, test
-//! entities through the hooks (design D15 of the change device-connection), and a driver with
-//! the SDK's test client `RemoteSimulator`.
+//! Helpers of the tests of the device task and the registry: a network scripted in memory with a
+//! fake Google Cast, test entities through the hooks (design D15 of the change device-connection),
+//! and a driver with the SDK's test client `RemoteSimulator`.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -15,6 +15,7 @@ use std::time::Duration;
 use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::session::{Options, State};
 use androidtv_remote::{Error, Identity};
+use google_cast::api::{CastConnector, CastSession, CastState};
 use intg_androidtv::device::commands::{Command, DeviceCommands};
 use intg_androidtv::device::machine::{Report, TvInfo};
 use intg_androidtv::device::network::{Connection, Network, TvRequests, TvSession};
@@ -152,14 +153,21 @@ struct Script {
 }
 
 /// A network in memory: each address answers as the test says, the certificates carry the
-/// identifiers the test gives them, and a search finds the addresses the test lists.
+/// identifiers the test gives them, and a search finds the addresses the test lists. Its Google
+/// Cast is a [`FakeCast`].
 #[derive(Clone, Default)]
 pub struct ScriptedNetwork {
     script: Arc<Mutex<Script>>,
     record: Arc<watch::Sender<Record>>,
+    cast: FakeCast,
 }
 
 impl ScriptedNetwork {
+    /// Its Google Cast.
+    pub fn google_cast(&self) -> &FakeCast {
+        &self.cast
+    }
+
     /// How the TV at `address` answers from now on; nobody answers at an address not set.
     pub fn answer(&self, address: &str, answer: Answer) {
         self.script().answers.insert(address.to_owned(), answer);
@@ -294,6 +302,11 @@ impl TvRequests for ScriptedRequests {
 impl Network for ScriptedNetwork {
     type Requests = ScriptedRequests;
     type Session = HeldSession;
+    type Cast = FakeCast;
+
+    fn cast(&self) -> &FakeCast {
+        &self.cast
+    }
 
     fn connect(
         &self,
@@ -387,6 +400,312 @@ impl Network for ScriptedNetwork {
     }
 }
 
+/// What a [`FakeCast`] does with an attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CastAnswer {
+    /// Connects: the session is ready at once, with the snapshot of [`FakeCast::start_with`].
+    Accept,
+    /// Nobody answers: the attempt fails at once.
+    #[default]
+    Refuse,
+    /// Never answers.
+    Hang,
+}
+
+/// What a fake Cast session does with a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CastReply {
+    /// Takes it: a volume or mute is reported in the snapshot before the answer, as a receiver
+    /// answers SET_VOLUME with its status.
+    #[default]
+    Answer,
+    /// Refuses it with `INVALID_REQUEST`.
+    Refuse,
+    /// Never answers.
+    Hang,
+}
+
+/// What happened at the fake Google Cast.
+#[derive(Debug, Clone, Default)]
+pub struct CastRecord {
+    /// The attempts: when, and to which address.
+    pub attempts: Vec<(Instant, IpAddr)>,
+    /// The requests, in order, with when: `seek <s>`, `volume <level>`, `muted <bool>`.
+    pub requests: Vec<(Instant, String)>,
+    /// Sessions open now.
+    pub open: usize,
+    /// Sessions the driver let go of.
+    pub closed: usize,
+    /// Calls of `close()`.
+    pub close_calls: usize,
+    /// Attempts the driver dropped while they ran.
+    pub abandoned: usize,
+}
+
+impl CastRecord {
+    /// The requests without their times.
+    pub fn lines(&self) -> Vec<String> {
+        self.requests.iter().map(|(_, line)| line.clone()).collect()
+    }
+}
+
+#[derive(Default)]
+struct CastScript {
+    answer: CastAnswer,
+    reply: CastReply,
+    start: CastState,
+    close_hangs: bool,
+    sessions: Vec<FakeCastSession>,
+}
+
+/// A Google Cast connector in memory: attempts answer as the test says, and each session's
+/// snapshot, requests and end are the test's.
+#[derive(Clone, Default)]
+pub struct FakeCast {
+    script: Arc<Mutex<CastScript>>,
+    record: Arc<watch::Sender<CastRecord>>,
+}
+
+impl std::fmt::Debug for FakeCast {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FakeCast").finish_non_exhaustive()
+    }
+}
+
+impl FakeCast {
+    /// How the next attempts answer; they fail until this is set.
+    pub fn answer(&self, answer: CastAnswer) {
+        self.script().answer = answer;
+    }
+
+    /// How the requests of every session are answered from now on.
+    pub fn reply(&self, reply: CastReply) {
+        self.script().reply = reply;
+    }
+
+    /// The snapshot a new session starts with.
+    pub fn start_with(&self, state: CastState) {
+        self.script().start = state;
+    }
+
+    /// Whether `close()` of a session never returns, as a receiver that does not answer.
+    pub fn close_hangs(&self, hangs: bool) {
+        self.script().close_hangs = hangs;
+    }
+
+    /// The `n`-th session that was opened, from 0.
+    pub fn session(&self, n: usize) -> FakeCastSession {
+        self.script().sessions[n].clone()
+    }
+
+    /// What happened so far.
+    pub fn record(&self) -> CastRecord {
+        self.record.borrow().clone()
+    }
+
+    /// Waits until what happened satisfies `condition`, at most [`SOON`] (of paused time when the
+    /// clock is paused).
+    pub async fn wait_for(&self, condition: impl FnMut(&CastRecord) -> bool) -> CastRecord {
+        let mut record = self.record.subscribe();
+        let reached = tokio::time::timeout(SOON, record.wait_for(condition)).await;
+        let record = reached.unwrap_or_else(|_| panic!("in time: {:?}", self.record()));
+        record.expect("the record lives").clone()
+    }
+
+    fn script(&self) -> std::sync::MutexGuard<'_, CastScript> {
+        self.script.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A fake Cast session, for the test to report on and to end.
+#[derive(Clone)]
+pub struct FakeCastSession {
+    state: Arc<watch::Sender<CastState>>,
+    end: Arc<watch::Sender<Option<google_cast::Error>>>,
+}
+
+impl FakeCastSession {
+    /// The receiver reports a new snapshot.
+    pub fn report(&self, change: impl FnOnce(&mut CastState)) {
+        self.state.send_modify(change);
+    }
+
+    /// The connection is lost.
+    pub fn end(&self) {
+        self.end.send_if_modified(|end| {
+            if end.is_some() {
+                return false;
+            }
+            *end = Some(google_cast::Error::Lost(Box::new(
+                google_cast::Error::ConnectionClosed,
+            )));
+            true
+        });
+    }
+}
+
+/// Counts a fake Cast attempt as abandoned when the driver drops it while it runs, unless it is
+/// defused.
+struct CastAbandoned(Option<Arc<watch::Sender<CastRecord>>>);
+
+impl Drop for CastAbandoned {
+    fn drop(&mut self) {
+        if let Some(record) = self.0.take() {
+            record.send_modify(|r| r.abandoned += 1);
+        }
+    }
+}
+
+/// Counts a fake Cast session as closed when the driver lets go of it.
+struct CastCloses(Arc<watch::Sender<CastRecord>>);
+
+impl Drop for CastCloses {
+    fn drop(&mut self) {
+        self.0.send_modify(|r| {
+            r.open -= 1;
+            r.closed += 1;
+        });
+    }
+}
+
+/// A fake Cast session as the driver holds it.
+pub struct HeldCast {
+    state: Arc<watch::Sender<CastState>>,
+    end: watch::Receiver<Option<google_cast::Error>>,
+    script: Arc<Mutex<CastScript>>,
+    record: Arc<watch::Sender<CastRecord>>,
+    _closes: CastCloses,
+}
+
+impl HeldCast {
+    async fn request(
+        &self,
+        line: String,
+        change: impl FnOnce(&mut CastState),
+    ) -> Result<(), google_cast::Error> {
+        self.record
+            .send_modify(|r| r.requests.push((Instant::now(), line)));
+        let reply = self
+            .script
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reply;
+        match reply {
+            CastReply::Answer => {
+                self.state.send_modify(change);
+                Ok(())
+            }
+            CastReply::Refuse => Err(google_cast::Error::refused("INVALID_REQUEST", None)),
+            CastReply::Hang => std::future::pending().await,
+        }
+    }
+}
+
+impl CastSession for HeldCast {
+    fn state(&self) -> watch::Receiver<CastState> {
+        self.state.subscribe()
+    }
+
+    async fn seek(&self, position: f64) -> Result<(), google_cast::Error> {
+        self.request(format!("seek {position}"), |state| {
+            if let Some(media) = state.media.as_mut() {
+                media.status.current_time = Some(position);
+            }
+        })
+        .await
+    }
+
+    async fn set_volume(&self, level: f64) -> Result<(), google_cast::Error> {
+        self.request(format!("volume {level}"), |state| {
+            if let Some(receiver) = state.receiver.as_mut() {
+                receiver.volume.level = Some(level);
+            }
+        })
+        .await
+    }
+
+    async fn set_muted(&self, muted: bool) -> Result<(), google_cast::Error> {
+        self.request(format!("muted {muted}"), |state| {
+            if let Some(receiver) = state.receiver.as_mut() {
+                receiver.volume.muted = Some(muted);
+            }
+        })
+        .await
+    }
+
+    async fn refresh(&self) -> Result<(), google_cast::Error> {
+        Ok(())
+    }
+
+    async fn closed(&self) -> google_cast::Error {
+        let mut end = self.end.clone();
+        match end.wait_for(Option::is_some).await {
+            Ok(reason) => reason.clone().unwrap_or(google_cast::Error::Closed),
+            Err(_) => google_cast::Error::Closed,
+        }
+    }
+
+    async fn close(self) {
+        self.record.send_modify(|r| r.close_calls += 1);
+        let hangs = self
+            .script
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .close_hangs;
+        if hangs {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+impl CastConnector for FakeCast {
+    type Session = HeldCast;
+
+    fn connect(
+        &self,
+        address: IpAddr,
+    ) -> impl Future<Output = Result<HeldCast, google_cast::Error>> + Send {
+        let script = self.script.clone();
+        let record = self.record.clone();
+        async move {
+            record.send_modify(|r| r.attempts.push((Instant::now(), address)));
+            let mut abandoned = CastAbandoned(Some(record.clone()));
+            let (answer, start) = {
+                let script = script.lock().unwrap_or_else(PoisonError::into_inner);
+                (script.answer, script.start.clone())
+            };
+            let result = match answer {
+                CastAnswer::Refuse => Err(google_cast::Error::Io(Arc::new(
+                    std::io::ErrorKind::ConnectionRefused.into(),
+                ))),
+                CastAnswer::Hang => std::future::pending().await,
+                CastAnswer::Accept => {
+                    let state = Arc::new(watch::channel(start).0);
+                    let (end, ended) = watch::channel(None);
+                    script
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .sessions
+                        .push(FakeCastSession {
+                            state: state.clone(),
+                            end: Arc::new(end),
+                        });
+                    record.send_modify(|r| r.open += 1);
+                    Ok(HeldCast {
+                        state,
+                        end: ended,
+                        script,
+                        record: record.clone(),
+                        _closes: CastCloses(record),
+                    })
+                }
+            };
+            abandoned.0 = None;
+            result
+        }
+    }
+}
+
 /// What the views of the TVs were told, one line each, as `<id> <what>`.
 #[derive(Clone, Default)]
 pub struct Viewed(Arc<Mutex<Vec<String>>>);
@@ -430,6 +749,20 @@ impl TvView for TestView {
 
     fn released(&mut self) {
         self.viewed.push(format!("{} released", self.id));
+    }
+
+    fn cast(&mut self, state: &CastState) {
+        let title = state
+            .media
+            .as_ref()
+            .and_then(|media| media.status.metadata.as_ref())
+            .and_then(|metadata| metadata.title.clone())
+            .unwrap_or_default();
+        self.viewed.push(format!("{} cast {title}", self.id));
+    }
+
+    fn cast_lost(&mut self) {
+        self.viewed.push(format!("{} cast lost", self.id));
     }
 }
 

@@ -12,8 +12,12 @@ use std::time::Duration;
 
 use androidtv_remote::keycode::Direction;
 use fake_tv::{Rejection, SimulatedTv, TvConfig};
+use google_cast::api::{
+    App, CastState, ControlType, Media, MediaStatus, Metadata, PlayerState, ReceiverStatus,
+    Volume as CastVolume,
+};
 use intg_androidtv::device::commands::{
-    self, Command, CommandError, CommandQueues, DeviceCommands, Run, Step,
+    self, Command, CommandError, CommandQueues, DeviceCommands, Run, Step, VolumeChange,
 };
 use intg_androidtv::device::network::{Network, TvNetwork};
 use intg_androidtv::device::registry::{Devices, STOP_LIMIT};
@@ -22,8 +26,8 @@ use intg_androidtv::device::view::DeviceHooks;
 use intg_androidtv::store::{Tv, TvStore};
 use support::TestDir;
 use support::devices::{
-    Answer, Driver, ScriptedNetwork, TestHooks, add_entities, current, identity, other_identity,
-    pass, push, remote, states, tv,
+    Answer, CastAnswer, CastReply, Driver, ScriptedNetwork, TestHooks, add_entities, current,
+    identity, other_identity, pass, push, remote, states, tv,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -409,7 +413,7 @@ async fn a_report_of_an_old_session_changes_nothing() {
     old.end();
     net.wait_for(|r| r.attempts.len() == 2 && r.open == 1).await;
     // The new session is connected and its first report taken.
-    tvs.wait_viewed(5).await;
+    tvs.wait_viewed(4).await;
     old.report(|state| state.is_on = false);
     tokio::time::sleep(Duration::from_millis(100)).await;
     let new = net.session(1);
@@ -822,6 +826,338 @@ async fn the_simulated_tv_gets_the_end_of_a_begun_press_before_the_close() {
     // What the TV received before the connection closed.
     let (start, end) = (Direction::StartLong as i32, Direction::EndLong as i32);
     assert_eq!(received(&tv), [(90, start), (90, end)]);
+    tvs.driver.stop().await;
+}
+
+// Google Cast in the task (design D2 to D4 of the change cast-media-info), with a fake connector.
+
+const VOLUME_UP: &str = "key 24 SHORT";
+
+/// A paired TV with the option "Google Cast media information".
+fn cast_tv() -> Tv {
+    let mut record = tv(TV, A);
+    record.options_mut().cast_media_info = true;
+    record
+}
+
+/// What the fake receiver reports: a song in session `s1`, the volume at 40 percent.
+fn song(control: ControlType) -> CastState {
+    CastState {
+        receiver: Some(ReceiverStatus {
+            app: Some(App {
+                display_name: Some("Music".to_owned()),
+                session_id: Some("s1".to_owned()),
+                transport_id: Some("t1".to_owned()),
+                ..App::default()
+            }),
+            volume: CastVolume {
+                level: Some(0.4),
+                muted: Some(false),
+                control_type: Some(control),
+                step_interval: Some(0.05),
+            },
+            ..ReceiverStatus::default()
+        }),
+        media: Some(Media {
+            transport: "t1".to_owned(),
+            session: "s1".to_owned(),
+            taken: Instant::now().into_std(),
+            status: MediaStatus {
+                player_state: Some(PlayerState::Playing),
+                current_time: Some(10.0),
+                media_session_id: Some(1),
+                metadata: Some(Metadata {
+                    title: Some("Song".to_owned()),
+                    ..Metadata::default()
+                }),
+                ..MediaStatus::default()
+            },
+        }),
+    }
+}
+
+/// A TV with the option, connected and used by a Remote, with Google Cast answering as `cast`
+/// says and starting with `state`.
+async fn connected_cast(
+    net: &ScriptedNetwork,
+    cast: CastAnswer,
+    state: CastState,
+) -> (Tvs, RemoteSimulator) {
+    net.answer(A, Answer::Accept);
+    net.google_cast().answer(cast);
+    net.google_cast().start_with(state);
+    let tvs = Tvs::start(vec![cast_tv()], net).await;
+    let remote = tvs.remote(&[TV]).await;
+    net.wait_for(|r| r.open == 1).await;
+    if cast == CastAnswer::Accept {
+        net.google_cast().wait_for(|r| r.open == 1).await;
+        tvs.wait_viewed_line(&format!("{TV} cast Song")).await;
+    }
+    (tvs, remote)
+}
+
+fn seek(position: u32) -> Command {
+    Command::Run(Run::new(vec![Step::Send(Command::Seek(position))]))
+}
+
+fn volume_up(step: u8) -> Command {
+    Command::Run(Run::new(vec![Step::Send(Command::Volume {
+        change: VolumeChange::Up(step),
+        key: "VOLUME_UP".parse().expect("a key"),
+    })]))
+}
+
+impl Tvs {
+    /// Waits until the views were told `line`.
+    async fn wait_viewed_line(&self, line: &str) {
+        for _ in 0..250 {
+            if self.hooks.viewed.lines().iter().any(|l| l == line) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{line} not in {:?}", self.hooks.viewed.lines());
+    }
+
+    fn viewed_count(&self, line: &str) -> usize {
+        self.hooks
+            .viewed
+            .lines()
+            .iter()
+            .filter(|l| *l == line)
+            .count()
+    }
+}
+
+#[tokio::test]
+async fn google_cast_follows_the_option_and_the_remote_connection() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) =
+        connected_cast(&net, CastAnswer::Accept, song(ControlType::Attenuation)).await;
+    let record = net.google_cast().record();
+    assert_eq!(record.attempts.len(), 1);
+    assert_eq!(
+        record.attempts[0].1.to_string(),
+        A,
+        "the address of the remote connection"
+    );
+    // The option turned off: closed, and what it showed is cleared.
+    let mut off = cast_tv();
+    off.options_mut().cast_media_info = false;
+    tvs.targets[TV].send_replace(off);
+    net.google_cast().wait_for(|r| r.open == 0).await;
+    tvs.wait_viewed_line(&format!("{TV} cast lost")).await;
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_seek_reaches_the_session_and_a_refused_one_is_an_error() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) =
+        connected_cast(&net, CastAnswer::Accept, song(ControlType::Attenuation)).await;
+    let sent = tvs.send(TV, seek(600));
+    assert_eq!(sent.await.expect("answered").0, Ok(()));
+    assert_eq!(net.google_cast().record().lines(), ["seek 600"]);
+    net.google_cast().reply(CastReply::Refuse);
+    let refused = tvs.send(TV, seek(30));
+    assert_eq!(
+        refused.await.expect("answered").0,
+        Err(CommandError::Cast(google_cast::ErrorKind::Refused))
+    );
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_request_without_an_answer_fails_after_5_seconds_and_the_next_key_waits_for_it() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) =
+        connected_cast(&net, CastAnswer::Accept, song(ControlType::Attenuation)).await;
+    net.google_cast().reply(CastReply::Hang);
+    tokio::time::pause();
+    let started = Instant::now();
+    let sought = tvs.send(TV, seek(600));
+    tokio::task::yield_now().await;
+    let home = tvs.send(TV, one("HOME", Direction::Short));
+    let (result, answered) = sought.await.expect("answered");
+    assert_eq!(
+        result,
+        Err(CommandError::Cast(google_cast::ErrorKind::Timeout))
+    );
+    assert!(
+        about(answered - started, Duration::from_secs(5)),
+        "{:?}",
+        answered - started
+    );
+    assert_eq!(home.await.expect("answered").0, Ok(()));
+    tokio::time::resume();
+    let record = net.record();
+    let sent = record.at("key 3 SHORT").expect("the key was sent");
+    assert!(sent >= answered, "the key waited for the request");
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn two_volume_steps_in_a_row_add_up() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) =
+        connected_cast(&net, CastAnswer::Accept, song(ControlType::Attenuation)).await;
+    let first = tvs.send(TV, volume_up(5));
+    tokio::task::yield_now().await;
+    let second = tvs.send(TV, volume_up(5));
+    assert_eq!(first.await.expect("answered").0, Ok(()));
+    assert_eq!(second.await.expect("answered").0, Ok(()));
+    assert_eq!(
+        net.google_cast().record().lines(),
+        ["volume 0.45", "volume 0.5"]
+    );
+    assert!(net.record().keys.is_empty(), "no key");
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_volume_step_with_a_fixed_volume_or_without_google_cast_presses_the_key() {
+    // Fixed.
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) = connected_cast(&net, CastAnswer::Accept, song(ControlType::Fixed)).await;
+    assert_eq!(
+        tvs.send(TV, volume_up(5)).await.expect("answered").0,
+        Ok(())
+    );
+    assert_eq!(net.record().lines(), [VOLUME_UP]);
+    assert!(net.google_cast().record().requests.is_empty());
+    tvs.driver.stop().await;
+    // Google Cast down.
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) = connected_cast(&net, CastAnswer::Refuse, CastState::default()).await;
+    net.google_cast().wait_for(|r| !r.attempts.is_empty()).await;
+    assert_eq!(
+        tvs.send(TV, volume_up(5)).await.expect("answered").0,
+        Ok(())
+    );
+    assert_eq!(net.record().lines(), [VOLUME_UP]);
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_google_cast_attempt_that_never_returns_holds_nothing_and_ends_after_10_seconds() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) = connected_cast(&net, CastAnswer::Hang, CastState::default()).await;
+    net.google_cast().wait_for(|r| r.attempts.len() == 1).await;
+    // The remote connection is up and a key is sent meanwhile.
+    assert_eq!(
+        tvs.send(TV, one("HOME", Direction::Short))
+            .await
+            .expect("answered")
+            .0,
+        Ok(())
+    );
+    let attempted = net.google_cast().record().attempts[0].0;
+    pass(Duration::from_secs(9)).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(net.google_cast().record().abandoned, 0, "still running");
+    pass(Duration::from_secs(2)).await;
+    let record = net.google_cast().wait_for(|r| r.abandoned == 1).await;
+    assert_eq!(record.attempts.len(), 1);
+    let stopped = Instant::now() - attempted;
+    assert!(stopped >= Duration::from_secs(10), "{stopped:?}");
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_lost_session_after_5_minutes_is_opened_again_at_once_without_clearing() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) =
+        connected_cast(&net, CastAnswer::Accept, song(ControlType::Attenuation)).await;
+    pass(Duration::from_secs(300)).await;
+    net.google_cast().session(0).end();
+    net.google_cast()
+        .wait_for(|r| r.attempts.len() == 2 && r.open == 1)
+        .await;
+    tvs.wait_viewed(4).await;
+    assert_eq!(tvs.viewed_count(&format!("{TV} cast lost")), 0);
+    assert_eq!(tvs.viewed_count(&format!("{TV} cast Song")), 2);
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_lost_session_whose_reopening_fails_is_cleared_once() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) =
+        connected_cast(&net, CastAnswer::Accept, song(ControlType::Attenuation)).await;
+    pass(Duration::from_secs(300)).await;
+    net.google_cast().answer(CastAnswer::Refuse);
+    net.google_cast().session(0).end();
+    tvs.wait_viewed_line(&format!("{TV} cast lost")).await;
+    // Further attempts fail: no second clearing.
+    for _ in 0..3 {
+        let attempts = net.google_cast().record().attempts.len();
+        pass(Duration::from_secs(20)).await;
+        net.google_cast()
+            .wait_for(|r| r.attempts.len() > attempts)
+            .await;
+    }
+    assert_eq!(tvs.viewed_count(&format!("{TV} cast lost")), 1);
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn standby_of_the_remote_closes_google_cast_and_the_remote_session() {
+    let net = ScriptedNetwork::default();
+    let (tvs, mut remote) =
+        connected_cast(&net, CastAnswer::Accept, song(ControlType::Attenuation)).await;
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    net.wait_for(|r| r.open == 0).await;
+    net.google_cast().wait_for(|r| r.open == 0).await;
+    assert_eq!(net.google_cast().record().close_calls, 1);
+    tvs.driver.stop().await;
+}
+
+#[tokio::test]
+async fn stop_with_a_google_cast_session_that_does_not_close_ends_in_time() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Accept);
+    net.google_cast().answer(CastAnswer::Accept);
+    net.google_cast().start_with(song(ControlType::Attenuation));
+    net.google_cast().close_hangs(true);
+    let dir = TestDir::new();
+    let (store, _) = TvStore::open(dir.path()).await.expect("a store");
+    store
+        .devices()
+        .replace(vec![cast_tv()])
+        .await
+        .expect("stored");
+    let driver = Driver::start().await;
+    let hooks = TestHooks::default();
+    let devices = Devices::start(driver.handle.clone(), store, hooks.clone(), net.clone());
+    let _remote = remote(&driver, &[TV]).await;
+    net.google_cast().wait_for(|r| r.open == 1).await;
+    let stopped = Instant::now();
+    devices.stop().await;
+    assert!(stopped.elapsed() < STOP_LIMIT, "{:?}", stopped.elapsed());
+    driver.stop().await;
+}
+
+#[tokio::test]
+async fn a_snapshot_of_a_stopped_session_reaches_no_view() {
+    let net = ScriptedNetwork::default();
+    let (tvs, _remote) =
+        connected_cast(&net, CastAnswer::Accept, song(ControlType::Attenuation)).await;
+    let session = net.google_cast().session(0);
+    let mut off = cast_tv();
+    off.options_mut().cast_media_info = false;
+    tvs.targets[TV].send_replace(off);
+    tvs.wait_viewed_line(&format!("{TV} cast lost")).await;
+    let before = tvs.hooks.viewed.lines();
+    session.report(|state| {
+        if let Some(media) = state.media.as_mut() {
+            media.status.current_time = Some(99.0);
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(tvs.hooks.viewed.lines(), before);
     tvs.driver.stop().await;
 }
 

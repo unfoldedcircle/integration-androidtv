@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use androidtv_remote::ErrorKind;
 use androidtv_remote::keycode::{Direction, KeyCode};
+use google_cast::ErrorKind as CastErrorKind;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, watch};
 use ucr_integration::entity;
@@ -59,6 +60,30 @@ pub enum Command {
     /// the entity's run, such as the repetitions of a `send_cmd` answered at its start. Answered
     /// at once, also when nothing runs.
     Release(EntityId),
+    /// Seek the media Google Cast reports to this position in seconds (design D4 of the change
+    /// cast-media-info).
+    Seek(u32),
+    /// Set the volume through Google Cast to this percentage.
+    SetVolume(u8),
+    /// A volume step or the mute toggle: through Google Cast while Google Cast can change the
+    /// volume, otherwise one short press of `key` (design D3 of the change cast-media-info).
+    Volume {
+        /// What Google Cast is asked for.
+        change: VolumeChange,
+        /// The key pressed instead.
+        key: KeyCode,
+    },
+}
+
+/// What a volume command asks of Google Cast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumeChange {
+    /// Up by this step, in percent of the range.
+    Up(u8),
+    /// Down by this step, in percent of the range.
+    Down(u8),
+    /// Mute when Google Cast reported the TV as not muted, unmute otherwise.
+    MuteToggle,
 }
 
 impl Command {
@@ -71,6 +96,9 @@ impl Command {
             | Command::Run(_)
             | Command::Hold(_)
             | Command::Release(_) => Route::Remote,
+            Command::Seek(_) => Route::Cast,
+            Command::SetVolume(_) => Route::CastVolume,
+            Command::Volume { .. } => Route::CastVolumeOrKey,
         }
     }
 }
@@ -215,6 +243,9 @@ pub enum CommandError {
     Failed(ErrorKind),
     /// The task of the TV has ended: the TV was removed, or the driver stops.
     Stopped,
+    /// Google Cast failed the command; the kind tells why (design D4 of the change
+    /// cast-media-info).
+    Cast(google_cast::ErrorKind),
 }
 
 impl fmt::Display for CommandError {
@@ -225,6 +256,7 @@ impl fmt::Display for CommandError {
             CommandError::Busy => f.write_str("too many commands for the TV"),
             CommandError::Failed(kind) => write!(f, "the command failed: {kind:?}"),
             CommandError::Stopped => f.write_str("the connection of the TV has ended"),
+            CommandError::Cast(kind) => write!(f, "the Google Cast command failed: {kind:?}"),
         }
     }
 }
@@ -233,14 +265,20 @@ impl std::error::Error for CommandError {}
 
 impl From<CommandError> for entity::CommandError {
     /// The answer a Remote gets (design D9): 409 when the TV needs pairing, 400 for a request
-    /// the TV cannot take, 503 for everything else.
+    /// the TV cannot take, 503 for everything else. A failed Google Cast command (design D4 of
+    /// the change cast-media-info): 500 when Google Cast refused it, did not answer it or plays
+    /// nothing, 400 for a value it cannot take, 503 when the connection ended meanwhile.
     fn from(error: CommandError) -> Self {
         let text = error.to_string();
         match error {
             CommandError::NeedsPairing => entity::CommandError::Conflict(text),
-            CommandError::Failed(ErrorKind::InvalidRequest) => {
+            CommandError::Failed(ErrorKind::InvalidRequest)
+            | CommandError::Cast(CastErrorKind::InvalidRequest) => {
                 entity::CommandError::BadRequest(text)
             }
+            CommandError::Cast(
+                CastErrorKind::Refused | CastErrorKind::Timeout | CastErrorKind::NoMediaSession,
+            ) => entity::CommandError::Failed(text),
             _ => entity::CommandError::ServiceUnavailable(text),
         }
     }
@@ -442,5 +480,44 @@ mod tests {
         assert_eq!(status(CommandError::Failed(ErrorKind::InvalidRequest)), 400);
         assert_eq!(status(CommandError::Failed(ErrorKind::Lost)), 503);
         assert_eq!(status(CommandError::Stopped), 503);
+    }
+
+    #[test]
+    fn the_answers_of_a_failed_google_cast_command() {
+        let status = |kind| entity::CommandError::from(CommandError::Cast(kind)).status();
+        for kind in [
+            CastErrorKind::Refused,
+            CastErrorKind::Timeout,
+            CastErrorKind::NoMediaSession,
+        ] {
+            assert_eq!(status(kind), 500, "{kind:?}");
+        }
+        assert_eq!(status(CastErrorKind::InvalidRequest), 400);
+        for kind in [
+            CastErrorKind::Lost,
+            CastErrorKind::Closed,
+            CastErrorKind::Unreachable,
+            CastErrorKind::Protocol,
+        ] {
+            assert_eq!(status(kind), 503, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn each_command_names_its_connection() {
+        let volume_up = Command::Volume {
+            change: VolumeChange::Up(5),
+            key: "VOLUME_UP".parse().expect("a key"),
+        };
+        for (command, route) in [
+            (key(), Route::Remote),
+            (Command::LaunchApp("netflix://".to_owned()), Route::Remote),
+            (Command::Run(Run::new(Vec::new())), Route::Remote),
+            (Command::Seek(600), Route::Cast),
+            (Command::SetVolume(30), Route::CastVolume),
+            (volume_up, Route::CastVolumeOrKey),
+        ] {
+            assert_eq!(command.route(), route, "{command:?}");
+        }
     }
 }

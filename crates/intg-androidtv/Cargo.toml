@@ -12,11 +12,12 @@ build = "build.rs"
 
 [dependencies]
 androidtv-remote = { workspace = true }
+google-cast = { workspace = true }
 rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
 serde = { workspace = true, features = ["std", "derive"] }
 serde_json = { workspace = true }
 time = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 tracing = { workspace = true }
 ucr-integration = { workspace = true, features = ["journald"] }
 

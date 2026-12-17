@@ -43,7 +43,7 @@ Every phase ends with these passing:
 
 ## 1. A simulated Cast receiver in `fake-tv`
 
-- [ ] 1.1 Create `crates/fake-tv/src/cast.rs` with `SimulatedCast` (design D12):
+- [x] 1.1 Create `crates/fake-tv/src/cast.rs` with `SimulatedCast` (design D12):
   - a TLS listener with the simulated TV's certificate;
   - CONNECT, PING/PONG and GET_STATUS answered; SEEK and SET_VOLUME recorded and answered with a
     status;
@@ -55,14 +55,14 @@ Every phase ends with these passing:
   `config_without_identity()` connects to it and sees the app, media and volume that were set; a
   seek and a volume level are recorded with their values; a refused request fails with
   `Refused`; a silenced receiver ends the client with `Lost` after 20 s of paused time.
-- [ ] 1.2 Add `cast: bool` to `TvConfig`, so that one `SimulatedTv` serves the remote service and
+- [x] 1.2 Add `cast: bool` to `TvConfig`, so that one `SimulatedTv` serves the remote service and
   Google Cast at one address and reports its Cast port. Verify the existing tests of `fake-tv`,
   `androidtv-remote` and `intg-androidtv` pass unchanged, and a new test that a TV with `cast`
   answers on both ports.
 
 ## 2. The Cast part of the reducer (pure)
 
-- [ ] 2.1 Create `src/entities/cast.rs` with `CastView` and the mapping of design D6: title,
+- [x] 2.1 Create `src/entities/cast.rs` with `CastView` and the mapping of design D6: title,
   artist, album, type, duration rounded down, the title fallback (Cast display name looked up in
   the package names exactly, else as reported, else the foreground app). Verify with table tests
   of `cast-media-info`:
@@ -72,14 +72,14 @@ Every phase ends with these passing:
   - "Music";
   - every metadata type, including an absent one (no value) and `Other(7)` (`video`);
   - a title fallback for a display name that is a package in the table and one that is not.
-- [ ] 2.2 Add the binding of design D7 (session id, bound app, first seen, the 3 s grace,
+- [x] 2.2 Add the binding of design D7 (session id, bound app, first seen, the 3 s grace,
   hidden while another app, the home screen or the screensaver is in front, or the TV is off).
   Verify with table tests of every scenario of the spec delta "Google Cast information belongs
   to the app it started with", and these cases:
   - a session first seen 3.5 s before an app change stays with the app before;
   - a new session id replaces the binding;
   - home screen and back shows the session again.
-- [ ] 2.3 Add the position rules of design D8:
+- [x] 2.3 Add the position rules of design D8:
   - the expected position;
   - at once on a state change, a duration change, other media, or a jump of more than 5 s;
   - otherwise at most every 30 s;
@@ -91,7 +91,7 @@ Every phase ends with these passing:
   - "Paused";
   - every scenario of the spec delta "A position that does not follow is reported at once";
   - the reported time equals the wall time of `taken`.
-- [ ] 2.4 Add the playback state and the Cast volume of design D9:
+- [x] 2.4 Add the playback state and the Cast volume of design D9:
   - the state map, and `IDLE` hiding the media;
   - "Cast volume applies", with `volume` round(level × 100) and `muted`;
   - `fixed` and no level do not apply.
@@ -100,12 +100,12 @@ Every phase ends with these passing:
   "Playback ended", the spec delta "The volume through Google Cast is reported as Google Cast
   reports it", and "Google Cast cannot be re-established" (after `lost()` the state is by app
   and the Cast fields are none).
-- [ ] 2.5 Add the media image field: the first image address of the shown session, exactly as
+- [x] 2.5 Add the media image field: the first image address of the shown session, exactly as
   Google Cast reports it, none while the session is hidden or reports no image (design D11).
   Verify with table tests: "Artwork" (two images → the first); a Plex address with
   `width=1920&height=1080&X-Plex-Token=…` is kept byte for byte (no size rule in the driver);
   no image → none; a hidden session → none.
-- [ ] 2.6 Add the request computation of design D4 (`Seek`, `SetVolume`, `Up`, `Down`,
+- [x] 2.6 Add the request computation of design D4 (`Seek`, `SetVolume`, `Up`, `Down`,
   `MuteToggle` from a snapshot). Verify with table tests:
   - 40 % + 5 → 0.45;
   - 95 % + 10 → 1.0;
@@ -117,7 +117,7 @@ Every phase ends with these passing:
 
 ## 3. The machine
 
-- [ ] 3.1 Add to `src/device/machine.rs` (design D3):
+- [x] 3.1 Add to `src/device/machine.rs` (design D3):
   - `Event::CastReport { generation, volume }`;
   - `Present::Cast { generation }` and `Present::CastLost` with the flag `shown`;
   - `Route::CastVolume` and `Route::CastVolumeOrKey` in the gate;
@@ -133,25 +133,25 @@ Every phase ends with these passing:
     generation otherwise, and is rejected without either;
   - `CastVolume` is rejected 503 while `volume` is false;
   - the first failed attempt is an `info` notice and the next ones `debug`.
-- [ ] 3.2 Extend M3a's property tests. Every `Execute` names a current generation of the
+- [x] 3.2 Extend M3a's property tests. Every `Execute` names a current generation of the
   connection its route allows, and `CastLost` never follows `CastLost` without a `Present::Cast`
   in between. Verify both pass.
 
 ## 4. Commands and the network seam
 
-- [ ] 4.1 Add `Command::Seek(u32)`, `Command::SetVolume(u8)`, `Command::Volume { change, key }`
+- [x] 4.1 Add `Command::Seek(u32)`, `Command::SetVolume(u8)`, `Command::Volume { change, key }`
   with `VolumeChange::{Up(u8), Down(u8), MuteToggle}` and their routes to
   `src/device/commands.rs`. Add `CommandError::Cast(google_cast::ErrorKind)` mapped as design D4
   (500 for `Refused`, `Timeout`, `NoMediaSession`; 400 for `InvalidRequest`; 503 for the
   others). Add `google-cast` to `Cargo.toml`. Verify with unit tests of `route()` and of the
   mapping to `entity::CommandError`, and that the existing tests of `commands.rs` pass.
-- [ ] 4.2 Add `type Cast: CastConnector` and `fn cast(&self)` to `Network` (design D1).
+- [x] 4.2 Add `type Cast: CastConnector` and `fn cast(&self)` to `Network` (design D1).
   `TvNetwork` holds a `TlsConnector` with `config_without_identity()` on port 8009, and
   `with_cast_port`. Verify `cargo doc --no-deps -p intg-androidtv` builds without warnings.
 
 ## 5. The device task
 
-- [ ] 5.1 In `src/device/task.rs` (design D2):
+- [x] 5.1 In `src/device/task.rs` (design D2):
   - execute `OpenCast` (resolve a host name, then connect, within the attempt) into the Cast
     slot;
   - turn its result, its `watch` and its `closed()` into `CastConnected`, `CastReport` and
@@ -162,7 +162,7 @@ Every phase ends with these passing:
 
   Give the test networks of `tests/support/` a fake connector and session. Verify the M3a test
   that every `Effect` is executed still passes.
-- [ ] 5.2 Execute `Execute` on a Cast generation (design D4): the request from the snapshot of
+- [x] 5.2 Execute `Execute` on a Cast generation (design D4): the request from the snapshot of
   that session, the 5 s limit, the result mapped; `Command::Volume` on the remote generation as
   one short key press. Verify in `tests/device_task.rs` with the fake connector and paused time:
   - a seek reaches the session with its value and answers "ok";
@@ -172,7 +172,7 @@ Every phase ends with these passing:
   - two `volume_up` in a row with a step of 5 from 40 % set 0.45, then 0.5;
   - `volume_up` with a fixed volume presses the key;
   - `volume_up` while Google Cast is down presses the key.
-- [ ] 5.3 Add to `tests/device_task.rs`:
+- [x] 5.3 Add to `tests/device_task.rs`:
   - a connector that never returns: the remote connection is up and a key is sent meanwhile,
     and the attempt is stopped after 10 s;
   - a lost session after 5 minutes: re-opened at once, no `cast_lost` in between;
@@ -184,9 +184,9 @@ Every phase ends with these passing:
 
 ## 6. The entity
 
-- [ ] 6.1 Add `TvView::cast(&mut self, state: &CastState)` and `TvView::cast_lost(&mut self)` with
+- [x] 6.1 Add `TvView::cast(&mut self, state: &CastState)` and `TvView::cast_lost(&mut self)` with
   empty defaults (`src/device/view.rs`). Verify `NoView` and the test views compile unchanged.
-- [ ] 6.2 In M3c's `src/entities/state.rs`:
+- [x] 6.2 In M3c's `src/entities/state.rs`:
   - let `PlayerState` own the `CastView` of phase 2 and pass it every foreground app and power
     report with the time the view reads (`tokio::time::Instant::now().into_std()` and
     `SystemTime::now()`);
@@ -200,7 +200,7 @@ Every phase ends with these passing:
   - "The state follows the TV" with a paused Cast session (`PAUSED`);
   - the TV off with a playing session (`OFF`, media cleared);
   - M3c's tests pass unchanged.
-- [ ] 6.3 In M3c's `src/entities/plan.rs` and `src/entities/media_player.rs` (design D5):
+- [x] 6.3 In M3c's `src/entities/plan.rs` and `src/entities/media_player.rs` (design D5):
   - the volume plan with "Google Cast volume" is one `Command::Volume` step with the record's
     step;
   - the handler sends `Volume(v)` and `Seek` as runs, or answers 503 at once without their
@@ -209,7 +209,7 @@ Every phase ends with these passing:
   Verify with unit tests: each command with each combination of the two options; `seek` and
   `volume` without their option answer 503 and send nothing; the existing tests of M3c that
   answered 503 for `volume` and `seek` are replaced by these.
-- [ ] 6.4 In `src/entities/mod.rs`, give the view the entity configuration it needs for "Google
+- [x] 6.4 In `src/entities/mod.rs`, give the view the entity configuration it needs for "Google
   Cast volume" (M3c's `EntityConfig`). Verify with a unit test that a change of the option in
   the record changes what the view shows for `volume` at the next report.
 
@@ -218,16 +218,18 @@ Every phase ends with these passing:
   `next` is the next picture of M7's order (design D11). Verify with unit tests of `present`:
   a Cast image wins over the icon and the Android TV image, a hidden session shows the icon or
   the Android TV image, and the source has no header and does not accept invalid certificates.
+  *(Open: M7 is not merged. The reducer has the field, `PlayerState::image`; no Cast image is
+  shown until M7's task 5.3 or this task wires it.)*
 
 ## 7. The driver with the simulated TV and the SDK's test client
 
-- [ ] 7.1 Add a test to `tests/network.rs`: `TvNetwork::with_cast_port` connects to `fake-tv`'s
+- [x] 7.1 Add a test to `tests/network.rs`: `TvNetwork::with_cast_port` connects to `fake-tv`'s
   simulated receiver over TLS with the driver's configuration and sees its status.
-- [ ] 7.2 Create `tests/cast.rs` with `SimulatedTv` (`cast: true`), the production hooks and the
+- [x] 7.2 Create `tests/cast.rs` with `SimulatedTv` (`cast: true`), the production hooks and the
   SDK's test client. Each case is checked against the attributes and results the test client
   receives:
   - the Remote subscribes and gets title, artist, album, type, image, duration, position with
-    its time, and `PLAYING`;
+    its time, and `PLAYING` *(the image with task 6.5)*;
   - a pause gives `PAUSED` with the position at once;
   - a switch to another app shows the new app and clears the media, and a late status of the old
     session changes nothing;
@@ -243,10 +245,9 @@ Every phase ends with these passing:
     from a local HTTP test server named in the Cast status; a status whose image server does not
     answer shows the Android TV image; a Plex address with `X-Plex-Token` reaches the test
     server unchanged (no size rule in the driver), and the token appears in no log line
-    (captured at `trace`).
+    (captured at `trace`). *(Left with task 6.5: M7 is not merged.)*
 
 - [ ] 7.3 When integration-rust-sdk#180 is released: move the SDK pin to that revision (with
-  *(2026-12-17)* The SDK pin moved to `a27ce7a` (integration-rust-sdk#181 closes #180, 2026-12-17); what remains is the check below.
   the checks of the SDK's changes since the pin, as the change `sdk-update` did), and check a
   Plex image. Verify:
   - a test in `tests/cast.rs`: a Plex transcode address with `width=1920&height=1080` is
@@ -256,16 +257,20 @@ Every phase ends with these passing:
   - `cast-media-info` "Large Plex artwork is requested smaller" moves from "SDK #180" to covered
     in `traceability.md`.
 
+  *(2026-12-17)* The SDK pin moved to `a27ce7a` (integration-rust-sdk#181 closes #180), whose
+  built-in size rules include Plex. What remains is the check above. *(Open: the image is loaded
+  through the SDK's artwork, which M7 enables, so the check follows with task 6.5.)*
+
 ## 8. Documentation
 
-- [ ] 8.1 Add to `CHANGELOG.md` under `## Unreleased`:
+- [x] 8.1 Add to `CHANGELOG.md` under `## Unreleased`:
   - Google Cast media information, seek and Google Cast volume in the Rust preview;
   - media of the app before no longer shown;
   - a lost Google Cast connection re-established;
   - mute toggle and volume steps through Google Cast follow what the TV reports.
 
   Verify the entry is under `## Unreleased` in Keep a Changelog form.
-- [ ] 8.2 Update the progress row of `docs/specs/rust-migration/PLAN.md` for M6b (implemented,
+- [x] 8.2 Update the progress row of `docs/specs/rust-migration/PLAN.md` for M6b (implemented,
   device checks open). Verify the table renders.
 
 ## 9. Device checks
@@ -300,7 +305,7 @@ device it ran on. Until then nothing in this change is verified on a device.
 
 ## 10. Finish
 
-- [ ] 10.1 Feed every deviation found while implementing back into `design.md` and, where
+- [x] 10.1 Feed every deviation found while implementing back into `design.md` and, where
   behaviour changed, into the spec deltas, in the same pull request. Verify
   `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
 
