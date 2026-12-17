@@ -40,6 +40,7 @@ reaches the internet.
 
 - [x] 4.1 Extend M3c's `PlayerState` with the package of the foreground app, its kind and `Naming::{Table, Package}` (design D8); verify the existing reducer tests of M3c pass and a test that `com.plexapp.android` is `Table("Plex")` and `com.example.unknown` is `Package`.
 - [x] 4.2 Create `src/entities/present.rs` with `present(state, option, known) -> Presented` (design D8); verify with table tests over option on/off × `Naming` × `Known` (none, `Found` with and without icon, `Unknown`) × kind (app, home screen, screensaver) × media image present or not: the name order of `app-launching`, the picture order Media → Icon → AndroidTv, nothing from `Known` without the option; a `Known` entry for another package than the current one changes nothing; add `present.rs` to `tests/machine_has_no_io.rs`.
+- [x] 4.3 The media-player entity always has the feature `media_image_url` (`media_player::features`, design Implementation notes, the delta of `media-player-entity`); verify with the test that the Chromecast profile, which has no image feature, gets it without any option.
 
 ## 5. The lookup service and the updater
 

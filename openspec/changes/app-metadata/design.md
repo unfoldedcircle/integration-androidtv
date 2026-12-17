@@ -454,7 +454,16 @@ leaves `app_names.json` and `artwork/` unread.
 
 ## Implementation notes
 
-Deviations and details found while implementing (2026-12-17); none changes a requirement.
+Deviations and details found while implementing (2026-12-17). One changes a requirement: the
+feature `media_image_url` (below).
+
+- **D8, the feature `media_image_url`** (found in review, 2026-12-17): the driver now always
+  provides an image (the media's, the app icon or the Android TV image), but the entity had the
+  feature only when its profile or the option "Google Cast media information" gave it; the
+  default, Chromecast with Google TV and onn profiles have none, as in the Python driver. The
+  entity now always has it (`media_player::features`), the delta of `media-player-entity`
+  "Google Cast media information adds features" says so. Whether the Remote's UI shows an image
+  without the feature is an open question (below).
 
 - **D8, the media image** goes through the SDK's artwork as cast-media-info D11 decided, not
   `clear` + `image_url` (see D8). **`update_after`**: the media attributes are cleared only when
@@ -491,5 +500,13 @@ Deviations and details found while implementing (2026-12-17); none changes a req
 
 ## Open Questions
 
-None. The maintainers answered the four points on 2026-12-17 (Context). integration-rust-sdk#180
-(image sizes from the server) is in the pinned SDK (task 7.1).
+The maintainers answered the four points of the plan on 2026-12-17 (Context).
+integration-rust-sdk#180 (image sizes from the server) is in the pinned SDK (task 7.1).
+
+- **Does the Remote's UI show `media_image_url` of an entity without the feature
+  `media_image_url`?** The Python driver reported images for TVs whose profile has no such
+  feature (default, Chromecast with Google TV, onn). The maintainers expect that the UI ignores
+  the feature (2026-12-17); either way it is a gap in the entity's definition, which the Rust
+  driver closes by always offering the feature (Implementation notes). Device check E.1 on a TV
+  with one of these profiles shows the image either way; the answer tells whether the Python
+  driver's entities missed an image anywhere.

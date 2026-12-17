@@ -57,12 +57,17 @@ pub struct EntityConfig {
     pub long_press: Duration,
 }
 
-/// The features of the entity: the profile's, the seven of "Google Cast media information" when
-/// that option is on, and `volume` exactly when "Google Cast volume" is on; computed per TV,
-/// never by changing the profile (D-MP-1, D-PV-4).
+/// The features of the entity: the profile's, `media_image_url` always (the driver always
+/// provides an image: the media's, the app icon or the Android TV image; design D8 of the change
+/// app-metadata), the seven of "Google Cast media information" when that option is on, and
+/// `volume` exactly when "Google Cast volume" is on; computed per TV, never by changing the
+/// profile (D-MP-1, D-PV-4).
 #[must_use]
 pub fn features(profile: &Profile, options: &Options) -> Vec<MediaPlayerFeature> {
     let mut features: Vec<MediaPlayerFeature> = profile.features().to_vec();
+    if !features.contains(&MediaPlayerFeature::MediaImageUrl) {
+        features.push(MediaPlayerFeature::MediaImageUrl);
+    }
     if options.cast_media_info {
         for feature in CAST_FEATURES {
             if !features.contains(&feature) {
@@ -490,7 +495,15 @@ mod tests {
     fn the_google_cast_options_add_features_per_tv() {
         let chromecast = shipped("Google_Chromecast.json");
         let plain = features(&chromecast, &Options::default());
-        assert_eq!(names(&plain), names(chromecast.features()));
+        // The profile has no image; the entity has it anyway (the driver always provides one).
+        assert!(
+            !chromecast
+                .features()
+                .contains(&MediaPlayerFeature::MediaImageUrl)
+        );
+        let mut expected = chromecast.features().to_vec();
+        expected.push(MediaPlayerFeature::MediaImageUrl);
+        assert_eq!(names(&plain), names(&expected));
         let cast = options(true, false);
         let with_cast = features(&chromecast, &cast);
         for feature in CAST_FEATURES {
