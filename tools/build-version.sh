@@ -1,8 +1,8 @@
 #!/bin/sh
 # Prints the version of a build of the driver (design D4 of the change rust-workspace).
 #
-# - A tag v<version>: the version is the tag without "v"; it must equal the version of the
-#   driver's Cargo.toml.
+# - A tag v<version>: the version is the tag without "v"; it must be <major>.<minor>.<patch>,
+#   optionally with -alpha.N, -beta.N or -rc.N, and equal the version of the driver's Cargo.toml.
 # - Any other commit: the last tag of the driver's major.minor and the commit, as
 #   <tag>g<hash> after a pre-release tag or <tag>-g<hash> after a release tag; without such a tag,
 #   the Cargo.toml version takes its place. The hash is cut so that the version has at most 20
@@ -19,6 +19,11 @@ tag=${1:-}
 
 if [ -n "$tag" ]; then
     version=${tag#v}
+    # A release or a pre-release of the plan's series (PLAN.md Q17), nothing else.
+    if ! echo "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?'; then
+        echo "The tag $tag is not v<major>.<minor>.<patch>, optionally with -alpha.N, -beta.N or -rc.N." >&2
+        exit 1
+    fi
     if [ "$version" != "$crate" ]; then
         echo "The tag $tag does not match the version $crate of Cargo.toml." >&2
         exit 1
