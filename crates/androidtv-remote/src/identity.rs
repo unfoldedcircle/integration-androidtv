@@ -10,6 +10,8 @@ use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair, PKCS_RSA_SHA256,
     RsaKeySize, SanType, SerialNumber,
 };
+use rustls::InconsistentKeys;
+use rustls::sign::CertifiedKey;
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use time::{Duration, OffsetDateTime};
@@ -116,7 +118,8 @@ impl Identity {
     ///
     /// # Errors
     ///
-    /// [`Error::Identity`] if either part cannot be read or the certificate has no RSA key.
+    /// [`Error::Identity`] if either part cannot be read, the certificate has no RSA key, or the
+    /// key does not belong to the certificate.
     pub fn from_pem(certificate_pem: &[u8], key_pem: &[u8]) -> Result<Self, Error> {
         let certificate = CertificateDer::from_pem_slice(certificate_pem)
             .map_err(|e| Error::Identity(format!("certificate cannot be read: {e}")))?;
@@ -132,6 +135,7 @@ impl Identity {
         let (_, parsed) = X509Certificate::from_der(certificate.as_ref())
             .map_err(|e| Error::Identity(format!("not an X.509 certificate: {e}")))?;
         let public_key = rsa_public_key(&parsed).map_err(|e| Error::Identity(e.to_string()))?;
+        keys_match(&certificate, &key)?;
         Ok(Self {
             certificate,
             key,
@@ -151,6 +155,32 @@ impl Identity {
 
     pub(crate) fn key(&self) -> PrivateKeyDer<'static> {
         self.key.clone_key()
+    }
+}
+
+/// Checks that `key` is the private key of `certificate`: the public key derived from the private
+/// key equals the one in the certificate.
+///
+/// A mismatch would otherwise only show in the TLS handshake, as a TV that refuses the identity,
+/// and would mark the TV "needs pairing" for a fault of the stored files.
+fn keys_match(
+    certificate: &CertificateDer<'static>,
+    key: &PrivateKeyDer<'static>,
+) -> Result<(), Error> {
+    // The provider is passed explicitly, as everywhere in this crate (ADR 0006).
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let signing_key = provider
+        .key_provider
+        .load_private_key(key.clone_key())
+        .map_err(|e| Error::Identity(format!("private key cannot be used: {e}")))?;
+    match CertifiedKey::new(vec![certificate.clone()], signing_key).keys_match() {
+        Ok(()) => Ok(()),
+        Err(rustls::Error::InconsistentKeys(InconsistentKeys::KeyMismatch)) => Err(
+            Error::Identity("the private key does not belong to the certificate".to_owned()),
+        ),
+        Err(e) => Err(Error::Identity(format!(
+            "the private key cannot be checked against the certificate: {e}"
+        ))),
     }
 }
 
@@ -311,6 +341,40 @@ mod tests {
             assert!(!text.contains("PRIVATE KEY"), "{text}");
             assert!(!text.contains(key_line), "{text}");
         }
+    }
+
+    #[test]
+    fn a_key_of_another_certificate_is_rejected() {
+        let first = Identity::generate(CLIENT).expect("generates");
+        let second = Identity::generate(CLIENT).expect("generates");
+        let error = Identity::from_pem(first.certificate_pem.as_bytes(), second.key_pem.as_bytes())
+            .expect_err("the key belongs to another certificate");
+        let text = error.to_string();
+        assert!(matches!(error, Error::Identity(_)), "{error:?}");
+        assert!(
+            text.contains("does not belong to the certificate"),
+            "{text}"
+        );
+        let key_line = second.key_pem.lines().nth(1).expect("the PEM has a body");
+        assert!(!text.contains(key_line), "{text}");
+    }
+
+    #[test]
+    fn the_identity_of_the_python_driver_with_a_pkcs1_key_loads() {
+        let certificate = include_str!("../tests/data/python_driver_cert.pem");
+        let key = include_str!("../tests/data/python_driver_key.pem");
+        assert!(key.starts_with("-----BEGIN RSA PRIVATE KEY-----"));
+        Identity::from_pem(certificate.as_bytes(), key.as_bytes()).expect("loads");
+    }
+
+    #[test]
+    fn a_python_certificate_with_a_generated_key_is_rejected() {
+        let certificate = include_str!("../tests/data/python_driver_cert.pem");
+        let other = Identity::generate(CLIENT).expect("generates");
+        assert!(matches!(
+            Identity::from_pem(certificate.as_bytes(), other.key_pem.as_bytes()),
+            Err(Error::Identity(text)) if text.contains("does not belong")
+        ));
     }
 
     #[test]

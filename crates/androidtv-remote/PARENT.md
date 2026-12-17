@@ -163,3 +163,4 @@ is in [`openspec/`](../../openspec/) and [`docs/adr/`](../../docs/adr/).
 | Connecting has a 10 s limit up to "remote start". | ADR 0005 item 6 |
 | A new identity's key is stored as PKCS#8; the parent writes PKCS#1. Both are read. | D-RP-2 |
 | No text input. | D-RP-6 |
+| Loading an identity refuses a key that does not belong to the certificate; the parent only finds out in the TLS handshake, where it looks like a TV that refuses the identity. | Review of #216 |

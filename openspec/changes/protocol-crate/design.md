@@ -489,6 +489,10 @@ delta stays as it is.
   layer reports nothing extra. A second end of a voice session answers `Ok` and sends nothing.
   Silence before "remote start" ends as `Timeout` (Unreachable), not `Idle`. Requests after the
   end fail as `Lost`.
+- **Loading an identity checks the key against the certificate** (asked for in the review of
+  #216): `Identity::from_pem` refuses a key whose public key differs from the certificate's.
+  Otherwise the mismatch would only show in the TLS handshake, as a TV that refuses the identity,
+  and the driver would mark the TV "needs pairing" for a fault of the stored files.
 - **`futures-util` left the crate** with the codec, besides `tokio-util`. `Error::from_io` is
   public, so `atv-probe` can name an alert.
 - **`atv-probe` has no simulated TV of its own.** Its own logic is unit-tested (the WAV reader, the
