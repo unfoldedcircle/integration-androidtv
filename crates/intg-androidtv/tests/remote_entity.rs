@@ -1,4 +1,4 @@
-//! The remote entity of a TV with the SDK's Remote simulator and the simulated TV over TLS
+//! The remote entity of a TV with the SDK's test client `RemoteSimulator` and the simulated TV over TLS
 //! (`remote-entity`; tasks 6.5 of the change remote-entity): the entity a Remote gets, its
 //! commands with their results and what reaches the TV, held buttons, and its state.
 //!

@@ -633,7 +633,7 @@ catalogs, one file per language, are built by M4.
 - Nothing this change needs. Clearing `volume`, `muted` or `source` is not an SDK gap: the
   Integration API does not define it (D9, known limitation, SDK change `media-clear-and-command-log` (`openspec/changes/archive/2026-12-14-media-clear-and-command-log/design.md`, Non-Goals: "`null` for volume and muted, which the Integration API does not define")).
 - Everything this change uses is there: the typed media player, its parameter checks, the device lane and
-  deadline, `redefine`, kept attributes, availability from the device link, the Remote simulator.
+  deadline, `redefine`, kept attributes, availability from the device link, the SDK's test client.
 
 ## Risks / Trade-offs
 
@@ -716,7 +716,7 @@ gate G2's release candidate.
   `BEGIN` sends `EndLong` before the close; removal and `stop()` the same within 2 s.
 - **`fake-tv`** over TLS: the directions on the wire for `LONG`, `DOUBLE_CLICK`, `BEGIN`/`END`
   and the release before a close; a link for `select_source`.
-- **The Remote simulator** with `fake-tv`: `available_entities` holds the entity with the TV's
+- **The SDK's test client** with `fake-tv`: `available_entities` holds the entity with the TV's
   identifier, name, class, features and simple commands of the Chromecast and SHIELD profiles,
   and `source_list`; the state follows power and app reports (`ON`, `STANDBY`, `PLAYING`, `OFF`,
   `UNKNOWN` after a start, kept through a standby of the Remote); `volume` and `muted`; commands
@@ -786,7 +786,7 @@ change; each stays within the design or narrows it.
 15. **The test of the driver as a program now expects a media player for each stored TV**
     (`tests/registry.rs`); before this change it expected none.
 
-**Tests with the Remote simulator (phase 8):** the simulated TV runs over TLS in real time, so
+**Tests with the SDK's test client (phase 8):** the simulated TV runs over TLS in real time, so
 the waits are short real waits and a key is checked once the TV recorded it; "while
 connecting" is a TV that takes the connection and never answers, "cannot be reached" one at a
 closed port.

@@ -1,4 +1,4 @@
-//! The media-player entity of a TV with the SDK's Remote simulator and the simulated TV over TLS
+//! The media-player entity of a TV with the SDK's test client `RemoteSimulator` and the simulated TV over TLS
 //! (design D2, D8 to D11 of the change media-player): the entity a Remote gets, the state that
 //! follows the TV, and the commands with their results and what reaches the TV.
 //!

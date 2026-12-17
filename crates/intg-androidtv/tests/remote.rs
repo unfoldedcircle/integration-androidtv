@@ -1,4 +1,4 @@
-//! The driver as a Remote sees it, with the SDK's Remote simulator.
+//! The driver as a Remote sees it, with the SDK's test client `RemoteSimulator`.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
