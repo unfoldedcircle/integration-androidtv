@@ -71,3 +71,60 @@ keep what it shows.
 - **GIVEN** the entity shows title and artist of a song from Google Cast
 - **WHEN** the Google Cast connection is lost after it was up for minutes and the immediate new attempt succeeds
 - **THEN** title and artist are not cleared in between
+
+## MODIFIED Requirements
+
+### Requirement: The artwork is the first image Google Cast reports
+
+The driver SHALL show the first image of the played media as `media_image_url`. It SHALL load
+the image from the address Google Cast reports and serve it to the Remote in the form and size
+the SDK chooses for artwork, so that the Remote needs no access to the image's server. While
+Google Cast reports no image, or the image cannot be loaded, the image SHALL be the icon of the
+app, when the `app-metadata` capability provides one, and the Android TV image of the driver
+otherwise.
+
+#### Scenario: Artwork
+
+- **WHEN** Google Cast reports media with two images
+- **THEN** `media_image_url` shows the first, served by the driver
+
+#### Scenario: No artwork
+
+- **GIVEN** a TV without the option for app icons from the internet
+- **WHEN** Google Cast reports media without an image
+- **THEN** `media_image_url` is the Android TV image of the driver
+
+#### Scenario: Artwork that cannot be loaded
+
+- **GIVEN** a TV without the option for app icons from the internet
+- **WHEN** Google Cast reports an image whose server does not answer
+- **THEN** `media_image_url` is the Android TV image of the driver
+
+### Requirement: Large Plex artwork is requested smaller
+
+When the driver loads artwork from a Plex transcode address (its path contains
+`/photo/:/transcode`) with a `width` or `height` above 480, it SHALL request the image with these
+parameters set so that neither exceeds 480 and the aspect ratio is kept. A smaller request SHALL
+NOT be made larger. When the smaller request fails, the driver SHALL load the address as Google
+Cast reported it.
+
+#### Scenario: Large artwork
+
+- **WHEN** the artwork address is a Plex transcode address with `width=1920&height=1080`
+- **THEN** the driver requests it with `width=480&height=270` and is otherwise the same
+
+#### Scenario: Small artwork
+
+- **WHEN** the artwork address is a Plex transcode address with `width=300&height=300`
+- **THEN** the driver requests the address unchanged
+
+#### Scenario: Other address
+
+- **WHEN** the artwork address is not a Plex transcode address
+- **THEN** no `width` or `height` parameter is added to it
+
+#### Scenario: Smaller request fails
+
+- **GIVEN** a Plex server that refuses the request with `width=480&height=270`
+- **WHEN** the artwork address is a Plex transcode address with `width=1920&height=1080`
+- **THEN** the driver requests the address as Google Cast reported it

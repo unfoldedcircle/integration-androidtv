@@ -58,5 +58,9 @@ These choices apply ADR 0003, 0004 and 0009 and stay in `design.md`:
 - the Cast volume condition;
 - the simulated receiver in `fake-tv`.
 
+The artwork through the SDK (design D11) follows the maintainers' decision of 2026-12-17 and
+SDK ADR 0011. The size rules belong to the SDK (integration-rust-sdk#180), not to the driver. It
+replaces a disposition (D-CI-5), not an ADR, so it needs no ADR here.
+
 The binding of a session to an app (design D7) is behaviour and is stated in the spec delta of
 `cast-media-info`. It needs no ADR.

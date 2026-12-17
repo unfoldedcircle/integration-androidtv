@@ -15,9 +15,8 @@ M6b connects the client to the device task, the entity and its commands. This co
   taken from the stored TV, and the client of M6a connects to the address of the remote
   connection. The machine's retry policy re-opens a lost connection (D-CI-1). The device task
   can be tested with a fake connector, because it is generic over `CastConnector`.
-- **Media information from Google Cast**: title, artist, album, media type, artwork (the first
-  image, with large Plex artwork requested smaller), duration, position with the time it was
-  valid, and the playback state. These follow `cast-media-info`, and the playback state is
+- **Media information from Google Cast**: title, artist, album, media type, artwork, duration,
+  position with the time it was valid, and the playback state. These follow `cast-media-info`, and the playback state is
   shown only for the app in the foreground (D-CI-2).
 - **Media of the app before is not shown** (D-CI-3, D-MP-7, #76, #149). The client already
   drops a late status of an ended session. In addition, the information of a Google Cast
@@ -37,6 +36,19 @@ M6b connects the client to the device task, the entity and its commands. This co
   The volume keys are used instead when there is no Google Cast connection, or when Google Cast
   reports a fixed volume or no level. This answers the open question of M6a on `fixed`. New,
   and spec deltas.
+- **Cast media images go through the SDK's artwork** (maintainer decision, 2026-12-17).
+  - The driver hands the first image address over as Google Cast reports it; D-CI-5 stays true
+    for what the driver does.
+  - The SDK loads the image, scales it, caches it and serves it to the Remote. When it cannot be
+    loaded, it shows the app icon or the Android TV image (M7).
+  - The size is the SDK's job: integration-rust-sdk#180 asks Plex, Jellyfin/Emby, Google's image
+    servers and YouTube for an image of the size the SDK needs. Until #180 is in the pinned SDK,
+    images are requested at their original size.
+  - M6b drops its own Plex rule.
+
+  Spec deltas: `cast-media-info` "The artwork is the first image Google Cast reports" and "Large
+  Plex artwork is requested smaller", and `driver-runtime` for the image servers the driver now
+  contacts.
 - **A simulated Cast receiver in the test-only crate `fake-tv`**, on a TLS port of its own and
   driven by receiver and media status rather than raw messages. The driver can then be tested
   against one simulated TV that speaks both protocols. The in-memory receiver in the tests of
@@ -44,9 +56,10 @@ M6b connects the client to the device task, the entity and its commands. This co
 
 Not in this change:
 
-- The app icon and the Android TV image when Google Cast reports no image (M7). Until M7 there
-  is no image then, as in M3c.
-- Loading Cast artwork through the SDK's artwork store. D-CI-5 keeps the address as it is.
+- The app icon and the Android TV image when Google Cast reports no image, the SDK features
+  `artwork` and `artwork-download`, and the order of the pictures (M7).
+- Size rules for image servers (the SDK, integration-rust-sdk#180). A rule for another app's
+  server, such as Kodi, would be a `SizeRule` of the driver in a change of its own.
 - Any sender feature beyond seek and volume (ADR 0004).
 - Changes to the setup. The options and their labels are M4's (`settings.cast_media_info`,
   `settings.cast_volume`, `settings.volume_step` in all 15 catalogs).
@@ -64,10 +77,16 @@ None.
 
 ### Modified Capabilities
 
-- `cast-media-info`: three ADDED requirements:
+- `cast-media-info`: two MODIFIED requirements, "The artwork is the first image Google Cast
+  reports" (loaded and served by the driver through the SDK, with the fallback when it cannot be
+  loaded) and "Large Plex artwork is requested smaller" (when the driver loads it, with the
+  original address as fallback). Three ADDED requirements:
   - "Google Cast information belongs to the app it started with"
   - "A position that does not follow is reported at once"
   - "A Google Cast connection that ends is cleared"
+- `driver-runtime`: MODIFIED "The driver only contacts what the user configured", which now
+  includes the servers of the media images Google Cast reports, with the option. M7 modifies the
+  same requirement; the change archived second keeps both sentences (design D11).
 - `power-and-volume`: four ADDED requirements:
   - "The volume through Google Cast is reported as Google Cast reports it"
   - "Volume commands fall back to keys when Google Cast cannot change the volume"
@@ -88,7 +107,8 @@ model `uc_api` 0.24.0):
   and the cleared media attributes (`clear_media`);
 - `entity_command` with `seek` (`media_position`), `volume` (`volume`), `volume_up`,
   `volume_down` and `mute_toggle`;
-- results 200, 400, 500 and 503.
+- results 200, 400, 500 and 503;
+- `media_image_url` as an artwork URL on the driver's WebSocket port (SDK ADR 0011).
 
 **Google Cast.** Port 8009 of the TV, through `google-cast` 0.1.0 (M6a): receiver and media
 status, SEEK, SET_VOLUME. The client never sends anything else.
@@ -131,6 +151,10 @@ Both are crates of the workspace (MPL-2.0).
     not by `plan` from the published state;
   - the reducer takes Google Cast through new view calls.
 - **M4** (being implemented) offers the options; M6b needs nothing more from it.
-- **M7** (being planned) fills the image when Google Cast reports none. It has to use one image
-  size, or else ask the SDK for a public way to clear the image sizes (design D11).
+- **M7** (#242, being planned) enables the SDK's artwork and owns the order of the pictures. M6b
+  owns the media image. If M7 is merged first, M6b wires the image (task 6.5); otherwise M7's
+  task 5.3 does, and no Cast image is shown until then (design D11).
+- **integration-rust-sdk#180**: the SDK's size rules. When it is released, the pin is moved and
+  a Plex image is checked (task 7.3). Until then, images are loaded at their original size and
+  "Large Plex artwork is requested smaller" is not met.
 - M6a's device checks with `atv-probe cast` come before M6b's own device checks.

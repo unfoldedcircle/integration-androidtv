@@ -12,6 +12,15 @@ of the capabilities it completes. The Python driver is `main` at `7a498bb` (0.10
 | A position that does not follow is reported at once (ADDED) | Python reports a jump only with the next 30 s interval (`src/tv.py:1027-1035`) | D-CI-4 Fix; threshold 5 s (design D8) |
 | A Google Cast connection that ends is cleared (ADDED) | Python never clears on a disconnect, and Cast is not re-opened until the TV is switched off and on (`src/tv.py:592-628`) | D-CI-1 Fix, with the immediate reconnect of D-CL-5 (design D3, D10) |
 
+| The artwork is the first image Google Cast reports (MODIFIED) | Python passes the address on, and the Remote loads it; a server the Remote cannot reach shows no image (#79; `src/tv.py:1043-1061`) | Maintainer decision 2026-12-17 on #241: through the SDK's artwork; the driver hands the address over unchanged, so D-CI-5 stays for the driver (design D11) |
+| Large Plex artwork is requested smaller (MODIFIED) | `src/external_metadata.py:239` (`get_resized_image_url`) | Covered by the SDK's size rules, integration-rust-sdk#180; not met until #180 is pinned (task 7.3) |
+
+## driver-runtime (delta)
+
+| Requirement | Evidence | Disposition |
+|---|---|---|
+| The driver only contacts what the user configured (MODIFIED) | With the artwork through the SDK, the driver loads the media images Google Cast reports | Maintainer decision 2026-12-17 on #241; M7 modifies the same requirement, and the change archived second keeps both sentences (design D11) |
+
 ## power-and-volume (delta)
 
 | Requirement | Evidence | Disposition |
@@ -38,8 +47,8 @@ Every requirement below is taken over from the baseline as it stands.
 | The media type is taken from Google Cast | D6 (D-MP-2) | `src/tv.py:108-113`, `:1036-1041` |
 | The playback state is taken from Google Cast | D9 (D-CI-2) | `src/tv.py:115-121`, `:986-997` |
 | The position is reported at intervals | D8 | `src/tv.py:1027-1035` |
-| The artwork is the first image Google Cast reports | D11 (D-CI-5); the app icon is M7's | `src/tv.py:1043-1061` |
-| Large Plex artwork is requested smaller | D11 | `src/external_metadata.py:239` |
+| The artwork is the first image Google Cast reports | D11, through the SDK's artwork with M7 (task 6.5 or M7's task 5.3) | `src/tv.py:1043-1061` |
+| Large Plex artwork is requested smaller | SDK #180, after task 7.3 | `src/external_metadata.py:239` |
 | Seeking uses Google Cast | D4, D5; the playback state is kept by M6a (D-CI-8) | `src/tv.py:1101-1110` |
 
 ### power-and-volume (Google Cast part)

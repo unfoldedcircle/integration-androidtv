@@ -10,6 +10,10 @@ M6b starts after M3c is merged. It builds on M3c's sequencer, plan, handler, red
 - Phase 6 needs 2, 4 and 5.
 - Phase 7 needs 1 and 6.
 - Phase 8 comes with 7.
+- Task 6.5 needs M7 (#242) merged; if M7 is not merged when phase 6 runs, it is left to M7's
+  task 5.3 and checked off with a note.
+- Task 7.3 needs integration-rust-sdk#180 released. It can be done after the rest of this change
+  is merged, as its own small pull request.
 - Phase 9 (device checks) needs a preview archive with phase 7 and M6a's device checks
   (its tasks 8.1 to 8.9).
 - Phase 10 comes last.
@@ -25,7 +29,7 @@ File ownership, so parallel worktrees do not collide. Paths are relative to
 | 4 | `src/device/commands.rs`, `src/device/network.rs`, `Cargo.toml` |
 | 5 | `src/device/task.rs`, `tests/device_task.rs`, `tests/support/` |
 | 6 | `src/device/view.rs`, `src/entities/state.rs`, `src/entities/plan.rs`, `src/entities/media_player.rs`, `src/entities/mod.rs` |
-| 7 | `tests/cast.rs` (new), `tests/network.rs` |
+| 7 | `tests/cast.rs` (new), `tests/network.rs`; task 7.3 also the SDK pin in `Cargo.toml` and `Cargo.lock` of the repository root |
 | 8 | `CHANGELOG.md`, `docs/specs/rust-migration/PLAN.md` |
 
 `tests/machine_has_no_io.rs` gets one line from phase 2.
@@ -96,9 +100,11 @@ Every phase ends with these passing:
   "Playback ended", the spec delta "The volume through Google Cast is reported as Google Cast
   reports it", and "Google Cast cannot be re-established" (after `lost()` the state is by app
   and the Cast fields are none).
-- [ ] 2.5 Add the Plex rule of design D11 without a new dependency. Verify with the three
-  scenarios of "Large Plex artwork is requested smaller", a single `width=1920` (→ 480), a query
-  with a token kept byte for byte, and an address without a query.
+- [ ] 2.5 Add the media image field: the first image address of the shown session, exactly as
+  Google Cast reports it, none while the session is hidden or reports no image (design D11).
+  Verify with table tests: "Artwork" (two images → the first); a Plex address with
+  `width=1920&height=1080&X-Plex-Token=…` is kept byte for byte (no size rule in the driver);
+  no image → none; a hidden session → none.
 - [ ] 2.6 Add the request computation of design D4 (`Seek`, `SetVolume`, `Up`, `Down`,
   `MuteToggle` from a snapshot). Verify with table tests:
   - 40 % + 5 → 0.45;
@@ -207,6 +213,12 @@ Every phase ends with these passing:
   Cast volume" (M3c's `EntityConfig`). Verify with a unit test that a change of the option in
   the record changes what the view shows for `volume` at the next report.
 
+- [ ] 6.5 When M7 is merged: give the media image field to M7's `present` as
+  `Picture::Media(url)`, shown with `PlayerArtwork::show(ImageRequest::new(url).or(next))` where
+  `next` is the next picture of M7's order (design D11). Verify with unit tests of `present`:
+  a Cast image wins over the icon and the Android TV image, a hidden session shows the icon or
+  the Android TV image, and the source has no header and does not accept invalid certificates.
+
 ## 7. The driver with the simulated TV and the Remote simulator
 
 - [ ] 7.1 Add a test to `tests/network.rs`: `TvNetwork::with_cast_port` connects to `fake-tv`'s
@@ -227,8 +239,21 @@ Every phase ends with these passing:
   - the receiver closed and refusing new connections clears the media within the policy's first
     attempt;
   - a TV with the option but without Google Cast: the entity is available and keys work;
-  - a Plex address with `X-Plex-Token` in its image is passed with `width=480&height=270` and
-    the token appears in no log line (captured at `trace`).
+  - with M7 merged: `media_image_url` is an artwork URL of the driver that serves the image
+    from a local HTTP test server named in the Cast status; a status whose image server does not
+    answer shows the Android TV image; a Plex address with `X-Plex-Token` reaches the test
+    server unchanged (no size rule in the driver), and the token appears in no log line
+    (captured at `trace`).
+
+- [ ] 7.3 When integration-rust-sdk#180 is released: move the SDK pin to that revision (with
+  the checks of the SDK's changes since the pin, as the change `sdk-update` did), and check a
+  Plex image. Verify:
+  - a test in `tests/cast.rs`: a Plex transcode address with `width=1920&height=1080` is
+    requested from the local test server with `width=480&height=270`, and with a server that
+    refuses it, the original address is requested;
+  - device check 9.8;
+  - `cast-media-info` "Large Plex artwork is requested smaller" moves from "SDK #180" to covered
+    in `traceability.md`.
 
 ## 8. Documentation
 
@@ -268,6 +293,9 @@ device it ran on. Until then nothing in this change is verified on a device.
 - [ ] 9.7 Unplug the device's network while it plays, and plug it in again: the media is cleared
   after the failed attempt, the remote connection and Google Cast return, and no media of before
   the loss shows for another app.
+- [ ] 9.8 After task 7.3, with Plex playing a movie on one device: the Remote shows the poster,
+  and the Plex server's log (or a proxy) shows the request with `width` and `height` of at most
+  480.
 
 ## 10. Finish
 

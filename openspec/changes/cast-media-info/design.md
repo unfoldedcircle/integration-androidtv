@@ -28,7 +28,18 @@ See proposal.md for why. Constraints:
     nothing checks the number of languages (2026-12-17, on #239).
   - `volume`, `muted` and `source` cannot be cleared once set, a known limitation (2026-12-17,
     M3c design D9).
-  - Cast artwork is passed on as an address, not through the artwork store (D-CI-5, 2026-12-16).
+  - **Cast media images go through the SDK's artwork** (2026-12-17, on #241).
+    - The driver hands the address over as Google Cast reports it, so D-CI-5 ("passed on
+      unchanged") stays true for what the driver does. The SDK loads the image, scales it, caches
+      it and serves it to the Remote.
+    - Requesting a smaller image from well-known servers is the SDK's job
+      (integration-rust-sdk#180: built-in rules for Plex, Jellyfin/Emby, Google's image servers
+      and YouTube; a driver's own rules through `SizeRule`; the original address as the
+      fallback). M6b has no size rule of its own.
+    - Until #180 is in the pinned SDK, images are requested at their original size.
+    - The SDK features `artwork` and `artwork-download` come with M7.
+
+    This replaces the part of D-CI-5 (2026-12-16) that kept the artwork store out.
 
 ### Current State Analysis
 
@@ -104,8 +115,22 @@ Measured against `rust` at `f378ac6` (#240), the SDK `integration-rust-sdk` at `
   SystemTime), clear_media, clear_position, clear_duration, state, volume, muted}`;
 - `MediaPlayerCommand::Seek { position: u32 }` and `Volume(u8)`, checked by the SDK
   (`:927-928`); `artwork(&Artwork)` behind the feature `artwork`;
-- `clear_images()` is `pub(crate)`;
 - `CommandError::Failed(String)` is 500 (`entity/mod.rs:242-266`).
+
+The artwork (`crates/ucr-integration/src/artwork/`, features `artwork` and `artwork-download`):
+
+- `ArtworkStore::for_player` (`mod.rs:381`) → `PlayerArtwork::show(source)` (`player.rs:65`):
+  it returns at once, the latest source wins, the image comes back after a `clear_media`, and
+  `ArtworkSource::or` gives a fallback;
+- `ImageRequest::new(url)` (`download.rs:47`), with `header` and `accept_invalid_certs`;
+- downloads of at most 8 MiB (`download.rs:17`), 10 s (`:19`), 5 redirects (`:21`) and 4 at a
+  time (`:23`);
+- a failed source is remembered for 60 s (`mod.rs:79`);
+- images are scaled to at most 480 × 480 and served on the driver's WebSocket port (SDK ADR
+  0011).
+
+There is no rule at `3dea021` that asks a server for a smaller image. That is
+integration-rust-sdk#180, open.
 
 **The Python code M6b replaces** (`main` at `7a498bb`):
 
@@ -114,7 +139,7 @@ Measured against `rust` at `f378ac6` (#240), the SDK `integration-rust-sdk` at `
 | Connect once after the remote connection, and when the TV reports on | `src/tv.py:588-589`, `:592-621`, `:805-809` |
 | Media status to attributes; maps of state and type; 30 s position interval | `src/tv.py:108-121`, `:986-1063` |
 | App name from the receiver status as the title fallback | `src/tv.py:376-382`, `:1081-1089` |
-| Large Plex artwork made smaller | `src/external_metadata.py:239` (`get_resized_image_url`) |
+| Large Plex artwork made smaller (replaced by the SDK's size rules, integration-rust-sdk#180) | `src/external_metadata.py:239` (`get_resized_image_url`) |
 | Seek | `src/tv.py:1101-1110`; dispatch `src/media_player.py:80-81` |
 | Volume up, down by the step, mute toggle of the driver's own idea (D-PV-3), set | `src/tv.py:1112-1173`; dispatch `src/media_player.py:78-79` |
 | Volume report from the remote protocol only; the Cast level is never reported (D-PV-5) | `src/tv.py:384-391`, `:827-831` |
@@ -133,7 +158,11 @@ Measured against `rust` at `f378ac6` (#240), the SDK `integration-rust-sdk` at `
 
 **Non-Goals:**
 
-- The image when Google Cast reports none: the app icon and the Android TV image (M7).
+- The image when Google Cast reports none or it cannot be loaded: the app icon and the Android
+  TV image (M7). The SDK features `artwork` and `artwork-download`, the artwork configuration
+  and the order of the pictures are M7's too (its D2, D8).
+- Size rules for image servers: the SDK's (integration-rust-sdk#180). The driver adds no
+  `SizeRule` of its own.
 - Polling Google Cast. The Remote counts the position on by itself (SDK `position`), and the
   client asks for the status only when it joins an app.
 - The entity option `volume_steps` of the Integration API. The Python driver does not send it,
@@ -323,7 +352,7 @@ its time, and the playback state, each `None` when not shown.
 | `metadata.title` | `media_title`; without one, the app's `display_name`, looked up exactly in the app table's package names as the Python driver did (`src/tv.py:380-382`), else as reported; without that, the foreground app's name (M3c) |
 | `metadata.artist`, `album_name` | `media_artist`, `media_album`; a new `metadata` replaces both, so a missing album clears it (M6a merge) |
 | `metadata_type` | `Movie` → `movie`, `TvShow` → `tv_show`, `MusicTrack` → `music`, `Generic`, `Photo`, `Other` → `video`; absent → no value |
-| `images[0]` | `media_image_url`, through D11 |
+| `images[0]` | the media image, an address handed to the SDK's artwork as reported (D11) |
 | `duration` | `media_duration`, whole seconds rounded down (215.4 → 215); absent or not finite → cleared |
 | `current_time` at `taken` | `media_position` with `media_position_updated_at` (D8) |
 | `player_state` | D9 |
@@ -415,28 +444,55 @@ an immediate re-open nothing changes. The new session's first status is a full s
 same session id keeps its binding. If the first status names another session, that is a new
 binding.
 
-### D11 Artwork and M7
+### D11 Artwork through the SDK, with M7
 
-- The first image address is passed on as `media_image_url` (D-CI-5), unchanged except for the
-  **Plex rule** of `cast-media-info` "Large Plex artwork is requested smaller".
-  - A pure function parses the query of an address whose path contains `/photo/:/transcode`,
-    scales `width` and `height` so that neither is over 480 (a single parameter is set to 480),
-    and keeps every other byte of the address.
-  - It uses no new dependency: the address is split at `?` and `&`, and only the two parameters
-    are rewritten.
-- When the shown session has no image, the image field is left to M3c's reducer: no value until
-  M7, then M7's app icon or Android TV image through the SDK's artwork.
-- **Coordination with M7.** The SDK can clear all image sizes only through `clear_media()`
-  (`clear_images()` is `pub(crate)`). If M7 used `ArtworkConfig::all_sizes`, an icon's small,
-  medium and large sizes would stay next to a Cast address in `media_image_url`. So **M7 uses one
-  size** (the default). If M7 needs several sizes, it asks the SDK for a public clear of the
-  image sizes; M6b needs nothing from the SDK in either case.
-- Image addresses are logged without query and fragment (google-cast's `Debug`; the driver logs
-  host and path only), because Plex addresses carry `X-Plex-Token`.
+Maintainer decision of 2026-12-17 (Context).
 
-*Alternative:* load Cast artwork through the SDK's artwork store, so the Remote needs no access
-to the image's host (#79). Rejected by the maintainers in D-CI-5. It would also download every
-image on the Remote.
+- **The reducer gives the first image address of the shown session as it is**: no rewrite, no
+  check of its scheme. It is the media image of M7's `present` (`Picture::Media(url)` in M7's
+  D8).
+- **The updater shows it through the SDK**:
+  `PlayerArtwork::show(ImageRequest::new(url).or(next))`. `next` is the next picture of M7's
+  order: the app icon with the option and an icon, else the Android TV image.
+  - When the image server does not answer, refuses, or sends more than 8 MiB, the SDK shows
+    `next` (spec "Artwork that cannot be loaded").
+  - The SDK remembers the failed address for 60 s, so a status that repeats it does not load it
+    again.
+- **No headers, no `accept_invalid_certs`.** A Plex address carries its token in the query, and
+  it reaches the Plex server unchanged. An address of a server with a certificate that cannot
+  be checked (a self-signed Plex server, #79) fails and shows `next`.
+- **Image size.** Once integration-rust-sdk#180 is in the pinned SDK, the SDK asks a Plex,
+  Jellyfin/Emby, Google or YouTube server for an image of the size it serves, which covers
+  `cast-media-info` "Large Plex artwork is requested smaller". **Until then, images are
+  requested at their original size**, and the requirement is not met (Risks, task 7.3). M6b has
+  no size rule of its own. If another app's server needs one (Kodi, for example), it is a
+  `SizeRule` of the driver, registered with the artwork configuration, in a change of its own.
+- **Who wires it.** M7 owns `present`, the player artwork and the SDK features; M6b owns the
+  media image field.
+  - If M7 is merged first, M6b's task 6.5 gives the field to `Picture::Media`.
+  - If M6b is merged first, its reducer has the field and no Cast image is shown until M7's
+    task 5.3 wires it.
+
+  M6b does not enable the artwork features itself: they are M7's decision.
+- **The contacts.** With "Google Cast media information" the driver now contacts the servers of
+  the media images Google Cast reports. That needs the spec delta of `driver-runtime` "The
+  driver only contacts what the user configured". M7 modifies the same requirement for the Play
+  store and Google's image server. Whichever change is archived second keeps both sentences:
+  "…to those TVs over Google Cast and to the servers of the media images Google Cast reports
+  when that option is enabled, and to the Google Play store and Google's image server for app
+  icons when the option for app names and icons is enabled for a TV."
+- **The log.** Image addresses are logged without query and fragment (google-cast's `Debug`,
+  and the SDK's artwork logs), because Plex addresses carry `X-Plex-Token`.
+
+*Alternatives:*
+
+- The address passed on to the Remote as `media_image_url`, with M6b's own Plex rule (the
+  earlier plan, D-CI-5 as of 2026-12-16). Replaced by the maintainers' decision: one place for
+  size rules for every driver (Plex, YouTube, Kodi), a Remote that needs no access to the
+  image's server, and one image path for icons and media.
+- `accept_invalid_certs` for Cast images, which would show a self-signed Plex server's artwork
+  (#79). Not chosen: the host is whatever Google Cast reports, and the Python driver did not
+  load such images either. A later option if users ask for it.
 
 ### D12 A simulated Cast receiver in `fake-tv`
 
@@ -494,22 +550,26 @@ necessary while implementing goes into the driver's catalogs in all 15 languages
 | Position interval | 30 s | — |
 | Volume step | 1 to 50 percent (M3b) | Read as 10 (M3b) |
 | Volume level sent | 0 to 1, whole percent | Clamped |
+| Media image download (SDK) | 8 MiB, 10 s, 5 redirects, 4 at a time | The fallback picture is shown (D11) |
+| A failed image address (SDK) | not loaded again for 60 s | The fallback picture stays |
 
 ### What the SDK does not provide
 
-Nothing that M6b needs is missing:
+Everything M6b needs is there, except the size rules (an SDK issue, below):
 
 - the position with its time (`position_at`);
 - clearing the media (`clear_media`, `clear_position`, `clear_duration`);
 - `Seek` and `Volume` checked by the SDK;
 - 500 (`CommandError::Failed`).
 
-Two known points, neither a workaround:
+Two known points, neither worked around:
 
 - `volume`, `muted` and `source` cannot be cleared. This is a limitation of the Integration API,
   answered already (M3c D9, decided 2026-12-17).
-- The image sizes can be cleared only through `clear_media`. This matters only if M7 chooses
-  several sizes, and then M7 asks the SDK (D11).
+- Requesting smaller images from well-known servers is integration-rust-sdk#180 (open, filed
+  for this change and M7). Until it is released and pinned, images are loaded at their original
+  size, at most 8 MiB, and scaled by the SDK. That is not a workaround: nothing is rewritten in
+  the driver meanwhile (D11).
 
 ## Risks / Trade-offs
 
@@ -548,6 +608,14 @@ shutdown):
   corrected here.
 - [A token of an image address reaches the log] → Only host and path are logged; tested with a
   Plex address with `X-Plex-Token`.
+- [The image server cannot be reached by the driver, or has a self-signed certificate (#79)] →
+  The SDK shows the fallback picture (D11). Before, the Remote showed no image in that case.
+- [Megapixel artwork until integration-rust-sdk#180 is pinned] → The SDK's 8 MiB, 10 s and 4
+  downloads at a time bound it, and scaling to 480 × 480 bounds what is kept. Task 7.3 pins #180
+  and checks a Plex image.
+- [A media server on the internet (YouTube thumbnails) is contacted by the driver] → Only with
+  the option, which is off by default. The request carries nothing but the address Google Cast
+  reported (spec delta of `driver-runtime`).
 - [Shutdown hangs on a dead receiver] → `close()` runs in a spawned task bounded at 1 s; at
   shutdown the session is dropped.
 - [Tests depend on wall-clock time] → The view reads `tokio::time::Instant`, the client stamps
@@ -564,15 +632,19 @@ Nothing is migrated: the options exist since M3b, and nothing new is stored. Rol
 reverting the pull request; the options then do nothing again, as before.
 
 **Order.** M3c merged first; then the phases of `tasks.md`. M7 can be implemented before or
-after M6b: they meet only at the image field (D11).
+after M6b: they meet only at the media image (D11). If M7 is first, task 6.5 wires the image
+here; if M6b is first, M7's task 5.3 does.
+
+**Dependency on the SDK.** integration-rust-sdk#180. When it is released, the pin is moved and a
+Plex image is checked (task 7.3). Until then, `cast-media-info` "Large Plex artwork is requested
+smaller" is not met, and images are loaded at their original size.
 
 **Verification target:**
 
 - **Unit tests of the pure parts**:
   - the machine's Cast report, routes, `CastLost` and notices (tables and the property tests of
     M3a, extended);
-  - `entities/cast.rs`: mapping, binding, position, state, volume, the Plex rule, the request
-    computation;
+  - `entities/cast.rs`: mapping, binding, position, state, volume, the request computation;
   - M3c's plan and handler rows.
 - **The device task with a fake connector** and paused time: open, report, present, lost,
   immediate re-open, a failed re-open, commands on both generations, the 5 s limit, stop and
