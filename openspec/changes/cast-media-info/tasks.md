@@ -221,12 +221,12 @@ Every phase ends with these passing:
   *(Open: M7 is not merged. The reducer has the field, `PlayerState::image`; no Cast image is
   shown until M7's task 5.3 or this task wires it.)*
 
-## 7. The driver with the simulated TV and the Remote simulator
+## 7. The driver with the simulated TV and the SDK's test client
 
 - [x] 7.1 Add a test to `tests/network.rs`: `TvNetwork::with_cast_port` connects to `fake-tv`'s
   simulated receiver over TLS with the driver's configuration and sees its status.
 - [x] 7.2 Create `tests/cast.rs` with `SimulatedTv` (`cast: true`), the production hooks and the
-  SDK's Remote simulator. Each case is checked against the attributes and results the simulator
+  SDK's test client. Each case is checked against the attributes and results the test client
   receives:
   - the Remote subscribes and gets title, artist, album, type, image, duration, position with
     its time, and `PLAYING` *(the image with task 6.5)*;

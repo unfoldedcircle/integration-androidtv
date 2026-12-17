@@ -1,4 +1,4 @@
-//! Google Cast media information, seek and volume with the SDK's Remote simulator and a simulated
+//! Google Cast media information, seek and volume with the SDK's test client `RemoteSimulator` and a simulated
 //! TV that offers the remote service and Google Cast over TLS (task 7.2 of the change
 //! cast-media-info). Each case is checked against the attributes and results the Remote gets.
 //!

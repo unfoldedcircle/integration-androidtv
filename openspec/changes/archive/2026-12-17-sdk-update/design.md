@@ -253,7 +253,7 @@ Failure Mode Analysis (the TV connection and its reconnect, pairing identities, 
   `delay(failed ≥ 1)` is at least 0.4 s; the machine keeps its explicit gaps (`machine.rs:731`,
   `:1031`, `:1372`). The machine's table tests run unchanged.
 - [The new SDK revision changes a behaviour the driver relies on] → The full test suite with the
-  Remote simulator, three runs; the SDK's own changes are additive and listed in the CSA.
+  the SDK's test client, three runs; the SDK's own changes are additive and listed in the CSA.
 - [The artwork code grows the binary] → Not compiled without the feature; measured (Migration
   Plan).
 - [A backup's identity loads but the TV rejects it] → Not the check's: only the TV knows; M3a
@@ -275,7 +275,7 @@ Verification target:
   identity, a broken one in the second TV (named, no value in the text), and a value out of range
   that passes.
 - **SDK setup test:** `tests/backup.rs`'s test setup wires `check_backup` into `check_restore` and
-  `Tv::attention` into `attention` with fixed texts, and the Remote simulator shows a refused
+  `Tv::attention` into `attention` with fixed texts, and the SDK's test client shows a refused
   backup page again with nothing replaced and a marked TV on the device page. This proves that the
   helpers fit the SDK's hooks; M4 builds its own `DeviceSetup`.
 - **The suite three times**, clippy, fmt, header check, `cargo deny`, the parent manifest check,

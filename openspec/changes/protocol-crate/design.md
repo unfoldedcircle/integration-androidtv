@@ -458,7 +458,7 @@ removed only when the new core passes the existing tests.
   stalled write, a mistyped code followed by the right one, a cancelled pairing, and the log
   test.
 - The ported parent tests, each with its origin.
-- No Remote simulator: the crate has no SDK.
+- No SDK test client: the crate has no SDK.
 - **Device checks by the maintainers** on NVIDIA SHIELD, onn and Chromecast with Google TV, with
   `atv-probe` (listed in `tasks.md`). **Nothing in M2 is verified on a real TV** until they run.
 

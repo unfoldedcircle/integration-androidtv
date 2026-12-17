@@ -30,7 +30,7 @@ the SDK is `integration-rust-sdk` at `3dea021`; the Rust driver is `rust` at `f3
 
 | Requirement | Covered by |
 |---|---|
-| Nothing is looked up unless the option is enabled | design D3; Remote simulator test with the fake server (task 5.2) |
+| Nothing is looked up unless the option is enabled | design D3; test with the SDK's test client with the fake server (task 5.2) |
 | Name and icon are looked up by package identifier | design D3–D6, D8 |
 | The icon of the app is shown while there is no artwork | design D2, D8 |
 | What was found is kept | design D7 |

@@ -1,5 +1,5 @@
 //! The setup of the driver end to end (tasks 6.4 and 7.1 of the change setup-flow): the SDK's
-//! standard flow with the driver's part, run by the Remote simulator against simulated TVs that
+//! standard flow with the driver's part, run by the SDK's test client against simulated TVs that
 //! pair, with the registry of the device tasks following the store, and the media players of the
 //! TVs the setup stores.
 //!
