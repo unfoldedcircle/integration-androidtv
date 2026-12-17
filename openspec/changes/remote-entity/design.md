@@ -154,7 +154,7 @@ What does not fit:
 | # | Decision | Status |
 |---|---|---|
 | 1 | The remote entity is always offered, without a setup option (D2) | Decided |
-| 2 | M3d is implemented after SDK #170, with one path for held buttons (`Hold`/`Release`); a `send_cmd` with `repeat` follows the API's repeat mode (quick answer over 2, reset by an identical `send_cmd`, ended by `stop_send`) (D6, D7, D9) | Decided; wording **to confirm** |
+| 2 | M3d is implemented after SDK #170, with one path for held buttons (`Hold`/`Release`); a `send_cmd` with `repeat` follows the API's repeat mode (quick answer over 2, reset by an identical `send_cmd`, ended by `stop_send`) (D6, D7, D9) | Decided; wording confirmed 2026-12-17 |
 | 3 | Bounds of 50 names, 100 presses and 8 s, refused rather than clamped; 200 ms default pause (D6) | Decided |
 | 4 | Default mapping and pages (D10, D11), plus an expert option per TV for the long-press duration (D15) | Decided |
 | 5 | No app launching or input selection by remote commands | Decided |
