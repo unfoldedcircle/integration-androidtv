@@ -4,4 +4,6 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+pub mod plan;
+pub mod resolve;
 pub mod state;
