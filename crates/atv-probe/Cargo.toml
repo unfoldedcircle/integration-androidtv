@@ -1,7 +1,7 @@
 [package]
 name = "atv-probe"
-version = "0.2.0"
-description = "Tests whether an Android TV works with the protocol client of the driver"
+version = "0.3.0"
+description = "Tests whether an Android TV works with the protocol and Google Cast clients of the driver"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -11,14 +11,21 @@ publish.workspace = true
 bytes = { workspace = true }
 androidtv-remote = { workspace = true }
 clap = { workspace = true }
+google-cast = { workspace = true }
 mdns-sd = { workspace = true }
+# The crypto provider comes with the configuration of `androidtv-remote` (ADR 0006).
+rustls = { workspace = true, features = ["std"] }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt", "macros", "io-std", "io-util", "time", "fs"] }
+tokio = { workspace = true, features = ["rt", "macros", "io-std", "io-util", "time", "fs", "net", "sync"] }
+tokio-rustls = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["fmt", "ansi", "std"] }
 
 [dev-dependencies]
-rustls = { workspace = true }
+rcgen = { workspace = true, features = ["aws_lc_rs"] }
+rustls = { workspace = true, features = ["aws_lc_rs", "std", "tls12"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

@@ -72,8 +72,8 @@ warnings` and `cargo test --locked` passing. A ported test carries the doc comme
 
 ## 7. atv-probe cast (design D17, if the maintainers confirm it)
 
-- [ ] 7.1 Add `atv-probe cast <host>` with `--seek`, `--volume`, `--mute` and `--watch` (design D17), using `google-cast` and the configuration of task 4.1; it prints the TLS version and cipher suite, the changes of receiver and media status (image as host and path only), the result of a command and the end reason. Verify against the simulated receiver of the crate's tests (a test or a documented manual run) and document it with examples in `crates/atv-probe/README.md`.
-- [ ] 7.2 Set the `atv-probe` version to 0.3.0; verify `atv-probe --version`.
+- [x] 7.1 Add `atv-probe cast <host>` with `--seek`, `--volume`, `--mute` and `--watch` (design D17), using `google-cast` and the configuration of task 4.1; it prints the TLS version and cipher suite, the changes of receiver and media status (image as host and path only), the result of a command and the end reason. Verify against the simulated receiver of the crate's tests (a test or a documented manual run) and document it with examples in `crates/atv-probe/README.md`.
+- [x] 7.2 Set the `atv-probe` version to 0.3.0; verify `atv-probe --version`.
 
 ## 8. Device checks
 
@@ -93,7 +93,7 @@ pull request. Until then nothing in this change is verified on a device.
 
 ## 9. Records
 
-- [ ] 9.1 `CHANGELOG.md`: an entry under "Unreleased" for `atv-probe` 0.3.0 with the `cast` command (or, if phase 7 is dropped, no entry: the crate has no user-visible effect until M6b); verify the entry follows Keep a Changelog.
+- [x] 9.1 `CHANGELOG.md`: an entry under "Unreleased" for `atv-probe` 0.3.0 with the `cast` command (or, if phase 7 is dropped, no entry: the crate has no user-visible effect until M6b); verify the entry follows Keep a Changelog.
 - [ ] 9.2 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the device results of phase 8 in the pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
 
 ## Workflow follow-up

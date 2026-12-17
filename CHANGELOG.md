@@ -9,8 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 _Changes in the next release_
 
 ### Added
+- `atv-probe` 0.3.0: the `cast` command connects to the Google Cast receiver of a device (port 8009) without pairing, reports the TLS version and cipher suite, watches the receiver and media status, and can seek, set the volume and mute (`--seek`, `--volume`, `--mute`), for the device checks of the Google Cast client.
 - `atv-probe` 0.2.0: the `voice` command sends a spoken search from a WAV file and reports how long the TV takes to begin the voice session; `tls` names the TLS alert with which a TV refuses an unknown identity.
 - Preview of the Rust rewrite: an archive `Android TV (Rust preview)` (`androidtv_rs`) for every change of the `rust` branch, installable next to the Python driver. It starts and presents itself; it has no TV support yet.
+
+### Fixed
+- `atv-probe` archives contain `THIRD-PARTY-LICENSES.md`: the licences of the crates the program is built from and the notices of the Android TV and Google Cast protocol definitions compiled into it. Archives up to 0.2.0 had only the project's own licence.
 
 ### Changed
 - Development: plan work with OpenSpec and Architecture Decision Records; add the roadmap for the migration to Rust.

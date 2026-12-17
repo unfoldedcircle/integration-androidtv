@@ -72,6 +72,11 @@ jobs:
       - name: Build
         run: cargo build --locked --release -p atv-probe --target ${{ matrix.target }}
 
+      - name: Install cargo-about
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-about@0.9.2
+
       - name: Package
         id: package
         env:
@@ -85,6 +90,10 @@ jobs:
           name="atv-probe-${version}-${TARGET}"
           mkdir "$name"
           cp crates/atv-probe/README.md LICENSE "$name/"
+          # The licences of what the binary contains: its crates for this target, and the protocol
+          # definitions compiled into it (the fixed section of about.hbs).
+          cargo about generate --locked --target "$TARGET" -m crates/atv-probe/Cargo.toml \
+              -o "$name/THIRD-PARTY-LICENSES.md" about.hbs
           if [[ "$TARGET" == *windows* ]]; then
             cp "target/${TARGET}/release/atv-probe.exe" "$name/"
             7z a -bso0 "${name}.zip" "$name"

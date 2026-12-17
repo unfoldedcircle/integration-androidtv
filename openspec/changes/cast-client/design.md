@@ -578,5 +578,19 @@ delta stays as it is unless a line says otherwise.
   After a failed write nothing more is written; the outputs the core returned before stay and its
   answer to the failure follows them. A test found the bug this prevents: the end of the core was
   lost and the task waited without a deadline.
+- **`atv-probe cast` (D17):** it opens TCP and TLS itself and starts the client with
+  `Client::over`, to print what the handshake negotiated; `Client::connect` does not return it.
+  The configuration is `config_without_identity()` with one change: its client certificate
+  resolver, which has no certificate, is replaced by one that has none either and records whether
+  the receiver asked for one, so the report can say so (task 8.1). `--seek` waits up to 10 s for
+  the followed app's media status, as the core refuses a seek without one. The report also prints
+  the active input and the volume step, and of the receiver's apps the first only: the number of
+  apps (task 8.9) is not visible, as `ReceiverStatus` keeps the first app; a maintainer who needs
+  it for the open question on several apps has no tool for it yet. The end after the watch is
+  printed as `Closed`, the reason `close()` ends with; `close()` consumes the client, so the
+  reason is not read back. Open for the maintainers before a tag `atv-probe-v0.3.0`: the release
+  archive of `atv-probe` (`.github/workflows/atv-probe.yml`) holds the README and `LICENSE` only;
+  from 0.3.0 the binary contains the code generated from `cast_channel.proto` (BSD-3-Clause, D4),
+  whose notice a binary release has to carry.
 - **Stacked on M2:** the implementation started before #216 was merged, on its branch, as the
   maintainers asked; task 0.1's "after #216 is merged" holds for the merge, not for the start.
