@@ -542,3 +542,26 @@ plan the Cast connection effect against the trait of D13 meanwhile.
   `cast_channel.proto`: for the maintainers, outside this change.
 - Whether a receiver depends on the user agent of CONNECT (D6): the device checks show it; the
   parent's value is the fallback.
+
+## Deviations found while implementing
+
+Recorded with task 9.2; none changes what a user, a Remote or a receiver observes, so the spec
+delta stays as it is unless a line says otherwise.
+
+- **Error type:** `Error` is `Clone` (the I/O error in an `Arc`), so every pending request and every
+  caller of `closed()` gets the end reason. The kinds of D12 are kept; the variants name the cause
+  (`ConnectTimeout`, `NoHeartbeat`, `WriteStalled`, `FrameSize`), and `Error::after_ready` wraps an
+  end after ready as `Lost`. The type and reason of a refusal are cut to 64 characters.
+- **Generated `Debug` (D14):** `CastMessage` and its two enums are generated without prost's
+  `Debug`, which would print the payload; the crate writes its own, which shows the size only.
+  `protogen` gained a `skip_debug` list per crate for this.
+- **The merge (D8):** a JSON `null` clears a value, as in the parent; any other value of the wrong
+  type counts as absent and keeps the value.
+- **Image addresses (D14):** `Debug` also drops the user information of an image address, besides
+  query and fragment.
+- **The notice section** of `about.hbs` says the driver contains the generated code; that is true
+  from M6b on, when the driver uses the crate.
+- **TLS (D5):** the function is `androidtv_remote::tls::config_without_identity()`; one builder
+  serves both configurations of the protocol crate.
+- **Stacked on M2:** the implementation started before #216 was merged, on its branch, as the
+  maintainers asked; task 0.1's "after #216 is merged" holds for the merge, not for the start.
