@@ -502,9 +502,11 @@ advertises `stop_send`, which skips the device's command queue.
   run carried out once. The handler answers when the `StartLong` was handed over (503 or 409 as
   for any command; the SDK still sends the `Release`, which then finds nothing held).
   **Found while implementing:** the run carried out once is answered at its start and belongs to
-  no entity. Answered at its end (a `HOME_LONG` of 0.8 s), it kept the SDK from answering the
-  held button's keep-alives, the SDK ended the hold after 300 ms, and the next keep-alive began a
-  second hold: the command ran twice. Belonging to no entity, the `Release` at the end of the hold
+  no entity, as the SDK asks ("Start the long press in `Hold` and return"). Answered at its end (a
+  `HOME_LONG` of 0.8 s), a Remote that waits for the answer before its next request (the Remote
+  simulator does) sent no keep-alive for 0.8 s; the SDK, which answers keep-alives itself, ended
+  the hold after 300 ms, and the next keep-alive began a second hold: the command ran twice.
+  Belonging to no entity, the `Release` at the end of the hold
   does not cut it short (the spec: "send nothing at its end").
 - `Release` of any reason → `Command::Release(entity)` → the sequencer sends `EndLong` (D7). The
   reason is logged at `debug`; it changes nothing in what is sent.
