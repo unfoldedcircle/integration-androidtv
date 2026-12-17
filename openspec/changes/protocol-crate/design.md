@@ -501,3 +501,13 @@ delta stays as it is.
 - **The log test installs a process-wide subscriber**: a subscriber for one thread missed events
   whose call sites other tests registered first.
 - **The no-I/O check of the core stops at the `#[cfg(test)]` line**: tests may read the clock.
+
+## Device results
+
+**Chromecast HD** (Google TV, remote service 7.1.1035172387), 2026-12-17, `atv-probe` 0.3.0:
+
+- **8.1 `tls`:** ports 6466 and 6467 both TLS 1.3, `TLS13_AES_256_GCM_SHA384`, RSA 2048-bit certificate signed with SHA-256 RSA; an unknown identity is refused with the alert `CertificateUnknown` (the class design D8 takes as "pairing needed").
+- **8.2 `pair`:** found and paired.
+- **8.4 `connect`:** manufacturer Google, model Chromecast HD; supported features ping, key, IME, voice, power, volume, app link and the unknown bit 0x10 (0x27f); granted without `--voice`: ping, key, IME, power, volume, app link. Power off and on with the TV's remote were reported, and the foreground app (`com.google.android.apps.tv.launcherx`, `net.init7.tv`). Volume is reported `0/0` while on and `25/25` around standby: this device reports no volume of its own while it plays (HDMI-CEC); input for M3c's volume handling.
+- **8.5:** `app` with `https://www.youtube.com` launched YouTube. `key` panicked at its start (two arguments named `key`); with the fix of #245 keys work.
+- **8.7 `voice`:** the voice session did not begin, neither within 2 s nor within 5 s ("no answer from the TV … while waiting for the TV to begin voice"), although the device reports voice as supported and grants it. The crate starts a session exactly as the parent does (`KEYCODE_SEARCH`, then waiting for "voice begin", `remote.py` `start_voice`), so the parent most likely fails on this device too. Open: whether the Python driver's voice works on this device, whether the Android TV Remote Service needs the microphone permission on Google TV, and the result on SHIELD; a run with `-v` shows whether the TV answers anything.

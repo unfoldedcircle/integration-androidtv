@@ -659,6 +659,11 @@ smaller" is not met, and images are loaded at their original size.
 
 ## Open Questions
 
+- **Resolved 2026-12-17, `fixed` volume on a Chromecast HD:** the receiver accepted SET_VOLUME
+  and mute and reported both back, but the monitor's audio was not muted (`cast-client`, "Device
+  results"). With `fixed`, the reported level and mute are echoes without effect, which confirms
+  D9: `fixed` falls back to keys, and the receiver's level and mute are not shown.
+
 - The values 3 s (binding grace) and 5 s (position jump) are design values. The device checks
   record how far apart the app report and the Cast session are, and how much a position report
   drifts, and the values are adjusted if needed. Neither changes the approach or the tasks.
