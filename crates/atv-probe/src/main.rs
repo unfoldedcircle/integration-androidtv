@@ -75,7 +75,9 @@ enum Command {
         /// Address or host name of the TV.
         host: String,
         /// Key code name or number, for example HOME, KEYCODE_DPAD_CENTER or 3.
-        key: String,
+        // Not named `key`: `--key` of the identity is an argument of this command too.
+        #[arg(value_name = "KEY")]
+        code: String,
         /// Hold the key for 0.8 seconds instead of a short press.
         #[arg(long)]
         long: bool,
@@ -203,10 +205,10 @@ async fn main() -> ExitCode {
         } => commands::connect(&host, watch, voice, !no_ime, &identity).await,
         Command::Key {
             host,
-            key,
+            code,
             long,
             identity,
-        } => commands::key(&host, &key, long, &identity).await,
+        } => commands::key(&host, &code, long, &identity).await,
         Command::App {
             host,
             app,
@@ -254,6 +256,45 @@ async fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// clap checks the definition of every command and its arguments only when one is used; a
+    /// clash such as two arguments named `key` failed only at the first `atv-probe key`.
+    #[test]
+    fn every_command_is_defined_consistently() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn a_key_command_with_its_own_identity_files_parses() {
+        let cli = Cli::try_parse_from([
+            "atv-probe",
+            "key",
+            "192.0.2.1",
+            "HOME",
+            "--long",
+            "--cert",
+            "c.pem",
+            "--key",
+            "k.pem",
+        ])
+        .expect("parses");
+        let Command::Key {
+            host,
+            code,
+            long,
+            identity,
+        } = cli.command
+        else {
+            panic!("not the key command");
+        };
+        assert_eq!(
+            (host.as_str(), code.as_str(), long),
+            ("192.0.2.1", "HOME", true)
+        );
+        assert_eq!(identity.key, std::path::PathBuf::from("k.pem"));
+        assert_eq!(identity.cert, std::path::PathBuf::from("c.pem"));
+    }
 
     fn cast(args: &[&str]) -> Result<Command, clap::Error> {
         let mut all = vec!["atv-probe", "cast", "192.0.2.1"];
