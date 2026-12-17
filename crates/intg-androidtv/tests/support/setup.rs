@@ -14,8 +14,10 @@ use std::time::Duration;
 
 use androidtv_remote::identity::GeneratedIdentity;
 use androidtv_remote::pairing::Pairing;
+use androidtv_remote::session::{Options, Requests, Session};
 use androidtv_remote::{DeviceCertificate, Error, Identity};
 use fake_tv::SimulatedTv;
+use intg_androidtv::device::network::{Connection, Network, TvNetwork};
 use intg_androidtv::setup::search::{Announced, DeviceRead, PairingNetwork, SetupNetwork};
 use intg_androidtv::setup::{TvSetup, texts};
 use intg_androidtv::store::TvStore;
@@ -131,11 +133,16 @@ impl Routed {
                 Ok(Some(SetupNetwork::new().with_ports(*remote, *pairing)))
             }
             Some(Route::Hang) => Ok(None),
-            None => Err(Error::Io(Arc::new(std::io::Error::from(
-                std::io::ErrorKind::ConnectionRefused,
-            )))),
+            None => Err(refused()),
         }
     }
+}
+
+/// Nobody answers at the address.
+fn refused() -> Error {
+    Error::Io(Arc::new(std::io::Error::from(
+        std::io::ErrorKind::ConnectionRefused,
+    )))
 }
 
 /// The loopback address of every simulated TV.
@@ -256,5 +263,84 @@ impl MdnsProvider for FixedMdns {
             events.closed().await;
         });
         Ok(())
+    }
+}
+
+/// The routed network for the device tasks: the TVs the setup stored at a documentation address
+/// are connected at their simulated TV.
+#[derive(Debug, Clone)]
+pub struct RoutedDevices {
+    routed: Routed,
+    discovery: Discovery,
+}
+
+impl Routed {
+    /// The same routes for the device tasks, with the driver's discovery.
+    pub fn devices(&self, discovery: Discovery) -> RoutedDevices {
+        RoutedDevices {
+            routed: self.clone(),
+            discovery,
+        }
+    }
+}
+
+impl RoutedDevices {
+    fn at(&self, address: &str) -> Result<Option<TvNetwork>, Error> {
+        match self.routed.routes().get(address).copied() {
+            Some(Route::Tv { remote, pairing }) => Ok(Some(
+                TvNetwork::new(self.discovery.clone()).with_ports(remote, pairing),
+            )),
+            Some(Route::Hang) => Ok(None),
+            None => Err(refused()),
+        }
+    }
+}
+
+impl Network for RoutedDevices {
+    type Requests = Requests;
+    type Session = Session;
+
+    fn connect(
+        &self,
+        address: String,
+        identity: Arc<Identity>,
+        options: Options,
+    ) -> impl Future<Output = Result<Connection<Requests, Session>, Error>> + Send + 'static {
+        let at = self.at(&address);
+        async move {
+            match at? {
+                Some(network) => {
+                    network
+                        .connect(LOOPBACK.to_owned(), identity, options)
+                        .await
+                }
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    fn identify(
+        &self,
+        address: String,
+        identity: Arc<Identity>,
+    ) -> impl Future<Output = Result<String, Error>> + Send + 'static {
+        let at = self.at(&address);
+        async move {
+            match at? {
+                Some(network) => network.identify(LOOPBACK.to_owned(), identity).await,
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    fn search(&self) -> impl Future<Output = Vec<String>> + Send + 'static {
+        let announced = self
+            .routed
+            .0
+            .announced
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        async move { announced.into_iter().map(|tv| tv.address).collect() }
     }
 }

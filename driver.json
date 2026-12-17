@@ -2,12 +2,26 @@
 	"driver_id": "androidtv",
 	"version": "0.0.0",
 	"min_core_api": "0.20.0",
-	"name": { "en": "Android TV" },
+	"name": {
+		"en": "Android TV"
+	},
 	"icon": "uc:integration",
 	"description": {
 		"en": "Control your Android TV with Remote Two/3.",
-		"de": "Steuere Android TV mit Remote Two/3.",
-		"fr": "Contrôler votre Android TV avec Remote Two/3."
+		"da_DK": "Styr dit Android TV med Remote Two/3.",
+		"de_CH": "Stür dis Android TV mit dr Remote Two/3.",
+		"de_DE": "Android TV mit der Remote Two/3 steuern.",
+		"es_ES": "Controla tu Android TV con el Remote Two/3.",
+		"fi_FI": "Ohjaa Android TV:tä Remote Two/3:lla.",
+		"fr_FR": "Contrôlez votre Android TV avec la Remote Two/3.",
+		"hu_HU": "Vezéreld az Android TV-t a Remote Two/3 segítségével.",
+		"it_IT": "Controlla il tuo Android TV con il Remote Two/3.",
+		"nl_NL": "Bedien je Android TV met de Remote Two/3.",
+		"no_NO": "Styr Android TV med Remote Two/3.",
+		"pl_PL": "Steruj Android TV za pomocą Remote Two/3.",
+		"pt_PT": "Controla a tua Android TV com o Remote Two/3.",
+		"sk_SK": "Ovládajte Android TV pomocou Remote Two/3.",
+		"sv_SE": "Styr din Android TV med Remote Two/3."
 	},
 	"developer": {
 		"name": "Unfolded Circle ApS",
@@ -18,24 +32,85 @@
 	"setup_data_schema": {
 		"title": {
 			"en": "Integration setup",
-			"de": "Integrationssetup",
-			"fr": "Configuration de l'intégration"
+			"da_DK": "Opsætning af integrationen",
+			"de_CH": "Iirichtig vo dr Integration",
+			"de_DE": "Einrichtung der Integration",
+			"es_ES": "Configuración de la integración",
+			"fi_FI": "Integraation asennus",
+			"fr_FR": "Configuration de l'intégration",
+			"hu_HU": "Az integráció beállítása",
+			"it_IT": "Configurazione dell'integrazione",
+			"nl_NL": "Installatie van de integratie",
+			"no_NO": "Oppsett av integrasjonen",
+			"pl_PL": "Konfiguracja integracji",
+			"pt_PT": "Configuração da integração",
+			"sk_SK": "Nastavenie integrácie",
+			"sv_SE": "Installation av integrationen"
 		},
 		"settings": [
 			{
 				"id": "info",
 				"label": {
-					"en": "Setup process",
-					"de": "Setup Fortschritt",
-					"fr": "Progression de la configuration"
+					"en": "About the setup",
+					"da_DK": "Om opsætningen",
+					"de_CH": "Zur Iirichtig",
+					"de_DE": "Zur Einrichtung",
+					"es_ES": "Sobre la configuración",
+					"fi_FI": "Tietoa asennuksesta",
+					"fr_FR": "À propos de la configuration",
+					"hu_HU": "A beállításról",
+					"it_IT": "Informazioni sulla configurazione",
+					"nl_NL": "Over de installatie",
+					"no_NO": "Om oppsettet",
+					"pl_PL": "O konfiguracji",
+					"pt_PT": "Sobre a configuração",
+					"sk_SK": "O nastavení",
+					"sv_SE": "Om installationen"
 				},
 				"field": {
 					"label": {
 						"value": {
-							"en": "The integration discovers Android TV devices on the network. Only devices running the [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service) are supported.\nDuring the process, you might need to enter a PIN that is shown on your Android TV. Please make sure that your Android TV is powered on and that no old pairing request is shown.\nIf pairing continuously fails, reboot your Android TV device and try again.\n\nPlease see our [support article](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) for requirements, features and restrictions.",
-							"de": "Die Integration findet Android TV Geräte im Netzwerk. Nur Geräte auf denen [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service) läuft werden unterstützt.\nWährend der Einrichtung der Integration wird ein PIN abgefragt der auf deinem Android TV angezeigt wird. Bitte stelle sicher, dass dein Android TV eingeschaltet ist und keine alte Pairing Anforderung gezeigt wird.\nWenn das Pairen wiederholt fehlschlägt, starte dein Android TV Gerät neu und versuche es erneut.\n\nBitte beachte unseren [Support-Artikel](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) zu Anforderungen, unterstützten Funktionen und Einschränkungen.",
-                            "fr": "L’intégration détecte les appareils Android TV sur le réseau. Seuls les appareils faisant tourner le [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service) sont supportés.\nDurant la procédure, vous devrez saisir un code PIN qui sera affiché sur votre Android TV. Assurez-vous que votre Android TV est allumée et qu'aucune ancienne requête d'apparaige est affichée.\nSi l'appairage échoue systématiquement, redémarrez votre Android TV et réessayez.\n\nVeuillez consulter [l’article de support](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) pour connaître les exigences, les fonctionnalités prises en charge et les restrictions."
+							"en": "The integration searches the network for Android TVs. Only devices running the [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service) are supported.\nDuring the setup, enter the code shown on your TV. Make sure the TV is on and no old pairing request is shown on it.\nIf the pairing keeps failing, restart the TV and try again.\n\nIn the advanced setup you can enter the address of a TV, set the options of a TV, back up and restore the configuration, and change the log level.\n\nSee our [support article](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) for requirements, features and restrictions.",
+							"da_DK": "Integrationen søger efter Android TV-enheder på netværket. Kun enheder med [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service) understøttes.\nIndtast under opsætningen den kode, der vises på dit tv. Sørg for, at tv'et er tændt, og at der ikke vises en gammel parringsanmodning.\nHvis parringen bliver ved med at mislykkes, så genstart tv'et, og prøv igen.\n\nI den avancerede opsætning kan du indtaste et tv's adresse, vælge indstillinger for et tv, sikkerhedskopiere og gendanne konfigurationen og ændre logniveauet.\n\nSe vores [supportartikel](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) for krav, funktioner og begrænsninger.",
+							"de_CH": "D Integration suecht Android-TV-Grät im Netzwerk. Es wärde nur Grät mit em [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service) unterstützt.\nGib bi dr Iirichtig dr Code ii, wo uf dim Fernseh azeigt wird. Lueg, dass dr Fernseh iigschaltet isch und kei alti Kopplungsafrog azeigt.\nWenn s Kopple immer wieder fählschlaht, start dr Fernseh nöi und probier s nomal.\n\nI dr erwiterte Iirichtig chasch d Adrässe vom e Fernseh iigä, d Optione vom e Fernseh iistelle, d Konfiguration sichere und widerherstelle und s Log-Level ändere.\n\nAforderige, Funktione und Iischränkige findsch i üsem [Support-Artikel](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804).",
+							"de_DE": "Die Integration sucht Android-TV-Geräte im Netzwerk. Unterstützt werden nur Geräte mit dem [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service).\nWährend der Einrichtung den Code eingeben, der auf dem Fernseher angezeigt wird. Sicherstellen, dass der Fernseher eingeschaltet ist und keine alte Kopplungsanfrage anzeigt.\nWenn die Kopplung wiederholt fehlschlägt, den Fernseher neu starten und es erneut versuchen.\n\nIn der erweiterten Einrichtung lassen sich die Adresse eines Fernsehers eingeben, die Optionen eines Fernsehers einstellen, die Konfiguration sichern und wiederherstellen und das Log-Level ändern.\n\nAnforderungen, Funktionen und Einschränkungen beschreibt unser [Support-Artikel](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804).",
+							"es_ES": "La integración busca dispositivos Android TV en la red. Solo son compatibles los dispositivos con [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service).\nDurante la configuración, introduce el código que aparece en tu televisor. Asegúrate de que el televisor está encendido y de que no muestra ninguna solicitud de emparejamiento antigua.\nSi el emparejamiento falla una y otra vez, reinicia el televisor y vuelve a intentarlo.\n\nEn la configuración avanzada puedes introducir la dirección de un televisor, ajustar sus opciones, hacer y restaurar una copia de seguridad de la configuración y cambiar el nivel de registro.\n\nConsulta nuestro [artículo de soporte](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) para conocer los requisitos, las funciones y las limitaciones.",
+							"fi_FI": "Integraatio etsii verkosta Android TV -laitteita. Vain laitteet, joissa on [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service), ovat tuettuja.\nSyötä asennuksen aikana koodi, joka näkyy televisiossasi. Varmista, että televisio on päällä eikä siinä näy vanhaa pariliitospyyntöä.\nJos pariliitos epäonnistuu toistuvasti, käynnistä televisio uudelleen ja yritä uudelleen.\n\nLisäasetuksissa voit syöttää television osoitteen, määrittää television asetukset, varmuuskopioida ja palauttaa määrityksen sekä muuttaa lokitasoa.\n\nVaatimukset, ominaisuudet ja rajoitukset löydät [tukiartikkelistamme](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804).",
+							"fr_FR": "L'intégration recherche les appareils Android TV sur le réseau. Seuls les appareils dotés d'[Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service) sont pris en charge.\nPendant la configuration, saisissez le code affiché sur votre téléviseur. Assurez-vous que le téléviseur est allumé et qu'aucune ancienne demande d'appairage n'y est affichée.\nSi l'appairage échoue systématiquement, redémarrez le téléviseur et réessayez.\n\nLa configuration avancée permet de saisir l'adresse d'un téléviseur, de régler ses options, de sauvegarder et de restaurer la configuration et de changer le niveau de journalisation.\n\nConsultez notre [article d'assistance](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) pour connaître les exigences, les fonctionnalités et les restrictions.",
+							"hu_HU": "Az integráció Android TV-eszközöket keres a hálózaton. Csak az [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service) szolgáltatást futtató eszközök támogatottak.\nA beállítás során add meg a tévén megjelenő kódot. Győződj meg róla, hogy a tévé be van kapcsolva, és nem látható rajta régi párosítási kérés.\nHa a párosítás ismételten sikertelen, indítsd újra a tévét, és próbáld újra.\n\nA speciális beállításban megadhatod egy tévé címét, beállíthatod egy tévé opcióit, mentheted és visszaállíthatod a konfigurációt, és módosíthatod a naplózási szintet.\n\nA követelményekről, funkciókról és korlátozásokról [támogatási cikkünkben](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) olvashatsz.",
+							"it_IT": "L'integrazione cerca i dispositivi Android TV nella rete. Sono supportati solo i dispositivi con [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service).\nDurante la configurazione, inserisci il codice mostrato sul televisore. Assicurati che il televisore sia acceso e che non mostri una vecchia richiesta di associazione.\nSe l'associazione continua a non riuscire, riavvia il televisore e riprova.\n\nNella configurazione avanzata puoi inserire l'indirizzo di un televisore, impostarne le opzioni, eseguire il backup della configurazione e ripristinarla, e cambiare il livello di log.\n\nConsulta il nostro [articolo di supporto](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) per requisiti, funzioni e limitazioni.",
+							"nl_NL": "De integratie zoekt Android TV-apparaten in het netwerk. Alleen apparaten met de [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service) worden ondersteund.\nVoer tijdens de installatie de code in die op je tv wordt getoond. Zorg dat de tv aanstaat en geen oud koppelverzoek toont.\nAls het koppelen steeds mislukt, start de tv dan opnieuw op en probeer het nog eens.\n\nIn de geavanceerde installatie kun je het adres van een tv invoeren, de opties van een tv instellen, een back-up van de configuratie maken en terugzetten, en het logniveau wijzigen.\n\nIn ons [supportartikel](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) staan de vereisten, functies en beperkingen.",
+							"no_NO": "Integrasjonen søker etter Android TV-enheter i nettverket. Bare enheter med [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service) støttes.\nSkriv inn koden som vises på TV-en, under oppsettet. Sørg for at TV-en er slått på og ikke viser en gammel paringsforespørsel.\nHvis paringen mislykkes gang på gang, start TV-en på nytt og prøv igjen.\n\nI det avanserte oppsettet kan du skrive inn adressen til en TV, velge innstillingene for en TV, sikkerhetskopiere og gjenopprette konfigurasjonen og endre loggnivået.\n\nSe [støtteartikkelen](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) vår for krav, funksjoner og begrensninger.",
+							"pl_PL": "Integracja wyszukuje urządzenia Android TV w sieci. Obsługiwane są tylko urządzenia z usługą [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service).\nPodczas konfiguracji wpisz kod wyświetlany na telewizorze. Upewnij się, że telewizor jest włączony i nie wyświetla starej prośby o parowanie.\nJeśli parowanie wciąż się nie udaje, uruchom telewizor ponownie i spróbuj jeszcze raz.\n\nW konfiguracji zaawansowanej możesz wpisać adres telewizora, ustawić jego opcje, utworzyć i przywrócić kopię zapasową konfiguracji oraz zmienić poziom logowania.\n\nWymagania, funkcje i ograniczenia opisuje nasz [artykuł pomocy](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804).",
+							"pt_PT": "A integração procura dispositivos Android TV na rede. Só são suportados dispositivos com o [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service).\nDurante a configuração, introduz o código mostrado no televisor. Confirma que o televisor está ligado e que não mostra nenhum pedido de emparelhamento antigo.\nSe o emparelhamento continuar a falhar, reinicia o televisor e tenta novamente.\n\nNa configuração avançada podes introduzir o endereço de um televisor, definir as opções de um televisor, fazer e restaurar uma cópia de segurança da configuração e alterar o nível de registo.\n\nConsulta o nosso [artigo de suporte](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804) para conhecer os requisitos, as funções e as restrições.",
+							"sk_SK": "Integrácia vyhľadáva zariadenia Android TV v sieti. Podporované sú len zariadenia so službou [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service).\nPočas nastavenia zadajte kód zobrazený na televízore. Uistite sa, že televízor je zapnutý a nezobrazuje starú žiadosť o párovanie.\nAk párovanie opakovane zlyháva, reštartujte televízor a skúste to znova.\n\nV rozšírenom nastavení môžete zadať adresu televízora, nastaviť možnosti televízora, zálohovať a obnoviť nastavenie a zmeniť úroveň protokolovania.\n\nPožiadavky, funkcie a obmedzenia nájdete v našom [článku podpory](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804).",
+							"sv_SE": "Integrationen söker efter Android TV-enheter i nätverket. Endast enheter med [Android TV Remote Service](https://play.google.com/store/apps/details?id=com.google.android.tv.remote.service) stöds.\nAnge koden som visas på tv:n under installationen. Se till att tv:n är på och inte visar någon gammal begäran om parkoppling.\nOm parkopplingen misslyckas gång på gång, starta om tv:n och försök igen.\n\nI den avancerade konfigurationen kan du ange adressen till en tv, ställa in alternativen för en tv, säkerhetskopiera och återställa konfigurationen och ändra loggnivån.\n\nKrav, funktioner och begränsningar finns i vår [supportartikel](https://support.unfoldedcircle.com/hc/en-us/articles/19479709099804)."
 						}
+					}
+				}
+			},
+			{
+				"id": "uc.expert",
+				"label": {
+					"en": "Advanced setup",
+					"da_DK": "Avanceret opsætning",
+					"de_CH": "Erwiterti Iirichtig",
+					"de_DE": "Erweiterte Einrichtung",
+					"es_ES": "Configuración avanzada",
+					"fi_FI": "Lisäasetukset",
+					"fr_FR": "Configuration avancée",
+					"hu_HU": "Speciális beállítás",
+					"it_IT": "Configurazione avanzata",
+					"nl_NL": "Geavanceerde installatie",
+					"no_NO": "Avansert oppsett",
+					"pl_PL": "Konfiguracja zaawansowana",
+					"pt_PT": "Configuração avançada",
+					"sk_SK": "Rozšírené nastavenie",
+					"sv_SE": "Avancerad konfiguration"
+				},
+				"field": {
+					"checkbox": {
+						"value": false
 					}
 				}
 			}

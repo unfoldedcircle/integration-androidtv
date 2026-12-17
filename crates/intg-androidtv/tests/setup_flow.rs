@@ -1,0 +1,822 @@
+//! The setup of the driver end to end (task 6.4 of the change setup-flow): the SDK's standard
+//! flow with the driver's part, run by the Remote simulator against simulated TVs that pair, with
+//! the registry of the device tasks following the store.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+mod support;
+
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use fake_tv::{PairingMode, Rejection, SimulatedTv, TvConfig};
+use intg_androidtv::device::registry::Devices;
+use intg_androidtv::setup::flow;
+use intg_androidtv::store::{StoredIdentity, Tv, TvStore};
+use serde_json::{Value, json};
+use support::TestDir;
+use support::devices::{SOON, TestHooks, button, sensor};
+use support::setup::{Routed, pooled, tv_setup};
+use tokio::sync::oneshot;
+use ucr_integration::Integration;
+use ucr_integration::logging::LogHandle;
+use ucr_integration_testing::{RemoteSimulator, SetupPage, SetupResult, SetupSession, SetupStep};
+
+const A: &str = "192.0.2.1";
+const B: &str = "192.0.2.2";
+const C: &str = "192.0.2.3";
+const LIVING: &str = "0A1B2C3D4E01";
+const KITCHEN: &str = "0A1B2C3D4E02";
+const BEDROOM: &str = "0A1B2C3D4E03";
+
+/// The log output of the test program, installed once.
+fn log() -> LogHandle {
+    static LOG: OnceLock<LogHandle> = OnceLock::new();
+    LOG.get_or_init(|| {
+        ucr_integration::logging::init_with_level(ucr_integration::logging::Level::Info)
+    })
+    .clone()
+}
+
+/// A simulated TV that pairs.
+async fn pairing_tv(name: &str, id: &str) -> SimulatedTv {
+    let mac = id
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| std::str::from_utf8(pair).expect("ASCII"))
+        .collect::<Vec<_>>()
+        .join(":");
+    let tv = SimulatedTv::start(TvConfig {
+        name: name.to_owned(),
+        mac,
+        manufacturer: "NVIDIA".to_owned(),
+        model: "SHIELD Android TV".to_owned(),
+        ..TvConfig::default()
+    })
+    .await;
+    tv.set_pairing(PairingMode::Pairs);
+    tv
+}
+
+/// The driver with its setup flow, the store and the registry of the device tasks.
+struct Running {
+    addr: std::net::SocketAddr,
+    store: TvStore,
+    hooks: TestHooks,
+    devices: Option<Devices>,
+    shutdown: Option<oneshot::Sender<()>>,
+    _dir: TestDir,
+}
+
+impl Running {
+    async fn start(tvs: Vec<Tv>, network: &Routed) -> Self {
+        let dir = TestDir::new();
+        let (store, _) = TvStore::open(dir.path()).await.expect("a store");
+        store.devices().replace(tvs).await.expect("stored");
+        let setup = tv_setup(network, &store);
+        let integration = Integration::builder(intg_androidtv::metadata().expect("metadata"))
+            .listen(([127, 0, 0, 1], 0))
+            .mdns(false)
+            .heartbeat(Duration::from_secs(3600), Duration::from_secs(7200))
+            .setup(flow(setup, log()))
+            .bind()
+            .await
+            .expect("bind");
+        let addr = integration.local_addr();
+        let handle = integration.handle();
+        let hooks = TestHooks::default();
+        let devices = Devices::start(
+            handle.clone(),
+            store.clone(),
+            hooks.clone(),
+            network.devices(handle.discovery()),
+        );
+        let (shutdown, stop) = oneshot::channel::<()>();
+        tokio::spawn(integration.run_until(async {
+            let _ = stop.await;
+        }));
+        Self {
+            addr,
+            store,
+            hooks,
+            devices: Some(devices),
+            shutdown: Some(shutdown),
+            _dir: dir,
+        }
+    }
+
+    async fn remote(&self) -> RemoteSimulator {
+        RemoteSimulator::connect(self.addr).await.expect("connect")
+    }
+
+    fn ids(&self) -> Vec<String> {
+        self.store
+            .all()
+            .iter()
+            .map(|tv| tv.id().to_owned())
+            .collect()
+    }
+
+    fn get(&self, id: &str) -> Tv {
+        self.store.get(id).expect("the TV")
+    }
+
+    async fn stop(mut self) {
+        if let Some(devices) = self.devices.take() {
+            devices.stop().await;
+        }
+        if let Some(shutdown) = self.shutdown.take() {
+            let _ = shutdown.send(());
+        }
+    }
+}
+
+/// The next page with this English title; the pages of the driver's waits before it are
+/// passed over.
+async fn page(setup: &mut SetupSession<'_>, title: &str) -> SetupPage {
+    loop {
+        let step = tokio::time::timeout(SOON * 4, setup.next())
+            .await
+            .unwrap_or_else(|_| panic!("no page `{title}` in time"))
+            .expect("a step");
+        match step {
+            SetupStep::Page(page) if page.title() == title => return page,
+            SetupStep::Page(page) if page.is_confirmation() => {}
+            SetupStep::Page(page) => panic!(
+                "the page `{}` instead of `{title}`: {:?}",
+                page.title(),
+                page.raw()
+            ),
+            SetupStep::Done(result) => {
+                panic!("the setup ended with {result:?} instead of `{title}`")
+            }
+        }
+    }
+}
+
+/// The result of the setup; the pages of the driver's waits before it are passed over.
+async fn result(setup: &mut SetupSession<'_>) -> SetupResult {
+    loop {
+        let step = tokio::time::timeout(SOON * 4, setup.next())
+            .await
+            .expect("a result in time")
+            .expect("a step");
+        match step {
+            SetupStep::Done(result) => return result,
+            SetupStep::Page(page) if page.is_confirmation() => {}
+            SetupStep::Page(page) => panic!("the page `{}` instead of the result", page.title()),
+        }
+    }
+}
+
+/// Enters the code the TV shows on the code page.
+async fn enter_code(setup: &mut SetupSession<'_>, tv: &SimulatedTv) {
+    page(setup, "Pairing code").await;
+    let code = tv.shown_code().expect("the TV shows a code");
+    setup
+        .answer(json!({ "pin": code }))
+        .await
+        .expect("answered");
+}
+
+/// The intro values of the advanced setup.
+fn advanced() -> Value {
+    json!({ "uc.expert": "true" })
+}
+
+/// The labels of the items of a dropdown, in English, and its value.
+fn dropdown(page: &SetupPage, id: &str) -> (Vec<String>, String) {
+    let field = page.field(id).expect("the dropdown");
+    let dropdown = &field["field"]["dropdown"];
+    let labels = dropdown["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["label"]["en"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    (
+        labels,
+        dropdown["value"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+/// A paired TV at an address, with an identity of the pool.
+fn paired(id: &str, name: &str, address: &str, n: usize) -> Tv {
+    let identity = pooled(n);
+    let mut tv = Tv::new(id);
+    tv.set_name(name);
+    tv.set_address(address);
+    tv.set_identity(Some(StoredIdentity::new(
+        identity.certificate_pem,
+        identity.key_pem,
+    )));
+    tv
+}
+
+/// A Remote that subscribes to the entities of the TV, so that its task connects.
+async fn subscribe(running: &Running, id: &str) -> RemoteSimulator {
+    let mut remote = running.remote().await;
+    let subscribe = json!({ "entity_ids": [sensor(id), button(id)] });
+    let response = remote
+        .request("subscribe_events", Some(subscribe))
+        .await
+        .expect("subscribed");
+    assert_eq!(response["code"], 200, "{response}");
+    remote
+}
+
+#[tokio::test]
+async fn a_first_setup_pairs_a_tv_with_the_defaults_and_no_settings_page() {
+    let tv = pairing_tv("Living room", LIVING).await;
+    let network = Routed::new();
+    network.route(A, &tv);
+    network.announce("Living room", A);
+    let running = Running::start(Vec::new(), &network).await;
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(false, json!({})).await.expect("started");
+
+    let choice = page(&mut setup, "Select your device").await;
+    assert_eq!(choice.items("uc.choice"), [LIVING]);
+    setup
+        .answer(json!({ "uc.choice": LIVING }))
+        .await
+        .expect("chosen");
+    enter_code(&mut setup, &tv).await;
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+
+    let stored = running.get(LIVING);
+    assert_eq!(stored.name(), "Living room");
+    assert_eq!(stored.address(), A);
+    assert_eq!(stored.manufacturer(), "NVIDIA");
+    assert_eq!(*stored.options(), *Tv::new(LIVING).options());
+    assert!(stored.identity().is_some());
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values() {
+    let tv = pairing_tv("Living room", LIVING).await;
+    let network = Routed::new();
+    network.route(A, &tv);
+    network.announce("Living room", A);
+    let running = Running::start(Vec::new(), &network).await;
+    let mut remote = running.remote().await;
+    let mut setup = remote
+        .start_setup(false, advanced())
+        .await
+        .expect("started");
+
+    page(&mut setup, "Advanced setup").await;
+    setup
+        .answer(json!({ "uc.mode": "search" }))
+        .await
+        .expect("mode");
+    page(&mut setup, "Select your device").await;
+    setup
+        .answer(json!({ "uc.choice": LIVING }))
+        .await
+        .expect("chosen");
+    enter_code(&mut setup, &tv).await;
+    let settings = page(&mut setup, "TV options").await;
+    assert_eq!(
+        settings.field_ids(),
+        [
+            "preview",
+            "cast_media_info",
+            "cast_volume",
+            "volume_step",
+            "internet_metadata",
+            "voice"
+        ]
+    );
+    // Out of range: the page again with the message.
+    setup
+        .answer(json!({ "cast_volume": "true", "volume_step": "70", "voice": "true" }))
+        .await
+        .expect("answered");
+    let again = page(&mut setup, "TV options").await;
+    assert_eq!(
+        again.error_message(),
+        Some("The volume step is a whole number from 1 to 50.")
+    );
+    setup
+        .answer(json!({ "cast_volume": "true", "volume_step": "5", "voice": "true" }))
+        .await
+        .expect("answered");
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+
+    let options = *running.get(LIVING).options();
+    assert!(options.cast_volume && options.voice && !options.cast_media_info);
+    assert_eq!(options.volume_step(), 5);
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn adding_hides_a_configured_tv_also_under_another_name_and_address() {
+    let living = pairing_tv("Living room renamed", LIVING).await;
+    let kitchen = pairing_tv("Kitchen", KITCHEN).await;
+    let network = Routed::new();
+    // The configured TV moved to C and was renamed; it is announced there under its new name.
+    network.route(C, &living);
+    network.route(B, &kitchen);
+    network.announce("Living room renamed", C);
+    network.announce("Kitchen", B);
+    network.announce("Kitchen (2)", B);
+    let running = Running::start(vec![paired(LIVING, "Living room", A, 0)], &network).await;
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "add" }))
+        .await
+        .expect("add");
+    let choice = page(&mut setup, "Select your device").await;
+    // The kitchen announced twice is offered once; the configured TV not at all.
+    assert_eq!(choice.items("uc.choice"), [KITCHEN]);
+    setup
+        .answer(json!({ "uc.choice": KITCHEN }))
+        .await
+        .expect("chosen");
+    enter_code(&mut setup, &kitchen).await;
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert_eq!(running.ids(), [LIVING, KITCHEN]);
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn configure_changes_the_options_without_a_code_and_the_task_gets_the_change() {
+    let network = Routed::new();
+    let running = Running::start(vec![paired(LIVING, "Living room", A, 0)], &network).await;
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, advanced()).await.expect("started");
+
+    let menu = page(&mut setup, "Configuration mode").await;
+    assert_eq!(dropdown(&menu, "uc.action").1, "configure", "preselected");
+    setup
+        .answer(json!({ "uc.action": "configure" }))
+        .await
+        .expect("configure");
+    // One TV: no device page.
+    page(&mut setup, "TV options").await;
+    setup
+        .answer(json!({ "internet_metadata": "true", "volume_step": "10" }))
+        .await
+        .expect("answered");
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert!(running.get(LIVING).options().internet_metadata);
+    support::eventually("the task gets the change", || {
+        running
+            .hooks
+            .updated
+            .lock()
+            .expect("updated")
+            .contains(&LIVING.to_owned())
+    })
+    .await;
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn remove_ends_the_task_and_the_device_of_the_tv() {
+    let network = Routed::new();
+    let tvs = vec![
+        paired(LIVING, "Living room", A, 0),
+        paired(KITCHEN, "Kitchen", B, 1),
+    ];
+    let running = Running::start(tvs, &network).await;
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "remove" }))
+        .await
+        .expect("remove");
+    page(&mut setup, "Remove a device").await;
+    setup
+        .answer(json!({ "uc.device": KITCHEN }))
+        .await
+        .expect("chosen");
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert_eq!(running.ids(), [LIVING]);
+    support::eventually("the task of the TV ends", || {
+        running
+            .hooks
+            .removed
+            .lock()
+            .expect("removed")
+            .contains(&KITCHEN.to_owned())
+    })
+    .await;
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_reset_pairs_a_third_tv_and_leaves_only_it_and_an_aborted_reset_changes_nothing() {
+    let bedroom = pairing_tv("Bedroom", BEDROOM).await;
+    let network = Routed::new();
+    network.route(C, &bedroom);
+    network.announce("Bedroom", C);
+    let tvs = vec![
+        paired(LIVING, "Living room", A, 0),
+        paired(KITCHEN, "Kitchen", B, 1),
+    ];
+    let running = Running::start(tvs, &network).await;
+
+    // Aborted on the code page: both TVs stay.
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "reset" }))
+        .await
+        .expect("reset");
+    page(&mut setup, "Select your device").await;
+    setup
+        .answer(json!({ "uc.choice": BEDROOM }))
+        .await
+        .expect("chosen");
+    page(&mut setup, "Pairing code").await;
+    setup.abort().await.expect("aborted");
+    drop(remote);
+    tokio::time::timeout(SOON, bedroom.wait_for(|record| record.pairing_open == 0))
+        .await
+        .expect("the pairing is closed");
+    assert_eq!(running.ids(), [LIVING, KITCHEN]);
+
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "reset" }))
+        .await
+        .expect("reset");
+    page(&mut setup, "Select your device").await;
+    setup
+        .answer(json!({ "uc.choice": BEDROOM }))
+        .await
+        .expect("chosen");
+    enter_code(&mut setup, &bedroom).await;
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert_eq!(running.ids(), [BEDROOM]);
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn the_menu_offers_the_actions_of_the_normal_and_the_advanced_setup() {
+    let network = Routed::new();
+    let running = Running::start(vec![paired(LIVING, "Living room", A, 0)], &network).await;
+
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+    let menu = page(&mut setup, "Configuration mode").await;
+    assert_eq!(
+        menu.items("uc.action"),
+        ["add", "remove", "reset", "pair_again"]
+    );
+    assert_eq!(dropdown(&menu, "uc.action").1, "add");
+    setup.abort().await.expect("aborted");
+    drop(remote);
+
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, advanced()).await.expect("started");
+    let menu = page(&mut setup, "Configuration mode").await;
+    assert_eq!(
+        menu.items("uc.action"),
+        [
+            "configure",
+            "add",
+            "remove",
+            "reset",
+            "backup",
+            "restore",
+            "pair_again",
+            "log_level"
+        ]
+    );
+    // The log level page is offered.
+    setup
+        .answer(json!({ "uc.action": "log_level" }))
+        .await
+        .expect("log level");
+    page(&mut setup, "Log level").await;
+    setup.abort().await.expect("aborted");
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_marked_tv_is_listed_with_its_reason_and_preselected_for_pair_again() {
+    let bedroom = pairing_tv("Bedroom TV", BEDROOM).await;
+    let network = Routed::new();
+    network.route(C, &bedroom);
+    let mut marked = paired(BEDROOM, "Bedroom", C, 1);
+    marked.set_needs_pairing(true);
+    marked.options_mut().cast_media_info = true;
+    let running = Running::start(vec![paired(LIVING, "Living room", A, 0), marked], &network).await;
+
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "pair_again" }))
+        .await
+        .expect("pair again");
+    let devices = page(&mut setup, "Pair a TV again").await;
+    let (labels, value) = dropdown(&devices, "uc.device");
+    assert_eq!(
+        labels,
+        [
+            format!("Living room ({LIVING})"),
+            format!("! Bedroom ({BEDROOM}): pair again: the TV rejected the pairing")
+        ]
+    );
+    assert_eq!(value, BEDROOM);
+    setup
+        .answer(json!({ "uc.device": BEDROOM }))
+        .await
+        .expect("chosen");
+    enter_code(&mut setup, &bedroom).await;
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    let stored = running.get(BEDROOM);
+    assert!(!stored.needs_pairing());
+    assert_eq!(stored.name(), "Bedroom");
+    assert!(stored.options().cast_media_info);
+    running.stop().await;
+}
+
+/// The text of the backup page.
+async fn backup(running: &Running) -> String {
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, advanced()).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "backup" }))
+        .await
+        .expect("backup");
+    let backup = page(&mut setup, "Backup").await;
+    let text = backup.field("uc.config").expect("the backup")["field"]["textarea"]["value"]
+        .as_str()
+        .expect("a text")
+        .to_owned();
+    setup.answer(json!({})).await.expect("continued");
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    text
+}
+
+/// Restores `text` in a reconfiguration and returns the page it was refused with, if any.
+async fn restore(running: &Running, text: &str) -> Option<SetupPage> {
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, advanced()).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "restore" }))
+        .await
+        .expect("restore");
+    page(&mut setup, "Restore a backup").await;
+    setup
+        .answer(json!({ "uc.config": text }))
+        .await
+        .expect("pasted");
+    match setup.next().await.expect("a step") {
+        SetupStep::Done(result) => {
+            assert_eq!(result, SetupResult::Completed);
+            None
+        }
+        SetupStep::Page(page) => {
+            setup.abort().await.expect("aborted");
+            Some(page)
+        }
+    }
+}
+
+#[tokio::test]
+async fn backup_and_restore_replace_the_tvs_which_connect_without_pairing() {
+    let living = pairing_tv("Living room", LIVING).await;
+    let network = Routed::new();
+    network.route(A, &living);
+    network.announce("Living room", A);
+    let running = Running::start(vec![paired(KITCHEN, "Kitchen", B, 1)], &network).await;
+
+    // Pair the living room: from now on the TV accepts only that pairing.
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "add" }))
+        .await
+        .expect("add");
+    page(&mut setup, "Select your device").await;
+    setup
+        .answer(json!({ "uc.choice": LIVING }))
+        .await
+        .expect("chosen");
+    enter_code(&mut setup, &living).await;
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    drop(remote);
+    living.reject(Some(Rejection::CertificateUnknown));
+
+    let before = running.store.all();
+    let text = backup(&running).await;
+    assert_eq!(running.store.all(), before, "a backup changes nothing");
+    let listed: Vec<Value> = serde_json::from_str(&text).expect("a list");
+    assert_eq!(listed.len(), 2);
+    assert!(
+        text.contains("BEGIN CERTIFICATE"),
+        "the pairings are in the backup"
+    );
+
+    // Only the living room in the backup: the kitchen goes, the living room connects.
+    let only_living: Vec<&Value> = listed.iter().filter(|tv| tv["id"] == LIVING).collect();
+    let only_living = serde_json::to_string(&only_living).expect("JSON");
+    assert!(restore(&running, &only_living).await.is_none());
+    assert_eq!(running.ids(), [LIVING]);
+    support::eventually("the kitchen's task ends", || {
+        running
+            .hooks
+            .removed
+            .lock()
+            .expect("removed")
+            .contains(&KITCHEN.to_owned())
+    })
+    .await;
+    let _remote = subscribe(&running, LIVING).await;
+    tokio::time::timeout(SOON, living.wait_for(|record| record.open == 1))
+        .await
+        .expect("the restored TV connects without pairing");
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_backup_with_a_broken_key_is_refused_naming_the_tv() {
+    let network = Routed::new();
+    let running = Running::start(vec![paired(LIVING, "Living room", A, 0)], &network).await;
+    let mut listed: Vec<Value> = serde_json::from_str(&backup(&running).await).expect("a list");
+    let key = listed[0]["identity"]["key"]
+        .as_str()
+        .expect("a key")
+        .to_owned();
+    listed[0]["identity"]["key"] = Value::String(key[..key.len() / 2].to_owned());
+    let refused = restore(&running, &serde_json::to_string(&listed).expect("JSON"))
+        .await
+        .expect("the page again");
+    let message = refused.error_message().expect("a message");
+    assert!(
+        message.contains("Living room") && message.contains(LIVING),
+        "{message}"
+    );
+    assert!(!message.contains("PRIVATE KEY"), "{message}");
+    assert_eq!(running.ids(), [LIVING]);
+    assert!(running.get(LIVING).identity().is_some(), "nothing changed");
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_restored_tv_without_a_pairing_is_marked_not_paired() {
+    let network = Routed::new();
+    let running = Running::start(vec![paired(LIVING, "Living room", A, 0)], &network).await;
+    let backup = json!([{ "id": KITCHEN, "name": "Kitchen", "address": B }]).to_string();
+    assert!(restore(&running, &backup).await.is_none());
+    assert_eq!(running.ids(), [KITCHEN]);
+
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "remove" }))
+        .await
+        .expect("remove");
+    let devices = page(&mut setup, "Remove a device").await;
+    assert_eq!(
+        dropdown(&devices, "uc.device").0,
+        [format!("! Kitchen ({KITCHEN}): not paired")]
+    );
+    setup.abort().await.expect("aborted");
+    running.stop().await;
+}
+
+/// Every text of the page, as on the wire: each object with an English entry.
+fn texts(value: &Value, found: &mut Vec<Value>) {
+    match value {
+        Value::Object(object) if object.contains_key("en") => found.push(value.clone()),
+        Value::Object(object) => object.values().for_each(|value| texts(value, found)),
+        Value::Array(items) => items.iter().for_each(|value| texts(value, found)),
+        _ => {}
+    }
+}
+
+/// Checks that every text of the page is there in the language.
+fn in_language(page: &SetupPage, language: &str) {
+    let mut found = Vec::new();
+    texts(page.raw(), &mut found);
+    for text in found {
+        // The label of a TV, its name and address or identifier, is the same in every
+        // language; the label of a marked TV has the reason in each.
+        let english = text["en"].as_str().unwrap_or_default();
+        let label = english.contains("192.0.2.")
+            || (english.contains("0A1B2C3D4E") && !english.starts_with('!'));
+        if english.is_empty() || label {
+            continue;
+        }
+        assert!(
+            text.get(language).is_some(),
+            "`{english}` of the page `{}` has no text in {language}",
+            page.title()
+        );
+    }
+}
+
+#[tokio::test]
+async fn every_page_of_the_driver_is_shown_in_polish_and_in_italian() {
+    for language in ["pl_PL", "it_IT"] {
+        let living = pairing_tv("Living room", LIVING).await;
+        let network = Routed::new();
+        network.route(A, &living);
+        network.hang(B);
+        let mut marked = paired(KITCHEN, "Kitchen", B, 1);
+        marked.set_needs_pairing(true);
+        let running = Running::start(vec![marked], &network).await;
+        let mut remote = running.remote().await;
+
+        // An advanced reconfiguration that adds a TV at an address, after a wrong one.
+        let mut setup = remote.start_setup(true, advanced()).await.expect("started");
+        let mut seen = Vec::new();
+        seen.push(page(&mut setup, "Configuration mode").await);
+        setup
+            .answer(json!({ "uc.action": "add" }))
+            .await
+            .expect("add");
+        seen.push(page(&mut setup, "Advanced setup").await);
+        setup
+            .answer(json!({ "uc.mode": "address" }))
+            .await
+            .expect("mode");
+        seen.push(page(&mut setup, "Address of the device").await);
+        setup
+            .answer(json!({ "uc.address": "http://tv" }))
+            .await
+            .expect("address");
+        seen.push(page(&mut setup, "Address of the device").await);
+        setup
+            .answer(json!({ "uc.address": A }))
+            .await
+            .expect("address");
+        loop {
+            let SetupStep::Page(next) = setup.next().await.expect("a page") else {
+                panic!("the setup ended early");
+            };
+            let title = next.title().to_owned();
+            seen.push(next);
+            if title == "Pairing code" {
+                break;
+            }
+        }
+        let code = living.shown_code().expect("a code");
+        let first = u8::from_str_radix(&code[..2], 16).expect("hexadecimal");
+        let wrong = format!("{:02X}{}", first.wrapping_add(1), &code[2..]);
+        setup.answer(json!({ "pin": wrong })).await.expect("wrong");
+        seen.push(page(&mut setup, "Pairing code").await);
+        setup.answer(json!({ "pin": code })).await.expect("code");
+        loop {
+            match setup.next().await.expect("a step") {
+                SetupStep::Page(next) if next.title() == "TV options" => {
+                    seen.push(next);
+                    break;
+                }
+                SetupStep::Page(next) => seen.push(next),
+                SetupStep::Done(result) => panic!("ended with {result:?}"),
+            }
+        }
+        setup
+            .answer(json!({ "volume_step": "10" }))
+            .await
+            .expect("settings");
+        assert_eq!(result(&mut setup).await, SetupResult::Completed);
+        drop(remote);
+
+        // The device page with the mark, and a pairing again that ends with an error.
+        let mut remote = running.remote().await;
+        let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+        page(&mut setup, "Configuration mode").await;
+        setup
+            .answer(json!({ "uc.action": "pair_again" }))
+            .await
+            .expect("pair again");
+        seen.push(page(&mut setup, "Pair a TV again").await);
+        setup
+            .answer(json!({ "uc.device": KITCHEN }))
+            .await
+            .expect("chosen");
+        let SetupStep::Page(waiting) = setup.next().await.expect("a page") else {
+            panic!("no page while the TV is searched");
+        };
+        seen.push(waiting);
+        setup.abort().await.expect("aborted");
+
+        for shown in &seen {
+            in_language(shown, language);
+        }
+        drop(remote);
+        running.stop().await;
+    }
+}
