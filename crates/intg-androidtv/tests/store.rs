@@ -1,5 +1,5 @@
 //! Capability `device-configuration`: the import of each historic form of the Python driver's
-//! configuration directory, and the starts after it.
+//! configuration directory, the starts after it, and a session with an imported identity.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -11,7 +11,10 @@ mod support;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
 
+use androidtv_remote::session::{Options, Session};
+use fake_tv::{SimulatedTv, TvConfig};
 use intg_androidtv::store::{FILE_NAME, Opened, Tv, TvStore};
 use serde_json::{Value, json};
 use support::{CapturedLog, TestDir, fixture_text};
@@ -220,6 +223,55 @@ async fn v0_10_voice() {
     // The entities are derived from the identifier, which is taken over unchanged.
     let tv = imported.store.get("AABBCCDDEEFF").expect("imported");
     assert!(!tv.needs_pairing());
+}
+
+/// An identity the Python driver stored, imported by the store, connects to a TV without a new
+/// pairing: the key form PKCS#1 as the Python driver wrote it (design D13).
+#[tokio::test]
+async fn an_imported_identity_connects_to_the_tv() {
+    assert!(
+        fixture_text("v0.10-voice", "androidtv_0A1B2C3D4E07_remote_key.pem")
+            .starts_with("-----BEGIN RSA PRIVATE KEY-----"),
+        "the fixture's key is PKCS#1"
+    );
+    let imported = import("v0.10-voice").await;
+    let stored = imported.store.get("0A1B2C3D4E07").expect("imported");
+    let identity = stored
+        .identity()
+        .expect("the TV's own identity")
+        .load()
+        .expect("loads");
+
+    // The simulated TV accepts every client certificate, as a TV that paired with it does, and
+    // checks the handshake's signature against it: the imported key belongs to the imported
+    // certificate. The fixture's address is a documentation address, so the session goes to
+    // the simulated TV's.
+    let tv = SimulatedTv::start(TvConfig {
+        mac: "0A:1B:2C:3D:4E:07".to_owned(),
+        manufacturer: "NVIDIA".to_owned(),
+        model: "SHIELD Android TV".to_owned(),
+        ..TvConfig::default()
+    })
+    .await;
+    let session = Session::connect(
+        tv.address(),
+        tv.remote_port(),
+        &identity,
+        Options {
+            timeout: Duration::from_secs(5),
+            ..Options::default()
+        },
+    )
+    .await
+    .expect("the session is ready");
+    assert_eq!(session.info().device.manufacturer, "NVIDIA");
+    assert_eq!(session.info().device.model, "SHIELD Android TV");
+    // The TV counts the session once it has started it.
+    let record = tokio::time::timeout(Duration::from_secs(5), tv.wait_for(|r| r.sessions == 1))
+        .await
+        .expect("the TV started the session");
+    assert_eq!((record.open, record.rejected), (1, 0));
+    assert_eq!(record.pairing_connections, 0, "no new pairing");
 }
 
 /// Spec: "The TV has its own identity".
