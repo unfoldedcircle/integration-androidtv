@@ -262,7 +262,7 @@ Then: release, with Python kept on a maintenance branch for one release cycle as
 | Every foreground app reported as PLAYING; raw un-normalised key volume | Decide per item in Stage 2; both are user-visible |
 | Command before wake (#108) | Decide in S2 |
 | Setup strings not translatable (#9) | Fix in M4 via SDK catalog |
-| ADB (#49, PR 77), user-editable app list (#50), text input (#163) | Out of scope for the migration; backlog after cutover. The remote entity and press-and-hold (PR 90, #91, #98) were taken into the migration on 2026-12-17 as M3d; its implementation waits for integration-rust-sdk#170. |
+| ADB (#49, PR 77), user-editable app list (#50), text input (#163), custom profiles uploaded by a user | Out of scope for the migration; backlog after cutover. Custom profiles (decided 2026-12-17): M3c keeps profiles as files and leaves room for them (its design D3). The remote entity and press-and-hold (PR 90, #91, #98) were taken into the migration on 2026-12-17 as M3d; its implementation waits for integration-rust-sdk#170. |
 | HDMI input "test function" | Keep as is or drop; decide in Stage 2 |
 
 ## 8a. Decisions taken (2026-12-15)

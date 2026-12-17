@@ -29,7 +29,8 @@ context (`cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -
 - [x] 4.1 Add `tools/package.sh` (design D5): archive layout, rewritten `driver.json` (`androidtv_rs`, `Android TV (Preview)`, version, release date), `version.txt`, `THIRD-PARTY-LICENSES.md`, the hash file, the 20-character check; verify by building locally in `rust:1.99.1-alpine` and reading back the archive's `driver.json` and file list.
 - [x] 4.2 Add `.github/workflows/ci.yml` (design D9) and remove the check job from `atv-probe.yml`; verify the pull request runs every check green and `atv-probe` still builds.
 - [x] 4.3 Add `.github/workflows/build.yml` (design D9) with the version derivation of design D4; verify the pull request's run uploads `uc-intg-androidtv-<version>-aarch64.tar.gz` with a version that names the commit.
-- [ ] 4.4 Add the tag path of `build.yml` (tag check against `Cargo.toml`, pre-release with archive and hash file); verify with a dry run on a fork or a throwaway tag in a scratch repository, not on this repository.
+- [x] 4.4 Add the tag path of `build.yml` (tag check against `Cargo.toml`, pre-release with archive and hash file); verify the tag check with `tools/test-build-version.sh` (matching and non-matching tags in a throwaway repository), the workflow with `actionlint`, and the release steps (hash check, refused release tag) against an archive of `tools/package.sh`; pull requests and pushes build as before.
+- [ ] 4.5 Run of the tag path on GitHub, by the maintainers: the first tag `v0.20.0-alpha.1` (or a dry run on a fork) creates a pre-release with the archive and `uc-intg-androidtv.hash`, not marked "Latest"; a tag that differs from `Cargo.toml` fails the run.
 
 ## 5. Device check and records
 

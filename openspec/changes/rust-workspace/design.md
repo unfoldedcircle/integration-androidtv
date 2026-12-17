@@ -101,8 +101,10 @@ drift.
 
 ### D4 The build version
 
-- **A tag `v<version>`**: the version is the tag without `v`. It must equal the driver crate's
-  `Cargo.toml` version, else the build fails.
+- **A tag `v<version>`**: the version is the tag without `v`. It must be
+  `<major>.<minor>.<patch>`, optionally with `-alpha.N`, `-beta.N` or `-rc.N`, and equal the
+  driver crate's `Cargo.toml` version, else the build fails. `tools/test-build-version.sh` tests
+  the script in a throwaway repository, in every run of `build.yml`.
 - **Any other build**: the version is derived from `git describe` against the last tag of the
   driver's own `major.minor` (`v0.20.*`), so the Python tags `v0.10.*` that `rust` shares with
   `main` do not count. It is `<tag>g<hash>` after a pre-release tag and `<tag>-g<hash>` after a
@@ -185,8 +187,16 @@ the Remote needs.
   - `cargo deny check licenses sources bans`;
   - the licence list up to date.
 - **`build.yml`**, new: the arm64 job of D5. On every push and pull request it uploads the
-  archive as an artifact. On a tag `v0.20.0-*` it checks the tag (D4) and creates a GitHub
-  pre-release with the archive and the hash file, with notes generated from the commits.
+  archive as an artifact. On a tag `v0.20.*` it checks the tag (D4) and creates a GitHub
+  pre-release with the archive and the hash file:
+  - a tag without `-alpha.N`, `-beta.N` or `-rc.N` fails until the cutover, because the archive
+    carries the preview identifier (`packaging-release`);
+  - the tag must be on `rust`, and the archive must match its hash file;
+  - the release is created only for an existing tag (`--verify-tag`), never marked "Latest", and
+    its notes are generated from the pull requests since the previous `v*` tag: the previous
+    pre-release, or for the first one the last Python release that `rust` shares with `main`.
+
+  The maintainers create the tags; the steps are in `CONTRIBUTING.md`.
 - **`atv-probe.yml`** loses its check job, which `ci.yml` now runs. Its builds stay.
 - **Advisories** run in `ci.yml` as their own job and weekly.
 
