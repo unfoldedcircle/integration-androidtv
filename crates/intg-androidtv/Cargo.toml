@@ -13,19 +13,20 @@ build = "build.rs"
 [dependencies]
 androidtv-remote = { workspace = true }
 google-cast = { workspace = true }
+reqwest = { workspace = true, features = ["rustls-no-provider"] }
 rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
 serde = { workspace = true, features = ["std", "derive"] }
 serde_json = { workspace = true }
-time = { workspace = true }
+time = { workspace = true, features = ["formatting", "parsing"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 tracing = { workspace = true }
-ucr-integration = { workspace = true, features = ["journald"] }
+ucr-integration = { workspace = true, features = ["journald", "artwork", "artwork-download"] }
 
 [dev-dependencies]
 fake-tv = { workspace = true }
 proptest = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "test-util"] }
-ucr-integration = { workspace = true, features = ["journald", "testing"] }
+ucr-integration = { workspace = true, features = ["journald", "artwork", "artwork-download", "testing"] }
 ucr-integration-testing = { workspace = true }
 
 [build-dependencies]

@@ -53,6 +53,7 @@
     "cast_media_info": "Anteprima: informazioni multimediali da Google Cast",
     "cast_volume": "Anteprima: volume tramite Google Cast",
     "internet_metadata": "Anteprima: nomi e icone delle app da Internet",
+    "internet_metadata_note": "Con questa opzione il driver chiede al Google Play Store il nome e l'icona di ogni app che si apre su questo televisore. Google riceve il nome del pacchetto dell'app e l'indirizzo Internet della tua rete. Nomi e icone vengono conservati sul Remote.",
     "long_press": "Durata della pressione prolungata in millisecondi",
     "long_press_range": "La durata della pressione prolungata è un numero intero da 500 a 3000.",
     "preview": "Le opzioni contrassegnate come «Anteprima» sono nuove e potrebbero cambiare in una versione successiva.",

@@ -62,6 +62,8 @@ None.
 - `driver-setup`: ADDED "The option for app names and icons says what it sends".
 - `driver-runtime`: MODIFIED "The driver only contacts what the user configured" (names Google's
   image server next to the store).
+- `media-player-entity`: MODIFIED "Google Cast media information adds features" (the entity always
+  has `media_image_url`, since the driver always provides an image; added 2026-12-17).
 
 `media-player-entity`, `cast-media-info` and `app-launching` are implemented as they stand for the
 image and the name.

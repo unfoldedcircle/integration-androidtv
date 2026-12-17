@@ -12,6 +12,7 @@ use google_cast::api::CastState;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{debug, info};
+use ucr_integration::artwork::{ArtworkSource, ArtworkStore, ImageRequest, PlayerArtwork};
 use ucr_integration::entity::{
     CommandError, CommandHandler, Entity, EntityHandle, MediaPlayer, MediaPlayerCommand,
     MediaPlayerDeviceClass, MediaPlayerFeature,
@@ -19,12 +20,15 @@ use ucr_integration::entity::{
 
 use super::cast::Moment;
 use super::plan::{plan_for, select_source};
+use super::present::{ANDROID_TV, Picture, Presented, present};
 use super::resolve::resolve;
 use super::state::PlayerState;
-use crate::apps::Apps;
+use crate::apps::{Apps, Kind};
 use crate::device::commands::{Command, DeviceCommands, Run, Step};
 use crate::device::machine::{Report, TvInfo};
 use crate::device::view::TvView;
+use crate::metadata::Lookups;
+use crate::metadata::policy::Known;
 use crate::profiles::Profile;
 use crate::store::Options;
 
@@ -53,12 +57,17 @@ pub struct EntityConfig {
     pub long_press: Duration,
 }
 
-/// The features of the entity: the profile's, the seven of "Google Cast media information" when
-/// that option is on, and `volume` exactly when "Google Cast volume" is on; computed per TV,
-/// never by changing the profile (D-MP-1, D-PV-4).
+/// The features of the entity: the profile's, `media_image_url` always (the driver always
+/// provides an image: the media's, the app icon or the Android TV image; design D8 of the change
+/// app-metadata), the seven of "Google Cast media information" when that option is on, and
+/// `volume` exactly when "Google Cast volume" is on; computed per TV, never by changing the
+/// profile (D-MP-1, D-PV-4).
 #[must_use]
 pub fn features(profile: &Profile, options: &Options) -> Vec<MediaPlayerFeature> {
     let mut features: Vec<MediaPlayerFeature> = profile.features().to_vec();
+    if !features.contains(&MediaPlayerFeature::MediaImageUrl) {
+        features.push(MediaPlayerFeature::MediaImageUrl);
+    }
     if options.cast_media_info {
         for feature in CAST_FEATURES {
             if !features.contains(&feature) {
@@ -166,7 +175,7 @@ pub struct MediaPlayerView {
 impl MediaPlayerView {
     /// The moment of a report or snapshot: the clock the Cast client stamps its status with, so
     /// that tests with paused time are exact, and the wall clock.
-    fn now() -> Moment {
+    pub(crate) fn now() -> Moment {
         Moment {
             instant: tokio::time::Instant::now().into_std(),
             wall: SystemTime::now(),
@@ -214,18 +223,161 @@ impl TvView for MediaPlayerView {
     }
 }
 
+/// What the updater of a TV needs for the picture and the found names of its media player (design
+/// D8 of the change app-metadata): the SDK's artwork, and the lookup service if the driver runs
+/// one.
+#[derive(Debug, Clone)]
+pub struct Pictures {
+    /// The artwork store of the driver.
+    pub artwork: ArtworkStore,
+    /// The lookup service; `None` without one.
+    pub lookups: Option<Lookups>,
+}
+
+/// The source of the artwork of a picture: the media image with the app icon or the Android TV
+/// image as its fallback, the app icon with the Android TV image as its fallback, or the
+/// Android TV image. Neither headers nor invalid certificates for an address of Google Cast
+/// (design D11 of the change cast-media-info).
+#[must_use]
+pub fn artwork_source(presented: &Presented) -> ArtworkSource {
+    let android_tv = || ArtworkSource::from(ANDROID_TV);
+    let icon = |url: &str| ArtworkSource::from(ImageRequest::new(url)).or(ANDROID_TV);
+    match &presented.picture {
+        Picture::Media(url) => {
+            let next = presented.icon.as_deref().map_or_else(android_tv, icon);
+            ArtworkSource::from(ImageRequest::new(url.as_str())).or(next)
+        }
+        Picture::Icon(url) => icon(url),
+        Picture::AndroidTv => android_tv(),
+    }
+}
+
+/// The picture for the log: its kind, never its address, which can carry a token.
+fn picture_kind(picture: &Picture) -> &'static str {
+    match picture {
+        Picture::Media(_) => "media",
+        Picture::Icon(_) => "icon",
+        Picture::AndroidTv => "Android TV",
+    }
+}
+
+/// What the updater of one TV keeps between two updates.
+struct Updater {
+    id: String,
+    entity: EntityHandle<MediaPlayer>,
+    covers: Option<PlayerArtwork>,
+    lookups: Option<Lookups>,
+    /// The state as it was sent last, with the presented names.
+    sent: PlayerState,
+    /// The foreground package seen last, to ask for each app once when it comes to the front.
+    front: Option<String>,
+    /// Whether the option was on at the last update.
+    option: bool,
+    /// The kind of the picture shown last, for the log.
+    picture: Option<&'static str>,
+}
+
+impl Updater {
+    /// Asks for a lookup of the app in front when it just came to the front or the option was
+    /// just switched on (design D3 of the change app-metadata).
+    fn ask(&mut self, state: &PlayerState, option: bool, known: &Known) {
+        let front = state.foreground.as_ref();
+        let package = front.map(|app| app.package.clone());
+        let new = package != self.front || (option && !self.option);
+        self.front = package;
+        self.option = option;
+        let (Some(lookups), Some(app)) = (&self.lookups, front) else {
+            return;
+        };
+        let moment = MediaPlayerView::now();
+        if new && option && app.kind == Kind::App && known.wanted(&app.package, moment) {
+            lookups.ask(&app.package);
+        }
+    }
+
+    /// Sends what the entity shows now. `false` once the SDK has stopped.
+    async fn present(&mut self, state: &PlayerState, option: bool, known: &Known) -> bool {
+        self.ask(state, option, known);
+        let presented = present(state, option, known);
+        let shown = presented.apply(state);
+        if shown != self.sent {
+            if self
+                .entity
+                .update(shown.update_after(&self.sent))
+                .await
+                .is_err()
+            {
+                return false;
+            }
+            self.sent = shown;
+        }
+        if let Some(covers) = &self.covers {
+            let kind = picture_kind(&presented.picture);
+            if self.picture.replace(kind) != Some(kind) {
+                debug!(tv = %self.id, picture = kind, "the picture of the media player");
+            }
+            covers.show(artwork_source(&presented));
+        }
+        true
+    }
+}
+
 /// Starts the updater of the entity: each new snapshot becomes an update of the SDK, in order and
-/// coalesced. It ends when the snapshot's sender is dropped or the SDK stops.
+/// coalesced, with the name and the picture `present` gives (design D8 of the change
+/// app-metadata). With `pictures` it shows the picture through the SDK's artwork and, while the
+/// TV's option "app names and icons from the internet" is on, asks for the app in front and
+/// follows what the lookup service finds. It ends when the snapshot's sender is dropped or the
+/// SDK stops.
 pub fn updater(
     id: String,
     entity: EntityHandle<MediaPlayer>,
     mut state: watch::Receiver<PlayerState>,
+    mut config: watch::Receiver<Arc<EntityConfig>>,
+    pictures: Option<Pictures>,
 ) -> JoinHandle<()> {
+    // What the entity was added with: the state before its first change.
+    let sent = state.borrow().clone();
     tokio::spawn(async move {
-        while state.changed().await.is_ok() {
-            let update = state.borrow_and_update().update();
-            if entity.update(update).await.is_err() {
-                debug!(tv = %id, "the SDK has stopped: the updater ends");
+        let lookups = pictures.as_ref().and_then(|p| p.lookups.clone());
+        let mut known = lookups.as_ref().map(Lookups::known);
+        let mut updater = Updater {
+            covers: pictures.map(|p| p.artwork.for_player(&entity)),
+            id,
+            entity,
+            lookups,
+            sent,
+            front: None,
+            option: false,
+            picture: None,
+        };
+        let mut first = true;
+        loop {
+            let option = config.borrow_and_update().options.internet_metadata;
+            if !first {
+                let following = option && known.is_some();
+                let changed = tokio::select! {
+                    changed = state.changed() => changed.is_ok(),
+                    changed = config.changed() => changed.is_ok(),
+                    changed = async {
+                        match known.as_mut() {
+                            Some(known) => known.changed().await,
+                            None => std::future::pending().await,
+                        }
+                    }, if following => changed.is_ok(),
+                };
+                if !changed {
+                    return;
+                }
+            }
+            first = false;
+            let current = state.borrow_and_update().clone();
+            let option = config.borrow_and_update().options.internet_metadata;
+            let snapshot = known
+                .as_mut()
+                .map(|known| known.borrow_and_update().clone())
+                .unwrap_or_default();
+            if !updater.present(&current, option, &snapshot).await {
+                debug!(tv = %updater.id, "the SDK has stopped: the updater ends");
                 return;
             }
         }
@@ -343,7 +495,15 @@ mod tests {
     fn the_google_cast_options_add_features_per_tv() {
         let chromecast = shipped("Google_Chromecast.json");
         let plain = features(&chromecast, &Options::default());
-        assert_eq!(names(&plain), names(chromecast.features()));
+        // The profile has no image; the entity has it anyway (the driver always provides one).
+        assert!(
+            !chromecast
+                .features()
+                .contains(&MediaPlayerFeature::MediaImageUrl)
+        );
+        let mut expected = chromecast.features().to_vec();
+        expected.push(MediaPlayerFeature::MediaImageUrl);
+        assert_eq!(names(&plain), names(&expected));
         let cast = options(true, false);
         let with_cast = features(&chromecast, &cast);
         for feature in CAST_FEATURES {
@@ -711,5 +871,44 @@ mod tests {
         record.send_replace(entity(options(true, true)));
         view.cast_lost();
         assert_eq!(snapshot.borrow().volume_percent, Some(40));
+    }
+
+    /// Task 6.5 of the change cast-media-info: the media image first, then the app icon or the
+    /// Android TV image; each address as Google Cast or the store gave it.
+    #[test]
+    fn the_artwork_source_follows_the_order_of_the_pictures() {
+        const MEDIA: &str = "http://192.0.2.5/thumb.jpg?X-Plex-Token=secret";
+        const ICON: &str = "https://play-lh.googleusercontent.com/icon";
+        let presented = |picture, icon: Option<&str>| Presented {
+            source: None,
+            title: None,
+            picture,
+            icon: icon.map(str::to_owned),
+        };
+        let describe = |source: ArtworkSource| format!("{source:?}");
+        let request = |url: &str| ArtworkSource::from(ImageRequest::new(url));
+        let cases = [
+            (
+                presented(Picture::Media(MEDIA.to_owned()), Some(ICON)),
+                request(MEDIA).or(request(ICON)).or(ANDROID_TV),
+            ),
+            (
+                presented(Picture::Media(MEDIA.to_owned()), None),
+                request(MEDIA).or(ANDROID_TV),
+            ),
+            (
+                presented(Picture::Icon(ICON.to_owned()), Some(ICON)),
+                request(ICON).or(ANDROID_TV),
+            ),
+            (
+                presented(Picture::AndroidTv, None),
+                ArtworkSource::from(ANDROID_TV),
+            ),
+        ];
+        for (presented, expected) in cases {
+            let source = describe(artwork_source(&presented));
+            assert_eq!(source, describe(expected), "{presented:?}");
+            assert!(!source.contains("secret"), "{source}");
+        }
     }
 }

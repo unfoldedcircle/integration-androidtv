@@ -30,6 +30,9 @@ prost-build = "0.14.6"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 protox = "0.10.0"
 rcgen = { version = "0.14.12", default-features = false }
+# The HTTP client of the SDK's artwork, also for the Google Play page (design D10 of the change
+# app-metadata): rustls without a crypto provider of its own (ADR 0006).
+reqwest = { version = "0.13", default-features = false }
 rustls = { version = "0.23.49", default-features = false }
 rustls-pki-types = "1.16.0"
 serde = { version = "1.0.230", default-features = false }

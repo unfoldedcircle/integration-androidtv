@@ -53,6 +53,7 @@
     "cast_media_info": "Preview: media-informatie van Google Cast",
     "cast_volume": "Preview: volume via Google Cast",
     "internet_metadata": "Preview: app-namen en -pictogrammen van internet",
+    "internet_metadata_note": "Met deze optie vraagt de driver de Google Play Store om de naam en het pictogram van elke app die op deze tv wordt geopend. Google ontvangt de pakketnaam van de app en het internetadres van je netwerk. Namen en pictogrammen worden op de Remote bewaard.",
     "long_press": "Duur van lang indrukken in milliseconden",
     "long_press_range": "De duur van lang indrukken is een geheel getal van 500 tot 3000.",
     "preview": "Opties met ‘Preview’ zijn nieuw en kunnen in een latere versie veranderen.",

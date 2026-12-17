@@ -53,6 +53,7 @@
     "cast_media_info": "Predbežná verzia: informácie o médiách z Google Cast",
     "cast_volume": "Predbežná verzia: hlasitosť cez Google Cast",
     "internet_metadata": "Predbežná verzia: názvy a ikony aplikácií z internetu",
+    "internet_metadata_note": "S touto možnosťou sa integrácia pýta obchodu Google Play na názov a ikonu každej aplikácie, ktorá sa otvorí na tomto televízore. Google dostane názov balíka aplikácie a internetovú adresu vašej siete. Názvy a ikony sa ukladajú v Remote.",
     "long_press": "Trvanie dlhého stlačenia v milisekundách",
     "long_press_range": "Trvanie dlhého stlačenia je celé číslo od 500 do 3000.",
     "preview": "Možnosti označené „Predbežná verzia“ sú nové a v neskoršej verzii sa môžu zmeniť.",

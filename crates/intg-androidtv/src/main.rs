@@ -7,13 +7,19 @@ use intg_androidtv::apps::Apps;
 use intg_androidtv::device::network::TvNetwork;
 use intg_androidtv::device::registry::Devices;
 use intg_androidtv::entities::MediaPlayers;
+use intg_androidtv::metadata::{Service, Settings};
 use intg_androidtv::profiles::Profiles;
 use intg_androidtv::setup::search::SetupNetwork;
 use intg_androidtv::setup::{TvSetup, client_name, flow, texts};
 use intg_androidtv::store::{Opened, TvStore};
 use intg_androidtv::{VERSION, metadata};
 use tracing::{error, info, warn};
+use ucr_integration::artwork::ArtworkConfig;
 use ucr_integration::{Integration, ShutdownSignal};
+
+/// The most the artwork cache may take, in MB: app icons and the Android TV image (design D2 of
+/// the change app-metadata). `UC_ARTWORK_CACHE_SIZE_MB` overrides it.
+const ARTWORK_CACHE_MB: u32 = 16;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -55,14 +61,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let integration = Integration::builder(metadata()?)
         .setup(flow(tv_setup, log))
+        .artwork(ArtworkConfig::new().cache_size_mb(ARTWORK_CACHE_MB))
         .bind()
         .await?;
     let handle = integration.handle();
+    // App names and icons from the internet, for the TVs with that option (the change
+    // app-metadata, design D6). It contacts nothing until such a TV asks.
+    let data_dir = ucr_integration::config::data_dir();
+    let lookups = Service::start(Settings::google(data_dir), handle.artwork());
+    let hooks = hooks
+        .with_artwork(handle.artwork())
+        .with_lookups(lookups.lookups());
     let network = TvNetwork::new(handle.discovery());
     let devices = Devices::start(handle, tvs, hooks, network);
     info!(version = VERSION, address = %integration.local_addr(), "Android TV driver started");
     let result = integration.run_until(signal).await;
     devices.stop().await;
+    lookups.stop().await;
     result?;
     Ok(())
 }

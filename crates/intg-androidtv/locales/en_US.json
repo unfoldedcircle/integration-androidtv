@@ -53,6 +53,7 @@
     "cast_media_info": "Preview: Media information from Google Cast",
     "cast_volume": "Preview: Volume through Google Cast",
     "internet_metadata": "Preview: App names and icons from the internet",
+    "internet_metadata_note": "With this option the driver asks the Google Play store for the name and icon of each app that opens on this TV. Google receives the app's package name and the internet address of your network. Names and icons are kept on the Remote.",
     "long_press": "Long-press duration in milliseconds",
     "long_press_range": "The long-press duration is a whole number from 500 to 3000.",
     "preview": "Options marked Preview are new and may change in a later version.",

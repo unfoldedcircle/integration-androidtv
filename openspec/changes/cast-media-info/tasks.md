@@ -213,13 +213,16 @@ Every phase ends with these passing:
   Cast volume" (M3c's `EntityConfig`). Verify with a unit test that a change of the option in
   the record changes what the view shows for `volume` at the next report.
 
-- [ ] 6.5 When M7 is merged: give the media image field to M7's `present` as
+- [x] 6.5 When M7 is merged: give the media image field to M7's `present` as
   `Picture::Media(url)`, shown with `PlayerArtwork::show(ImageRequest::new(url).or(next))` where
   `next` is the next picture of M7's order (design D11). Verify with unit tests of `present`:
   a Cast image wins over the icon and the Android TV image, a hidden session shows the icon or
   the Android TV image, and the source has no header and does not accept invalid certificates.
-  *(Open: M7 is not merged. The reducer has the field, `PlayerState::image`; no Cast image is
-  shown until M7's task 5.3 or this task wires it.)*
+  *(Done with M7, `app-metadata`: `present` gives `PlayerState::image` as `Picture::Media`, and
+  the updater shows it with the app icon or the Android TV image as `next`; tests of
+  `entities::present` and `entities::media_player::the_artwork_source_follows_the_order_of_the_pictures`.
+  The request is a plain `ImageRequest::new(url)`, without headers and without
+  `accept_invalid_certs`; `tests/cast.rs` checks the request the image server receives.)*
 
 ## 7. The driver with the simulated TV and the SDK's test client
 
@@ -245,9 +248,10 @@ Every phase ends with these passing:
     from a local HTTP test server named in the Cast status; a status whose image server does not
     answer shows the Android TV image; a Plex address with `X-Plex-Token` reaches the test
     server unchanged (no size rule in the driver), and the token appears in no log line
-    (captured at `trace`). *(Left with task 6.5: M7 is not merged.)*
+    (captured at `trace`). *(Done with M7: the token reaches the test server with the size of the
+    SDK's built-in Plex rule, since #180 is pinned; see 7.3.)*
 
-- [ ] 7.3 When integration-rust-sdk#180 is released: move the SDK pin to that revision (with
+- [x] 7.3 When integration-rust-sdk#180 is released: move the SDK pin to that revision (with
   the checks of the SDK's changes since the pin, as the change `sdk-update` did), and check a
   Plex image. Verify:
   - a test in `tests/cast.rs`: a Plex transcode address with `width=1920&height=1080` is
@@ -258,8 +262,9 @@ Every phase ends with these passing:
     in `traceability.md`.
 
   *(2026-12-17)* The SDK pin moved to `a27ce7a` (integration-rust-sdk#181 closes #180), whose
-  built-in size rules include Plex. What remains is the check above. *(Open: the image is loaded
-  through the SDK's artwork, which M7 enables, so the check follows with task 6.5.)*
+  built-in size rules include Plex. What remains is the check above. *(Done with M7:
+  `tests/cast.rs` `a_plex_image_is_asked_at_the_size_of_the_sdk_and_its_token_stays_out_of_the_log`;
+  device check 9.8 stays open.)*
 
 ## 8. Documentation
 

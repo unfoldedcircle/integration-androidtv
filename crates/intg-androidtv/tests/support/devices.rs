@@ -25,6 +25,7 @@ use intg_androidtv::store::{StoredIdentity, Tv};
 use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
+use ucr_integration::artwork::ArtworkConfig;
 use ucr_integration::entity::{
     Button, ButtonCommand, CommandError, CommandHandler, EntityHandle, NoCommands, Sensor,
     SensorState, SensorUpdate,
@@ -884,6 +885,8 @@ impl Driver {
             .listen(([127, 0, 0, 1], 0))
             .mdns(false)
             .heartbeat(Duration::from_secs(3600), Duration::from_secs(7200))
+            // Artwork in memory: no test writes a cache into the working directory.
+            .artwork(ArtworkConfig::new().cache_size_mb(0))
             .bind()
             .await
             .expect("bind");

@@ -89,6 +89,8 @@ pub mod keys {
     pub const SETTINGS_CAST_VOLUME: &str = "settings.cast_volume";
     /// The option "app names and icons from the internet".
     pub const SETTINGS_INTERNET_METADATA: &str = "settings.internet_metadata";
+    /// The note next to it: what the option sends to whom (the change app-metadata, design D9).
+    pub const SETTINGS_INTERNET_METADATA_NOTE: &str = "settings.internet_metadata_note";
     /// The long-press duration (M3d).
     pub const SETTINGS_LONG_PRESS: &str = "settings.long_press";
     /// A long-press duration out of range (M3d).
@@ -139,6 +141,7 @@ pub mod keys {
         SETTINGS_CAST_MEDIA_INFO,
         SETTINGS_CAST_VOLUME,
         SETTINGS_INTERNET_METADATA,
+        SETTINGS_INTERNET_METADATA_NOTE,
         SETTINGS_LONG_PRESS,
         SETTINGS_LONG_PRESS_RANGE,
         SETTINGS_PREVIEW,

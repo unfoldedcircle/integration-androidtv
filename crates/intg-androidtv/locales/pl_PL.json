@@ -53,6 +53,7 @@
     "cast_media_info": "Wersja zapoznawcza: informacje o multimediach z Google Cast",
     "cast_volume": "Wersja zapoznawcza: głośność przez Google Cast",
     "internet_metadata": "Wersja zapoznawcza: nazwy i ikony aplikacji z internetu",
+    "internet_metadata_note": "Przy tej opcji sterownik pyta sklep Google Play o nazwę i ikonę każdej aplikacji otwieranej na tym telewizorze. Google otrzymuje nazwę pakietu aplikacji oraz adres internetowy Twojej sieci. Nazwy i ikony są przechowywane na Remote.",
     "long_press": "Czas długiego naciśnięcia w milisekundach",
     "long_press_range": "Czas długiego naciśnięcia to liczba całkowita od 500 do 3000.",
     "preview": "Opcje oznaczone jako „Wersja zapoznawcza” są nowe i mogą się zmienić w późniejszej wersji.",

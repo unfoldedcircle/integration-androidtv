@@ -1,10 +1,10 @@
 //! The pure parts of the driver do no I/O and read no clock (ADR 0003, design D1 and D2 of the
-//! change device-connection, design D1 of the change media-player): a line of one of their files
-//! that uses Tokio or the SDK, or asks for the current time, fails this test. The exceptions are
-//! imports of pure types of the SDK, each listed with its file as the exact line: the retry policy
-//! the machine applies (design D2 of the change sdk-update), and the names of the media player's
-//! features, commands and updates that the tables of the entities need (design D1 of the change
-//! media-player).
+//! change device-connection, design D1 of the changes media-player and app-metadata): a line of
+//! one of their files that uses Tokio or the SDK, or asks for the current time, fails this test.
+//! The exceptions are imports of pure types of the SDK, each listed with its file as the exact
+//! line: the retry policy the machine applies (design D2 of the change sdk-update), and the names
+//! of the media player's features, commands and updates that the tables of the entities need
+//! (design D1 of the change media-player).
 //!
 //! The check covers the code of each file up to its `#[cfg(test)]` line: the tests at the end of a
 //! file may read the clock to get a starting time. Keep the tests after that line, and never
@@ -27,12 +27,15 @@ const FILES: &[(&str, &[&str])] = &[
     ("src/device/sequencer.rs", &[]),
     ("src/entities/cast.rs", &[]),
     ("src/entities/plan.rs", &[]),
+    ("src/entities/present.rs", &[]),
     ("src/entities/remote/plan.rs", &[]),
     ("src/entities/resolve.rs", &[]),
     (
         "src/entities/state.rs",
         &["use ucr_integration::entity::{MediaPlayerState, MediaPlayerUpdate};"],
     ),
+    ("src/metadata/page.rs", &[]),
+    ("src/metadata/policy.rs", &[]),
     (
         "src/profiles.rs",
         &["use ucr_integration::entity::MediaPlayerFeature;"],

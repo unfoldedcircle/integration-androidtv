@@ -53,6 +53,7 @@
     "cast_media_info": "Vorschau: Mediainformatione vo Google Cast",
     "cast_volume": "Vorschau: Lutstärchi über Google Cast",
     "internet_metadata": "Vorschau: App-Näme und -Symbol us em Internet",
+    "internet_metadata_note": "Mit dere Option fragt dr Treiber dr Google Play Store nach Name und Symbol vo jedere App, wo uf dem Fernseh ufgoht. Google überchunnt dr Paketname vo dr App und d Internetadrässe vo dim Netzwerk. Näme und Symbol wärde uf dr Remote gspicheret.",
     "long_press": "Duur vom e lange Tastedruck in Millisekunde",
     "long_press_range": "D Duur vom e lange Tastedruck isch e ganzi Zahl vo 500 bis 3000.",
     "preview": "Optione mit «Vorschau» sind nöi und chönd sich in ere spätere Version ändere.",

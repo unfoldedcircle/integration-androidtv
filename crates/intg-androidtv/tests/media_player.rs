@@ -222,7 +222,8 @@ async fn the_remote_gets_the_media_player_of_the_tv_with_its_profile() {
     assert_eq!(entity["entity_type"], "media_player");
     assert_eq!(entity["name"]["en"], "Living room");
     assert_eq!(entity["device_class"], "tv");
-    // The Chromecast profile's features, without `search`, which the API does not have.
+    // The Chromecast profile's features, without `search`, which the API does not have, and
+    // `media_image_url`, which every entity has (design Implementation notes of app-metadata).
     assert_eq!(
         entity["features"],
         json!([
@@ -244,7 +245,8 @@ async fn the_remote_gets_the_media_player_of_the_tv_with_its_profile() {
             "media_title",
             "fast_forward",
             "rewind",
-            "settings"
+            "settings",
+            "media_image_url"
         ])
     );
     assert_eq!(entity["options"]["simple_commands"], json!(["SCREENSAVER"]));

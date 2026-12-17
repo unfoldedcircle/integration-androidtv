@@ -3,8 +3,8 @@
 //!
 //! A TV has one media-player entity ([`media_player`]) and one remote entity ([`remote`]); the
 //! voice entity of M5 joins them in [`TvEntities`]. The command resolution ([`resolve`]), the planning of a
-//! command into a run ([`plan`]) and the reducer of the TV's reports ([`state`]) are pure and
-//! shared by them.
+//! command into a run ([`plan`]), the reducer of the TV's reports ([`state`]) and what the media
+//! player shows of the app in front ([`present`]) are pure and shared by them.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -12,6 +12,7 @@
 pub mod cast;
 pub mod media_player;
 pub mod plan;
+pub mod present;
 pub mod remote;
 pub mod resolve;
 pub mod state;
@@ -21,16 +22,20 @@ use std::sync::Arc;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{error, info};
+use ucr_integration::artwork::ArtworkStore;
 use ucr_integration::entity::{EntityHandle, MediaPlayer, Remote};
 use ucr_integration::i18n::{Args, Catalog};
 use ucr_integration::{DeviceHandle, Text};
 
-use self::media_player::{EntityConfig, MediaPlayerHandler, MediaPlayerView, definition, updater};
+use self::media_player::{
+    EntityConfig, MediaPlayerHandler, MediaPlayerView, Pictures, definition, updater,
+};
 use self::remote::RemoteHandler;
 use self::state::PlayerState;
 use crate::apps::Apps;
 use crate::device::commands::{DeviceCommands, EntityId};
 use crate::device::view::DeviceHooks;
+use crate::metadata::Lookups;
 use crate::profiles::Profiles;
 use crate::setup::texts::{self, keys};
 use crate::store::Tv;
@@ -43,6 +48,9 @@ pub struct MediaPlayers {
     apps: Arc<Apps>,
     /// The driver's texts, for the name of the remote entity; `None` if they cannot be read.
     texts: Option<Arc<Catalog>>,
+    /// The artwork and the lookup service for the pictures and the found names (the change
+    /// app-metadata); `None` without artwork: the entity then shows no picture.
+    pictures: Option<Pictures>,
 }
 
 impl MediaPlayers {
@@ -60,7 +68,29 @@ impl MediaPlayers {
             profiles: Arc::new(profiles),
             apps: Arc::new(apps),
             texts,
+            pictures: None,
         }
+    }
+
+    /// The hooks with the artwork of the driver: each media player shows its picture through it
+    /// (design D2 and D8 of the change app-metadata).
+    #[must_use]
+    pub fn with_artwork(mut self, artwork: ArtworkStore) -> Self {
+        let lookups = self.pictures.take().and_then(|p| p.lookups);
+        self.pictures = Some(Pictures { artwork, lookups });
+        self
+    }
+
+    /// The hooks with the lookup service of the driver, for the TVs with the option "app names
+    /// and icons from the internet". Needs [`with_artwork`](Self::with_artwork) to show icons.
+    #[must_use]
+    pub fn with_lookups(mut self, lookups: Lookups) -> Self {
+        if let Some(pictures) = &mut self.pictures {
+            pictures.lookups = Some(lookups);
+        } else {
+            error!("app names and icons need the artwork of the driver: they are not shown");
+        }
+        self
     }
 
     /// The name of the remote entity of a TV named `name`, in every language of the catalog
@@ -200,7 +230,13 @@ impl DeviceHooks for MediaPlayers {
         };
         let (player, updater) = match device.add_entity(entity, handler).await {
             Ok(player) => {
-                let updater = updater(id.clone(), player.clone(), state.subscribe());
+                let updater = updater(
+                    id.clone(),
+                    player.clone(),
+                    state.subscribe(),
+                    config.subscribe(),
+                    self.pictures.clone(),
+                );
                 (Some(player), Some(updater))
             }
             Err(failed) => {

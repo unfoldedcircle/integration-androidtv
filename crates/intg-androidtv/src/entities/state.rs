@@ -53,6 +53,26 @@ impl From<State> for MediaPlayerState {
     }
 }
 
+/// How the foreground app got its name (design D8 of the change app-metadata).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Naming {
+    /// The tables of the driver name it: by its package or by a name part.
+    Table(String),
+    /// The tables do not know it: it is named by its package.
+    Package,
+}
+
+/// The foreground app as the entity shows it (design D8 of the change app-metadata).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Foreground {
+    /// Its package.
+    pub package: String,
+    /// Whether it is the home screen, the screensaver or another app.
+    pub kind: Kind,
+    /// How it got its name.
+    pub naming: Naming,
+}
+
 /// What a TV last reported, and what its entity shows of it.
 ///
 /// The connection's events change nothing: the last known state stays while the TV is not
@@ -75,6 +95,10 @@ pub struct PlayerState {
     remote_muted: Option<bool>,
     /// What Google Cast reports.
     cast: CastView,
+    /// Whether the title is the name of the foreground app, not one Google Cast reports.
+    title_by_app: bool,
+    /// The foreground app; `None` for none.
+    pub foreground: Option<Foreground>,
     /// The state.
     pub state: State,
     /// The name of the foreground app.
@@ -116,6 +140,8 @@ impl PlayerState {
             remote_volume: None,
             remote_muted: None,
             cast: CastView::new(),
+            title_by_app: false,
+            foreground: None,
             state: State::Unknown,
             source: None,
             title: None,
@@ -181,11 +207,23 @@ impl PlayerState {
         if report.app.is_some() {
             match &self.app {
                 Some(app) => {
-                    let name = apps.name(app);
+                    let naming = apps.table_name(app).map_or(Naming::Package, Naming::Table);
+                    let name = match &naming {
+                        Naming::Table(name) => name.clone(),
+                        Naming::Package => app.clone(),
+                    };
                     self.app_title = (kind == Some(Kind::App)).then(|| name.clone());
                     self.source = Some(name);
+                    self.foreground = Some(Foreground {
+                        package: app.clone(),
+                        kind: apps.kind(app),
+                        naming,
+                    });
                 }
-                None => self.app_title = None,
+                None => {
+                    self.app_title = None;
+                    self.foreground = None;
+                }
             }
         }
         let front = Front {
@@ -226,6 +264,7 @@ impl PlayerState {
             Some(Playback::On) => State::On,
             None => self.app_state,
         };
+        self.title_by_app = shown.title.is_none() && self.app_title.is_some();
         self.title = shown.title.or_else(|| self.app_title.clone());
         self.artist = shown.artist;
         self.album = shown.album;
@@ -245,16 +284,43 @@ impl PlayerState {
         }
     }
 
+    /// Whether the title is the name of the foreground app, not a title Google Cast reports.
+    #[must_use]
+    pub fn title_by_app(&self) -> bool {
+        self.title_by_app
+    }
+
     /// The whole state as an update of the entity. The SDK sends only what changed: the state,
     /// the media attributes cleared and then the title, what Google Cast shows (artist, album,
     /// type, duration, the position with its time), the source, the source list, the volume and
-    /// mute when known. The media image is not set here (design D11 of the change
-    /// cast-media-info).
+    /// mute when known. The media image is not set here: the SDK's artwork shows it (design D11
+    /// of the change cast-media-info, D8 of the change app-metadata).
     #[must_use]
     pub fn update(&self) -> MediaPlayerUpdate {
-        let mut update = MediaPlayerUpdate::new()
-            .state(self.state.into())
-            .clear_media();
+        self.build(true)
+    }
+
+    /// The update after `before` was sent: as [`update`](Self::update), but the media
+    /// attributes are cleared only if one that had a value in `before` has none now. So an update
+    /// that changes the volume or the state does not clear the image that the SDK's artwork shows
+    /// (design D8 of the change app-metadata).
+    #[must_use]
+    pub fn update_after(&self, before: &PlayerState) -> MediaPlayerUpdate {
+        let lost = |had: bool, has: bool| had && !has;
+        let clear = lost(before.title.is_some(), self.title.is_some())
+            || lost(before.artist.is_some(), self.artist.is_some())
+            || lost(before.album.is_some(), self.album.is_some())
+            || lost(before.media_type.is_some(), self.media_type.is_some())
+            || lost(before.duration.is_some(), self.duration.is_some())
+            || lost(before.position.is_some(), self.position.is_some());
+        self.build(clear)
+    }
+
+    fn build(&self, clear: bool) -> MediaPlayerUpdate {
+        let mut update = MediaPlayerUpdate::new().state(self.state.into());
+        if clear {
+            update = update.clear_media();
+        }
         if let Some(title) = &self.title {
             update = update.title(title.clone());
         }
@@ -722,6 +788,55 @@ mod tests {
                 plain.update()
             });
         }
+    }
+
+    #[test]
+    fn the_foreground_app_tells_how_it_got_its_name() {
+        let plex = after(&[power(true), app("com.plexapp.android")]);
+        let foreground = plex.foreground.expect("an app");
+        assert_eq!(foreground.package, "com.plexapp.android");
+        assert_eq!(foreground.kind, Kind::App);
+        assert_eq!(foreground.naming, Naming::Table("Plex".to_owned()));
+        let unknown = after(&[power(true), app("com.example.unknown")]);
+        assert_eq!(unknown.foreground.map(|f| f.naming), Some(Naming::Package));
+        let home = after(&[power(true), app(HOME)]);
+        assert_eq!(home.foreground.map(|f| f.kind), Some(Kind::Home));
+        assert_eq!(
+            after(&[power(true), app(NETFLIX), app("")]).foreground,
+            None
+        );
+        assert!(after(&[power(true), app(NETFLIX)]).title_by_app());
+        assert!(!after(&[power(true), app(HOME)]).title_by_app());
+    }
+
+    #[test]
+    fn an_update_after_another_clears_the_media_only_when_a_value_is_lost() {
+        let playing = after(&[power(true), app(NETFLIX), volume(5, 10, false)]);
+        let louder = after(&[power(true), app(NETFLIX), volume(6, 10, false)]);
+        assert_eq!(
+            louder.update_after(&playing),
+            MediaPlayerUpdate::new()
+                .state(MediaPlayerState::Playing)
+                .title("Netflix")
+                .source("Netflix")
+                .source_list(Apps::built_in().source_list())
+                .volume(60)
+                .muted(false)
+        );
+        let home = after(&[power(true), app(NETFLIX), app(HOME)]);
+        assert_eq!(home.update_after(&playing), home.update());
+        // Nothing had a value before: nothing is cleared.
+        let (fresh, _) = player();
+        assert_eq!(
+            playing.update_after(&fresh),
+            MediaPlayerUpdate::new()
+                .state(MediaPlayerState::Playing)
+                .title("Netflix")
+                .source("Netflix")
+                .source_list(Apps::built_in().source_list())
+                .volume(50)
+                .muted(false)
+        );
     }
 
     #[test]
