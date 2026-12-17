@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use androidtv_remote::ErrorKind;
 use androidtv_remote::session::Volume;
 
-use super::retry::{self, MIN_GAP, STABLE_AFTER};
+use ucr_integration::supervisor::RetryPolicy;
 
 /// How long one attempt of the remote connection may take before it is stopped and counts as
 /// failed.
@@ -505,6 +505,9 @@ impl Default for Cast {
 /// The connection state machine of one TV. See the [module](self).
 pub struct Machine {
     target: Target,
+    /// The SDK's retry policy: the delays, the gap between attempts, a stable connection.
+    policy: RetryPolicy,
+    /// The source of the `sample` of [`RetryPolicy::delay`].
     jitter: Box<dyn FnMut() -> f64 + Send>,
     /// The last generation given out.
     generations: u64,
@@ -547,12 +550,14 @@ impl fmt::Debug for Machine {
 
 impl Machine {
     /// A machine for the stored TV, not wanted, with this source of the jitter: values in
-    /// `0.0..1.0` ([`retry::jitter`] in production).
+    /// `0.0..1.0` ([`super::retry::jitter`] in production), the `sample` of the SDK's
+    /// [`RetryPolicy::delay`].
     #[must_use]
     pub fn new(target: Target, jitter: impl FnMut() -> f64 + Send + 'static) -> Self {
         Self {
             marked: target.needs_pairing,
             target,
+            policy: RetryPolicy::default(),
             jitter: Box::new(jitter),
             generations: 0,
             wanted: false,
@@ -685,10 +690,10 @@ impl Machine {
             return;
         }
         if let Some(end) = self.last_end
-            && now < end + MIN_GAP
+            && now < end + self.policy.min_gap()
         {
             self.remote = Remote::Waiting {
-                until: Some(end + MIN_GAP),
+                until: Some(end + self.policy.min_gap()),
             };
             return;
         }
@@ -725,10 +730,10 @@ impl Machine {
             self.attempt(now, out);
             return;
         }
-        let delay = retry::delay(self.failed, (self.jitter)());
+        let delay = self.delay(self.failed);
         let mut until = attempt.started + delay;
         if let Some(end) = self.last_end {
-            until = until.max(end + MIN_GAP);
+            until = until.max(end + self.policy.min_gap());
         }
         let until = until.max(now);
         out.push(Effect::Notice(Notice::Delay { delay: until - now }));
@@ -1009,7 +1014,7 @@ impl Machine {
         self.last_end = Some(now);
         self.unsuccessful_since.get_or_insert(now);
         self.stop_cast(now, out);
-        let stable = now.duration_since(since) >= STABLE_AFTER;
+        let stable = self.policy.is_stable(now.duration_since(since));
         out.push(Effect::Notice(Notice::Lost {
             reason: kind,
             stable,
@@ -1020,7 +1025,7 @@ impl Machine {
             self.link(Link::Connecting, out);
             out.push(Effect::Present(Present::Ended));
             self.remote = Remote::Waiting {
-                until: Some(now + MIN_GAP),
+                until: Some(now + self.policy.min_gap()),
             };
         } else {
             // A connection that ends soon counts as a failed attempt; the delay is from its end.
@@ -1028,7 +1033,7 @@ impl Machine {
             self.settled = Link::Unreachable;
             self.link(Link::Unreachable, out);
             out.push(Effect::Present(Present::Ended));
-            let delay = retry::delay(self.failed, (self.jitter)()).max(MIN_GAP);
+            let delay = self.delay(self.failed).max(self.policy.min_gap());
             out.push(Effect::Notice(Notice::Delay { delay }));
             self.remote = Remote::Waiting {
                 until: Some(now + delay),
@@ -1316,10 +1321,10 @@ impl Machine {
             return;
         };
         if let Some(end) = self.cast.last_end
-            && now < end + MIN_GAP
+            && now < end + self.policy.min_gap()
         {
             self.cast.state = CastState::Waiting {
-                until: end + MIN_GAP,
+                until: end + self.policy.min_gap(),
             };
             return;
         }
@@ -1368,9 +1373,17 @@ impl Machine {
             self.cast.state = CastState::Asleep;
             return;
         }
-        let delay = retry::delay(self.cast.failed, (self.jitter)());
-        let until = (from + delay).max(now + MIN_GAP);
+        let delay = self.delay(self.cast.failed);
+        let until = (from + delay).max(now + self.policy.min_gap());
         self.cast.state = CastState::Waiting { until };
+    }
+
+    /// The delay after `failed` failures in a row: the SDK's policy with a sample of the jitter
+    /// source. A sample that is not a number counts as `0.0`; the SDK's `delay` would panic on it.
+    fn delay(&mut self, failed: u32) -> Duration {
+        let sample = (self.jitter)();
+        let sample = if sample.is_nan() { 0.0 } else { sample };
+        self.policy.delay(failed, sample)
     }
 
     fn on_cast_connected(&mut self, generation: Generation, now: Instant) {
@@ -1401,7 +1414,7 @@ impl Machine {
                 since,
             } if current == generation => {
                 self.cast.last_end = Some(now);
-                if now.duration_since(since) >= STABLE_AFTER {
+                if self.policy.is_stable(now.duration_since(since)) {
                     self.cast.failed = 0;
                     if self.cast.tv_off {
                         self.cast.state = CastState::Asleep;
@@ -1452,6 +1465,11 @@ mod tests {
 
     fn secs(secs: u64) -> Duration {
         Duration::from_secs(secs)
+    }
+
+    /// The SDK's retry policy, which the machine uses.
+    fn policy() -> RetryPolicy {
+        RetryPolicy::default()
     }
 
     fn target() -> Target {
@@ -1872,7 +1890,7 @@ mod tests {
             [Effect::Link(Link::Unreachable)]
         );
         // At once: only the gap of 50 ms after the end of the attempt.
-        assert_eq!(tv.until_deadline(), Some(MIN_GAP));
+        assert_eq!(tv.until_deadline(), Some(policy().min_gap()));
         let effects = tv.next();
         assert_eq!(
             links(&effects),
@@ -1892,7 +1910,7 @@ mod tests {
             woken: false,
         });
         tv.fail(generation, ErrorKind::Unreachable);
-        assert_eq!(tv.until_deadline(), Some(retry::INITIAL_DELAY));
+        assert_eq!(tv.until_deadline(), Some(policy().initial()));
     }
 
     /// "A second Remote": a wake while connected opens nothing.
@@ -1920,7 +1938,7 @@ mod tests {
             ]
         );
         // The delay of 0.5 s counts from the start, so only the gap is left.
-        assert_eq!(tv.until_deadline(), Some(MIN_GAP));
+        assert_eq!(tv.until_deadline(), Some(policy().min_gap()));
         let second = connect_of(&tv.next()).expect("the next attempt");
         assert!(second > first);
         // A late failure of the stopped attempt changes nothing.
@@ -1967,6 +1985,18 @@ mod tests {
         );
     }
 
+    /// A jitter source that yields no number gives the undisturbed delays: the SDK's policy
+    /// would panic on it (change sdk-update, design D2).
+    #[test]
+    fn a_jitter_that_is_not_a_number_counts_as_none() {
+        let mut tv = Tv::with_jitter(target(), f64::NAN);
+        let generation = connect_of(&tv.wake()).expect("an attempt at once");
+        tv.fail(generation, ErrorKind::Unreachable);
+        let times = tv.attempt_times(secs(10));
+        assert_eq!(times.first(), Some(&policy().initial()));
+        assert_eq!(times.get(1), Some(&ms(1500)));
+    }
+
     /// "An attempt that timed out": a delay of 16 s after an attempt of 10 s is 6 s.
     #[test]
     fn an_attempt_that_timed_out() {
@@ -1997,11 +2027,11 @@ mod tests {
     fn wake_up_while_waiting() {
         let mut tv = Tv::new(target());
         tv.failing(8);
-        assert_eq!(tv.attempt_in(), Some(retry::MAX_DELAY));
+        assert_eq!(tv.attempt_in(), Some(policy().max()));
         tv.wait(secs(1));
         let generation = connect_of(&tv.wake()).expect("an attempt at once");
         tv.fail(generation, ErrorKind::Unreachable);
-        assert_eq!(tv.until_deadline(), Some(retry::INITIAL_DELAY));
+        assert_eq!(tv.until_deadline(), Some(policy().initial()));
     }
 
     /// "Recovered at once": a connection up for 30 s or more is retried at once, and the Remote
@@ -2018,7 +2048,7 @@ mod tests {
                 Effect::Present(Present::Ended)
             ]
         );
-        assert_eq!(tv.until_deadline(), Some(MIN_GAP));
+        assert_eq!(tv.until_deadline(), Some(policy().min_gap()));
         let effects = tv.next();
         let generation = connect_of(&effects).expect("the immediate attempt");
         assert_eq!(effects, [connect(generation, ADDRESS)]);
@@ -2042,7 +2072,7 @@ mod tests {
             tv.fail(generation, ErrorKind::Unreachable),
             [Effect::Link(Link::Unreachable)]
         );
-        assert_eq!(tv.until_deadline(), Some(retry::INITIAL_DELAY));
+        assert_eq!(tv.until_deadline(), Some(policy().initial()));
         let generation = connect_of(&tv.next()).expect("the next attempt");
         assert_eq!(links(&tv.succeed(generation)), [Link::Connected]);
     }
@@ -2083,7 +2113,7 @@ mod tests {
                 Effect::Present(Present::Ended)
             ]
         );
-        assert_eq!(tv.until_deadline(), Some(retry::INITIAL_DELAY));
+        assert_eq!(tv.until_deadline(), Some(policy().initial()));
     }
 
     /// "A late answer of an old connection": events of an ended generation change nothing.
@@ -2173,7 +2203,7 @@ mod tests {
         let generation = connect_of(&tv.on(Event::Configured(paired_again.clone())))
             .expect("an attempt at once");
         tv.fail(generation, ErrorKind::Unreachable);
-        assert_eq!(tv.until_deadline(), Some(retry::INITIAL_DELAY));
+        assert_eq!(tv.until_deadline(), Some(policy().initial()));
 
         // Connected: the session is closed, the entities keep their state, a new attempt.
         let mut tv = Tv::new(target());
@@ -2187,7 +2217,7 @@ mod tests {
             ]
         );
         let effects = tv.next();
-        assert_eq!(tv.at(), MIN_GAP);
+        assert_eq!(tv.at(), policy().min_gap());
         assert!(connect_of(&effects).is_some());
 
         // Connecting: the attempt is completed; if it fails, the next follows at once.
@@ -2195,7 +2225,7 @@ mod tests {
         let generation = connect_of(&tv.wake()).expect("an attempt");
         assert_eq!(tv.on(Event::Configured(paired_again.clone())), []);
         tv.fail(generation, ErrorKind::Unreachable);
-        assert_eq!(tv.until_deadline(), Some(MIN_GAP));
+        assert_eq!(tv.until_deadline(), Some(policy().min_gap()));
 
         // Idle: nothing until a Remote uses the TV.
         let mut tv = Tv::new(target());
@@ -2229,7 +2259,7 @@ mod tests {
         let generation = connect_of(&tv.wake()).expect("an attempt");
         assert_eq!(tv.on(Event::Configured(moved)), []);
         tv.fail(generation, ErrorKind::Unreachable);
-        assert_eq!(tv.until_deadline(), Some(retry::INITIAL_DELAY));
+        assert_eq!(tv.until_deadline(), Some(policy().initial()));
         let effects = tv.next();
         let generation = connect_of(&effects).expect("the next attempt");
         assert!(effects.contains(&connect(generation, OTHER)));
@@ -2326,7 +2356,7 @@ mod tests {
             let generation = connect_of(&tv.wake()).expect("an attempt");
             let effects = tv.fail(generation, kind);
             assert_eq!(effects, [Effect::Link(Link::Unreachable)], "{kind:?}");
-            assert_eq!(tv.until_deadline(), Some(retry::INITIAL_DELAY), "{kind:?}");
+            assert_eq!(tv.until_deadline(), Some(policy().initial()), "{kind:?}");
         }
     }
 
@@ -2782,7 +2812,7 @@ mod tests {
         let effects = tv.on(identified(search, OTHER, Some(ID)));
         let generation = connect_of(&effects).expect("an attempt at once");
         tv.fail(generation, ErrorKind::Unreachable);
-        assert_eq!(tv.attempt_in(), Some(retry::INITIAL_DELAY));
+        assert_eq!(tv.attempt_in(), Some(policy().initial()));
     }
 
     /// "An address that was found is tried at once": an attempt that runs is completed first.
@@ -2803,7 +2833,7 @@ mod tests {
         );
         tv.wait(secs(2));
         tv.fail(generation, ErrorKind::Unreachable);
-        assert_eq!(tv.until_deadline(), Some(MIN_GAP));
+        assert_eq!(tv.until_deadline(), Some(policy().min_gap()));
         let effects = tv.next();
         let generation = connect_of(&effects).expect("the new address at once");
         assert!(effects.contains(&connect(generation, OTHER)));
@@ -3102,7 +3132,7 @@ mod tests {
         let mut tv = Tv::new(with_cast());
         let (generation, cast) = tv.connected_with_cast();
         tv.on(Event::CastEnded { generation: cast });
-        assert_eq!(tv.cast_waits(), Some(retry::INITIAL_DELAY));
+        assert_eq!(tv.cast_waits(), Some(policy().initial()));
         tv.on(power(generation, false));
         assert_eq!(tv.m.deadline(), None);
         tv.wait(secs(5));
@@ -3139,13 +3169,13 @@ mod tests {
         tv.on(Event::CastConnected { generation: cast });
         tv.wait(secs(60));
         assert_eq!(tv.on(Event::CastEnded { generation: cast }), []);
-        assert_eq!(tv.until_deadline(), Some(MIN_GAP));
+        assert_eq!(tv.until_deadline(), Some(policy().min_gap()));
         let again = open_cast_of(&tv.next()).expect("Google Cast again");
         // After a short one: the delays grow.
         tv.on(Event::CastConnected { generation: again });
         tv.wait(secs(2));
         tv.on(Event::CastEnded { generation: again });
-        assert_eq!(tv.cast_waits(), Some(retry::INITIAL_DELAY));
+        assert_eq!(tv.cast_waits(), Some(policy().initial()));
         let third = open_cast_of(&tv.next()).expect("Google Cast again");
         tv.on(Event::CastEnded { generation: third });
         assert_eq!(tv.cast_waits(), Some(secs(1)));
@@ -3403,7 +3433,10 @@ mod tests {
                                 self.remote_live()
                             );
                             if let Some(end) = self.remote_end {
-                                prop_assert!(now >= end + MIN_GAP, "less than 50 ms apart");
+                                prop_assert!(
+                                    now >= end + policy().min_gap(),
+                                    "less than 50 ms apart"
+                                );
                             }
                             prop_assert!(self.issued.insert(*generation), "a generation reused");
                             self.attempts.insert(*generation);
@@ -3454,7 +3487,10 @@ mod tests {
                             prop_assert!(!self.sessions.is_empty(), "Google Cast without remote");
                             prop_assert!(self.cast_live().is_empty(), "two Google Cast attempts");
                             if let Some(end) = self.cast_end {
-                                prop_assert!(now >= end + MIN_GAP, "Google Cast within 50 ms");
+                                prop_assert!(
+                                    now >= end + policy().min_gap(),
+                                    "Google Cast within 50 ms"
+                                );
                             }
                             prop_assert!(self.issued.insert(*generation), "a generation reused");
                             self.cast_attempts.insert(*generation);
