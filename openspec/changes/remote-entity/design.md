@@ -503,9 +503,10 @@ advertises `stop_send`, which skips the device's command queue.
   for any command; the SDK still sends the `Release`, which then finds nothing held).
   **Found while implementing:** the run carried out once is answered at its start and belongs to
   no entity, as the SDK asks ("Start the long press in `Hold` and return"). Answered at its end (a
-  `HOME_LONG` of 0.8 s), a Remote that waits for the answer before its next request (the Remote
-  simulator does) sent no keep-alive for 0.8 s; the SDK, which answers keep-alives itself, ended
-  the hold after 300 ms, and the next keep-alive began a second hold: the command ran twice.
+  `HOME_LONG` of 0.8 s), the test, whose client (`ucr_integration_testing::RemoteSimulator`, the
+  SDK's scripted test client) sends each request after the answer of the one before, sent no
+  keep-alive for 0.8 s; the SDK, which answers keep-alives itself, ended the hold after 300 ms,
+  and the next keep-alive began a second hold: the command ran twice.
   Belonging to no entity, the `Release` at the end of the hold
   does not cut it short (the spec: "send nothing at its end").
 - `Release` of any reason → `Command::Release(entity)` → the sequencer sends `EndLong` (D7). The
