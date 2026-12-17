@@ -69,6 +69,13 @@ executable to `bin/driver`.
 
 ### D2 One `driver.json`, rewritten by the packaging
 
+**Amended 2026-12-17:** the running driver presents the identifier and name of its archive. The
+Remote installs a driver from the archive's `driver.json` and afterwards takes its identifier and
+name from the driver's `get_driver_metadata` answer, so a preview that answered `androidtv` would
+be taken for the built-in driver. The build takes `UC_DRIVER_ID` and `UC_DRIVER_NAME` (CI sets
+them from the same values as the packaging's `DRIVER_ID` and `DRIVER_NAME`) and the driver embeds
+the `driver.json` written with them (`src/driver_json.rs`); without them, the repository's file.
+
 `driver.json` stays at the root, the single file both the SDK (at compile time) and the packaging
 read.
 - Its `version` becomes `0.0.0`. The version comes from the driver crate's `Cargo.toml` alone

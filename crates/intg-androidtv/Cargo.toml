@@ -27,5 +27,8 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "te
 ucr-integration = { workspace = true, features = ["journald", "testing"] }
 ucr-integration-testing = { workspace = true }
 
+[build-dependencies]
+serde_json = { workspace = true }
+
 [lints]
 workspace = true

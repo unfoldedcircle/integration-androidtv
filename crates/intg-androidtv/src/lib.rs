@@ -11,6 +11,7 @@
 
 pub mod apps;
 pub mod device;
+pub mod driver_json;
 pub mod entities;
 pub mod profiles;
 pub mod setup;
@@ -19,9 +20,11 @@ pub mod version;
 
 use ucr_integration::{DriverMetadata, Error};
 
-/// The `driver.json` of the repository. The packaging writes the archive's copy with the
-/// identifier, name, version and date of the build.
-pub const DRIVER_JSON: &str = include_str!("../../../driver.json");
+/// The `driver.json` of the build: the repository's, with the identifier and name the build was
+/// given (`UC_DRIVER_ID`, `UC_DRIVER_NAME`), the same the packaging writes into the archive's copy.
+/// The Remote takes the identifier and name from the running driver once it was installed
+/// ([`driver_json`]).
+pub const DRIVER_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/driver.json"));
 
 /// The version of this build: the tag or the description of the commit when CI sets
 /// `UC_VERSION`, else the version of `Cargo.toml`.
