@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "To nie jest ani adres IP, ani nazwa hosta.",
+    "no_answer": "Pod adresem {address} nie odpowiedział żaden Android TV. Sprawdź adres i upewnij się, że telewizor jest włączony."
+  },
+  "attention": {
+    "not_paired": "niesparowany",
+    "pair_again": "sparuj ponownie: telewizor odrzucił parowanie"
+  },
+  "error": {
+    "cancelled": "Parowanie zostało anulowane na telewizorze.",
+    "client_name": "Nazwy urządzenia Remote nie można wyświetlić na telewizorze. Ustaw UC_CLIENT_NAME na nazwę ze zwykłych liter alfabetu łacińskiego.",
+    "not_found": "Nie znaleziono telewizora. Upewnij się, że jest włączony i w tej samej sieci co Remote.",
+    "other_tv": "Pod tym adresem odpowiedział inny telewizor. Wyszukaj ponownie.",
+    "refused": "Telewizor odrzucił parowanie.",
+    "timeout": "Telewizor nie odpowiedział. Upewnij się, że jest włączony i nie ma na nim otwartego starego okna parowania.",
+    "unreachable": "Nie można połączyć się z telewizorem. Upewnij się, że jest włączony i w tej samej sieci co Remote."
+  },
+  "menu": {
+    "pair_again": "Sparuj ponownie telewizor"
+  },
+  "pair": {
+    "code": {
+      "label": "Kod",
+      "note": "Wpisz kod wyświetlany na urządzeniu {name}.",
+      "title": "Kod parowania",
+      "too_many": "Zbyt wiele błędnych kodów. Uruchom konfigurację ponownie, aby otrzymać nowy kod.",
+      "wrong": "To nie jest kod wyświetlany na urządzeniu {name}. Sprawdź go i wpisz ponownie."
+    },
+    "connecting": {
+      "message": "Wysyłanie prośby o kod parowania do urządzenia {name}. Telewizor musi być włączony.",
+      "title": "Łączenie z telewizorem"
+    },
+    "preparing": {
+      "title": "Przygotowywanie parowania"
+    },
+    "reading": {
+      "message": "Odczytywanie modelu i funkcji urządzenia {name}.",
+      "title": "Odczytywanie danych telewizora"
+    }
+  },
+  "restore": {
+    "identity": "Nie można odczytać parowania urządzenia {name} ({id}) w kopii zapasowej. Niczego nie przywrócono."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {Znaleziono {names}, ale urządzenie nie odpowiedziało.} few {Znaleziono {names}, ale urządzenia nie odpowiedziały.} many {Znaleziono {names}, ale urządzenia nie odpowiedziały.} other {Znaleziono {names}, ale urządzenia nie odpowiedziały.}} Zamknij otwarte okno parowania na telewizorze lub uruchom go ponownie, a następnie wybierz Dalej, aby wyszukać ponownie."
+  },
+  "settings": {
+    "cast_media_info": "Wersja zapoznawcza: informacje o multimediach z Google Cast",
+    "cast_volume": "Wersja zapoznawcza: głośność przez Google Cast",
+    "internet_metadata": "Wersja zapoznawcza: nazwy i ikony aplikacji z internetu",
+    "long_press": "Czas długiego naciśnięcia w milisekundach",
+    "long_press_range": "Czas długiego naciśnięcia to liczba całkowita od 500 do 3000.",
+    "preview": "Opcje oznaczone jako „Wersja zapoznawcza” są nowe i mogą się zmienić w późniejszej wersji.",
+    "title": "Opcje telewizora",
+    "voice": "Wersja zapoznawcza: polecenia głosowe Google",
+    "volume_step": "Krok głośności w procentach (tylko głośność przez Google Cast)",
+    "volume_step_range": "Krok głośności to liczba całkowita od 1 do 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Wpisz adres IP lub nazwę hosta urządzenia Android TV."
+      },
+      "not_found": {
+        "note": "Włącz telewizor i upewnij się, że jest w tej samej sieci co Remote. Wyszukiwane są tylko telewizory z usługą Android TV Remote Service. Wybierz Dalej, aby wyszukać ponownie."
+      }
+    }
+  }
+}

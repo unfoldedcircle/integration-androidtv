@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Tämä ei ole IP-osoite eikä isäntänimi.",
+    "no_answer": "Mikään Android TV ei vastannut osoitteessa {address}. Tarkista osoite ja varmista, että televisio on päällä."
+  },
+  "attention": {
+    "not_paired": "ei pariliitetty",
+    "pair_again": "muodosta pariliitos uudelleen: televisio hylkäsi pariliitoksen"
+  },
+  "error": {
+    "cancelled": "Pariliitos peruttiin televisiossa.",
+    "client_name": "Remoten nimeä ei voi näyttää televisiossa. Aseta UC_CLIENT_NAME nimeksi, jossa on vain tavallisia latinalaisia kirjaimia.",
+    "not_found": "Televisiota ei löytynyt. Varmista, että se on päällä ja samassa verkossa kuin Remote.",
+    "other_tv": "Tähän osoitteeseen vastasi toinen televisio. Hae uudelleen.",
+    "refused": "Televisio hylkäsi pariliitoksen.",
+    "timeout": "Televisio ei vastannut. Varmista, että se on päällä eikä siinä ole auki vanhaa pariliitosikkunaa.",
+    "unreachable": "Televisioon ei saatu yhteyttä. Varmista, että se on päällä ja samassa verkossa kuin Remote."
+  },
+  "menu": {
+    "pair_again": "Muodosta television pariliitos uudelleen"
+  },
+  "pair": {
+    "code": {
+      "label": "Koodi",
+      "note": "Syötä koodi, joka näkyy laitteessa {name}.",
+      "title": "Pariliitoskoodi",
+      "too_many": "Liian monta väärää koodia. Aloita asennus uudelleen saadaksesi uuden koodin.",
+      "wrong": "Tämä ei ole laitteessa {name} näkyvä koodi. Tarkista koodi ja syötä se uudelleen."
+    },
+    "connecting": {
+      "message": "Pyydetään pariliitoskoodia laitteelta {name}. Television on oltava päällä.",
+      "title": "Yhdistetään televisioon"
+    },
+    "preparing": {
+      "title": "Valmistellaan pariliitosta"
+    },
+    "reading": {
+      "message": "Luetaan laitteen {name} malli ja ominaisuudet.",
+      "title": "Luetaan television tietoja"
+    }
+  },
+  "restore": {
+    "identity": "Laitteen {name} ({id}) pariliitosta ei voi lukea varmuuskopiosta. Mitään ei palautettu."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {{names} löytyi, mutta se ei vastannut.} other {{names} löytyivät, mutta ne eivät vastanneet.}} Sulje televisiossa auki oleva pariliitosikkuna tai käynnistä televisio uudelleen ja valitse sitten Seuraava hakeaksesi uudelleen."
+  },
+  "settings": {
+    "cast_media_info": "Esiversio: mediatiedot Google Castista",
+    "cast_volume": "Esiversio: äänenvoimakkuus Google Castin kautta",
+    "internet_metadata": "Esiversio: sovellusten nimet ja kuvakkeet internetistä",
+    "long_press": "Pitkän painalluksen kesto millisekunteina",
+    "long_press_range": "Pitkän painalluksen kesto on kokonaisluku väliltä 500–3000.",
+    "preview": "Merkinnällä ”Esiversio” merkityt asetukset ovat uusia, ja ne voivat muuttua myöhemmässä versiossa.",
+    "title": "Television asetukset",
+    "voice": "Esiversio: Googlen äänikomennot",
+    "volume_step": "Äänenvoimakkuuden askel prosentteina (vain Google Castin äänenvoimakkuus)",
+    "volume_step_range": "Äänenvoimakkuuden askel on kokonaisluku väliltä 1–50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Syötä Android TV:n IP-osoite tai isäntänimi."
+      },
+      "not_found": {
+        "note": "Kytke televisio päälle ja varmista, että se on samassa verkossa kuin Remote. Vain televisiot, joissa on Android TV Remote Service, löytyvät. Valitse Seuraava hakeaksesi uudelleen."
+      }
+    }
+  }
+}

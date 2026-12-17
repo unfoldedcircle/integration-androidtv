@@ -8,6 +8,8 @@ use intg_androidtv::device::network::TvNetwork;
 use intg_androidtv::device::registry::Devices;
 use intg_androidtv::entities::MediaPlayers;
 use intg_androidtv::profiles::Profiles;
+use intg_androidtv::setup::search::SetupNetwork;
+use intg_androidtv::setup::{TvSetup, client_name, flow, texts};
 use intg_androidtv::store::{Opened, TvStore};
 use intg_androidtv::{VERSION, metadata};
 use tracing::{error, info, warn};
@@ -15,7 +17,7 @@ use ucr_integration::{Integration, ShutdownSignal};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let _log = ucr_integration::logging::init();
+    let log = ucr_integration::logging::init();
     // Catches the stop signal of the Remote from here on, also while the driver starts.
     let signal = ShutdownSignal::new();
     // One crypto provider for the whole process (ADR 0006), before anything builds a TLS
@@ -40,7 +42,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Read once at start (design D3, D4 of the change media-player).
     let hooks = MediaPlayers::new(Profiles::load(&config_dir), Apps::load(&config_dir));
 
-    let integration = Integration::builder(metadata()?).bind().await?;
+    // The setup on the SDK's standard flow (the change setup-flow, design D1).
+    let client_name = client_name::from_system();
+    if let Err(error) = &client_name {
+        warn!(%error, "no TV can be paired until the client name is set");
+    }
+    let tv_setup = TvSetup::new(
+        SetupNetwork::new(),
+        texts::catalog()?,
+        client_name,
+        tvs.devices().clone(),
+    );
+    let integration = Integration::builder(metadata()?)
+        .setup(flow(tv_setup, log))
+        .bind()
+        .await?;
     let handle = integration.handle();
     let network = TvNetwork::new(handle.discovery());
     let devices = Devices::start(handle, tvs, hooks, network);

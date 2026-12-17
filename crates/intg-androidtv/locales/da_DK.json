@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Dette er hverken en IP-adresse eller et værtsnavn.",
+    "no_answer": "Intet Android TV svarede på {address}. Kontrollér adressen, og sørg for, at tv'et er tændt."
+  },
+  "attention": {
+    "not_paired": "ikke parret",
+    "pair_again": "par igen: tv'et afviste parringen"
+  },
+  "error": {
+    "cancelled": "Parringen blev annulleret på tv'et.",
+    "client_name": "Navnet på Remote kan ikke vises på tv'et. Sæt UC_CLIENT_NAME til et navn med almindelige latinske bogstaver.",
+    "not_found": "Tv'et blev ikke fundet. Sørg for, at det er tændt og på samme netværk som Remote.",
+    "other_tv": "Et andet tv svarede på denne adresse. Søg igen.",
+    "refused": "Tv'et afviste parringen.",
+    "timeout": "Tv'et svarede ikke. Sørg for, at det er tændt, og at der ikke er en gammel parringsdialog åben på det.",
+    "unreachable": "Tv'et kunne ikke nås. Sørg for, at det er tændt og på samme netværk som Remote."
+  },
+  "menu": {
+    "pair_again": "Par et tv igen"
+  },
+  "pair": {
+    "code": {
+      "label": "Kode",
+      "note": "Indtast koden, der vises på {name}.",
+      "title": "Parringskode",
+      "too_many": "For mange forkerte koder. Start opsætningen igen for at få en ny kode.",
+      "wrong": "Det er ikke koden, der vises på {name}. Kontrollér den, og indtast den igen."
+    },
+    "connecting": {
+      "message": "Beder {name} om en parringskode. Tv'et skal være tændt.",
+      "title": "Forbinder til tv'et"
+    },
+    "preparing": {
+      "title": "Forbereder parringen"
+    },
+    "reading": {
+      "message": "Henter model og funktioner for {name}.",
+      "title": "Henter oplysninger fra tv'et"
+    }
+  },
+  "restore": {
+    "identity": "Parringen af {name} ({id}) i sikkerhedskopien kan ikke læses. Intet blev gendannet."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {{names} blev fundet, men svarede ikke.} other {{names} blev fundet, men svarede ikke.}} Luk en åben parringsdialog på tv'et, eller genstart tv'et, og vælg derefter Næste for at søge igen."
+  },
+  "settings": {
+    "cast_media_info": "Forhåndsversion: medieoplysninger fra Google Cast",
+    "cast_volume": "Forhåndsversion: lydstyrke via Google Cast",
+    "internet_metadata": "Forhåndsversion: appnavne og -ikoner fra internettet",
+    "long_press": "Varighed af et langt tryk i millisekunder",
+    "long_press_range": "Varigheden af et langt tryk er et helt tal fra 500 til 3000.",
+    "preview": "Indstillinger markeret med »Forhåndsversion« er nye og kan ændre sig i en senere version.",
+    "title": "Indstillinger for tv'et",
+    "voice": "Forhåndsversion: Google-stemmekommandoer",
+    "volume_step": "Lydstyrketrin i procent (kun lydstyrke via Google Cast)",
+    "volume_step_range": "Lydstyrketrinnet er et helt tal fra 1 til 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Indtast Android TV'ets IP-adresse eller værtsnavn."
+      },
+      "not_found": {
+        "note": "Tænd tv'et, og sørg for, at det er på samme netværk som Remote. Kun tv'er med Android TV Remote Service bliver fundet. Vælg Næste for at søge igen."
+      }
+    }
+  }
+}

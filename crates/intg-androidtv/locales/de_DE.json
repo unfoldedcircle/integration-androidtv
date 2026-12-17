@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Das ist weder eine IP-Adresse noch ein Hostname.",
+    "no_answer": "Unter {address} hat kein Android TV geantwortet. Die Adresse prüfen und sicherstellen, dass der Fernseher eingeschaltet ist."
+  },
+  "attention": {
+    "not_paired": "nicht gekoppelt",
+    "pair_again": "erneut koppeln: Der Fernseher hat die Kopplung abgelehnt"
+  },
+  "error": {
+    "cancelled": "Die Kopplung wurde am Fernseher abgebrochen.",
+    "client_name": "Der Name der Remote kann nicht auf dem Fernseher angezeigt werden. UC_CLIENT_NAME auf einen Namen in einfachen lateinischen Buchstaben setzen.",
+    "not_found": "Der Fernseher wurde nicht gefunden. Sicherstellen, dass er eingeschaltet und im selben Netzwerk wie die Remote ist.",
+    "other_tv": "Unter dieser Adresse hat ein anderer Fernseher geantwortet. Erneut suchen.",
+    "refused": "Der Fernseher hat die Kopplung abgelehnt.",
+    "timeout": "Der Fernseher hat nicht geantwortet. Sicherstellen, dass er eingeschaltet ist und kein alter Kopplungsdialog darauf offen ist.",
+    "unreachable": "Der Fernseher ist nicht erreichbar. Sicherstellen, dass er eingeschaltet und im selben Netzwerk wie die Remote ist."
+  },
+  "menu": {
+    "pair_again": "Einen Fernseher erneut koppeln"
+  },
+  "pair": {
+    "code": {
+      "label": "Code",
+      "note": "Den auf {name} angezeigten Code eingeben.",
+      "title": "Kopplungscode",
+      "too_many": "Zu viele falsche Codes. Die Einrichtung erneut starten, um einen neuen Code zu erhalten.",
+      "wrong": "Das ist nicht der auf {name} angezeigte Code. Den Code prüfen und erneut eingeben."
+    },
+    "connecting": {
+      "message": "{name} wird um einen Kopplungscode gebeten. Der Fernseher muss eingeschaltet sein.",
+      "title": "Verbindung mit dem Fernseher"
+    },
+    "preparing": {
+      "title": "Kopplung wird vorbereitet"
+    },
+    "reading": {
+      "message": "Modell und Funktionen von {name} werden abgefragt.",
+      "title": "Fernseher wird abgefragt"
+    }
+  },
+  "restore": {
+    "identity": "Die Kopplung von {name} ({id}) in der Sicherung kann nicht gelesen werden. Es wurde nichts wiederhergestellt."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {{names} wurde gefunden, hat aber nicht geantwortet.} other {{names} wurden gefunden, haben aber nicht geantwortet.}} Einen offenen Kopplungsdialog auf dem Fernseher schließen oder den Fernseher neu starten, dann Weiter wählen, um erneut zu suchen."
+  },
+  "settings": {
+    "cast_media_info": "Vorschau: Medieninformationen von Google Cast",
+    "cast_volume": "Vorschau: Lautstärke über Google Cast",
+    "internet_metadata": "Vorschau: App-Namen und -Symbole aus dem Internet",
+    "long_press": "Dauer eines langen Tastendrucks in Millisekunden",
+    "long_press_range": "Die Dauer eines langen Tastendrucks ist eine ganze Zahl von 500 bis 3000.",
+    "preview": "Mit „Vorschau“ markierte Optionen sind neu und können sich in einer späteren Version ändern.",
+    "title": "Optionen des Fernsehers",
+    "voice": "Vorschau: Google-Sprachbefehle",
+    "volume_step": "Lautstärkeschritt in Prozent (nur Lautstärke über Google Cast)",
+    "volume_step_range": "Der Lautstärkeschritt ist eine ganze Zahl von 1 bis 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Die IP-Adresse oder den Hostnamen des Android TV eingeben."
+      },
+      "not_found": {
+        "note": "Den Fernseher einschalten und sicherstellen, dass er im selben Netzwerk wie die Remote ist. Gefunden werden nur Fernseher mit dem Android TV Remote Service. Weiter wählen, um erneut zu suchen."
+      }
+    }
+  }
+}

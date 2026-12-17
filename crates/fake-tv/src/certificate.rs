@@ -86,17 +86,20 @@ impl TvCertificate {
     }
 
     /// A TLS server configuration presenting this certificate, which accepts every client
-    /// certificate while `rejection` holds `None` and refuses it with that alert otherwise. The
-    /// value is read at every handshake, so it can change while the TV runs.
+    /// certificate while `rejection` holds `None` and refuses it with that alert otherwise,
+    /// unless the certificate is one of `paired` (its DER). The values are read at every
+    /// handshake, so they can change while the TV runs.
     pub(crate) fn server_config(
         &self,
         rejection: Arc<Mutex<Option<Rejection>>>,
+        paired: Arc<Mutex<Vec<Vec<u8>>>>,
         on_reject: Box<dyn Fn() + Send + Sync>,
     ) -> ServerConfig {
         let provider: Arc<CryptoProvider> = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let verifier = AnyClient {
             algorithms: provider.signature_verification_algorithms,
             rejection,
+            paired,
             on_reject,
         };
         ServerConfig::builder_with_provider(provider)
@@ -194,6 +197,9 @@ impl Rejection {
 struct AnyClient {
     algorithms: WebPkiSupportedAlgorithms,
     rejection: Arc<Mutex<Option<Rejection>>>,
+    /// The client certificates paired with the TV, which are accepted also while `rejection`
+    /// holds an alert.
+    paired: Arc<Mutex<Vec<Vec<u8>>>>,
     /// Called for every refused client certificate.
     on_reject: Box<dyn Fn() + Send + Sync>,
 }
@@ -213,7 +219,7 @@ impl ClientCertVerifier for AnyClient {
 
     fn verify_client_cert(
         &self,
-        _end_entity: &CertificateDer<'_>,
+        end_entity: &CertificateDer<'_>,
         _intermediates: &[CertificateDer<'_>],
         _now: UnixTime,
     ) -> Result<ClientCertVerified, rustls::Error> {
@@ -221,7 +227,14 @@ impl ClientCertVerifier for AnyClient {
             .rejection
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let paired = self
+            .paired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|der| der.as_slice() == end_entity.as_ref());
         match rejection {
+            Some(_) if paired => Ok(ClientCertVerified::assertion()),
             Some(rejection) => {
                 (self.on_reject)();
                 Err(rejection.error())

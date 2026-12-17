@@ -283,6 +283,16 @@ each label from the catalog:
 shows the page again and stores nothing (`driver-setup` "Options are off unless the user enables
 them"). The Remote's own `min`/`max` on the number field refuse most of it before.
 
+**As implemented (part 1).** M3b's record has no member `long_press_ms` yet (M3d is not
+implemented): M3d's implementation adds the field to this page, after `voice`, with the keys
+`settings.long_press` and `settings.long_press_range` that the catalogs already have (task 4.2).
+The page opens with a note, `settings.preview`, that says what the "Preview:" before a label
+means; each label of a preview option carries the word in its own text, so that every language
+places it as it needs. Whether a TV supports voice is not stored: the setup keeps what the
+reading after a pairing reported while the driver runs, so the page leaves `voice` out for a TV
+paired or paired again since the start; after a restart the option is offered again, and M3b's
+`complete_device_info` turns it off at the next connection of a TV without voice.
+
 *Alternatives:* a second page for the long-press duration. Rejected: one page per TV is what the
 user expects, and the SDK shows each page as its own step.
 
@@ -438,7 +448,7 @@ pairing starts; an address only at debug.
 | Reading the TV after pairing | 10 s (`CONNECT_TIMEOUT`) | Stored without the information (D-DP-7) |
 | Pair again: search for a new address | 10 s + identification as above | `timeout` |
 | Closing a pairing connection | the protocol crate's `CLOSE_TIMEOUT` | Dropped |
-| Identity generation | No limit (CPU, a few seconds) in `spawn_blocking`; at most one per setup and one per pair again | An abort drops the result; the thread finishes the key and exits |
+| Identity generation | No limit (CPU, a few seconds) in `spawn_blocking`; one per search (a search again after "No device found" makes another), one per address lookup and one per pair again | An abort drops the result; the thread finishes the key and exits |
 | Backup and restore text | The SDK's message limit; `check_backup` loads each identity once | The SDK refuses a message over its limit |
 
 ### What the SDK does not provide
@@ -459,6 +469,50 @@ the backup note (#168), `with_texts`, `with_log_level`, `MenuAction::for_device`
    "Android TV (Preview)" as well.
 2. **Registering the driver's catalogs with the translation service** (D10), where the initial
    translations of M4 are reviewed. Not blocking: M4 ships all 15 languages either way.
+
+### As implemented (part 1)
+
+Part 1 implements every phase but 7 (the media-player entity of M3c) and the device checks
+(8). Where the implementation differs from the decisions above, or makes a choice they leave
+open:
+
+- **D2, the identity of a search.** It is made in parallel with every search, also with a search
+  again after "No device found"; a search that finds nothing drops it unused (bounds above).
+- **D5, errors.** At the start of a pairing, `Unauthorized`, a TLS or I/O error and
+  `ConnectionClosed` are `connection_refused` with `error.unreachable`; while the code is
+  checked, a stalled write or an I/O error is `connection_refused` with `error.unreachable` as
+  well. Anything the design does not name is `other` with the SDK's `setup.error.unexpected`. The
+  whole start of a pairing, connection and exchange, is bounded by 20 s (`START_LIMIT`).
+- **D8, pair again.** The certificate at the stored address is read first (10 s); the pairing
+  starts there only if it is the TV's. An address where another TV answers leads to the search
+  as an address that does not answer does, so the other TV shows no code. The search and the
+  start of the pairing share the page "Connecting to the TV"; the page "Preparing the pairing"
+  is shown while the identity is made (a page of `wait_for` whose work is done at once is not
+  shown by the SDK).
+- **D10, catalogs.** `settings.preview` is the note at the top of the settings page; each label
+  of a preview option carries the word "Preview:" in its own text (D7). Besides the tests of
+  task 1.4, a test makes every text of every document with values for its parameters, so that a
+  parameter renamed by a translation fails CI instead of falling back to English. Nothing counts
+  languages or keys. The conversation's pages have the ids `pairing`, `code`, `reading` and
+  `preparing`; the code page's fields are `info` and `pin`.
+- **D10, `driver.json`.** Its texts are keyed by the codes of the catalogs (`de_DE`, `pl_PL`, …),
+  English by `en`; the introduction says what the advanced setup offers. The French "Action"
+  label of the Python driver is gone: the menu and its label are the SDK's.
+- **D13, seams.** `PairingNetwork` also makes the identity of a pairing, so that tests take
+  identities generated once per test program. `search::find` returns the driver's `Identified`
+  (id, label, `Found`), which `discover` turns into the SDK's `Candidate`: a `Candidate` has no
+  accessors, and the tests check what the search found. `Found` has a public constructor for the
+  tests of the pairing.
+- **D13, tests.** The SDK exports no test discovery provider; the tests implement its
+  `MdnsProvider` with a fixed list for the production search, and route documentation addresses
+  to simulated TVs on the loopback interface for the setup and the device tasks. The simulated TV
+  of `fake-tv` also predicts the code it will show (`next_code`, for a `SetupScript`, whose
+  answers are given before the pairing), dismisses a code at once (`dismiss_next_code`), forgets
+  its pairings, and accepts a paired certificate on the remote service also while it rejects
+  others. The test that no code is logged runs alone in its test program: the log is captured per
+  thread, and the interest of a log line is cached by the first test that meets it.
+- **D4, the fallback name.** `Unfolded Circle Remote` (no host name) has no preview suffix, as
+  task 2.1 says; it only occurs where `/proc/sys/kernel/hostname` does not exist.
 
 ## Risks / Trade-offs
 

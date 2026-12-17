@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Isto não é um endereço IP nem um nome de anfitrião.",
+    "no_answer": "Nenhuma Android TV respondeu em {address}. Verifica o endereço e confirma que o televisor está ligado."
+  },
+  "attention": {
+    "not_paired": "não emparelhado",
+    "pair_again": "emparelhar novamente: o televisor recusou o emparelhamento"
+  },
+  "error": {
+    "cancelled": "O emparelhamento foi cancelado no televisor.",
+    "client_name": "O nome do Remote não pode ser mostrado no televisor. Define UC_CLIENT_NAME com um nome em letras latinas simples.",
+    "not_found": "O televisor não foi encontrado. Confirma que está ligado e na mesma rede que o Remote.",
+    "other_tv": "Respondeu outro televisor neste endereço. Procura novamente.",
+    "refused": "O televisor recusou o emparelhamento.",
+    "timeout": "O televisor não respondeu. Confirma que está ligado e que não tem aberta uma janela de emparelhamento antiga.",
+    "unreachable": "Não foi possível contactar o televisor. Confirma que está ligado e na mesma rede que o Remote."
+  },
+  "menu": {
+    "pair_again": "Emparelhar novamente um televisor"
+  },
+  "pair": {
+    "code": {
+      "label": "Código",
+      "note": "Introduz o código mostrado em {name}.",
+      "title": "Código de emparelhamento",
+      "too_many": "Demasiados códigos errados. Inicia novamente a configuração para obteres um código novo.",
+      "wrong": "Este não é o código mostrado em {name}. Verifica-o e introdu-lo novamente."
+    },
+    "connecting": {
+      "message": "A pedir um código de emparelhamento a {name}. O televisor tem de estar ligado.",
+      "title": "A ligar ao televisor"
+    },
+    "preparing": {
+      "title": "A preparar o emparelhamento"
+    },
+    "reading": {
+      "message": "A consultar o modelo e as funções de {name}.",
+      "title": "A consultar o televisor"
+    }
+  },
+  "restore": {
+    "identity": "Não é possível ler o emparelhamento de {name} ({id}) na cópia de segurança. Nada foi restaurado."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {{names} foi encontrado, mas não respondeu.} other {{names} foram encontrados, mas não responderam.}} Fecha a janela de emparelhamento aberta no televisor ou reinicia-o e seleciona Seguinte para procurar novamente."
+  },
+  "settings": {
+    "cast_media_info": "Pré-visualização: informações multimédia do Google Cast",
+    "cast_volume": "Pré-visualização: volume através do Google Cast",
+    "internet_metadata": "Pré-visualização: nomes e ícones de aplicações da Internet",
+    "long_press": "Duração de um toque longo em milissegundos",
+    "long_press_range": "A duração de um toque longo é um número inteiro de 500 a 3000.",
+    "preview": "As opções marcadas com «Pré-visualização» são novas e podem mudar numa versão posterior.",
+    "title": "Opções do televisor",
+    "voice": "Pré-visualização: comandos de voz do Google",
+    "volume_step": "Passo do volume em percentagem (apenas volume do Google Cast)",
+    "volume_step_range": "O passo do volume é um número inteiro de 1 a 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Introduz o endereço IP ou o nome do anfitrião da Android TV."
+      },
+      "not_found": {
+        "note": "Liga o televisor e verifica que está na mesma rede que o Remote. Só são encontrados televisores com o Android TV Remote Service. Seleciona Seguinte para procurar novamente."
+      }
+    }
+  }
+}

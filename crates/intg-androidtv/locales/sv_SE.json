@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Det här är varken en IP-adress eller ett värdnamn.",
+    "no_answer": "Ingen Android TV svarade på {address}. Kontrollera adressen och se till att tv:n är på."
+  },
+  "attention": {
+    "not_paired": "inte parkopplad",
+    "pair_again": "parkoppla igen: tv:n avvisade parkopplingen"
+  },
+  "error": {
+    "cancelled": "Parkopplingen avbröts på tv:n.",
+    "client_name": "Namnet på Remote kan inte visas på tv:n. Ställ in UC_CLIENT_NAME på ett namn med vanliga latinska bokstäver.",
+    "not_found": "Tv:n hittades inte. Se till att den är på och i samma nätverk som Remote.",
+    "other_tv": "En annan tv svarade på den här adressen. Sök igen.",
+    "refused": "Tv:n avvisade parkopplingen.",
+    "timeout": "Tv:n svarade inte. Se till att den är på och att ingen gammal parkopplingsdialog är öppen på den.",
+    "unreachable": "Det gick inte att nå tv:n. Se till att den är på och i samma nätverk som Remote."
+  },
+  "menu": {
+    "pair_again": "Parkoppla en tv igen"
+  },
+  "pair": {
+    "code": {
+      "label": "Kod",
+      "note": "Ange koden som visas på {name}.",
+      "title": "Parkopplingskod",
+      "too_many": "För många felaktiga koder. Starta installationen igen för att få en ny kod.",
+      "wrong": "Det här är inte koden som visas på {name}. Kontrollera den och ange den igen."
+    },
+    "connecting": {
+      "message": "Ber {name} om en parkopplingskod. Tv:n måste vara på.",
+      "title": "Ansluter till tv:n"
+    },
+    "preparing": {
+      "title": "Förbereder parkopplingen"
+    },
+    "reading": {
+      "message": "Hämtar modell och funktioner för {name}.",
+      "title": "Hämtar information från tv:n"
+    }
+  },
+  "restore": {
+    "identity": "Parkopplingen för {name} ({id}) i säkerhetskopian kan inte läsas. Ingenting återställdes."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {{names} hittades men svarade inte.} other {{names} hittades men svarade inte.}} Stäng en öppen parkopplingsdialog på tv:n eller starta om tv:n och välj sedan Nästa för att söka igen."
+  },
+  "settings": {
+    "cast_media_info": "Förhandsversion: medieinformation från Google Cast",
+    "cast_volume": "Förhandsversion: volym via Google Cast",
+    "internet_metadata": "Förhandsversion: appnamn och appikoner från internet",
+    "long_press": "Varaktighet för långt tryck i millisekunder",
+    "long_press_range": "Varaktigheten för ett långt tryck är ett heltal från 500 till 3000.",
+    "preview": "Alternativ markerade med ”Förhandsversion” är nya och kan ändras i en senare version.",
+    "title": "Tv-alternativ",
+    "voice": "Förhandsversion: Google-röstkommandon",
+    "volume_step": "Volymsteg i procent (endast volym via Google Cast)",
+    "volume_step_range": "Volymsteget är ett heltal från 1 till 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Ange Android TV:ns IP-adress eller värdnamn."
+      },
+      "not_found": {
+        "note": "Slå på tv:n och se till att den är i samma nätverk som Remote. Endast tv-apparater med Android TV Remote Service hittas. Välj Nästa för att söka igen."
+      }
+    }
+  }
+}

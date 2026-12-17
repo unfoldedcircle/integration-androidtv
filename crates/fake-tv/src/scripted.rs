@@ -67,7 +67,11 @@ impl FakeTv {
     }
 
     fn on(listener: TcpListener, certificate: TvCertificate, rejection: Option<Rejection>) -> Self {
-        let config = certificate.server_config(Arc::new(Mutex::new(rejection)), Box::new(|| {}));
+        let config = certificate.server_config(
+            Arc::new(Mutex::new(rejection)),
+            Arc::default(),
+            Box::new(|| {}),
+        );
         Self {
             listener,
             acceptor: TlsAcceptor::from(Arc::new(config)),

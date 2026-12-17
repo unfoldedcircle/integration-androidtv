@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "No es una dirección IP ni un nombre de host.",
+    "no_answer": "Ningún Android TV ha respondido en {address}. Comprueba la dirección y asegúrate de que el televisor está encendido."
+  },
+  "attention": {
+    "not_paired": "sin emparejar",
+    "pair_again": "emparejar de nuevo: el televisor ha rechazado el emparejamiento"
+  },
+  "error": {
+    "cancelled": "El emparejamiento se ha cancelado en el televisor.",
+    "client_name": "El nombre del Remote no se puede mostrar en el televisor. Define UC_CLIENT_NAME con un nombre en letras latinas simples.",
+    "not_found": "No se ha encontrado el televisor. Asegúrate de que está encendido y en la misma red que el Remote.",
+    "other_tv": "Ha respondido otro televisor en esta dirección. Busca de nuevo.",
+    "refused": "El televisor ha rechazado el emparejamiento.",
+    "timeout": "El televisor no ha respondido. Asegúrate de que está encendido y de que no tiene abierto ningún diálogo de emparejamiento antiguo.",
+    "unreachable": "No se puede conectar con el televisor. Asegúrate de que está encendido y en la misma red que el Remote."
+  },
+  "menu": {
+    "pair_again": "Emparejar de nuevo un televisor"
+  },
+  "pair": {
+    "code": {
+      "label": "Código",
+      "note": "Introduce el código que aparece en {name}.",
+      "title": "Código de emparejamiento",
+      "too_many": "Demasiados códigos incorrectos. Vuelve a iniciar la configuración para obtener un código nuevo.",
+      "wrong": "Este no es el código que aparece en {name}. Compruébalo e introdúcelo de nuevo."
+    },
+    "connecting": {
+      "message": "Pidiendo un código de emparejamiento a {name}. El televisor tiene que estar encendido.",
+      "title": "Conectando con el televisor"
+    },
+    "preparing": {
+      "title": "Preparando el emparejamiento"
+    },
+    "reading": {
+      "message": "Leyendo el modelo y las funciones de {name}.",
+      "title": "Consultando el televisor"
+    }
+  },
+  "restore": {
+    "identity": "No se puede leer el emparejamiento de {name} ({id}) en la copia de seguridad. No se ha restaurado nada."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {Se ha encontrado {names}, pero no ha respondido.} other {Se han encontrado {names}, pero no han respondido.}} Cierra el diálogo de emparejamiento abierto en el televisor o reinícialo y selecciona Siguiente para buscar de nuevo."
+  },
+  "settings": {
+    "cast_media_info": "Vista previa: información multimedia de Google Cast",
+    "cast_volume": "Vista previa: volumen a través de Google Cast",
+    "internet_metadata": "Vista previa: nombres e iconos de apps desde internet",
+    "long_press": "Duración de una pulsación larga en milisegundos",
+    "long_press_range": "La duración de una pulsación larga es un número entero de 500 a 3000.",
+    "preview": "Las opciones marcadas como «Vista previa» son nuevas y pueden cambiar en una versión posterior.",
+    "title": "Opciones del televisor",
+    "voice": "Vista previa: comandos de voz de Google",
+    "volume_step": "Paso de volumen en porcentaje (solo volumen de Google Cast)",
+    "volume_step_range": "El paso de volumen es un número entero de 1 a 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Introduce la dirección IP o el nombre de host del Android TV."
+      },
+      "not_found": {
+        "note": "Enciende el televisor y asegúrate de que está en la misma red que el Remote. Solo se encuentran televisores con Android TV Remote Service. Selecciona Siguiente para buscar de nuevo."
+      }
+    }
+  }
+}

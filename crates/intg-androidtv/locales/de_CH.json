@@ -1,0 +1,71 @@
+{
+  "address": {
+    "invalid": "Das isch weder e IP-Adrässe no en Hostname.",
+    "no_answer": "Under {address} het kei Android TV gantwortet. Prüef d Adrässe und lueg, dass dr Fernseh iigschaltet isch."
+  },
+  "attention": {
+    "not_paired": "nid kopplet",
+    "pair_again": "nomal kopple: Dr Fernseh het d Kopplig abglehnt"
+  },
+  "error": {
+    "cancelled": "D Kopplig isch am Fernseh abbroche worde.",
+    "client_name": "Dr Name vo dr Remote cha nid uf em Fernseh azeigt wärde. Setz UC_CLIENT_NAME uf e Name mit eifache lateinische Buechstabe.",
+    "not_found": "Dr Fernseh isch nid gfunde worde. Lueg, dass er iigschaltet und im glyche Netzwerk wie d Remote isch.",
+    "other_tv": "Under dere Adrässe het en andere Fernseh gantwortet. Suech nomal.",
+    "refused": "Dr Fernseh het d Kopplig abglehnt.",
+    "timeout": "Dr Fernseh het nid gantwortet. Lueg, dass er iigschaltet isch und kei alte Kopplungsdialog druf offe isch.",
+    "unreachable": "Dr Fernseh isch nid erreichbar. Lueg, dass er iigschaltet und im glyche Netzwerk wie d Remote isch."
+  },
+  "menu": {
+    "pair_again": "En Fernseh nomal kopple"
+  },
+  "pair": {
+    "code": {
+      "label": "Code",
+      "note": "Gib dr Code ii, wo uf {name} azeigt wird.",
+      "title": "Kopplungscode",
+      "too_many": "Z vill falschi Codes. Start s Setup nomal für en nöie Code.",
+      "wrong": "Das isch nid dr Code, wo uf {name} azeigt wird. Prüef en und gib en nomal ii."
+    },
+    "connecting": {
+      "message": "{name} wird um en Kopplungscode bätte. Dr Fernseh mues iigschaltet sii.",
+      "title": "Verbindig mit em Fernseh"
+    },
+    "preparing": {
+      "title": "D Kopplig wird vorbereitet"
+    },
+    "reading": {
+      "message": "Modell und Funktione vo {name} wärde abgfragt.",
+      "title": "Fernseh wird abgfragt"
+    }
+  },
+  "restore": {
+    "identity": "D Kopplig vo {name} ({id}) i dr Sicherig cha nid glese wärde. Es isch nüt wiederhergstellt worde."
+  },
+  "search": {
+    "label": "{name} [{address}]",
+    "no_answer": "{count, plural, one {{names} isch gfunde worde, het aber nid gantwortet.} other {{names} sind gfunde worde, hend aber nid gantwortet.}} Schliess en offene Kopplungsdialog uf em Fernseh oder start dr Fernseh nöi, und wähl denn Wiiter, zum nomal z sueche."
+  },
+  "settings": {
+    "cast_media_info": "Vorschau: Mediainformatione vo Google Cast",
+    "cast_volume": "Vorschau: Lutstärchi über Google Cast",
+    "internet_metadata": "Vorschau: App-Näme und -Symbol us em Internet",
+    "long_press": "Duur vom e lange Tastedruck in Millisekunde",
+    "long_press_range": "D Duur vom e lange Tastedruck isch e ganzi Zahl vo 500 bis 3000.",
+    "preview": "Optione mit «Vorschau» sind nöi und chönd sich in ere spätere Version ändere.",
+    "title": "Optione vom Fernseh",
+    "voice": "Vorschau: Google-Sprachbefähl",
+    "volume_step": "Lutstärchi-Schritt in Prozent (nur Lutstärchi über Google Cast)",
+    "volume_step_range": "Dr Lutstärchi-Schritt isch e ganzi Zahl vo 1 bis 50."
+  },
+  "setup": {
+    "devices": {
+      "address": {
+        "note": "Gib d IP-Adrässe oder dr Hostname vom Android TV ii."
+      },
+      "not_found": {
+        "note": "Schalt dr Fernseh ii und lueg, dass er im glyche Netzwerk wie d Remote isch. Es wärde nur Fernseh mit em Android TV Remote Service gfunde. Wähl Wiiter, zum nomal z sueche."
+      }
+    }
+  }
+}

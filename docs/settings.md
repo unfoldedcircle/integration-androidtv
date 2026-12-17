@@ -15,6 +15,30 @@
 - When using DHCP: a static IP address reservation for the Android TV devices is recommended.  
   A fixed IP address can speed up reconnection after the Remote wakes up from standby.
 
+## Setup of the preview
+
+This section describes the setup of the preview of the rewritten driver, *Android TV (Preview)*. It runs on the
+Remote's standard setup flow and is shown in the language of the Remote.
+
+- **Search and pairing.** The setup searches the network for 10 seconds and lists every Android TV that answers, with
+  its name and address. A TV that was found but does not answer, usually because an old pairing dialog is still open on
+  it, is named; close the dialog or restart the TV, then select *Next* to search again. Enter the code the TV shows; a
+  mistyped code is asked again while the TV keeps showing it.
+- **The name on the TV.** The preview pairs as `<host name of the Remote> (Preview)`, so a TV keeps the pairing of the
+  released driver and both drivers can control it.
+- **Pair again.** A later setup offers *Pair a TV again*. A TV whose pairing was removed on the TV, or that has no
+  pairing, is listed as `! <name> (<identifier>): <reason>` and preselected. Pairing again keeps the TV's identifier,
+  name, options and entities, and finds the TV at a new address.
+- **Advanced setup.** Tick *Advanced setup* on the first page of the setup to:
+  - enter the IP address or host name of a TV instead of searching, for a TV in another network segment;
+  - set the options of a TV, after the pairing or with *Configure a device*: media information and volume through
+    Google Cast with the volume step, app names and icons from the internet, and voice commands. Options marked
+    *Preview* are new and may change;
+  - back up the configured TVs and restore a backup. ‼️ A backup holds the pairing keys of the TVs: keep it private
+    and use it only for the Remotes of your household. A restore replaces all configured TVs; they connect without
+    pairing. A backup whose pairing cannot be read is refused and nothing changes;
+  - change the log level of the driver, for finding errors.
+
 ## Limitations and Known Issues
 
 - During the setup process, you have to enter a PIN code shown on your Android TV.
