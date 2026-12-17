@@ -30,6 +30,11 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   TARGET: aarch64-unknown-linux-musl
+  # The identifier and name of the pre-release, until the cutover (Q16). The build and the
+  # packaging take the same values: the Remote takes them from the archive's driver.json at the
+  # installation and from the running driver afterwards.
+  DRIVER_ID: androidtv_rs
+  DRIVER_NAME: Android TV (Preview)
   # Must match rust-toolchain.toml.
   RUST_IMAGE: rust:1.99.1-alpine
 
@@ -82,6 +87,7 @@ jobs:
           UC_VERSION: ${{ steps.version.outputs.version }}
         run: |
           docker run --rm -v "$PWD":/src -w /src -e UC_VERSION -e CARGO_TARGET_DIR=/src/target \
+              -e UC_DRIVER_ID="$DRIVER_ID" -e UC_DRIVER_NAME="$DRIVER_NAME" \
               "$RUST_IMAGE" sh -c "apk add --no-cache build-base >/dev/null \
               && cargo build --locked --release -p intg-androidtv --target $TARGET"
 

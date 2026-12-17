@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 _Changes in the next release_
 
+### Fixed
+- The preview presents itself to the Remote with the identifier and name of its archive (`androidtv_rs`, "Android TV (Preview)") also once it runs, not as the built-in Android TV driver.
+
 ### Added
 - Preview of the Rust rewrite: a setup on the Remote's standard setup flow. It searches the network and identifies each Android TV found by its certificate, pairs a TV with the code the TV shows, and pairs a TV again whose pairing was removed; a TV that needs pairing is marked with the reason where a TV is chosen. The advanced setup adds the address of a TV, the options of a TV, a backup and a restore of the configured TVs with their pairings, and the log level. Every text of the driver is shown in every language of the Remote ([#9](https://github.com/unfoldedcircle/integration-androidtv/issues/9)). The preview pairs as `<host name> (Preview)`, so that a TV keeps the pairing of the released driver.
 - Preview of the Rust rewrite: a media-player entity for each configured TV, with the identifier of the Python driver, so that activities, pages and button mappings keep working. It offers power (`on` and `off` only when needed, `toggle` always), the keys of the device's profile with short, long and double presses, the volume keys, apps by name, link or package, and the TV inputs. It shows the TV's state, the app in the foreground as source and title, the volume and mute, and the list of apps from the start. A long press is ended before the driver disconnects; a simple command of a profile with a name the Remote does not accept is left out and logged. Device profiles and the app list are files that ship with the driver.
