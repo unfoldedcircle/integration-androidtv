@@ -53,6 +53,7 @@
     "cast_media_info": "Esiversio: mediatiedot Google Castista",
     "cast_volume": "Esiversio: äänenvoimakkuus Google Castin kautta",
     "internet_metadata": "Esiversio: sovellusten nimet ja kuvakkeet internetistä",
+    "internet_metadata_note": "Tällä asetuksella ajuri kysyy Google Play Kaupasta jokaisen tässä televisiossa avattavan sovelluksen nimen ja kuvakkeen. Google saa sovelluksen paketin nimen ja verkkosi internetosoitteen. Nimet ja kuvakkeet tallennetaan Remoteen.",
     "long_press": "Pitkän painalluksen kesto millisekunteina",
     "long_press_range": "Pitkän painalluksen kesto on kokonaisluku väliltä 500–3000.",
     "preview": "Merkinnällä ”Esiversio” merkityt asetukset ovat uusia, ja ne voivat muuttua myöhemmässä versiossa.",

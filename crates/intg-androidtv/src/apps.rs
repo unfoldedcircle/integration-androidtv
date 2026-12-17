@@ -239,13 +239,21 @@ impl Apps {
     /// contains; else the package itself.
     #[must_use]
     pub fn name(&self, package: &str) -> String {
+        self.table_name(package)
+            .unwrap_or_else(|| package.to_owned())
+    }
+
+    /// The name the tables give the package: the name of its package, else the name of the first
+    /// name part it contains; `None` if they give none (design D8 of the change app-metadata).
+    #[must_use]
+    pub fn table_name(&self, package: &str) -> Option<String> {
         if let Some(name) = self.packages.get(package) {
-            return name.clone();
+            return Some(name.clone());
         }
         self.name_parts
             .iter()
             .find(|(part, _)| package.contains(part.as_str()))
-            .map_or_else(|| package.to_owned(), |(_, name)| name.clone())
+            .map(|(_, name)| name.clone())
     }
 
     /// The name of exactly this package in the table of packages, if it has one: for a name that

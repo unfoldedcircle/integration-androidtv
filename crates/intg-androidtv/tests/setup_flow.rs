@@ -309,6 +309,7 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
             "cast_volume",
             "volume_step",
             "internet_metadata",
+            "internet_metadata_note",
             "voice",
             "long_press"
         ]

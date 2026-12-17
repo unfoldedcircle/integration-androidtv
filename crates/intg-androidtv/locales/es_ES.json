@@ -53,6 +53,7 @@
     "cast_media_info": "Vista previa: información multimedia de Google Cast",
     "cast_volume": "Vista previa: volumen a través de Google Cast",
     "internet_metadata": "Vista previa: nombres e iconos de apps desde internet",
+    "internet_metadata_note": "Con esta opción, el controlador pide a Google Play Store el nombre y el icono de cada app que se abre en este televisor. Google recibe el nombre del paquete de la app y la dirección de internet de tu red. Los nombres y los iconos se guardan en el Remote.",
     "long_press": "Duración de una pulsación larga en milisegundos",
     "long_press_range": "La duración de una pulsación larga es un número entero de 500 a 3000.",
     "preview": "Las opciones marcadas como «Vista previa» son nuevas y pueden cambiar en una versión posterior.",

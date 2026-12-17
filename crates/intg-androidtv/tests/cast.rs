@@ -2,8 +2,9 @@
 //! TV that offers the remote service and Google Cast over TLS (task 7.2 of the change
 //! cast-media-info). Each case is checked against the attributes and results the Remote gets.
 //!
-//! The media image is not among them: the SDK's artwork shows it, which the change app-metadata
-//! (M7) wires (design D11 of the change cast-media-info).
+//! The media image is shown through the SDK's artwork (design D11 of the change cast-media-info,
+//! D8 of the change app-metadata): a local HTTP test server stands for the image servers that
+//! Google Cast names (tasks 6.5, 7.2 and 7.3 of the change cast-media-info).
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -19,11 +20,13 @@ use intg_androidtv::apps::Apps;
 use intg_androidtv::device::network::TvNetwork;
 use intg_androidtv::device::registry::Devices;
 use intg_androidtv::entities::MediaPlayers;
+use intg_androidtv::entities::present::ANDROID_TV;
 use intg_androidtv::profiles::Profiles;
 use intg_androidtv::store::{Options, Tv, TvStore};
 use serde_json::{Value, json};
-use support::TestDir;
 use support::devices::{Driver, SILENCE, identity, pass};
+use support::http::{Answer, FakeHttp, PNG};
+use support::{CapturedLog, TestDir};
 use ucr_integration_testing::RemoteSimulator;
 
 /// How long a test waits for something that happens soon.
@@ -48,8 +51,9 @@ impl Running {
         let id = record.id().to_owned();
         store.devices().replace(vec![record]).await.expect("stored");
         let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config");
-        let hooks = MediaPlayers::new(Profiles::load(&config), Apps::load(&config));
         let driver = Driver::start().await;
+        let hooks = MediaPlayers::new(Profiles::load(&config), Apps::load(&config))
+            .with_artwork(driver.handle.artwork());
         let network = TvNetwork::new(driver.handle.discovery())
             .with_ports(tv.remote_port(), tv.pairing_port())
             .with_cast_port(cast_port);
@@ -80,8 +84,8 @@ fn record(tv: &SimulatedTv, options: impl FnOnce(&mut Options)) -> Tv {
     record
 }
 
-/// A video with a title, an artist and an album, at 42 s of 600.5 s.
-fn video(state: &str) -> CastMedia {
+/// A video with a title, an artist, an album and the image at `image`, at 42 s of 600.5 s.
+fn video(state: &str, image: &str) -> CastMedia {
     CastMedia {
         player_state: state.to_owned(),
         current_time: Some(42.0),
@@ -92,21 +96,37 @@ fn video(state: &str) -> CastMedia {
             title: Some("Clip".to_owned()),
             artist: Some("Channel".to_owned()),
             album_name: Some("Series".to_owned()),
-            images: vec!["http://192.0.2.5/thumb.jpg?token=secret".to_owned()],
+            images: vec![image.to_owned()],
         }),
     }
 }
 
 /// A TV that plays a YouTube video through Google Cast, its driver and a subscribed Remote, once
-/// the Remote sees the video.
+/// the Remote sees the video, and the server of the video's image.
 struct Casting {
     tv: SimulatedTv,
     running: Running,
     remote: RemoteSimulator,
+    images: FakeHttp,
 }
 
 impl Casting {
     async fn start(options: impl FnOnce(&mut Options), volume: CastVolume) -> Self {
+        let images = FakeHttp::start().await;
+        images.answer("/thumb.png", Answer::png(PNG));
+        let image = format!("{}/thumb.png?token=secret", images.url());
+        Self::showing(options, volume, images, &image).await
+    }
+
+    /// The video with its image at `image`, served by `images`.
+    async fn showing(
+        options: impl FnOnce(&mut Options),
+        volume: CastVolume,
+        images: FakeHttp,
+        image: &str,
+    ) -> Self {
+        // The artwork's downloads need the provider the driver installs in `main` (ADR 0006).
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let tv = SimulatedTv::start(TvConfig {
             cast: true,
             ..TvConfig::default()
@@ -116,7 +136,7 @@ impl Casting {
         let cast = tv.cast().expect("Google Cast");
         cast.set_volume(volume);
         cast.set_app(Some(CastApp::new("233637DE", "YouTube", "s1")));
-        cast.set_media(Some(video("PLAYING")));
+        cast.set_media(Some(video("PLAYING", image)));
         let port = tv.cast_port().expect("a Cast port");
         let running = Running::with(record(&tv, options), &tv, port).await;
         let mut remote = RemoteSimulator::connect(running.driver.addr)
@@ -130,7 +150,30 @@ impl Casting {
             tv,
             running,
             remote,
+            images,
         }
+    }
+
+    /// Waits until the Remote gets `expected` from the driver for `media_image_url`.
+    async fn shows(&mut self, expected: &[u8]) {
+        let mut served = Vec::new();
+        for _ in 0..250 {
+            let id = self.running.id.clone();
+            let attributes = attributes(&mut self.remote, &id).await;
+            if let Some(url) = attributes["media_image_url"].as_str() {
+                assert!(
+                    url.contains("/artwork/"),
+                    "an artwork URL of the driver: {url}"
+                );
+                let response = reqwest::get(url).await.expect("served");
+                served = response.bytes().await.expect("the image").to_vec();
+                if served == expected {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("another image: {} bytes", served.len());
     }
 
     fn cast(&self) -> &SimulatedCast {
@@ -237,9 +280,99 @@ async fn the_remote_gets_the_media_information_of_google_cast() {
         shown["media_position_updated_at"].is_string(),
         "the time of the position: {shown}"
     );
-    // The image is the SDK's artwork's, which M7 wires; the address is not passed on.
-    assert!(shown["media_image_url"].is_null(), "{shown}");
+    // The image comes from the server Google Cast names, served by the driver; its address is
+    // not passed on.
+    casting.shows(PNG).await;
+    let requests = casting.images.requests_to("/thumb.png");
+    assert_eq!(requests[0].query.as_deref(), Some("token=secret"));
+    assert_eq!(requests[0].header("authorization"), None, "no header");
     casting.stop().await;
+}
+
+#[tokio::test]
+async fn an_image_server_that_does_not_answer_shows_the_android_tv_image() {
+    // A port nobody listens on.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let image = format!(
+        "http://{}/thumb.png",
+        closed.local_addr().expect("an address")
+    );
+    drop(closed);
+    let images = FakeHttp::start().await;
+    let mut casting = Casting::showing(|_| {}, CastVolume::default(), images, &image).await;
+    casting.shows(ANDROID_TV).await;
+    casting.stop().await;
+}
+
+/// Tasks 7.2 and 7.3 of the change cast-media-info: a Plex image is asked at the size of the
+/// SDK's built-in rule, with its token, and at its original address when the server refuses that
+/// size; the token is in no log line.
+#[tokio::test]
+async fn a_plex_image_is_asked_at_the_size_of_the_sdk_and_its_token_stays_out_of_the_log() {
+    let log = CapturedLog::start();
+    let images = FakeHttp::start().await;
+    images.answer("/photo/:/transcode", Answer::png(PNG));
+    let query = |size: &str| format!("{size}&url=%2Flibrary%2Fthumb&X-Plex-Token=plex-secret-1");
+    let image = format!(
+        "{}/photo/:/transcode?{}",
+        images.url(),
+        query("width=1920&height=1080")
+    );
+    let mut casting = Casting::showing(|_| {}, CastVolume::default(), images, &image).await;
+    casting.shows(PNG).await;
+    let asked: Vec<String> = casting
+        .images
+        .requests()
+        .iter()
+        .map(|r| r.target())
+        .collect();
+    assert_eq!(
+        asked,
+        [format!(
+            "/photo/:/transcode?{}",
+            query("width=480&height=270")
+        )]
+    );
+    // A server that refuses the size: the original address.
+    let refused = format!("/photo/:/transcode?{}", query("width=480&height=480"));
+    casting.images.answer(&refused, Answer::Status(500));
+    let original = format!(
+        "{}/photo/:/transcode?{}",
+        casting.images.url(),
+        query("width=1000&height=1000")
+    );
+    casting
+        .cast()
+        .change_media(|media| media.metadata.as_mut().expect("metadata").images = vec![original]);
+    let id = casting.running.id.clone();
+    let before = attributes(&mut casting.remote, &id).await["media_image_url"].clone();
+    casting
+        .attributes_where(|a| a["media_image_url"].is_string() && a["media_image_url"] != before)
+        .await;
+    casting.shows(PNG).await;
+    let asked: Vec<String> = casting
+        .images
+        .requests()
+        .iter()
+        .map(|r| r.target())
+        .collect();
+    assert_eq!(
+        asked[1..],
+        [
+            refused,
+            format!("/photo/:/transcode?{}", query("width=1000&height=1000"))
+        ]
+    );
+    casting.stop().await;
+    let text = log.text();
+    assert!(
+        text.contains("TRACE") || text.contains("DEBUG"),
+        "the log is captured"
+    );
+    assert!(
+        !text.contains("plex-secret-1"),
+        "the token in the log:\n{text}"
+    );
 }
 
 #[tokio::test]

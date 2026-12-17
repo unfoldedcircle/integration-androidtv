@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 pub mod devices;
+pub mod http;
 pub mod setup;
 
 use std::collections::BTreeMap;

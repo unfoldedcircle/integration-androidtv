@@ -53,6 +53,7 @@
     "cast_media_info": "Forhåndsversion: medieoplysninger fra Google Cast",
     "cast_volume": "Forhåndsversion: lydstyrke via Google Cast",
     "internet_metadata": "Forhåndsversion: appnavne og -ikoner fra internettet",
+    "internet_metadata_note": "Med denne indstilling spørger driveren Google Play Butik om navn og ikon for hver app, der åbnes på dette tv. Google modtager appens pakkenavn og internetadressen på dit netværk. Navne og ikoner gemmes på Remote.",
     "long_press": "Varighed af et langt tryk i millisekunder",
     "long_press_range": "Varigheden af et langt tryk er et helt tal fra 500 til 3000.",
     "preview": "Indstillinger markeret med »Forhåndsversion« er nye og kan ændre sig i en senere version.",

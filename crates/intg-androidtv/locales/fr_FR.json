@@ -53,6 +53,7 @@
     "cast_media_info": "Aperçu : informations multimédias de Google Cast",
     "cast_volume": "Aperçu : volume par Google Cast",
     "internet_metadata": "Aperçu : noms et icônes des applications depuis Internet",
+    "internet_metadata_note": "Avec cette option, le pilote demande au Google Play Store le nom et l'icône de chaque application qui s'ouvre sur ce téléviseur. Google reçoit le nom de paquet de l'application et l'adresse Internet de votre réseau. Les noms et les icônes sont conservés sur la Remote.",
     "long_press": "Durée d'un appui long en millisecondes",
     "long_press_range": "La durée d'un appui long est un nombre entier de 500 à 3000.",
     "preview": "Les options marquées « Aperçu » sont nouvelles et peuvent changer dans une version ultérieure.",

@@ -53,6 +53,7 @@
     "cast_media_info": "Pré-visualização: informações multimédia do Google Cast",
     "cast_volume": "Pré-visualização: volume através do Google Cast",
     "internet_metadata": "Pré-visualização: nomes e ícones de aplicações da Internet",
+    "internet_metadata_note": "Com esta opção, o controlador pede à Google Play Store o nome e o ícone de cada aplicação aberta neste televisor. A Google recebe o nome do pacote da aplicação e o endereço de Internet da tua rede. Os nomes e os ícones são guardados no Remote.",
     "long_press": "Duração de um toque longo em milissegundos",
     "long_press_range": "A duração de um toque longo é um número inteiro de 500 a 3000.",
     "preview": "As opções marcadas com «Pré-visualização» são novas e podem mudar numa versão posterior.",

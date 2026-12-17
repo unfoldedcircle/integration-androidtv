@@ -22,6 +22,8 @@ pub mod field {
     pub const VOLUME_STEP: &str = "volume_step";
     /// App names and icons from the internet.
     pub const INTERNET_METADATA: &str = "internet_metadata";
+    /// The note next to it: what the option sends to whom (the change app-metadata, design D9).
+    pub const INTERNET_METADATA_NOTE: &str = "internet_metadata_note";
     /// Voice commands.
     pub const VOICE: &str = "voice";
     /// The long-press duration in milliseconds (design D15 of the change remote-entity).
@@ -101,7 +103,8 @@ pub fn settings(tv: &Tv, voice_supported: bool) -> Vec<Setting> {
 
 /// The form of the settings page for `tv`: only in the advanced setup
 /// ([`SettingsContext::expert`]), a note about the options marked as preview, then
-/// [`settings`].
+/// [`settings`], with the note of what the option "app names and icons from the internet"
+/// sends directly after its checkbox.
 #[must_use]
 pub fn form(
     texts: &Catalog,
@@ -122,15 +125,23 @@ pub fn form(
         .into_iter()
         .fold(form, |form, setting| {
             let label = texts.text(setting.label);
-            match setting.value {
-                Value::Checkbox(checked) => form.field(Field::checkbox(setting.id, label, checked)),
+            let form = match setting.value {
+                Value::Checkbox(checked) => {
+                    form.field(Field::checkbox(setting.id, label.clone(), checked))
+                }
                 Value::Number(value, min, max) => form.field(
-                    Field::number(setting.id, label, value)
+                    Field::number(setting.id, label.clone(), value)
                         .min(min)
                         .max(max)
                         .steps(1)
                         .decimals(0),
                 ),
+            };
+            if setting.id == field::INTERNET_METADATA {
+                let note = texts.text(keys::SETTINGS_INTERNET_METADATA_NOTE);
+                form.field(Field::label(field::INTERNET_METADATA_NOTE, label, note))
+            } else {
+                form
             }
         });
     Some(form)
@@ -239,9 +250,37 @@ mod tests {
                 field::CAST_VOLUME,
                 field::VOLUME_STEP,
                 field::INTERNET_METADATA,
+                field::INTERNET_METADATA_NOTE,
                 field::VOICE,
                 field::LONG_PRESS
             ]
+        );
+    }
+
+    /// `driver-setup` "The option for app names and icons says what it sends".
+    #[tokio::test]
+    async fn the_note_after_the_option_says_what_is_sent_to_google_in_the_language_of_the_setup() {
+        let texts = catalog().expect("a catalog");
+        let form = form(&texts, &Tv::new("AABBCCDDEEFF"), false, &expert()).expect("a form");
+        let script = SetupScript::new().answer("TV options", [(field::VOLUME_STEP, "10")]);
+        script.ui().ask(form).await.expect("answered");
+        let shown = script.shown();
+        let fields = shown[0].fields();
+        let checkbox = fields.iter().position(|id| *id == field::INTERNET_METADATA);
+        let note = fields
+            .iter()
+            .position(|id| *id == field::INTERNET_METADATA_NOTE);
+        assert_eq!(note, checkbox.map(|at| at + 1), "{fields:?}");
+        let text = texts.text(keys::SETTINGS_INTERNET_METADATA_NOTE);
+        let english = text.get("en").expect("English");
+        assert!(
+            english.contains("Google receives the app's package name"),
+            "{english}"
+        );
+        let german = text.get("de_DE").expect("German");
+        assert!(
+            german.contains("Google erhält den Paketnamen der App"),
+            "{german}"
         );
     }
 

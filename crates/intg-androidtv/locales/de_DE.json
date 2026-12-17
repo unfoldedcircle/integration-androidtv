@@ -53,6 +53,7 @@
     "cast_media_info": "Vorschau: Medieninformationen von Google Cast",
     "cast_volume": "Vorschau: Lautstärke über Google Cast",
     "internet_metadata": "Vorschau: App-Namen und -Symbole aus dem Internet",
+    "internet_metadata_note": "Mit dieser Option fragt der Treiber den Google Play Store nach Name und Symbol jeder App, die auf diesem Fernseher geöffnet wird. Google erhält den Paketnamen der App und die Internetadresse deines Netzwerks. Namen und Symbole werden auf der Remote gespeichert.",
     "long_press": "Dauer eines langen Tastendrucks in Millisekunden",
     "long_press_range": "Die Dauer eines langen Tastendrucks ist eine ganze Zahl von 500 bis 3000.",
     "preview": "Mit „Vorschau“ markierte Optionen sind neu und können sich in einer späteren Version ändern.",
