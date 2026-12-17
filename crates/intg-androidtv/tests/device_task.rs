@@ -824,3 +824,259 @@ async fn the_simulated_tv_gets_the_end_of_a_begun_press_before_the_close() {
     assert_eq!(received(&tv), [(90, start), (90, end)]);
     tvs.driver.stop().await;
 }
+
+// The runs, holds and releases of the remote entity (design D7, D9 of the change remote-entity).
+mod remote_runs {
+    use intg_androidtv::device::commands::{AnswerWhen, EntityId, SameKey};
+
+    use super::*;
+
+    const START_DOWN: &str = "key 20 START_LONG";
+    const END_DOWN: &str = "key 20 END_LONG";
+    const DOWN: &str = "key 20 SHORT";
+    const UP: &str = "key 19 SHORT";
+
+    fn remote_entity() -> EntityId {
+        EntityId(format!("remote.{TV}"))
+    }
+
+    /// `repeat` presses of `key`, `delay` apart, as the planner of the remote entity makes a
+    /// `send_cmd`.
+    fn repeated(key: &str, repeat: usize, delay: Duration) -> Command {
+        let mut steps = Vec::new();
+        for n in 0..repeat {
+            if n > 0 {
+                steps.push(Step::Wait(delay));
+            }
+            steps.push(press(key, Direction::Short));
+        }
+        let answer = if repeat > 2 {
+            AnswerWhen::Started
+        } else {
+            AnswerWhen::Done
+        };
+        Command::Run(
+            Run::new(steps)
+                .answered(answer)
+                .of(remote_entity())
+                .replaced_by(SameKey {
+                    command: key.to_owned(),
+                    hold: Duration::ZERO,
+                }),
+        )
+    }
+
+    /// The hold of a button of the remote entity.
+    fn hold(key: &str) -> Command {
+        Command::Hold(Run::new(vec![press(key, Direction::StartLong)]).of(remote_entity()))
+    }
+
+    fn release() -> Command {
+        Command::Release(remote_entity())
+    }
+
+    #[tokio::test]
+    async fn the_steps_of_a_run_reach_the_session_at_the_planned_times() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected(&net).await;
+        tokio::time::pause();
+        let started = Instant::now();
+        let sent = tvs.send(TV, repeated("DPAD_DOWN", 4, Duration::from_millis(200)));
+        let (result, answered) = sent.await.expect("answered");
+        assert_eq!(result, Ok(()));
+        let record = net
+            .wait_for(|r| r.wire.iter().filter(|(_, l)| l == DOWN).count() == 4)
+            .await;
+        tokio::time::resume();
+        let times: Vec<Duration> = record
+            .wire
+            .iter()
+            .filter(|(_, line)| line == DOWN)
+            .map(|(at, _)| *at - started)
+            .collect();
+        assert!(about(times[0], Duration::ZERO), "{times:?}");
+        // Each wait from the hand-over of the press before.
+        for pair in times.windows(2) {
+            assert!(
+                about(pair[1] - pair[0], Duration::from_millis(200)),
+                "{times:?}"
+            );
+        }
+        // Answered at the first press, before the second.
+        assert!(answered - started < Duration::from_millis(200));
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_media_player_key_during_a_remote_run_follows_its_last_step() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected(&net).await;
+        tokio::time::pause();
+        let run = tvs.send(TV, repeated("DPAD_DOWN", 3, Duration::from_millis(200)));
+        assert_eq!(run.await.expect("answered").0, Ok(()));
+        let up = tvs.send(TV, one("DPAD_UP", Direction::Short));
+        assert_eq!(up.await.expect("answered").0, Ok(()));
+        tokio::time::resume();
+        assert_eq!(net.record().lines(), [DOWN, DOWN, DOWN, UP]);
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_media_player_key_during_a_hold_follows_its_end() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected(&net).await;
+        let held = tvs.send(TV, hold("DPAD_DOWN"));
+        assert_eq!(held.await.expect("answered").0, Ok(()));
+        let up = tvs.send(TV, one("DPAD_UP", Direction::Short));
+        assert_eq!(up.await.expect("answered").0, Ok(()));
+        // The release afterwards sends nothing more.
+        let released = tvs.send(TV, release());
+        assert_eq!(released.await.expect("answered").0, Ok(()));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(net.record().lines(), [START_DOWN, END_DOWN, UP]);
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_release_ends_a_hold_and_a_release_without_one_stops_the_run() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected(&net).await;
+        let held = tvs.send(TV, hold("DPAD_DOWN"));
+        assert_eq!(held.await.expect("answered").0, Ok(()));
+        let released = tvs.send(TV, release());
+        assert_eq!(released.await.expect("answered").0, Ok(()));
+        net.wait_for(|r| r.at(END_DOWN).is_some()).await;
+        // A long repetition, stopped after its second press.
+        tokio::time::pause();
+        let run = tvs.send(TV, repeated("DPAD_DOWN", 10, Duration::from_millis(200)));
+        assert_eq!(run.await.expect("answered").0, Ok(()));
+        tokio::time::advance(Duration::from_millis(250)).await;
+        let stopped = tvs.send(TV, release());
+        assert_eq!(stopped.await.expect("answered").0, Ok(()));
+        tokio::time::advance(Duration::from_secs(3)).await;
+        tokio::time::resume();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(net.record().lines(), [START_DOWN, END_DOWN, DOWN, DOWN]);
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn standby_during_a_hold_ends_it_before_the_session_is_closed() {
+        let net = ScriptedNetwork::default();
+        let (tvs, mut remote) = connected(&net).await;
+        let held = tvs.send(TV, hold("DPAD_CENTER"));
+        assert_eq!(held.await.expect("answered").0, Ok(()));
+        remote
+            .send_event("enter_standby", None)
+            .await
+            .expect("sent");
+        net.wait_for(|r| r.open == 0).await;
+        assert_eq!(net.record().lines(), [START_CENTER, END_CENTER, "closed"]);
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_removed_tv_ends_its_hold_before_the_close_in_time() {
+        let net = ScriptedNetwork::default();
+        let (mut tvs, _remote) = connected(&net).await;
+        let held = tvs.send(TV, hold("DPAD_CENTER"));
+        assert_eq!(held.await.expect("answered").0, Ok(()));
+        let removed = Instant::now();
+        tvs.targets.remove(TV);
+        net.wait_within(STOP_LIMIT, |r| r.open == 0).await;
+        assert!(removed.elapsed() < STOP_LIMIT);
+        assert_eq!(net.record().lines(), [START_CENTER, END_CENTER, "closed"]);
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn stop_ends_a_hold_before_the_close_in_time() {
+        let net = ScriptedNetwork::default();
+        net.answer(A, Answer::Accept);
+        let dir = TestDir::new();
+        let (store, _) = TvStore::open(dir.path()).await.expect("a store");
+        store
+            .devices()
+            .replace(vec![tv(TV, A)])
+            .await
+            .expect("stored");
+        let driver = Driver::start().await;
+        let hooks = TestHooks::default();
+        let devices = Devices::start(driver.handle.clone(), store, hooks.clone(), net.clone());
+        let _remote = remote(&driver, &[TV]).await;
+        net.wait_for(|r| r.open == 1).await;
+        assert_eq!(hooks.commands(TV).send(hold("DPAD_CENTER")).await, Ok(()));
+        let stopped = Instant::now();
+        devices.stop().await;
+        assert!(stopped.elapsed() < STOP_LIMIT);
+        assert_eq!(net.record().lines(), [START_CENTER, END_CENTER, "closed"]);
+        driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_lost_connection_during_a_sequence_sends_nothing_more() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected(&net).await;
+        let run = tvs.send(TV, repeated("DPAD_DOWN", 5, Duration::from_millis(300)));
+        assert_eq!(run.await.expect("answered").0, Ok(()));
+        net.wait_for(|r| r.wire.iter().filter(|(_, l)| l == DOWN).count() == 2)
+            .await;
+        net.session(0).end();
+        net.wait_for(|r| r.attempts.len() == 2 && r.open == 1).await;
+        pass(Duration::from_secs(3)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(net.record().lines(), [DOWN, DOWN, "closed"]);
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_simulated_tv_gets_a_hold_as_its_start_and_its_end() {
+        let tv = SimulatedTv::start(TvConfig::default()).await;
+        let id = tv.device_id();
+        let tvs = start_simulated(&tv).await;
+        let _remote = tvs.remote(&[&id]).await;
+        let wait = Duration::from_secs(5);
+        tokio::time::timeout(wait, tv.wait_for(|r| r.open == 1))
+            .await
+            .expect("connected");
+        let entity = EntityId(format!("remote.{id}"));
+        let held = Command::Hold(
+            Run::new(vec![press("DPAD_CENTER", Direction::StartLong)]).of(entity.clone()),
+        );
+        assert_eq!(tvs.send(&id, held).await.expect("answered").0, Ok(()));
+        let released = Command::Release(entity);
+        assert_eq!(tvs.send(&id, released).await.expect("answered").0, Ok(()));
+        tokio::time::timeout(wait, tv.wait_for(|r| r.keys.len() == 2))
+            .await
+            .expect("both arrived");
+        let (start, end) = (Direction::StartLong as i32, Direction::EndLong as i32);
+        assert_eq!(received(&tv), [(23, start), (23, end)]);
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_simulated_tv_gets_the_end_of_a_hold_before_the_close() {
+        let tv = SimulatedTv::start(TvConfig::default()).await;
+        let id = tv.device_id();
+        let tvs = start_simulated(&tv).await;
+        let mut remote = tvs.remote(&[&id]).await;
+        let wait = Duration::from_secs(5);
+        tokio::time::timeout(wait, tv.wait_for(|r| r.open == 1))
+            .await
+            .expect("connected");
+        let entity = EntityId(format!("remote.{id}"));
+        let held =
+            Command::Hold(Run::new(vec![press("VOLUME_DOWN", Direction::StartLong)]).of(entity));
+        assert_eq!(tvs.send(&id, held).await.expect("answered").0, Ok(()));
+        remote
+            .send_event("enter_standby", None)
+            .await
+            .expect("sent");
+        tokio::time::timeout(wait, tv.wait_for(|r| r.open == 0))
+            .await
+            .expect("closed");
+        let (start, end) = (Direction::StartLong as i32, Direction::EndLong as i32);
+        assert_eq!(received(&tv), [(25, start), (25, end)]);
+        tvs.driver.stop().await;
+    }
+}
