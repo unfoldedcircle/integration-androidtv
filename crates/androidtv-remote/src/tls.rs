@@ -84,20 +84,42 @@ impl ServerCertVerifier for AnyCertificate {
     }
 }
 
-fn client_config(identity: &Identity) -> Result<ClientConfig, Error> {
+/// The configuration both kinds of connection share: the provider, the protocol versions and the
+/// verifier that accepts any certificate but checks the handshake signature.
+fn builder() -> Result<rustls::ConfigBuilder<ClientConfig, rustls::client::WantsClientCert>, Error>
+{
     // The provider is passed explicitly: a library must not depend on, or install, the
     // process-wide default.
     let provider: Arc<CryptoProvider> = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier = AnyCertificate {
         algorithms: provider.signature_verification_algorithms,
     };
-    ClientConfig::builder_with_provider(provider)
+    Ok(ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(Error::Tls)?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_custom_certificate_verifier(Arc::new(verifier)))
+}
+
+fn client_config(identity: &Identity) -> Result<ClientConfig, Error> {
+    builder()?
         .with_client_auth_cert(vec![identity.certificate()], identity.key())
         .map_err(|e| Error::Identity(format!("certificate and key cannot be used for TLS: {e}")))
+}
+
+/// The TLS configuration of this crate without a client certificate, for a client of another
+/// service of the same TV, such as Google Cast on port 8009 (crate `google-cast`).
+///
+/// It is the configuration of [`connect`] in everything else: `aws-lc-rs` as provider, passed
+/// explicitly and not installed for the process (ADR 0006); TLS 1.2 and 1.3; any server
+/// certificate accepted, as TVs present self-signed ones, with the handshake signature verified.
+///
+/// # Errors
+///
+/// [`Error::Tls`] if the provider offers none of the protocol versions, which does not happen with
+/// `aws-lc-rs`.
+pub fn config_without_identity() -> Result<ClientConfig, Error> {
+    Ok(builder()?.with_no_client_auth())
 }
 
 /// Connects to `host:port` and performs the TLS handshake with the client `identity`.

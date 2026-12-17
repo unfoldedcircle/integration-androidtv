@@ -14,6 +14,7 @@ on:
       - rust
     paths:
       - "crates/androidtv-remote/**"
+      - "crates/google-cast/**"
       - "tools/parent-version.py"
       - ".github/workflows/parent-version.yml"
   schedule:

@@ -1,6 +1,6 @@
 ---
 name: parent-sync
-description: Checks a new release of the Python library a crate of this workspace rebuilds (its parent, ADR 0008), for example androidtvremote2 for crates/androidtv-remote. Use when tools/parent-version.py --latest or the "Parent version" workflow reports a newer release, or when asked to sync a crate with its parent. Reads the changelog and the diff, sorts every change, checks our crate, proposes issues or OpenSpec changes and updates the synced version. Copies no code.
+description: Checks a new release of the Python library a crate of this workspace rebuilds (its parent, ADR 0008), for example androidtvremote2 for crates/androidtv-remote or PyChromecast for crates/google-cast. Use when tools/parent-version.py --latest or the "Parent version" workflow reports a newer release, or when asked to sync a crate with its parent. Reads the changelog and the diff, sorts every change, checks our crate, proposes issues or OpenSpec changes and updates the synced version. Copies no code.
 ---
 
 # Sync a crate with a new release of its parent

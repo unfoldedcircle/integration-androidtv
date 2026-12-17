@@ -1,0 +1,42 @@
+[package]
+name = "google-cast"
+version = "0.1.0"
+description = "Passive Google Cast client: receiver and media status, seek and volume"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The Python library this crate rebuilds (ADR 0008). Cargo ignores the table;
+# tools/parent-version.py reads it. PARENT.md lists what was taken over.
+[package.metadata.parent]
+package = "PyChromecast"
+index = "pypi"
+repository = "https://github.com/home-assistant-libs/pychromecast"
+license = "MIT"
+version = "14.1.1"
+commit = "ef0ac3f"
+
+# No provider feature of rustls or tokio-rustls: the caller passes the TLS configuration with its
+# provider (design D5, ADR 0006).
+[dependencies]
+bytes = { workspace = true }
+prost = { workspace = true }
+rustls = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "rt", "macros"] }
+tokio-rustls = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+androidtv-remote = { workspace = true }
+rustls = { workspace = true, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
+proptest = { workspace = true }
+rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "test-util"] }
+tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
