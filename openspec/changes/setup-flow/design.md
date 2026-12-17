@@ -200,7 +200,7 @@ the SDK ("This device is configured already as …").
   from `/proc/sys/kernel/hostname` without its domain, else `Unfolded Circle Remote` where the
   file does not exist (development on another system). No dependency is needed for it.
 - **The preview suffix** (Q14): while the driver is a preview, the host name is followed by
-  ` (Rust preview)` (spec delta), so a TV keeps the pairing of the Python driver (#39: a second
+  ` (Rewrite preview)` (spec delta), so a TV keeps the pairing of the Python driver (#39: a second
   pairing under the same name invalidates the first). A constant of the setup module; M8 removes
   it with the switch of the driver identifier, so that the identities imported from the Python
   driver, made under the plain host name, stay valid. `UC_CLIENT_NAME` is used unchanged: it is
@@ -454,9 +454,8 @@ the backup note (#168), `with_texts`, `with_log_level`, `MenuAction::for_device`
 
 ### Decisions for the maintainers
 
-1. **The wording of the preview's client name** (D4): ` (Rust preview)` after the host name, as
-   the driver's name in the preview archive. Any other suffix works the same; the answer changes
-   one constant and the spec delta's scenario.
+1. **Decided 2026-12-17: the preview's client name** (D4) is the host name followed by
+   ` (Rewrite preview)`, not "Rust preview": a user does not know what Rust is.
 2. **Registering the driver's catalogs with the translation service** (D10), where the initial
    translations of M4 are reviewed. Not blocking: M4 ships all 15 languages either way.
 
@@ -547,7 +546,7 @@ entries on the TV's list of paired remotes.
   - The existing gates: `cargo fmt`, `cargo clippy -D warnings`, `cargo test`, `cargo deny`.
 - **Device checks** (none of this is verified on a device by this change), on NVIDIA SHIELD, onn
   4K streamer and Chromecast with Google TV, with the preview archive on a Remote 3:
-  pairing with the code; a mistyped code; dismissing the dialog; the name `<host> (Rust preview)`
+  pairing with the code; a mistyped code; dismissing the dialog; the name `<host> (Rewrite preview)`
   on the TV and both drivers staying paired (Q14); pair again after removing the pairings on the
   TV; whether a second connection to the pairing port closes the dialog (D12); whether a new
   pairing invalidates the old one; three TVs set up one after the other (D-DP-2); the setup in

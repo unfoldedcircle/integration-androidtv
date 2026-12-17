@@ -29,7 +29,7 @@ reasons and the check of a backup (change `sdk-update`).
   identity belongs to the pairing in progress and is stored with the TV (D-DP-1), and a TV whose
   device information cannot be read right after pairing is stored nonetheless (D-DP-7).
 - **The preview pairs under a client name of its own** (Q14): the host name followed by
-  ` (Rust preview)`, so a TV keeps the pairing of the Python driver; M8 reverts it.
+  ` (Rewrite preview)`, so a TV keeps the pairing of the Python driver; M8 reverts it.
 - **Pair again** is an own action for a configured TV; it keeps the identifier, the entities and
   the options, finds the TV at a new address, and preselects a TV that needs pairing (D-DS-14).
 - **The mark of a TV that needs the user** (D-DS-15): `! <name> (<identifier>): <reason>` on the
