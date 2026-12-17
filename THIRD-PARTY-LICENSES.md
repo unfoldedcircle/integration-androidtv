@@ -1,7 +1,8 @@
 # Third-party licences
 
-The Android TV integration driver contains the following third-party software. This file is
-generated from the dependencies of the build (`cargo about`, see `about.toml`); do not edit it.
+The program this file comes with, the Android TV integration driver or `atv-probe`, contains the
+following third-party software. This file is generated from the dependencies of its build
+(`cargo about`, see `about.toml`); do not edit it.
 
 - Apache License 2.0 (94)
 - Unicode License v3 (45)
@@ -4762,10 +4763,50 @@ ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation a
 
 ## Protocol definitions
 
-Not a dependency of the build, so not found by `cargo about`: the driver contains code generated
-from the definition of the Google Cast channel, `cast_channel.proto` of the Chromium project
-(`extensions/common/api/cast_channel`), as distributed with PyChromecast 14.1.1
-(`crates/google-cast/proto/`). It is licensed under the BSD 3-Clause licence:
+Not dependencies of the build, so not found by `cargo about`: code generated from these protocol
+definitions is compiled into the programs that use the crates `androidtv-remote` and
+`google-cast`, such as `atv-probe` and the driver.
+
+### Android TV Remote Service v2 (`crates/androidtv-remote/proto/`)
+
+Taken unchanged from androidtvremote2 0.3.3 (<https://github.com/tronikos/androidtvremote2>),
+licensed under the Apache License 2.0, whose text is above.
+
+- `polo.proto`: Copyright 2009 Google Inc. From the Android Open Source Project,
+  `platform/external/google-tv-pairing-protocol`, licensed under the Apache License 2.0; with a
+  change to `OuterMessage` based on louis49/androidtv-remote.
+- `remotemessage.proto`: from louis49/androidtv-remote
+  (<https://github.com/louis49/androidtv-remote>), with additions by androidtvremote2. Licensed
+  under the MIT licence:
+
+```
+MIT License
+
+Copyright (c) 2021 louis49
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Google Cast channel (`crates/google-cast/proto/`)
+
+`cast_channel.proto` of the Chromium project (`extensions/common/api/cast_channel`), as
+distributed with PyChromecast 14.1.1. Licensed under the BSD 3-Clause licence:
 
 ```
 Copyright 2014 The Chromium Authors. All rights reserved.

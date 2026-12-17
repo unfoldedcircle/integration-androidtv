@@ -182,3 +182,9 @@ atv-probe connect 192.168.1.20 --cert androidtv_<id>_remote_cert.pem --key andro
 ```
 
 This must connect without pairing again.
+
+## Licence
+
+`atv-probe` is licensed under the MPL-2.0 (`LICENSE`). The archive's `THIRD-PARTY-LICENSES.md`
+lists the licences of the software it contains, including the protocol definitions compiled into
+it.
