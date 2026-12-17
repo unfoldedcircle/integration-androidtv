@@ -1379,10 +1379,9 @@ impl Machine {
     }
 
     /// The delay after `failed` failures in a row: the SDK's policy with a sample of the jitter
-    /// source. A sample that is not a number counts as `0.0`; the SDK's `delay` would panic on it.
+    /// source. The SDK takes a sample that is not a number as no jitter (integration-rust-sdk#178).
     fn delay(&mut self, failed: u32) -> Duration {
         let sample = (self.jitter)();
-        let sample = if sample.is_nan() { 0.0 } else { sample };
         self.policy.delay(failed, sample)
     }
 
@@ -1985,8 +1984,8 @@ mod tests {
         );
     }
 
-    /// A jitter source that yields no number gives the undisturbed delays: the SDK's policy
-    /// would panic on it (change sdk-update, design D2).
+    /// A jitter source that yields no number gives the undisturbed delays: the SDK takes it as no
+    /// jitter since integration-rust-sdk#178; the driver's own guard was removed with that pin.
     #[test]
     fn a_jitter_that_is_not_a_number_counts_as_none() {
         let mut tv = Tv::with_jitter(target(), f64::NAN);

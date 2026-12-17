@@ -246,6 +246,7 @@ Every phase ends with these passing:
     (captured at `trace`).
 
 - [ ] 7.3 When integration-rust-sdk#180 is released: move the SDK pin to that revision (with
+  *(2026-12-17)* The SDK pin moved to `a27ce7a` (integration-rust-sdk#181 closes #180, 2026-12-17); what remains is the check below.
   the checks of the SDK's changes since the pin, as the change `sdk-update` did), and check a
   Plex image. Verify:
   - a test in `tests/cast.rs`: a Plex transcode address with `width=1920&height=1080` is
