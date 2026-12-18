@@ -38,9 +38,9 @@ use crate::tls::TlsInfo;
 use crate::{Error, Identity, tls};
 
 pub use crate::core::session::{
-    CONNECT_TIMEOUT, DeviceInfo, Event, Features, FieldText, IDLE_TIMEOUT, IME_MASK_ACTION,
-    Options, PLACEHOLDER_PACKAGE, START_SETTLE, TextField, TvError, Volume, VolumeAdjustment,
-    VolumeControl, codec_name, text_len,
+    AppLaunch, CONNECT_TIMEOUT, DeviceInfo, Event, Features, FieldText, IDLE_TIMEOUT,
+    IME_MASK_ACTION, Options, PLACEHOLDER_PACKAGE, START_SETTLE, TextField, TvError, Volume,
+    VolumeAdjustment, VolumeControl, codec_name, text_len,
 };
 pub use crate::core::voice::DEFAULT_START_TIMEOUT as VOICE_START_TIMEOUT;
 pub use crate::core::voice::{RawConfig, VoiceConfig, VoiceEvent, VoiceStart, VoiceTrigger};
@@ -155,6 +155,20 @@ impl Requests {
     /// [`Error::Lost`] if the session has ended.
     pub async fn launch_app(&self, app: &str) -> Result<(), Error> {
         self.request(Request::LaunchApp(app.to_owned()))
+            .await
+            .map(|_| ())
+    }
+
+    /// Asks the TV to open an app by a link with the request's other fields (design D21): the
+    /// app to open it in, its Play Store page when that app is missing, and the start of
+    /// playback. The link follows the rule of [`Requests::launch_app`]; what `launch` does not ask
+    /// for is left out. The TV does not answer.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Lost`] if the session has ended.
+    pub async fn launch_app_with(&self, launch: AppLaunch) -> Result<(), Error> {
+        self.request(Request::LaunchAppWith(launch))
             .await
             .map(|_| ())
     }
@@ -436,6 +450,16 @@ impl Session {
     /// [`Error::Lost`] if the session has ended.
     pub async fn launch_app(&self, app: &str) -> Result<(), Error> {
         self.requests.launch_app(app).await
+    }
+
+    /// Asks the TV to open an app by a link with the request's other fields; see
+    /// [`Requests::launch_app_with`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Requests::launch_app_with`].
+    pub async fn launch_app_with(&self, launch: AppLaunch) -> Result<(), Error> {
+        self.requests.launch_app_with(launch).await
     }
 
     /// Starts a voice session in the default way (design D6): sends the search key, waits up to

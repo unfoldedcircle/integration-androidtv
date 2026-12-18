@@ -535,6 +535,46 @@ pub enum Report {
 /// Number of a request, chosen by the layer, to match the [`Output::Result`] to it.
 pub type RequestId = u64;
 
+/// An app link with the other fields of the TV's "app link launch request" (design D21). What is
+/// not asked for (`None`, `false`) is left out of the message, not sent as empty or false.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppLaunch {
+    /// The link, or a package identifier, sent as [`app_link`] makes it (design D9).
+    pub link: String,
+    /// The app to open the link in (`package_name`). The TV ignores it when that app is not
+    /// installed, unless [`AppLaunch::redirect_to_play_store`] is set.
+    pub package: Option<String>,
+    /// When [`AppLaunch::package`] is not installed, the TV opens its Play Store page instead
+    /// (`redirect_to_play_store`); without it nothing happens then. Means nothing without a
+    /// package.
+    pub redirect_to_play_store: bool,
+    /// Passed to the app as `android.intent.extra.START_PLAYBACK` (`start_playback`): the app
+    /// may start playing what the link names.
+    pub start_playback: bool,
+}
+
+impl AppLaunch {
+    /// A launch of `link` (a link or a package identifier) without the other fields: what
+    /// [`Request::LaunchApp`] sends.
+    #[must_use]
+    pub fn new(link: impl Into<String>) -> Self {
+        Self {
+            link: link.into(),
+            ..Self::default()
+        }
+    }
+
+    /// The message: the link as [`app_link`] makes it, and only the fields asked for.
+    fn message(&self) -> RemoteAppLinkLaunchRequest {
+        RemoteAppLinkLaunchRequest {
+            app_link: Some(app_link(&self.link)),
+            package_name: self.package.clone(),
+            redirect_to_play_store: self.redirect_to_play_store.then_some(true),
+            start_playback: self.start_playback.then_some(true),
+        }
+    }
+}
+
 /// A request of the caller.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Request {
@@ -547,6 +587,9 @@ pub enum Request {
     },
     /// Opens an app by a link, or by a package identifier (design D9, see [`app_link`]).
     LaunchApp(String),
+    /// Opens an app by a link with the request's other fields (design D21): the app to open it
+    /// in, the Play Store page when that app is missing, and the start of playback.
+    LaunchAppWith(AppLaunch),
     /// Starts a voice session. With a key it is answered with the session identifier once the
     /// TV asked for the session, or with [`Error::RequestTimedOut`] when it did not in time;
     /// push-to-talk is answered with its negative identifier at once.
@@ -607,6 +650,7 @@ impl fmt::Debug for Request {
                 .field("direction", direction)
                 .finish(),
             Self::LaunchApp(link) => f.debug_tuple("LaunchApp").field(link).finish(),
+            Self::LaunchAppWith(launch) => f.debug_tuple("LaunchAppWith").field(launch).finish(),
             Self::StartVoice(start) => f.debug_tuple("StartVoice").field(start).finish(),
             Self::VoiceAudio { session, audio } => f
                 .debug_struct("VoiceAudio")
@@ -1282,6 +1326,11 @@ impl SessionMachine {
                     app_link: Some(app_link(&link)),
                     ..Default::default()
                 });
+                self.send("app_link_launch_request", msg, now, out);
+                Ok(Reply::Sent)
+            }
+            Request::LaunchAppWith(launch) => {
+                let msg = ToTv::RemoteAppLinkLaunchRequest(launch.message());
                 self.send("app_link_launch_request", msg, now, out);
                 Ok(Reply::Sent)
             }
@@ -3402,6 +3451,142 @@ mod tests {
             assert_eq!(app_link("a_b:x"), "market://launch?id=a_b:x");
             assert_eq!(app_link(""), "market://launch?id=");
         }
+
+        /// The request `launch` makes, as sent.
+        fn launched(launch: AppLaunch) -> (Vec<Output>, RemoteAppLinkLaunchRequest) {
+            let now = t0();
+            let mut m = ready(now);
+            let out = request(&mut m, 1, Request::LaunchAppWith(launch), now);
+            let [msg] = sent(&out).try_into().expect("one message");
+            let sent = msg.remote_app_link_launch_request().expect("app link");
+            (out, sent)
+        }
+
+        /// Design D21: only the fields asked for are sent, the link as D9 makes it.
+        #[test]
+        fn the_full_request_sends_only_the_fields_asked_for() {
+            let yt = "https://www.youtube.com/watch?v=abc";
+            let pkg = "com.google.android.youtube.tv";
+            let cases = [
+                (
+                    AppLaunch::new(yt),
+                    RemoteAppLinkLaunchRequest {
+                        app_link: Some(yt.into()),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    AppLaunch {
+                        package: Some(pkg.into()),
+                        ..AppLaunch::new(yt)
+                    },
+                    RemoteAppLinkLaunchRequest {
+                        app_link: Some(yt.into()),
+                        package_name: Some(pkg.into()),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    AppLaunch {
+                        start_playback: true,
+                        ..AppLaunch::new(yt)
+                    },
+                    RemoteAppLinkLaunchRequest {
+                        app_link: Some(yt.into()),
+                        start_playback: Some(true),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    AppLaunch {
+                        package: Some(pkg.into()),
+                        redirect_to_play_store: true,
+                        start_playback: true,
+                        link: pkg.into(),
+                    },
+                    RemoteAppLinkLaunchRequest {
+                        app_link: Some(format!("market://launch?id={pkg}")),
+                        package_name: Some(pkg.into()),
+                        redirect_to_play_store: Some(true),
+                        start_playback: Some(true),
+                    },
+                ),
+            ];
+            for (launch, expected) in cases {
+                let (out, sent) = launched(launch.clone());
+                assert_eq!(sent, expected, "{launch:?}");
+                assert!(
+                    matches!(results(out).as_slice(), [(1, Ok(Reply::Sent))]),
+                    "{launch:?}"
+                );
+            }
+        }
+
+        /// The frame of the full request: field 90 of the client's message with the four fields
+        /// in order, the flags as varint 1; a flag not asked for has no bytes at all.
+        #[test]
+        fn the_full_request_has_the_bytes_of_the_definition() {
+            let now = t0();
+            let mut m = ready(now);
+            let launch = AppLaunch {
+                link: "a:b".into(),
+                package: Some("p.q".into()),
+                redirect_to_play_store: true,
+                start_playback: true,
+            };
+            let out = request(&mut m, 1, Request::LaunchAppWith(launch), now);
+            let Some(Output::Send { frame, kind }) = out.first() else {
+                panic!("sent: {out:?}");
+            };
+            assert_eq!(*kind, "app_link_launch_request");
+            #[rustfmt::skip]
+            let inner = [
+                0x0a, 3, b'a', b':', b'b',  // 1 app_link
+                0x12, 3, b'p', b'.', b'q',  // 2 package_name
+                0x18, 1,                    // 3 redirect_to_play_store
+                0x20, 1,                    // 4 start_playback
+            ];
+            let mut expected = vec![17, 0xd2, 0x05, 14]; // length, field 90, its length
+            expected.extend_from_slice(&inner);
+            assert_eq!(frame.as_ref(), expected.as_slice());
+
+            let mut m = ready(now);
+            let out = request(
+                &mut m,
+                1,
+                Request::LaunchAppWith(AppLaunch::new("a:b")),
+                now,
+            );
+            let Some(Output::Send { frame, .. }) = out.first() else {
+                panic!("sent: {out:?}");
+            };
+            assert_eq!(
+                frame.as_ref(),
+                [8, 0xd2, 0x05, 5, 0x0a, 3, b'a', b':', b'b']
+            );
+        }
+
+        /// A launch without the other fields is byte for byte what `LaunchApp` sends.
+        #[test]
+        fn a_launch_without_options_is_the_plain_request() {
+            for source in ["org.xbmc.kodi", "netflix://", "https://www.youtube.com", ""] {
+                let now = t0();
+                let mut plain = ready(now);
+                let mut full = ready(now);
+                let a = request(&mut plain, 1, Request::LaunchApp(source.into()), now);
+                let b = request(
+                    &mut full,
+                    1,
+                    Request::LaunchAppWith(AppLaunch::new(source)),
+                    now,
+                );
+                let frame = |out: &[Output]| match out.first() {
+                    Some(Output::Send { frame, .. }) => frame.clone(),
+                    other => panic!("sent: {other:?}"),
+                };
+                assert_eq!(frame(&a), frame(&b), "{source}");
+            }
+        }
     }
 
     // --- 4.5: voice, ported from test_remote.py and test_voice_stream.py ------------------
@@ -4021,6 +4206,20 @@ mod tests {
                     direction: Direction::try_from(direction).unwrap_or(Direction::Short),
                 }),
                 1 => ".{0,20}".prop_map(Request::LaunchApp),
+                1 => (
+                    ".{0,20}",
+                    proptest::option::of(".{0,10}"),
+                    any::<bool>(),
+                    any::<bool>(),
+                )
+                    .prop_map(|(link, package, redirect_to_play_store, start_playback)| {
+                        Request::LaunchAppWith(AppLaunch {
+                            link,
+                            package,
+                            redirect_to_play_store,
+                            start_playback,
+                        })
+                    }),
                 3 => (0..5_000u64, config(), any::<bool>()).prop_map(|(ms, config, ptt)| {
                     Request::StartVoice(VoiceStart {
                         trigger: if ptt {

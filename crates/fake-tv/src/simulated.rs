@@ -141,6 +141,8 @@ pub struct Record {
     pub keys: Vec<KeyPress>,
     /// App links received, in order.
     pub app_links: Vec<String>,
+    /// The app link launch requests received, with all their fields, in order.
+    pub app_launches: Vec<AppLaunchRequest>,
     /// TLS connections the pairing port accepted.
     pub pairing_connections: usize,
     /// Pairing requests the pairing port received: a client started a pairing.
@@ -176,6 +178,19 @@ pub struct Record {
     /// What the clients typed blind (batch edits for the editor 0, input-method `DEL`) while no
     /// field had the focus.
     pub typed_blind: String,
+}
+
+/// An "app link launch request" of the client, as it was sent: `None` is a field left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppLaunchRequest {
+    /// The link (`app_link`).
+    pub app_link: Option<String>,
+    /// The app to open the link in (`package_name`).
+    pub package_name: Option<String>,
+    /// Whether to open the Play Store page of a package that is not installed.
+    pub redirect_to_play_store: Option<bool>,
+    /// Whether the app is to start playback (`android.intent.extra.START_PLAYBACK`).
+    pub start_playback: Option<bool>,
 }
 
 /// A volume request of the client, as it was sent: `None` is a field left out.
@@ -1352,9 +1367,15 @@ fn record(shared: &Shared, message: &ClientMessage) {
             });
         }
         Some(FromClient::RemoteAppLinkLaunchRequest(link)) => {
-            shared
-                .record
-                .send_modify(|r| r.app_links.push(link.app_link.clone().unwrap_or_default()));
+            shared.record.send_modify(|r| {
+                r.app_links.push(link.app_link.clone().unwrap_or_default());
+                r.app_launches.push(AppLaunchRequest {
+                    app_link: link.app_link.clone(),
+                    package_name: link.package_name.clone(),
+                    redirect_to_play_store: link.redirect_to_play_store,
+                    start_playback: link.start_playback,
+                });
+            });
         }
         _ => {}
     }

@@ -92,7 +92,9 @@ shorter one filled with zeros to 8192. Audio SHALL NOT be logged.
 
 The client SHALL ask the TV to open an app with an "app link launch request". A link that starts
 with a URI scheme SHALL be sent unchanged. A package identifier, which has no scheme, SHALL be
-sent as `market://launch?id=` followed by the identifier. The TV does not answer the request.
+sent as `market://launch?id=` followed by the identifier. On request the client SHALL also send
+the app to open the link in, the Play Store redirect and the start of playback; a field not asked
+for SHALL be left out. The TV does not answer the request.
 
 #### Scenario: Link
 
@@ -108,6 +110,11 @@ sent as `market://launch?id=` followed by the identifier. The TV does not answer
 
 - **WHEN** the link `market://launch?id=org.xbmc.kodi` is sent
 - **THEN** an "app link launch request" with `market://launch?id=org.xbmc.kodi` is sent, without a second prefix
+
+#### Scenario: Link with the other fields
+
+- **WHEN** the link `https://www.youtube.com/watch?v=abc` is sent with the app `com.google.android.youtube.tv` and the start of playback
+- **THEN** an "app link launch request" with that link, `package_name` `com.google.android.youtube.tv` and `start_playback` true is sent, without `redirect_to_play_store`
 
 ### Requirement: A TV that rejects the identity is told apart
 

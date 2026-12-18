@@ -41,7 +41,7 @@ atv-probe connect 192.168.1.20     # what the TV supports; watches power, app an
 atv-probe key 192.168.1.20 HOME    # send a key press
 atv-probe key 192.168.1.20 DPAD_CENTER --long          # a long press of 0.8 s
 atv-probe key 192.168.1.20 VOLUME_DOWN --hold 3000     # a long press of 3 s; see below
-atv-probe app 192.168.1.20 com.google.android.youtube.tv
+atv-probe app 192.168.1.20 com.google.android.youtube.tv   # open an app; see below
 atv-probe volume 192.168.1.20      # the volume and the output device the TV reports; see below
 atv-probe keys 192.168.1.20        # send what you type as key presses until Ctrl+C; see below
 atv-probe text 192.168.1.20 "big buck bunny" --submit   # type into the focused text field; see below
@@ -357,6 +357,67 @@ speakers, a soundbar or receiver over HDMI ARC or eARC, an AV receiver controlle
    changed, and the line the probe printed after each;
 3. `--watch 30` while changing the volume with the TV's own remote: which lines appear.
 
+### App launch
+
+`app` opens an app by a package identifier or a link, prints exactly what it sent, and then for a
+few seconds the app the TV reports in the foreground, with every change, so that you see which app
+opened. A package identifier is sent as the link `market://launch?id=<identifier>`, as the driver
+does; a link with a scheme (`https://`, `netflix://`, `market://`) is sent unchanged.
+
+The request of the protocol has three more fields that the driver does not send yet; the options
+set them, to find out what they do on a TV:
+
+- `--package <PACKAGE>`: open the link in this app. The TV ignores it when the app is not
+  installed.
+- `--play-store` (needs `--package`): when that app is not installed, open its Play Store page
+  instead; otherwise nothing happens.
+- `--start-playback`: ask the app to start playing what the link names.
+- `--dpad-up`: send a short `DPAD_UP` press right before the link, for example to wake the TV or
+  dismiss the screensaver.
+- `--as-google`: all of the above, as Google's own remote app sends it: the package is the app
+  itself when you give a package identifier (a link needs `--package`), both flags set, the
+  `DPAD_UP` press first.
+- `--wait <s>`: how long to print the app the TV reports, 5 s by default, 0 to end at once.
+
+```shell
+# a YouTube video, as the driver sends it, then in the YouTube app with playback
+atv-probe app 192.168.1.20 "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+atv-probe app 192.168.1.20 "https://www.youtube.com/watch?v=aqz-KE-bpKQ" \
+    --package com.google.android.youtube.tv --start-playback
+# an app by its identifier, as Google's remote app opens it
+atv-probe app 192.168.1.20 com.netflix.ninja --as-google
+# an app that is not installed: its Play Store page?
+atv-probe app 192.168.1.20 org.videolan.vlc --package org.videolan.vlc --play-store
+```
+
+```text
+app before: com.google.android.apps.tv.launcherx
+→ DPAD_UP (short press)
+→ app link launch request
+    app_link                "market://launch?id=com.netflix.ninja"
+    package_name            "com.netflix.ninja"
+    redirect_to_play_store  true
+    start_playback          true
+waiting 5 s for the app the TV reports …
+[   0.9 s] ← app com.netflix.ninja
+app after 5 s: com.netflix.ninja
+```
+
+`not sent` means the field was left out of the request. The TV does not answer the request: the
+app lines are all there is. When the app that opens is already in the foreground, no change is
+reported.
+
+#### What to report
+
+With the make, model and Android version of the TV, for each of the examples above (choose an app
+that is not installed for the last one):
+
+1. the lines the probe printed;
+2. which app opened, and on which screen (the video, the app's start screen, the Play Store);
+3. whether playback started by itself, with and without `--start-playback`;
+4. what `--play-store` did for an app that is not installed, and what happened without it;
+5. with the TV's screensaver running: whether the link opens with and without `--dpad-up`.
+
 ### Google Cast
 
 `cast` connects to the Google Cast receiver of the device (port 8009) the way the driver does:
@@ -459,7 +520,7 @@ a device prints its own values.
 
 Please send the output of `tls` and `connect` (and of `cast` for a Google TV or a device with
 Chromecast built-in, of the `voice` runs above for voice, of the `volume` runs above for the
-volume, and of the text input runs above), with the make and model of the TV
+volume, of the text input runs above, and of the app launch runs above), with the make and model of the TV
 and its Android version. If a command fails, its error output is the interesting part.
 
 ## Optional: testing an identity of the Python driver

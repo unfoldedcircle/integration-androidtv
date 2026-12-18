@@ -9,14 +9,14 @@ use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::pairing::Pairing;
 use androidtv_remote::proto::remote::RemoteKeyCode;
 use androidtv_remote::session::{
-    Event, Features, FieldText, Options, Session, TextField, TextInput, VoiceConfig, VoiceEvent,
-    VoiceStart, VoiceTrigger, Volume, VolumeAdjustment, VolumeControl,
+    AppLaunch, Event, Features, FieldText, Options, Session, TextField, TextInput, VoiceConfig,
+    VoiceEvent, VoiceStart, VoiceTrigger, Volume, VolumeAdjustment, VolumeControl,
 };
 use androidtv_remote::{DeviceCertificate, Error, ErrorKind, Identity, tls};
 use bytes::Bytes;
 use fake_tv::{
-    ASSISTANT_PACKAGE, BatchEdit, FakeTv, KeyPress, PairingMode, RECORDER_PACKAGE, Rejection,
-    SimulatedTv, TextEdit, TvConfig, VoiceBegin, VolumeRequest,
+    ASSISTANT_PACKAGE, AppLaunchRequest, BatchEdit, FakeTv, KeyPress, PairingMode,
+    RECORDER_PACKAGE, Rejection, SimulatedTv, TextEdit, TvConfig, VoiceBegin, VolumeRequest,
 };
 use tokio::sync::broadcast;
 
@@ -86,6 +86,44 @@ async fn keys_and_app_links_are_recorded_in_order() {
         ]
     );
     assert_eq!(record.app_links, vec!["market://launch?id=com.example.app"]);
+}
+
+#[tokio::test]
+async fn the_full_app_link_request_is_recorded_with_every_field() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let session = connect(&tv, &identity()).await.expect("connects");
+    session.launch_app("netflix://").await.expect("sent");
+    session
+        .launch_app_with(AppLaunch {
+            link: "com.example.app".into(),
+            package: Some("com.example.app".into()),
+            redirect_to_play_store: true,
+            start_playback: true,
+        })
+        .await
+        .expect("sent");
+    let record = tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.app_launches.len() == 2))
+        .await
+        .expect("recorded");
+    assert_eq!(
+        record.app_launches,
+        [
+            AppLaunchRequest {
+                app_link: Some("netflix://".into()),
+                ..AppLaunchRequest::default()
+            },
+            AppLaunchRequest {
+                app_link: Some("market://launch?id=com.example.app".into()),
+                package_name: Some("com.example.app".into()),
+                redirect_to_play_store: Some(true),
+                start_playback: Some(true),
+            },
+        ]
+    );
+    assert_eq!(
+        record.app_links,
+        ["netflix://", "market://launch?id=com.example.app"]
+    );
 }
 
 #[tokio::test]
