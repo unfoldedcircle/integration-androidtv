@@ -508,3 +508,42 @@ default or a profile:
 - Whether 2 s is enough for the TV's request on SHIELD at the first press (D-VA-2, #133) once the
   settle time is kept (V.2).
 - Whether any device needs a settle time over 100 ms (V.3), then its profile gets `settle_ms`.
+
+## Deviations found while implementing
+
+Recorded with task 8.3. None changes what a user, a Remote or a TV observes, so the spec deltas
+stay as they are.
+
+- **The voice command (D4, D5):** `Command::Voice { start, ticket }` instead of
+  `Command::Voice(VoiceStart)`. `DeviceCommands::voice(start)` gives the command a ticket and
+  queues it with a one-shot sender for the link; the task keeps the senders by ticket while the
+  start waits in the sequencer and hands the `VoiceLink` over before it answers the command, so a
+  `voice` call returns the link or the error of the start. The sequencer hands the start over as
+  a step like an app link (route: the remote connection).
+- **The link (D5):** `VoiceLink` has `session()`, `send(audio)`, `ended()` (cancel-safe; a later
+  call returns the same end) and `finish()`. Its audio goes through the connection's
+  `TvRequests`, type-erased behind `VoiceAudio`, so that the scripted network of the task tests
+  carries it too. An end the TV reports before the task registered the link is kept with the
+  connection and reported when the link is registered.
+- **Where the rejection is remembered (D2):** the task reports a rejected push-to-talk to the view
+  (`TvView::push_to_talk_rejected`, a new method with an empty default) and logs the warning
+  naming the TV; the media player's view keeps it with what the connection granted (D6) until the
+  connection ends, and the handler reads both from the same `watch`. So the memory still lasts one
+  connection, without a second copy in the task.
+- **The profiles for the task (D9, D11):** `DeviceHooks::profiles()` (default: the built-in
+  default profile) gives the registry the device profiles of the hooks, and
+  `DeviceTask::with_profiles` hands them to each task; `Devices::start` keeps its signature. The
+  options of an attempt are built from the stored TV at each `Connect`.
+- **A changed option "voice" (D9):** the machine's `Target` carries the option and the stored
+  push-to-talk support. A changed option replaces a ready session like a new identity, and a
+  running attempt is stopped and started again.
+- **The entity's name (D10):** there was no catalog text for "Voice Command" yet; the key
+  `entity.voice` (`{name} Voice Command`) is added to all 15 catalogs, the English one as the
+  Python driver named the entity.
+- **The timing tests (D6, D8):** the 2 s of a TV that does not ask and the 3 s without a
+  connection are measured in real time against the simulated TV over TLS, with a margin, rather
+  than with paused time, which does not fit the TLS connection of the simulated TV. The task tests
+  with the scripted network use paused time where they need it.
+- **The scripted network (D4):** it grants voice and push-to-talk as asked for, push-to-talk only
+  where the test lets the TVs offer it, and can hold a TV's request for the session after the key,
+  so that a key queued behind a start is seen waiting.
