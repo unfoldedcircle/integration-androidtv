@@ -49,13 +49,12 @@ fn print_tls(port: u16, info: &TlsInfo) {
 fn print_state(state: &State) {
     let volume = state.volume.as_ref().map_or_else(
         || "unknown".to_owned(),
-        |v| {
-            format!(
-                "{}/{}{}",
-                v.level,
-                v.max,
-                if v.muted { " muted" } else { "" }
-            )
+        |v| match (v.level, v.max) {
+            (Some(level), Some(max)) => format!(
+                "{level}/{max}{}",
+                if v.muted == Some(true) { " muted" } else { "" }
+            ),
+            _ => format!("no level ({} control)", v.control),
         },
     );
     let app = if state.current_app.is_empty() {

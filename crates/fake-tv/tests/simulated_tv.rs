@@ -104,9 +104,9 @@ async fn power_app_and_volume_are_reported_to_the_session() {
     .expect("open");
 
     let volume = Volume {
-        level: 7,
-        max: 100,
-        muted: true,
+        level: Some(7),
+        max: Some(100),
+        muted: Some(true),
         ..speakers()
     };
     tv.set_volume(volume.clone());
@@ -675,10 +675,10 @@ async fn push_to_talk_is_not_granted_by_a_tv_without_it() {
 /// The TV's own speakers at 10 of 0 to 15, variable.
 fn speakers() -> Volume {
     Volume {
-        level: 10,
-        max: 15,
-        muted: false,
-        min: 0,
+        level: Some(10),
+        max: Some(15),
+        muted: Some(false),
+        min: Some(0),
         control: VolumeControl::Variable,
         device_id: Some(4),
         device_type: 2,
@@ -716,16 +716,16 @@ async fn a_volume_level_and_mute_set_by_the_client_are_applied_and_reported() {
     volume_where(&session, |_| true).await;
 
     session.set_volume(Some(3), None).await.expect("sent");
-    let volume = volume_where(&session, |v| v.level == 3).await;
-    assert!(!volume.muted);
+    let volume = volume_where(&session, |v| v.level == Some(3)).await;
+    assert_eq!(volume.muted, Some(false));
     session.set_volume(None, Some(true)).await.expect("sent");
-    let volume = volume_where(&session, |v| v.muted).await;
-    assert_eq!(volume.level, 3);
+    let volume = volume_where(&session, |v| v.muted == Some(true)).await;
+    assert_eq!(volume.level, Some(3));
     session
         .set_volume(Some(12), Some(false))
         .await
         .expect("sent");
-    volume_where(&session, |v| v.level == 12 && !v.muted).await;
+    volume_where(&session, |v| v.level == Some(12) && v.muted == Some(false)).await;
 
     assert_eq!(
         tv.record().volume_requests,
@@ -762,20 +762,20 @@ async fn volume_steps_and_mute_toggles_are_applied_and_reported() {
         .adjust_volume(VolumeAdjustment::Raise)
         .await
         .expect("sent");
-    volume_where(&session, |v| v.level == 11).await;
+    volume_where(&session, |v| v.level == Some(11)).await;
     for _ in 0..2 {
         requests
             .adjust_volume(VolumeAdjustment::Lower)
             .await
             .expect("sent");
     }
-    volume_where(&session, |v| v.level == 9).await;
+    volume_where(&session, |v| v.level == Some(9)).await;
     requests
         .adjust_volume(VolumeAdjustment::ToggleMute)
         .await
         .expect("sent");
-    let volume = volume_where(&session, |v| v.muted).await;
-    assert_eq!(volume.level, 9);
+    let volume = volume_where(&session, |v| v.muted == Some(true)).await;
+    assert_eq!(volume.level, Some(9));
     let adjustments: Vec<i32> = tv
         .record()
         .volume_requests
@@ -798,8 +798,8 @@ async fn after_the_output_device_changed_requests_name_the_new_one() {
     let session = connect(&tv, &identity()).await.expect("connects");
     volume_where(&session, |_| true).await;
     let receiver = Volume {
-        level: 20,
-        max: 100,
+        level: Some(20),
+        max: Some(100),
         device_id: Some(9),
         device_type: 10,
         device_name: "AV receiver".to_owned(),
@@ -809,7 +809,7 @@ async fn after_the_output_device_changed_requests_name_the_new_one() {
     volume_where(&session, |v| v.device_id == Some(9)).await;
 
     session.set_volume(Some(30), None).await.expect("sent");
-    volume_where(&session, |v| v.level == 30).await;
+    volume_where(&session, |v| v.level == Some(30)).await;
     assert_eq!(
         tv.record().volume_requests,
         [VolumeRequest::Set {
@@ -834,7 +834,7 @@ async fn volume_requests_before_the_tv_reported_its_volume_are_refused() {
     tv.set_volume(speakers());
     volume_where(&session, |_| true).await;
     session.set_volume(Some(1), None).await.expect("sent");
-    volume_where(&session, |v| v.level == 1).await;
+    volume_where(&session, |v| v.level == Some(1)).await;
 }
 
 #[tokio::test]

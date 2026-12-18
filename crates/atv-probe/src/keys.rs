@@ -395,14 +395,20 @@ fn changes(before: &State, now: &State) -> Vec<String> {
     lines
 }
 
+/// The volume in one line; the TV sends no level, range or mute state for an output device
+/// without a variable volume.
 fn volume_text(volume: &Volume) -> String {
-    format!(
-        "volume {} (range {} to {}){}",
-        volume.level,
-        volume.min,
-        volume.max,
-        if volume.muted { ", muted" } else { "" }
-    )
+    let muted = if volume.muted == Some(true) {
+        ", muted"
+    } else {
+        ""
+    };
+    match (volume.level, volume.min, volume.max) {
+        (Some(level), Some(min), Some(max)) => {
+            format!("volume {level} (range {min} to {max}){muted}")
+        }
+        _ => format!("volume not reported ({} control){muted}", volume.control),
+    }
 }
 
 /// What the loop keeps about the TV's text input.
@@ -637,7 +643,7 @@ fn restore_on_panic() {
 
 #[cfg(test)]
 mod tests {
-    use androidtv_remote::session::Options;
+    use androidtv_remote::session::{Options, VolumeControl};
     use fake_tv::{KeyPress, SimulatedTv, TvConfig};
 
     use super::*;
@@ -988,9 +994,10 @@ mod tests {
         let before = State::default();
         let now = State {
             volume: Some(Volume {
-                level: 3,
-                max: 15,
-                muted: true,
+                level: Some(3),
+                min: Some(0),
+                max: Some(15),
+                muted: Some(true),
                 ..Volume::default()
             }),
             ..State::default()
@@ -1000,6 +1007,17 @@ mod tests {
             ["← volume 3 (range 0 to 15), muted"]
         );
         assert!(changes(&now, &now).is_empty());
+        let receiver = State {
+            volume: Some(Volume {
+                control: VolumeControl::Incremental,
+                ..Volume::default()
+            }),
+            ..State::default()
+        };
+        assert_eq!(
+            changes(&before, &receiver),
+            ["← volume not reported (incremental control)"]
+        );
     }
 }
 
