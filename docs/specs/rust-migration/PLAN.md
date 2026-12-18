@@ -93,7 +93,7 @@ Mirror the SDK setup so both repos work the same way (research §3):
   file-disjoint tasks).
 - `openspec/schemas/spec-driven-with-adr/` copied from the SDK.
 - `docs/adr/` with `README.md` index and the SDK's ADR format.
-- CLI pinned like the SDK (`@fission-ai/openspec@2.3.0`, `tools/openspec-version.py`).
+- CLI pinned like the SDK (`@fission-ai/openspec@2.4.1`, `tools/openspec-version.py`).
   Note: the locally installed CLI is 1.14.1.
 - CI job: `openspec validate --changes --strict` and `--specs --strict`.
 - `AGENTS.md` with the workflow and the project boundaries.

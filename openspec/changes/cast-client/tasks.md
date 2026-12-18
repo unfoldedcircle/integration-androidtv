@@ -94,7 +94,7 @@ pull request. Until then nothing in this change is verified on a device.
 ## 9. Records
 
 - [x] 9.1 `CHANGELOG.md`: an entry under "Unreleased" for `atv-probe` 0.3.0 with the `cast` command (or, if phase 7 is dropped, no entry: the crate has no user-visible effect until M6b); verify the entry follows Keep a Changelog.
-- [ ] 9.2 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the device results of phase 8 in the pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
+- [ ] 9.2 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the device results of phase 8 in the pull request; verify `npx @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive` passes.
 
 ## Workflow follow-up
 

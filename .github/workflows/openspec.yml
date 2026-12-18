@@ -44,6 +44,6 @@ jobs:
       # The version is pinned, see openspec/README.md.
       - name: Validate the workflow schema, the open changes and the living specs
         run: |
-          npx --yes @fission-ai/openspec@2.3.0 schema validate spec-driven-with-adr
-          npx --yes @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive
-          npx --yes @fission-ai/openspec@2.3.0 validate --specs --strict --no-interactive
+          npx --yes @fission-ai/openspec@2.4.1 schema validate spec-driven-with-adr
+          npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive
+          npx --yes @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive

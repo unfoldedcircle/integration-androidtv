@@ -28,12 +28,12 @@ The setup is the same as in
 **Reading needs nothing** — it is all Markdown. **Authoring** needs Node 22.20+ and the CLI:
 
 ```shell
-npx @fission-ai/openspec@2.3.0 new change <slug>      # start a change (or /openspec-propose)
-npx @fission-ai/openspec@2.3.0 status --change <slug> # which artifacts are done
-npx @fission-ai/openspec@2.3.0 validate --changes --strict   # open changes, every check
-npx @fission-ai/openspec@2.3.0 validate --specs --strict     # living specs
-npx @fission-ai/openspec@2.3.0 archive <change>       # on completion (or /openspec-archive-change)
-npx @fission-ai/openspec@2.3.0 init --tools <tool> --scope project   # skills for your AI tool (untracked)
+npx @fission-ai/openspec@2.4.1 new change <slug>      # start a change (or /openspec-propose)
+npx @fission-ai/openspec@2.4.1 status --change <slug> # which artifacts are done
+npx @fission-ai/openspec@2.4.1 validate --changes --strict   # open changes, every check
+npx @fission-ai/openspec@2.4.1 validate --specs --strict     # living specs
+npx @fission-ai/openspec@2.4.1 archive <change>       # on completion (or /openspec-archive-change)
+npx @fission-ai/openspec@2.4.1 init --tools <tool> --scope project   # skills for your AI tool (untracked)
 ```
 
 New here? Start with [docs/workflow.md](../docs/workflow.md).
@@ -50,7 +50,7 @@ living specs with `--strict`.
 `schemas/spec-driven-with-adr/` is a copy, and the CLI reads the copy. Updating the CLI does not
 update the instructions and templates in it; only the validation follows the CLI.
 
-The CLI is pinned: every command in this repository names the same version, 2.3.0, the one
+The CLI is pinned: every command in this repository names the same version, 2.4.1, the one
 integration-rust-sdk pins. The "OpenSpec version" workflow checks on every pull request that all
 commands name the same version, and fails once a week while OpenSpec has a newer release
 (`python3 tools/openspec-version.py --latest` runs the same check locally).

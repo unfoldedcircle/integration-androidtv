@@ -68,7 +68,7 @@ or compares audio in a log line.
 
 - [x] 8.1 `CHANGELOG.md`: entries under "Unreleased": "Added" — the Rust preview offers the voice-assistant entity with 16 kHz audio streamed while speaking, the voice profiles "Push-to-talk" (where the TV offers it, preferred) and "Voice search", chosen on the Remote per activity or globally; "Changed" — voice commands are no longer marked as a preview in the setup, and the driver waits 100 ms instead of 200 ms after connecting before the first key (per device profile); verify the entries follow Keep a Changelog and name no file of the source tree.
 - [x] 8.2 `docs/specs/rust-migration/PLAN.md`: S5 answered (design D15), M5 row; verify by reading the diff.
-- [x] 8.3 Feed every deviation found while implementing, and the results of V, back into `design.md` and, where behaviour changed, into the spec deltas, in the same pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
+- [x] 8.3 Feed every deviation found while implementing, and the results of V, back into `design.md` and, where behaviour changed, into the spec deltas, in the same pull request; verify `npx @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive` passes.
 
 ## V. Device checks
 

@@ -91,7 +91,7 @@ request. Until then nothing in this change is verified on a real TV.
 ## 9. Records
 
 - [x] 9.1 `CHANGELOG.md`: an entry under "Unreleased" for `atv-probe` 0.2.0 (voice command, the alert in the TLS report); verify the entry follows Keep a Changelog.
-- [x] 9.2 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the device results of phase 8 in the pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict` passes.
+- [x] 9.2 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the device results of phase 8 in the pull request; verify `npx @fission-ai/openspec@2.4.1 validate --changes --strict` passes.
 
 ## 10. Voice after the analysis of remote service 7.1 (2026-12-18)
 

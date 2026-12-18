@@ -241,7 +241,7 @@ not read line by line.
 rules), `openspec/schemas/spec-driven-with-adr/`, `openspec/specs/<capability>/spec.md`
 (23), `openspec/changes/archive/YYYY-MM-DD-<slug>/{proposal,design,adr,tasks}.md + specs/`,
 ADRs in `docs/adr/NNNN-slug.md` (immutable, supersede). CLI
-`@fission-ai/openspec@2.3.0` pinned by `tools/openspec-version.py`; CI validates
+`@fission-ai/openspec@2.4.1` pinned by `tools/openspec-version.py`; CI validates
 `--strict`. Skills `/openspec-propose`, `/openspec-apply-change`, `/openspec-archive-change`.
 `template/` ships **no** OpenSpec, AGENTS.md, deny.toml, lints or licence headers.
 

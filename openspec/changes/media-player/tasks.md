@@ -83,7 +83,7 @@ change has been verified on a device. This build is also the one M3a's device ch
 ## 10. Records
 
 - [x] 10.1 `CHANGELOG.md`: an entry under "Unreleased", "Added": the Rust preview offers a media-player entity for each TV, with the identifier of the Python driver, power, keys, volume keys, apps and inputs, the TV's state, app, volume and mute, and the source list from the start; "Known issues": Google Cast media information, volume and seek, app icons and the Android TV image come later, and a TV whose volume range disappears while connected keeps showing its last volume (the Integration API has no value for "no volume"); verify the entry follows Keep a Changelog and names no file of the source tree.
-- [ ] 10.2 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the results of phase 9 in the pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
+- [ ] 10.2 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the results of phase 9 in the pull request; verify `npx @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive` passes.
 
 ## Workflow follow-up
 

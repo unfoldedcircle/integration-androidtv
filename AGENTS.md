@@ -58,9 +58,9 @@ Non-trivial work is planned as an **OpenSpec change** under
 - **Durable decisions** become ADRs in [docs/adr/](docs/adr/README.md): amended in place until the
   first stable release of the rewrite, immutable after it. Anything
   narrower belongs in the change's `design.md`.
-- **Authoring needs Node 22.20+** and the pinned CLI (`npx @fission-ai/openspec@2.3.0`). The
+- **Authoring needs Node 22.20+** and the pinned CLI (`npx @fission-ai/openspec@2.4.1`). The
   OpenSpec skills for a coding agent are installed per developer
-  (`npx @fission-ai/openspec@2.3.0 init --tools <tool> --scope project`) and are not tracked.
+  (`npx @fission-ai/openspec@2.4.1 init --tools <tool> --scope project`) and are not tracked.
 
 `openspec/config.yaml` carries the project's conventions and the CLI injects them into every
 artifact.
