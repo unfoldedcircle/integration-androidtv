@@ -144,13 +144,15 @@ impl Options {
 /// What changed between two versions of a TV, for the followers of the store (design D11).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Changed {
-    /// The address or the identity: what a connection uses.
+    /// The address, the identity or the option "voice": what a connection uses or asks the TV
+    /// for (design D9 of the change voice-assistant).
     pub connection: bool,
     /// The mark "needs pairing".
     pub mark: bool,
     /// Manufacturer or model.
     pub device_info: bool,
-    /// The name or an option: what the entities show.
+    /// The name, an option or whether the TV offers push-to-talk: what the entities show
+    /// (design D17 of the change voice-assistant).
     pub entities: bool,
 }
 
@@ -173,6 +175,9 @@ pub struct Tv {
     address: String,
     manufacturer: String,
     model: String,
+    /// Whether the TV offers push-to-talk: device information, not an option (design D17 of the
+    /// change voice-assistant).
+    supports_push_to_talk: bool,
     needs_pairing: bool,
     options: Options,
     identity: Option<StoredIdentity>,
@@ -189,6 +194,7 @@ impl std::fmt::Debug for Tv {
             .field("address", &self.address)
             .field("manufacturer", &self.manufacturer)
             .field("model", &self.model)
+            .field("supports_push_to_talk", &self.supports_push_to_talk)
             .field("needs_pairing", &self.needs_pairing)
             .field("options", &self.options)
             .field("identity", &self.identity)
@@ -210,6 +216,7 @@ impl Tv {
             address: String::new(),
             manufacturer: String::new(),
             model: String::new(),
+            supports_push_to_talk: false,
             needs_pairing: false,
             options: Options::default(),
             identity: None,
@@ -247,6 +254,13 @@ impl Tv {
     #[must_use]
     pub fn model(&self) -> &str {
         &self.model
+    }
+
+    /// Whether the TV offers push-to-talk, as the driver learned it last; `false` until it is
+    /// known.
+    #[must_use]
+    pub fn supports_push_to_talk(&self) -> bool {
+        self.supports_push_to_talk
     }
 
     /// Whether the TV has to be paired again.
@@ -299,6 +313,11 @@ impl Tv {
         self.model = model.into();
     }
 
+    /// Sets whether the TV offers push-to-talk.
+    pub fn set_supports_push_to_talk(&mut self, supports: bool) {
+        self.supports_push_to_talk = supports;
+    }
+
     /// Sets or removes the mark "needs pairing".
     pub fn set_needs_pairing(&mut self, needs_pairing: bool) {
         self.needs_pairing = needs_pairing;
@@ -327,10 +346,14 @@ impl Tv {
     #[must_use]
     pub fn changed(&self, old: &Tv) -> Changed {
         Changed {
-            connection: self.address != old.address || self.identity != old.identity,
+            connection: self.address != old.address
+                || self.identity != old.identity
+                || self.options.voice != old.options.voice,
             mark: self.needs_pairing != old.needs_pairing,
             device_info: self.manufacturer != old.manufacturer || self.model != old.model,
-            entities: self.name != old.name || self.options != old.options,
+            entities: self.name != old.name
+                || self.options != old.options
+                || self.supports_push_to_talk != old.supports_push_to_talk,
         }
     }
 
@@ -338,8 +361,9 @@ impl Tv {
     /// `DeviceSetup::merge` of the SDK. `before` is the TV as the setup took it, `stored` as
     /// it is stored now, `edited` as the setup leaves it.
     ///
-    /// - Address, manufacturer, model: the setup's value where it changed it against
-    ///   `before`, else the stored one, which the running driver may have changed meanwhile.
+    /// - Address, manufacturer, model, push-to-talk support: the setup's value where it changed
+    ///   it against `before`, else the stored one, which the running driver may have changed
+    ///   meanwhile.
     /// - The mark: the setup's after a new pairing (another identity than the stored one),
     ///   else as the address.
     /// - Name, options, identity: the setup's.
@@ -360,6 +384,13 @@ impl Tv {
         let address = pick(|tv| &tv.address);
         let manufacturer = pick(|tv| &tv.manufacturer);
         let model = pick(|tv| &tv.model);
+        let supports_push_to_talk = if before
+            .is_some_and(|before| before.supports_push_to_talk != edited.supports_push_to_talk)
+        {
+            edited.supports_push_to_talk
+        } else {
+            stored.supports_push_to_talk
+        };
         let mark_by_setup = edited.identity != stored.identity
             || before.is_some_and(|before| before.needs_pairing != edited.needs_pairing);
         let needs_pairing = if mark_by_setup {
@@ -380,6 +411,7 @@ impl Tv {
             address,
             manufacturer,
             model,
+            supports_push_to_talk,
             needs_pairing,
             options: edited.options,
             identity: edited.identity,
@@ -509,6 +541,7 @@ mod member {
     pub const ADDRESS: &str = "address";
     pub const MANUFACTURER: &str = "manufacturer";
     pub const MODEL: &str = "model";
+    pub const SUPPORTS_PUSH_TO_TALK: &str = "supports_push_to_talk";
     pub const NEEDS_PAIRING: &str = "needs_pairing";
     pub const CAST_MEDIA_INFO: &str = "cast_media_info";
     pub const CAST_VOLUME: &str = "cast_volume";
@@ -528,6 +561,7 @@ struct StoredForm<'a> {
     address: &'a str,
     manufacturer: &'a str,
     model: &'a str,
+    supports_push_to_talk: bool,
     needs_pairing: bool,
     cast_media_info: bool,
     cast_volume: bool,
@@ -551,6 +585,7 @@ impl Serialize for Tv {
             address: &self.address,
             manufacturer: &self.manufacturer,
             model: &self.model,
+            supports_push_to_talk: self.supports_push_to_talk,
             needs_pairing: self.needs_pairing,
             cast_media_info: self.options.cast_media_info,
             cast_volume: self.options.cast_volume,
@@ -587,6 +622,7 @@ impl Tv {
         tv.address = take_text(object, member::ADDRESS).or(String::new());
         tv.manufacturer = take_text(object, member::MANUFACTURER).or(String::new());
         tv.model = take_text(object, member::MODEL).or(String::new());
+        tv.supports_push_to_talk = take_bool(object, member::SUPPORTS_PUSH_TO_TALK).or(false);
         tv.needs_pairing = take_bool(object, member::NEEDS_PAIRING).or(false);
         tv.options = Options {
             cast_media_info: take_bool(object, member::CAST_MEDIA_INFO).or(false),
@@ -652,6 +688,7 @@ mod tests {
             "address": "192.0.2.20",
             "manufacturer": "Google",
             "model": "Chromecast HD",
+            "supports_push_to_talk": true,
             "needs_pairing": true,
             "cast_media_info": true,
             "cast_volume": true,
@@ -673,6 +710,7 @@ mod tests {
         assert_eq!(tv.address(), "");
         assert_eq!(tv.manufacturer(), "");
         assert_eq!(tv.model(), "");
+        assert!(!tv.supports_push_to_talk());
         assert!(!tv.needs_pairing());
         assert_eq!(*tv.options(), Options::default());
         assert_eq!(tv.options().volume_step(), 10);
@@ -702,6 +740,7 @@ mod tests {
         let tv = read(full());
         assert_eq!(tv.name(), "Living room");
         assert!(tv.needs_pairing());
+        assert!(tv.supports_push_to_talk());
         assert_eq!(tv.options().volume_step(), 5);
         assert_eq!(tv.identity(), Some(&pkcs1()));
         assert_eq!(serde_json::to_value(&tv).expect("JSON"), full());
@@ -792,6 +831,51 @@ mod tests {
         assert_eq!(written["later_option"], true);
         let again = read(written);
         assert_eq!(again.options().long_press_ms(), 1500);
+    }
+
+    /// A record or a backup written before push-to-talk support was stored reads `false`; one
+    /// written with it keeps `true` (design D17 of the change voice-assistant).
+    #[test]
+    fn a_record_without_push_to_talk_support_reads_false() {
+        let tv = read(json!({ "id": "A", "voice": true, "model": "SHIELD" }));
+        assert!(!tv.supports_push_to_talk());
+        assert!(tv.options().voice);
+        let written = serde_json::to_value(&tv).expect("JSON");
+        assert_eq!(written["supports_push_to_talk"], false);
+        let mut tv = tv;
+        tv.set_supports_push_to_talk(true);
+        let again = read(serde_json::to_value(&tv).expect("JSON"));
+        assert!(again.supports_push_to_talk());
+        // A value of the wrong type reads `false`.
+        let tv = read(json!({ "id": "A", "supports_push_to_talk": "yes" }));
+        assert!(!tv.supports_push_to_talk());
+    }
+
+    /// An older record's unknown member stays next to the new member.
+    #[test]
+    fn push_to_talk_support_is_kept_next_to_an_unknown_member_of_an_older_record() {
+        let mut tv = read(json!({ "id": "A", "later_option": [1] }));
+        tv.set_supports_push_to_talk(true);
+        let written = serde_json::to_value(&tv).expect("JSON");
+        assert_eq!(written["supports_push_to_talk"], true);
+        assert_eq!(written["later_option"], json!([1]));
+        let again = read(written);
+        assert!(again.supports_push_to_talk());
+    }
+
+    #[test]
+    fn merge_keeps_the_stored_push_to_talk_support_unless_the_setup_changed_it() {
+        let before = tv(Some(&pkcs1()));
+        let mut stored = before.clone();
+        stored.set_supports_push_to_talk(true);
+        // Learned by the driver during a configure: kept.
+        let merged = Tv::merge(Some(&before), &stored, before.clone());
+        assert!(merged.supports_push_to_talk());
+        // Learned by the setup's reading after a pairing: the setup's.
+        let mut edited = stored.clone();
+        edited.set_supports_push_to_talk(false);
+        let merged = Tv::merge(Some(&stored), &stored, edited);
+        assert!(!merged.supports_push_to_talk());
     }
 
     #[test]
@@ -989,6 +1073,16 @@ mod tests {
         check(|tv| tv.options_mut().cast_media_info = true, entities);
         check(|tv| tv.options_mut().set_volume_step(3), entities);
         check(|tv| tv.options_mut().set_long_press_ms(1500), entities);
+        check(|tv| tv.set_supports_push_to_talk(true), entities);
+        // The option "voice" is asked of the TV when connecting, and shown by an entity.
+        check(
+            |tv| tv.options_mut().voice = true,
+            Changed {
+                connection: true,
+                entities: true,
+                ..Changed::default()
+            },
+        );
         assert!(!old.changed(&old).any());
     }
 }

@@ -263,6 +263,24 @@ impl TvStore {
         .await
     }
 
+    /// Stores whether the TV offers push-to-talk, as a connection learned it, whatever the stored
+    /// manufacturer (design D17 of the change voice-assistant). Returns whether it changed; the
+    /// same value writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] when the file cannot be written; the TV is then as it was.
+    pub async fn set_push_to_talk(&self, id: &str, supports: bool) -> Result<bool, ConfigError> {
+        self.update(id, |tv| {
+            if tv.supports_push_to_talk() == supports {
+                return false;
+            }
+            tv.set_supports_push_to_talk(supports);
+            true
+        })
+        .await
+    }
+
     /// Changes the TV in place as it is stored at that moment; `change` returns whether it
     /// changed anything. The SDK writes nothing when the list stays the same.
     async fn update(
