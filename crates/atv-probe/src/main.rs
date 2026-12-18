@@ -10,6 +10,7 @@ mod cast;
 mod commands;
 mod files;
 mod keys;
+mod text;
 mod voice;
 mod volume;
 mod wav;
@@ -99,10 +100,34 @@ enum Command {
         identity: IdentityFiles,
     },
     /// Send every key typed on the keyboard to a paired TV as a key press, until Ctrl+C or
-    /// Ctrl+D, and print what the TV reports meanwhile. Prints the key table at the start.
+    /// Ctrl+D, and print what the TV reports meanwhile. Prints the key table at the start. In a
+    /// text field of the TV, typed characters go through its input method (`--ime-mode`).
     Keys {
         /// Address or host name of the TV.
         host: String,
+        /// How characters reach the TV's text input: `text` sets the text of a focused field (or
+        /// types blind while only the keyboard is shown), `type` always types blind, `key` sends
+        /// input-method keys, `off` key presses. Ctrl+T switches while the command runs.
+        #[arg(long, value_enum, default_value_t = keys::ImeMode::Text)]
+        ime_mode: keys::ImeMode,
+        #[command(flatten)]
+        settle: Settle,
+        #[command(flatten)]
+        identity: IdentityFiles,
+    },
+    /// Set the text of the focused text field of a paired TV through its input method, and print
+    /// what the TV confirms. Waits for a field: open a search field on the TV first.
+    Text {
+        /// Address or host name of the TV.
+        host: String,
+        /// The text.
+        text: String,
+        /// Then run the field's action (for example search), or press Enter without one.
+        #[arg(long)]
+        submit: bool,
+        /// How long to wait for a focused text field, in seconds (1 to 600).
+        #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..=600))]
+        wait: u64,
         #[command(flatten)]
         settle: Settle,
         #[command(flatten)]
@@ -433,9 +458,26 @@ async fn main() -> ExitCode {
         } => commands::app(&host, &app, settle.duration(), &identity).await,
         Command::Keys {
             host,
+            ime_mode,
             settle,
             identity,
-        } => commands::keys(&host, settle.duration(), &identity).await,
+        } => commands::keys(&host, ime_mode, settle.duration(), &identity).await,
+        Command::Text {
+            host,
+            text,
+            submit,
+            wait,
+            settle,
+            identity,
+        } => {
+            let plan = text::Plan {
+                text,
+                submit,
+                wait: std::time::Duration::from_secs(wait),
+                confirm_wait: text::CONFIRM_WAIT,
+            };
+            commands::text(&host, &plan, settle.duration(), &identity).await
+        }
         Command::Volume {
             host,
             set,
@@ -564,10 +606,13 @@ mod tests {
         assert_eq!(settle.duration(), Duration::from_secs(5));
         let refused = key(&["--settle", "5001"]).expect_err("too long");
         assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
-        for command in ["connect", "app", "volume", "keys"] {
+        for command in ["connect", "app", "volume", "keys", "text"] {
             let mut args = vec!["atv-probe", command, "192.0.2.1"];
             if command == "app" {
                 args.push("com.example.app");
+            }
+            if command == "text" {
+                args.push("hello");
             }
             args.extend(["--settle", "750"]);
             assert!(Cli::try_parse_from(args).is_ok(), "{command}");
@@ -890,6 +935,60 @@ mod tests {
         }
         let toggles = volume_args(&["--adjust", "mute", "--times", "2"]).expect("parses");
         assert!(toggles.check().is_err());
+    }
+
+    #[test]
+    fn keys_types_into_text_fields_by_default_and_takes_each_mode() {
+        let mode = |args: &[&str]| {
+            let mut all = vec!["atv-probe", "keys", "192.0.2.1"];
+            all.extend_from_slice(args);
+            match Cli::try_parse_from(all).map(|cli| cli.command) {
+                Ok(Command::Keys { ime_mode, .. }) => Ok(ime_mode),
+                Ok(other) => panic!("not keys: {other:?}"),
+                Err(error) => Err(error.kind()),
+            }
+        };
+        assert_eq!(mode(&[]), Ok(keys::ImeMode::Text));
+        for (value, expected) in [
+            ("text", keys::ImeMode::Text),
+            ("type", keys::ImeMode::Type),
+            ("key", keys::ImeMode::Key),
+            ("off", keys::ImeMode::Off),
+        ] {
+            assert_eq!(mode(&["--ime-mode", value]), Ok(expected), "{value}");
+        }
+        assert_eq!(
+            mode(&["--ime-mode", "on"]),
+            Err(clap::error::ErrorKind::InvalidValue)
+        );
+    }
+
+    #[test]
+    fn text_waits_10_s_and_submits_on_request() {
+        let parse = |args: &[&str]| {
+            let mut all = vec!["atv-probe", "text", "192.0.2.1"];
+            all.extend_from_slice(args);
+            Cli::try_parse_from(all).map(|cli| cli.command)
+        };
+        let Ok(Command::Text {
+            text, submit, wait, ..
+        }) = parse(&["Café 😀"])
+        else {
+            panic!("parses");
+        };
+        assert_eq!((text.as_str(), submit, wait), ("Café 😀", false, 10));
+        let Ok(Command::Text { submit, wait, .. }) = parse(&["abc", "--submit", "--wait", "60"])
+        else {
+            panic!("parses");
+        };
+        assert_eq!((submit, wait), (true, 60));
+        for bad in [
+            &["abc", "--wait", "0"][..],
+            &["abc", "--wait", "601"][..],
+            &[][..],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

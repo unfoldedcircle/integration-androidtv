@@ -70,6 +70,20 @@ pub enum Error {
     #[error("invalid volume request: {0}")]
     InvalidVolumeRequest(&'static str),
 
+    /// The TV did not grant text input (the input-method feature) when the session was
+    /// negotiated, or it was not asked for.
+    #[error("the TV did not grant text input (IME) for this connection")]
+    ImeNotGranted,
+
+    /// No text field of the TV has the focus: a text request has nothing to edit.
+    #[error("no text field of the TV has the focus")]
+    NoTextField,
+
+    /// A text request that cannot be sent: the TV has not reported the field's text, or the
+    /// text is beyond the protocol.
+    #[error("invalid text request: {0}")]
+    InvalidTextRequest(&'static str),
+
     /// The TV did not answer a request in time; the session stays open.
     #[error("no answer from the TV within {0:?} while {1}")]
     RequestTimedOut(Duration, &'static str),
@@ -130,7 +144,8 @@ pub enum ErrorKind {
     /// The caller asked for something that cannot be done: an unknown key, a busy or missing
     /// voice session, voice, push-to-talk or volume not granted, an audio configuration the TV
     /// does not take, a volume request before the TV reported its volume or with nothing to set,
-    /// an identity that cannot be used.
+    /// a text request without text input granted, without a focused field or its text, an
+    /// identity that cannot be used.
     InvalidRequest,
     /// The TV did not answer a request in time; the session stays open.
     RequestTimedOut,
@@ -158,7 +173,10 @@ impl Error {
             | Self::InvalidVoiceConfig(_)
             | Self::VolumeNotGranted
             | Self::NoVolumeState
-            | Self::InvalidVolumeRequest(_) => ErrorKind::InvalidRequest,
+            | Self::InvalidVolumeRequest(_)
+            | Self::ImeNotGranted
+            | Self::NoTextField
+            | Self::InvalidTextRequest(_) => ErrorKind::InvalidRequest,
             Self::RequestTimedOut(..) => ErrorKind::RequestTimedOut,
         }
     }
@@ -254,6 +272,12 @@ mod tests {
             (Error::NoVolumeState, ErrorKind::InvalidRequest),
             (
                 Error::InvalidVolumeRequest("nothing to set"),
+                ErrorKind::InvalidRequest,
+            ),
+            (Error::ImeNotGranted, ErrorKind::InvalidRequest),
+            (Error::NoTextField, ErrorKind::InvalidRequest),
+            (
+                Error::InvalidTextRequest("the text is beyond the protocol"),
                 ErrorKind::InvalidRequest,
             ),
             (

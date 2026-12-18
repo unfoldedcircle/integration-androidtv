@@ -4,7 +4,8 @@
 // Names are descriptive: they say how the TV uses a field or, where the meaning is the same,
 // follow androidtvremote2. [?] marks what is not confirmed.
 //
-// Transport: TLS socket, every message prefixed with its length as a varint.
+// Transport: TLS on port 6466; some TVs also listen on 6465, a wake port for low power standby
+// (untested). Every message is prefixed with its length as a varint.
 //
 // The two directions are different messages that reuse the same numbers: 1, 2, 20, 21, 22,
 // 30, 31, 50, 60 and 70 differ. Send ClientMessage, parse incoming data as ServerMessage.
@@ -63,7 +64,8 @@ message ServerMessage {
     // androidtvremote2: remote_ime_show_request
     RemoteImeTextChanged remote_ime_text_changed = 22;
     RemoteImeSelection remote_ime_selection_changed = 23;
-    // Sent to clients that typed with key events when a key arrives from elsewhere.
+    // Sent to a client that typed for no known field (RemoteImeBatchEdit.editor_info_id 0)
+    // when a key arrives from elsewhere: the text on the TV may have changed.
     RemoteEmpty remote_ime_external_key_event = 24;
     RemoteImeCompletions remote_ime_completions = 29;
     RemoteVoiceSessionRequest remote_voice_begin = 30;
@@ -204,13 +206,23 @@ message RemoteMotionInject {
 // ---------------------------------------------------------------------------------------
 // Text input, needs IME
 // ---------------------------------------------------------------------------------------
+//
+// When IME is activated the TV sends the last RemoteImeStartInput it knows at once, and
+// RemoteImeVisibility if its keyboard is shown. RemoteImeKeyInject, RemoteImeBatchEdit and
+// RemoteImeShowRequest do nothing, without an error, while no input method is registered on
+// the TV, for example right after IME was activated.
 
-// Sends a key down + up through the input method, not through the input device.
+// Sends a key down + up through the input method, not through the input device. Also the way to
+// delete (KEYCODE_DEL, 67) after typing for no known field.
 message RemoteImeKeyInject {
   optional int32 key_code = 1;
 }
 
-// An input field got or lost the focus. Without focus only editor_info.package_name is set.
+// Sent when a text field gets or loses the focus, and when another app gets the input focus.
+// A text field the user can type in: editor_info.id set (not 0) and editor_info.input_type not 0.
+// Without a field only editor_info.package_name is set. The package
+// com.google.android.tv.remote.service is a placeholder (the TV's own keyboard app reports,
+// usually followed by RemoteImeVisibility show = false), not an app the user opened.
 message RemoteImeStartInput {
   optional RemoteEditorInfo editor_info = 1;
   optional RemoteExtractedText extracted_text = 2;
@@ -218,11 +230,18 @@ message RemoteImeStartInput {
 
 // android.view.inputmethod.EditorInfo
 message RemoteEditorInfo {
-  optional int32 id = 1;  // use as RemoteImeBatchEdit.editor_info_id
-  optional int32 input_type = 2;
+  // New for every focused field; unset or 0 = no text field. Use as
+  // RemoteImeBatchEdit.editor_info_id.
+  optional int32 id = 1;
+  optional int32 input_type = 2;  // android.text.InputType; 0 = no text field
+  // EditorInfo.imeOptions: & 0xFF the action of the enter key (2 go, 3 search, 4 send, 5 next,
+  // 6 done, 7 previous); 0x40000000 IME_FLAG_NO_ENTER_ACTION.
   optional int32 ime_options = 3;
   optional string private_ime_options = 4;
   optional string action_label = 5;
+  // The enter key's action: action_id if not 0, else ime_options & 0xFF. If that is 0 or 1, or
+  // ime_options has 0x40000000, the field has no action: send KEYCODE_ENTER (66) with
+  // RemoteKeyInject instead of an editor action.
   optional int32 action_id = 6;
   optional int32 initial_sel_start = 7 [default = -1];
   optional int32 initial_sel_end = 8 [default = -1];
@@ -242,21 +261,28 @@ message RemoteLocale {
   optional string variant = 3;
 }
 
-// android.view.inputmethod.ExtractedText
+// android.view.inputmethod.ExtractedText. The text of a password field is not reliable.
 message RemoteExtractedText {
-  optional int32 id = 1;  // use as RemoteImeBatchEdit.extracted_text_id
-  optional string text = 2;
+  // New for every version of the text (every field 20 and 22 from the TV); a counter without
+  // meaning, not consecutive. Use the latest as RemoteImeBatchEdit.extracted_text_id.
+  optional int32 id = 1;
+  optional string text = 2;  // always the complete text
   optional int32 selection_start = 3;
   optional int32 selection_end = 4;
   optional int32 flags = 5;
   optional string hint = 6;
 }
 
+// Dropped without an answer if edits is empty, editor_info_id is not the focused field's id, or
+// extracted_text_id is not the latest text id. The text id is not checked while this client made
+// the last change, so several batches in a row need not wait for field 22; it is checked again
+// once someone else changed the text. Simple rule: send the two newest ids received.
 message RemoteImeBatchEdit {
-  // 0 = no known input field: replace edits are typed as key events instead.
-  // Otherwise it must match the current RemoteEditorInfo.id or the edit is ignored.
+  // Unset or 0 = no known text field: not checked against the ids; for every replace_text the
+  // TV sends (end - start) KEYCODE_DEL presses, then types the text as key events;
+  // set_selection and editor_action are ignored. The fallback when no field is known: one
+  // replace_text with only text set; delete with RemoteImeKeyInject KEYCODE_DEL.
   optional int32 editor_info_id = 1;
-  // Must match the latest RemoteExtractedText.id, unless this client made the last edit.
   optional int32 extracted_text_id = 2;
   repeated RemoteImeEdit edits = 3;
 }
@@ -269,13 +295,17 @@ message RemoteImeEdit {
   }
 }
 
+// Positions in UTF-16 code units, as all positions of text input.
 message RemoteImeSelection {
   optional int32 start = 2;  // numbering starts at 2
   optional int32 end = 3;
 }
 
-// Replaces the characters [start, end) and puts the cursor after the new text.
-// To replace the whole field: start = 0, end = length of the old text.
+// On the TV setComposingRegion(start, end), then commitText(text, 1): replaces the UTF-16 code
+// units [start, end) and puts the cursor after the new text. Replacing the whole text (start =
+// 0, end = length of the old text) is the robust way. With start == end the text goes to the
+// cursor, not to start: put a set_selection first in the same batch to insert elsewhere. After
+// a successful edit the TV sends RemoteImeTextChanged with is_predicted = true.
 message RemoteImeReplaceText {
   optional int32 start = 1;
   optional int32 end = 2;
@@ -293,12 +323,12 @@ message RemoteImeShowRequest {
 }
 
 message RemoteImeTextChanged {
-  optional bool is_predicted = 1;  // true = result of this client's own edit
+  optional bool is_predicted = 1;  // true = echo of this client's own edit
   optional RemoteExtractedText extracted_text = 2;
 }
 
 message RemoteImeCompletions {
-  optional int32 id = 1;  // 0 = no completions
+  optional int32 id = 1;  // 0 = the suggestions are gone
   repeated RemoteCompletionInfo completions = 2;
 }
 

@@ -172,16 +172,23 @@ before anything is sent.
 
 ### Requirement: The TV reports power, app and volume
 
-The client SHALL take the power state from "remote start" (started or not), the package
-identifier of the foreground app from the input-method message that carries the app information,
-and from the "set volume level" message the volume level, minimum, maximum, mute state and volume
-control with the output device's id, type and name. It SHALL report each change. The foreground
-app is only reported by a TV that was granted the input-method feature.
+The client SHALL take the power state from "remote start", the foreground app's package from the
+input-method message with app information, and from "set volume level" the level, minimum,
+maximum, mute state and volume control with the output device's id, type and name. It SHALL
+report each change, but not the TV's placeholder `com.google.android.tv.remote.service` as an app.
+The foreground app is only reported by a TV granted the input-method feature.
 
 #### Scenario: App change
 
 - **WHEN** the TV sends an input-method message with the app `com.netflix.ninja`
 - **THEN** the client reports `com.netflix.ninja` as the foreground app
+
+#### Scenario: The TV's keyboard reports
+
+- **GIVEN** the foreground app is `com.netflix.ninja`
+- **WHEN** the TV sends an input-method message with the package
+  `com.google.android.tv.remote.service`
+- **THEN** the foreground app stays `com.netflix.ninja`
 
 #### Scenario: Standby
 
@@ -195,6 +202,49 @@ app is only reported by a TV that was granted the input-method feature.
 - **THEN** the client reports that volume with the output device 23, its type and its name
 
 ## ADDED Requirements
+
+### Requirement: The TV's text field is reported
+
+With the input-method feature granted, the client SHALL report from "start input" whether a text
+field has the focus (an editor id and an input type, both not 0) with its editor information and
+text, and report the keyboard shown or hidden, each text change with whether it echoes the
+client's own edit, the selection, and a key from elsewhere after blind typing. Positions SHALL
+count UTF-16 code units.
+
+#### Scenario: A search field gets the focus
+
+- **WHEN** the TV sends "start input" with the editor 7, input type 1 and the text "ab" with id 3
+- **THEN** the client reports the focused field with the editor 7 and the text "ab" with id 3
+
+#### Scenario: No field
+
+- **WHEN** the TV sends "start input" with only a package
+- **THEN** the client reports that no text field has the focus
+
+### Requirement: Text is set through the input method
+
+The client SHALL replace the whole text of the focused field with one "batch edit" for its editor
+and the newest text id received, replacing from 0 to the current text's length in UTF-16 code
+units. It SHALL run the field's action as an "editor action", or send the enter key for a field
+without one, and type blind for no known field with the editor 0. Without the input-method
+feature, or without a focused field for an edit, it SHALL refuse and send nothing.
+
+#### Scenario: Replacing an emoji
+
+- **GIVEN** the focused field 7 has the text "a😀" with id 5
+- **WHEN** the text "x" is set
+- **THEN** a "batch edit" for the editor 7 and the text 5 replaces 0 to 3 with "x"
+
+#### Scenario: No field has the focus
+
+- **WHEN** a text is set while no text field has the focus
+- **THEN** the client reports an invalid request and nothing is sent
+
+#### Scenario: A field without an action
+
+- **GIVEN** the focused field has no enter action
+- **WHEN** its action is run
+- **THEN** a short press of `KEYCODE_ENTER` is sent
 
 ### Requirement: Volume requests name the TV's output device
 

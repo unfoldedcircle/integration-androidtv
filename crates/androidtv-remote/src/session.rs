@@ -11,10 +11,10 @@
 //! of times, and a wait that is dropped (a losing `select!` branch) loses nothing.
 //!
 //! [`Session::requests`] gives a cloneable [`Requests`] handle for key presses, app links, voice
-//! sessions and volume requests, so that one future can wait for the end with
-//! [`Session::closed`] while others send requests (design D10 of the change device-connection,
-//! design D4 of the change voice-assistant). Events, such as the TV's end of a voice session, go to the receivers of
-//! [`Session::events`].
+//! sessions, volume and text requests, so that one future can wait for the end with
+//! [`Session::closed`] while others send requests (D10 of device-connection, D4 of
+//! voice-assistant). Events, such as the TV's end of a voice session, go to [`Session::events`];
+//! the TV's text field and keyboard to [`Session::text_input`] (D19 of protocol-crate).
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -38,8 +38,9 @@ use crate::tls::TlsInfo;
 use crate::{Error, Identity, tls};
 
 pub use crate::core::session::{
-    CONNECT_TIMEOUT, DeviceInfo, Event, Features, IDLE_TIMEOUT, Options, START_SETTLE, TvError,
-    Volume, VolumeAdjustment, VolumeControl, codec_name,
+    CONNECT_TIMEOUT, DeviceInfo, Event, Features, FieldText, IDLE_TIMEOUT, IME_MASK_ACTION,
+    Options, PLACEHOLDER_PACKAGE, START_SETTLE, TextField, TvError, Volume, VolumeAdjustment,
+    VolumeControl, codec_name, text_len,
 };
 pub use crate::core::voice::DEFAULT_START_TIMEOUT as VOICE_START_TIMEOUT;
 pub use crate::core::voice::{RawConfig, VoiceConfig, VoiceEvent, VoiceStart, VoiceTrigger};
@@ -69,6 +70,17 @@ pub struct State {
     pub volume: Option<Volume>,
 }
 
+/// What the TV reported last about text input (design D19). Only reported by a TV that was
+/// granted the input-method feature.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextInput {
+    /// The text field that has the focus, with its text as the TV reported it last; `None` when
+    /// no field has it.
+    pub field: Option<TextField>,
+    /// Whether the TV's keyboard is shown, as the TV reported it last; `false` until it did.
+    pub keyboard: bool,
+}
+
 /// What was negotiated when the session started.
 #[derive(Debug, Clone)]
 pub struct SessionInfo {
@@ -96,6 +108,7 @@ struct Command {
 pub struct Session {
     requests: Requests,
     state: watch::Receiver<State>,
+    text: watch::Receiver<TextInput>,
     events: broadcast::Sender<Event>,
     info: SessionInfo,
     /// The reason the session ended, once it has.
@@ -111,7 +124,7 @@ impl std::fmt::Debug for Command {
     }
 }
 
-/// A handle to send key presses, app links, voice and volume requests on a [`Session`], from
+/// A handle to send key presses, app links, voice, volume and text requests on a [`Session`], from
 /// [`Session::requests`].
 ///
 /// Clones share the session's request queue. A handle does not keep the connection open: once
@@ -223,6 +236,69 @@ impl Requests {
             .map(|_| ())
     }
 
+    /// Replaces the whole text of the focused text field with `text` (design D19): one "batch
+    /// edit" for the field's editor and the latest text id, which replaces the text from 0 to
+    /// its length in UTF-16 code units. The TV reports the new text in [`Session::text_input`],
+    /// marked as this client's edit ([`FieldText::predicted`]); an edit with a stale id is
+    /// ignored by the TV without an answer.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ImeNotGranted`], [`Error::NoTextField`] when no field has the focus,
+    /// [`Error::InvalidTextRequest`] before the TV reported the field's text, [`Error::Lost`] if
+    /// the session has ended.
+    pub async fn set_text(&self, text: &str) -> Result<(), Error> {
+        self.request(Request::SetText(text.to_owned()))
+            .await
+            .map(|_| ())
+    }
+
+    /// Runs the action of the focused field's enter key ([`TextField::action`]), for example
+    /// search: a "batch edit" with an "editor action". For a field without an action it sends a
+    /// short press of `KEYCODE_ENTER`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ImeNotGranted`], [`Error::NoTextField`] when no field has the focus,
+    /// [`Error::Lost`] if the session has ended.
+    pub async fn editor_action(&self) -> Result<(), Error> {
+        self.request(Request::EditorAction).await.map(|_| ())
+    }
+
+    /// Types `text` blind, for no known field (design D19): a "batch edit" for the editor 0,
+    /// which the TV types as key events. Meant for the TV's keyboard when no field is reported;
+    /// delete with [`Requests::ime_key`] and `KEYCODE_DEL`. After a key from elsewhere the TV
+    /// sends [`Event::ExternalKey`]. A TV without an input method in place does nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ImeNotGranted`], [`Error::Lost`] if the session has ended.
+    pub async fn type_text(&self, text: &str) -> Result<(), Error> {
+        self.request(Request::TypeText(text.to_owned()))
+            .await
+            .map(|_| ())
+    }
+
+    /// Sends a key press through the TV's input method ("input-method key"), not through the
+    /// input device as [`Requests::key`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ImeNotGranted`], [`Error::Lost`] if the session has ended.
+    pub async fn ime_key(&self, key: KeyCode) -> Result<(), Error> {
+        self.request(Request::ImeKey(key)).await.map(|_| ())
+    }
+
+    /// Asks the TV to show (`true`) or hide its keyboard. The TV reports the change in
+    /// [`Session::text_input`] when it made it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ImeNotGranted`], [`Error::Lost`] if the session has ended.
+    pub async fn show_keyboard(&self, show: bool) -> Result<(), Error> {
+        self.request(Request::ShowKeyboard(show)).await.map(|_| ())
+    }
+
     /// Queues a request for the session's task and waits for its answer. Waits while the queue
     /// is full.
     async fn request(&self, request: Request) -> Result<Reply, Error> {
@@ -261,6 +337,7 @@ impl Session {
         let tls::Connection { stream, info: tls } =
             tls::connect(host, port, identity, options.timeout).await?;
         let (state_tx, mut state) = watch::channel(State::default());
+        let (text_tx, mut text) = watch::channel(TextInput::default());
         let (commands, command_rx) = mpsc::channel(COMMAND_QUEUE);
         let (ready_tx, ready_rx) = oneshot::channel();
         let (end_tx, end) = watch::channel(None);
@@ -268,6 +345,7 @@ impl Session {
         let (stop, stop_rx) = oneshot::channel();
         let reports = Reports {
             state: state_tx,
+            text: text_tx,
             events: events.clone(),
             ready: Some(ready_tx),
         };
@@ -281,12 +359,14 @@ impl Session {
         };
         // What the TV reported while connecting is the initial state, not a change.
         state.mark_unchanged();
+        text.mark_unchanged();
         if !ready.missing.is_empty() {
             warn!(missing = ?ready.missing, "the TV lacks features for key presses or app links");
         }
         Ok(Self {
             requests: Requests { commands },
             state,
+            text,
             events,
             info: SessionInfo {
                 device: ready.device,
@@ -314,8 +394,17 @@ impl Session {
         self.state.clone()
     }
 
+    /// The text field that has the focus, its text and whether the keyboard is shown, as the TV
+    /// reported them last (design D19); changes after the session became ready are marked as
+    /// changed. Only reported by a TV that was granted the input-method feature.
+    #[must_use]
+    pub fn text_input(&self) -> watch::Receiver<TextInput> {
+        self.text.clone()
+    }
+
     /// A receiver of what the TV does from now on that is not state: the voice events (the TV
-    /// ended a session, asked for one nobody started, rejected push-to-talk) and its errors.
+    /// ended a session, asked for one nobody started, rejected push-to-talk), a key from
+    /// elsewhere after blind typing ([`Event::ExternalKey`]) and its errors.
     /// Subscribe before the request whose events matter. A receiver that falls more than 64
     /// events behind loses the oldest.
     #[must_use]
@@ -410,6 +499,51 @@ impl Session {
     /// Those of [`Requests::adjust_volume`].
     pub async fn adjust_volume(&self, adjustment: VolumeAdjustment) -> Result<(), Error> {
         self.requests.adjust_volume(adjustment).await
+    }
+
+    /// Replaces the whole text of the focused text field; see [`Requests::set_text`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Requests::set_text`].
+    pub async fn set_text(&self, text: &str) -> Result<(), Error> {
+        self.requests.set_text(text).await
+    }
+
+    /// Runs the action of the focused field's enter key; see [`Requests::editor_action`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Requests::editor_action`].
+    pub async fn editor_action(&self) -> Result<(), Error> {
+        self.requests.editor_action().await
+    }
+
+    /// Types text blind, for no known field; see [`Requests::type_text`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Requests::type_text`].
+    pub async fn type_text(&self, text: &str) -> Result<(), Error> {
+        self.requests.type_text(text).await
+    }
+
+    /// Sends a key press through the TV's input method; see [`Requests::ime_key`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Requests::ime_key`].
+    pub async fn ime_key(&self, key: KeyCode) -> Result<(), Error> {
+        self.requests.ime_key(key).await
+    }
+
+    /// Asks the TV to show or hide its keyboard; see [`Requests::show_keyboard`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Requests::show_keyboard`].
+    pub async fn show_keyboard(&self, show: bool) -> Result<(), Error> {
+        self.requests.show_keyboard(show).await
     }
 
     /// Waits until the session ends and returns why: an error whose [`Error::kind`] tells the
@@ -577,6 +711,7 @@ async fn finish(
 /// Where the task puts what the core reports.
 struct Reports {
     state: watch::Sender<State>,
+    text: watch::Sender<TextInput>,
     events: broadcast::Sender<Event>,
     ready: Option<oneshot::Sender<crate::core::session::Ready>>,
 }
@@ -612,6 +747,43 @@ impl Reports {
                     } else {
                         s.volume = Some(volume);
                         true
+                    }
+                });
+            }
+            Report::TextField(field) => {
+                self.text.send_if_modified(|t| {
+                    if t.field == field {
+                        false
+                    } else {
+                        t.field = field;
+                        true
+                    }
+                });
+            }
+            Report::Keyboard(shown) => {
+                self.text
+                    .send_if_modified(|t| std::mem::replace(&mut t.keyboard, shown) != shown);
+            }
+            Report::Text(text) => {
+                self.text.send_if_modified(|t| match &mut t.field {
+                    Some(field) if field.text.as_ref() != Some(&text) => {
+                        field.text = Some(text);
+                        true
+                    }
+                    _ => false,
+                });
+            }
+            Report::Selection { start, end } => {
+                self.text.send_if_modified(|t| {
+                    match t.field.as_mut().and_then(|field| field.text.as_mut()) {
+                        Some(text)
+                            if (text.selection_start, text.selection_end) != (start, end) =>
+                        {
+                            text.selection_start = start;
+                            text.selection_end = end;
+                            true
+                        }
+                        _ => false,
                     }
                 });
             }

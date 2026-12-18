@@ -19,11 +19,14 @@ use crate::keycode::{Direction, KeyCode};
 use crate::proto::remote::client_message::MessageType as ToTv;
 use crate::proto::remote::remote_adjust_volume_level::Adjustment;
 use crate::proto::remote::remote_device_info::Os;
+use crate::proto::remote::remote_ime_edit::Edit;
 use crate::proto::remote::remote_volume_state::VolumeControl as RemoteVolumeControl;
 use crate::proto::remote::server_message::MessageType as FromTv;
 use crate::proto::remote::{
     ClientMessage, RemoteAdjustVolumeLevel, RemoteAppLinkLaunchRequest, RemoteConfigure,
-    RemoteDeviceInfo, RemoteErrorCode, RemoteKeyInject, RemotePingResponse, RemoteSetActive,
+    RemoteDeviceInfo, RemoteEditorInfo, RemoteErrorCode, RemoteExtractedText, RemoteImeBatchEdit,
+    RemoteImeEdit, RemoteImeEditorAction, RemoteImeKeyInject, RemoteImeReplaceText,
+    RemoteImeShowRequest, RemoteKeyCode, RemoteKeyInject, RemotePingResponse, RemoteSetActive,
     RemoteSetVolumeLevel, RemoteVoiceCodec, RemoteVoiceEnd, RemoteVolumeState, ServerMessage,
 };
 
@@ -46,6 +49,11 @@ pub const START_SETTLE: Duration = Duration::from_millis(100);
 /// What the client says about itself, as the reference clients do (D-RP-4).
 const CLIENT_PACKAGE: &str = "atvremote";
 const CLIENT_VERSION: &str = "1.0.0";
+/// The package the TV names in "start input" when its own keyboard app reports instead of the
+/// remote service: a placeholder, not an app the user opened (design D19).
+pub const PLACEHOLDER_PACKAGE: &str = "com.google.android.tv.remote.service";
+/// Android's `EditorInfo.IME_FLAG_NO_ENTER_ACTION`: the enter key of the field has no action.
+const IME_FLAG_NO_ENTER_ACTION: i32 = 0x4000_0000;
 
 /// Prefix that turns an app identifier into a link the TV can launch (design D9).
 const MARKET_LINK: &str = "market://launch?id=";
@@ -314,6 +322,114 @@ impl From<VolumeAdjustment> for Adjustment {
     }
 }
 
+/// Android's `EditorInfo.IME_MASK_ACTION`: the bits of [`TextField::ime_options`] that hold the
+/// field's standard action.
+pub const IME_MASK_ACTION: i32 = 0xff;
+
+/// The text field of the TV that has the focus (design D19), from "start input": the TV's
+/// `RemoteEditorInfo`, Android's `EditorInfo`. A field the TV leaves out has the default of the
+/// definition (0 or empty). The text of a password field ([`TextField::is_password`]) is not
+/// reliable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextField {
+    /// The editor's id, never 0, new for every focused field. Text requests name it; the TV drops
+    /// an edit for another one.
+    pub editor_id: i32,
+    /// Android's `InputType` of the field, never 0: for example `0x1` plain text, `0x81` a
+    /// password, `0x2` a number.
+    pub input_type: i32,
+    /// Android's `EditorInfo.imeOptions`; its low byte ([`IME_MASK_ACTION`]) is the standard
+    /// action of the enter key.
+    pub ime_options: i32,
+    /// The label of a custom action of the enter key; empty without one.
+    pub action_label: String,
+    /// The id of a custom action of the enter key; 0 without one.
+    pub action_id: i32,
+    /// The hint the field shows while it is empty, for example `Search`.
+    pub hint: String,
+    /// The field's label.
+    pub label: String,
+    /// The package of the app the field belongs to.
+    pub package: String,
+    /// The id of the field's view in its app.
+    pub field_id: i32,
+    /// The name of the field in its app.
+    pub field_name: String,
+    /// The field's text, once the TV reported it.
+    pub text: Option<FieldText>,
+}
+
+impl TextField {
+    /// The action of the field's enter key (design D19): [`TextField::action_id`] when it is not
+    /// 0, otherwise the standard action of [`TextField::ime_options`] (`& IME_MASK_ACTION`),
+    /// Android's `EditorInfo.IME_ACTION_*`: 2 go, 3 search, 4 send, 5 next, 6 done, 7 previous.
+    /// `None` when the field has no action: that is 0 (unspecified) or 1 (none), or the options
+    /// have `IME_FLAG_NO_ENTER_ACTION` (`0x40000000`). [`Request::EditorAction`] then sends the
+    /// enter key.
+    #[must_use]
+    pub fn action(&self) -> Option<i32> {
+        let action = if self.action_id == 0 {
+            self.ime_options & IME_MASK_ACTION
+        } else {
+            self.action_id
+        };
+        let none = matches!(action, 0 | 1) || self.ime_options & IME_FLAG_NO_ENTER_ACTION != 0;
+        (!none).then_some(action)
+    }
+
+    /// Whether the field takes a password (Android's `InputType`: a text password, visible
+    /// password or web password, or a number password). Its reported text is not reliable.
+    #[must_use]
+    pub fn is_password(&self) -> bool {
+        let variation = self.input_type & 0xff0;
+        match self.input_type & 0x0f {
+            1 => matches!(variation, 0x80 | 0x90 | 0xe0),
+            2 => variation == 0x10,
+            _ => false,
+        }
+    }
+}
+
+/// The text of a field as the TV reports it (`RemoteExtractedText`, Android's `ExtractedText`):
+/// always the whole text. Positions count UTF-16 code units, as Android's `String` does
+/// ([`text_len`]).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct FieldText {
+    /// The id of this version of the text: new for every version, a counter without meaning.
+    /// An edit names the latest one; the TV does not check it while this client made the last
+    /// change.
+    pub id: i32,
+    /// The text.
+    pub text: String,
+    /// Start of the selection; the cursor when it equals the end.
+    pub selection_start: i32,
+    /// End of the selection.
+    pub selection_end: i32,
+    /// Whether the TV marked the text as the result of this client's own edit (`is_predicted`
+    /// of "text changed"); `false` for the text of "start input".
+    pub predicted: bool,
+}
+
+/// Never prints the text, which may be a password (design D11): only its length.
+impl fmt::Debug for FieldText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FieldText")
+            .field("id", &self.id)
+            .field("len", &text_len(&self.text))
+            .field("selection_start", &self.selection_start)
+            .field("selection_end", &self.selection_end)
+            .field("predicted", &self.predicted)
+            .finish()
+    }
+}
+
+/// The length of `text` as the protocol counts positions and lengths: UTF-16 code units, as
+/// Android's `String.length()` (design D19). `é` is 1, an emoji such as `😀` is 2.
+#[must_use]
+pub fn text_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
 /// What is known when the TV sent "remote start" for the first time: the session is ready.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ready {
@@ -375,6 +491,9 @@ pub enum Event {
     Voice(VoiceEvent),
     /// The TV reported an error.
     TvError(TvError),
+    /// A key came from elsewhere after this client typed blind ([`Request::TypeText`]): the text
+    /// on the TV may have changed (the TV's "external key event").
+    ExternalKey,
 }
 
 /// A change the TV reported. Every message is reported, also one that repeats the value.
@@ -386,10 +505,26 @@ pub enum Report {
     /// Whether the TV is on, from "remote start".
     Power(bool),
     /// Package name of the app in the foreground, from the input-method message; empty when the
-    /// message carries no app.
+    /// message carries no app. Not reported for the TV's placeholder ([`PLACEHOLDER_PACKAGE`]).
     CurrentApp(String),
     /// Volume and the output device, from the TV's "set volume level" (`RemoteVolumeState`).
     Volume(Volume),
+    /// A text field got the focus (with its text, when the TV sent it), or no field has it
+    /// (`None`), from "start input"; after the [`Report::CurrentApp`] of the same message. A
+    /// field has the focus when the TV names an editor id and an input type, both not 0.
+    TextField(Option<TextField>),
+    /// The TV's keyboard was shown (`true`) or hidden, from "visibility".
+    Keyboard(bool),
+    /// The text of the focused field changed, from "text changed": its new id, text and
+    /// selection, and whether this client's edit made it ([`FieldText::predicted`]).
+    Text(FieldText),
+    /// The selection of the focused field changed, in UTF-16 positions.
+    Selection {
+        /// Start of the selection.
+        start: i32,
+        /// End of the selection; the cursor when it equals the start.
+        end: i32,
+    },
     /// Something the TV did that is not state.
     Event(Event),
 }
@@ -439,6 +574,24 @@ pub enum Request {
     /// One step of the volume, or mute toggled, for the output device of the last [`Volume`] the
     /// TV reported; needs one, and the volume feature granted.
     AdjustVolume(VolumeAdjustment),
+    /// Replaces the whole text of the focused field (design D19): a "batch edit" for its editor
+    /// and the latest text id, with one "replace text" from 0 to the length of the current text.
+    /// Needs the input-method feature granted, a focused field and its text.
+    SetText(String),
+    /// Runs the action of the focused field's enter key ([`TextField::action`]): a "batch edit"
+    /// with an "editor action"; for a field without an action, a short press of `KEYCODE_ENTER`.
+    /// Needs the input-method feature granted and a focused field.
+    EditorAction,
+    /// Types text blind, for no known field (design D19): a "batch edit" for the editor 0 with
+    /// one "replace text" that carries only the text, which the TV types as key events. For the
+    /// TV's keyboard when no field is reported. Needs the input-method feature granted.
+    TypeText(String),
+    /// A key press through the input method instead of the input device ("input-method key"),
+    /// for example `KEYCODE_DEL` after [`Request::TypeText`]. Needs the input-method feature
+    /// granted.
+    ImeKey(KeyCode),
+    /// Asks the TV to show (`true`) or hide its keyboard. Needs the input-method feature granted.
+    ShowKeyboard(bool),
 }
 
 /// Never prints audio (design D11).
@@ -469,6 +622,18 @@ impl fmt::Debug for Request {
             Self::AdjustVolume(adjustment) => {
                 f.debug_tuple("AdjustVolume").field(adjustment).finish()
             }
+            // The text may be a password (design D11).
+            Self::SetText(text) => f
+                .debug_struct("SetText")
+                .field("len", &text_len(text))
+                .finish(),
+            Self::EditorAction => f.write_str("EditorAction"),
+            Self::TypeText(text) => f
+                .debug_struct("TypeText")
+                .field("len", &text_len(text))
+                .finish(),
+            Self::ImeKey(key) => f.debug_tuple("ImeKey").field(key).finish(),
+            Self::ShowKeyboard(show) => f.debug_tuple("ShowKeyboard").field(show).finish(),
         }
     }
 }
@@ -614,6 +779,9 @@ pub struct SessionMachine {
     next_push_to_talk: i32,
     /// The last volume the TV reported; volume requests name its output device.
     volume: Option<Volume>,
+    /// The focused text field with the text this client knows: the TV's, or its own edit since
+    /// (design D19). Text requests name its editor and text id.
+    text_field: Option<TextField>,
 }
 
 impl SessionMachine {
@@ -632,6 +800,7 @@ impl SessionMachine {
             voice: Voice::default(),
             next_push_to_talk: -1,
             volume: None,
+            text_field: None,
         }
     }
 
@@ -715,6 +884,13 @@ impl SessionMachine {
     #[must_use]
     pub fn volume(&self) -> Option<&Volume> {
         self.volume.as_ref()
+    }
+
+    /// The focused text field, if one has the focus, with the text this client knows: the
+    /// TV's, or the text of its own edit sent since (design D19).
+    #[must_use]
+    pub fn text_field(&self) -> Option<&TextField> {
+        self.text_field.as_ref()
     }
 
     fn expire(&mut self, now: Instant, out: &mut Vec<Output>) {
@@ -862,12 +1038,50 @@ impl SessionMachine {
                 self.send("set_active", reply, now, out);
             }
             FromTv::RemoteImeStartInput(input) => {
+                let info = input.editor_info.unwrap_or_default();
                 // Without an input field in focus, only the package is set.
-                let app = input
-                    .editor_info
-                    .and_then(|info| info.package_name)
-                    .unwrap_or_default();
-                out.push(Output::Report(Report::CurrentApp(app)));
+                let app = info.package_name.clone().unwrap_or_default();
+                if app == PLACEHOLDER_PACKAGE {
+                    debug!("the TV's placeholder package; not an app");
+                } else {
+                    out.push(Output::Report(Report::CurrentApp(app)));
+                }
+                let field = text_field(info, input.extracted_text);
+                self.text_field.clone_from(&field);
+                out.push(Output::Report(Report::TextField(field)));
+            }
+            FromTv::RemoteImeVisibility(visibility) => {
+                out.push(Output::Report(Report::Keyboard(visibility.show())));
+            }
+            FromTv::RemoteImeTextChanged(changed) => {
+                let predicted = changed.is_predicted();
+                let Some(text) = changed.extracted_text else {
+                    debug!("a text change without the text; ignored");
+                    return;
+                };
+                let text = field_text(text, predicted);
+                if let Some(field) = &mut self.text_field {
+                    field.text = Some(known_text(field.text.take(), &text));
+                }
+                out.push(Output::Report(Report::Text(text)));
+            }
+            FromTv::RemoteImeSelectionChanged(selection) => {
+                let (start, end) = (selection.start(), selection.end());
+                if let Some(text) = self.text_field.as_mut().and_then(|f| f.text.as_mut()) {
+                    text.selection_start = start;
+                    text.selection_end = end;
+                }
+                out.push(Output::Report(Report::Selection { start, end }));
+            }
+            FromTv::RemoteImeExternalKeyEvent(_) => {
+                out.push(Output::Report(Report::Event(Event::ExternalKey)));
+            }
+            FromTv::RemoteImeCompletions(completions) => {
+                // Not reported (design D19): nothing uses them, and they repeat what was typed.
+                debug!(
+                    completions = completions.completions.len(),
+                    "completions of the input method; not used"
+                );
             }
             FromTv::RemoteSetVolumeLevel(state) => {
                 let volume = volume(state);
@@ -1094,8 +1308,100 @@ impl SessionMachine {
                 self.send("adjust_volume_level", msg, now, out);
                 Reply::Sent
             }),
+            Request::SetText(text) => self.set_text(text, now, out),
+            Request::EditorAction => self.focused().map(|field| {
+                if let Some(action) = field.action() {
+                    let edit = Edit::EditorAction(RemoteImeEditorAction {
+                        action: Some(action),
+                    });
+                    let text_id = field.text.as_ref().map(|text| text.id);
+                    let msg = batch_edit(Some(field.editor_id), text_id, edit);
+                    self.send("ime_batch_edit", msg, now, out);
+                } else {
+                    self.send_key(
+                        KeyCode::from(RemoteKeyCode::KeycodeEnter),
+                        Direction::Short,
+                        now,
+                        out,
+                    );
+                }
+                Reply::Sent
+            }),
+            Request::TypeText(text) => self.ime_granted().map(|()| {
+                // Without a field the TV takes no ids, and deletes `end - start` characters
+                // before it types the text: none here.
+                let edit = Edit::ReplaceText(RemoteImeReplaceText {
+                    start: None,
+                    end: None,
+                    text: Some(text),
+                });
+                self.send("ime_batch_edit", batch_edit(None, None, edit), now, out);
+                Reply::Sent
+            }),
+            Request::ImeKey(key) => self.ime_granted().map(|()| {
+                let msg = ToTv::RemoteImeKeyInject(RemoteImeKeyInject {
+                    key_code: Some(key.value()),
+                });
+                self.send("ime_key_inject", msg, now, out);
+                Reply::Sent
+            }),
+            Request::ShowKeyboard(show) => self.ime_granted().map(|()| {
+                let msg = ToTv::RemoteImeShowRequest(RemoteImeShowRequest {
+                    show: Some(show),
+                    flags: None,
+                });
+                self.send("ime_show_request", msg, now, out);
+                Reply::Sent
+            }),
         };
         out.push(Output::Result(id, result));
+    }
+
+    /// Whether the input-method feature was granted, as text requests need it.
+    fn ime_granted(&self) -> Result<(), Error> {
+        if self.active().contains(Features::IME) {
+            Ok(())
+        } else {
+            Err(Error::ImeNotGranted)
+        }
+    }
+
+    /// The focused text field, which an edit or an input-method key needs.
+    fn focused(&self) -> Result<TextField, Error> {
+        self.ime_granted()?;
+        self.text_field.clone().ok_or(Error::NoTextField)
+    }
+
+    /// Replaces the whole text of the focused field with `text` (design D19). From now on the
+    /// client knows `text` as the field's text, with the cursor after it.
+    fn set_text(
+        &mut self,
+        text: String,
+        now: Instant,
+        out: &mut Vec<Output>,
+    ) -> Result<Reply, Error> {
+        let field = self.focused()?;
+        let current = field.text.ok_or(Error::InvalidTextRequest(
+            "the TV has not reported the text of the field",
+        ))?;
+        let end = protocol_len(&current.text)?;
+        let cursor = protocol_len(&text)?;
+        let edit = Edit::ReplaceText(RemoteImeReplaceText {
+            start: Some(0),
+            end: Some(end),
+            text: Some(text.clone()),
+        });
+        let msg = batch_edit(Some(field.editor_id), Some(current.id), edit);
+        self.send("ime_batch_edit", msg, now, out);
+        if let Some(field) = &mut self.text_field {
+            field.text = Some(FieldText {
+                text,
+                selection_start: cursor,
+                selection_end: cursor,
+                ..current
+            });
+        }
+        Ok(Reply::Sent)
     }
 
     /// The output device a volume request names: the one of the last volume the TV reported,
@@ -1151,6 +1457,69 @@ impl SessionMachine {
         });
         self.send("key_inject", msg, now, out);
     }
+}
+
+/// The focused field of "start input" (design D19): the user can type when the TV names an
+/// editor id and an input type, both not 0. Without the focus only the package is set; to the TV
+/// the editor id 0 means "no known field", for which it types an edit as key events.
+fn text_field(info: RemoteEditorInfo, text: Option<RemoteExtractedText>) -> Option<TextField> {
+    let editor_id = info.id.filter(|&id| id != 0)?;
+    if info.input_type() == 0 {
+        return None;
+    }
+    Some(TextField {
+        editor_id,
+        input_type: info.input_type(),
+        ime_options: info.ime_options(),
+        action_id: info.action_id(),
+        field_id: info.field_id(),
+        action_label: info.action_label.unwrap_or_default(),
+        hint: info.hint_text.unwrap_or_default(),
+        label: info.label.unwrap_or_default(),
+        package: info.package_name.unwrap_or_default(),
+        field_name: info.field_name.unwrap_or_default(),
+        text: text.map(|text| field_text(text, false)),
+    })
+}
+
+fn field_text(text: RemoteExtractedText, predicted: bool) -> FieldText {
+    FieldText {
+        id: text.id(),
+        selection_start: text.selection_start(),
+        selection_end: text.selection_end(),
+        text: text.text.unwrap_or_default(),
+        predicted,
+    }
+}
+
+/// The text the client knows after the TV reported `reported` (design D19). A change the TV
+/// marks as this client's own (`is_predicted`) may confirm an earlier edit while a later one is
+/// on its way: the client keeps its own text and selection and takes the new id. Any other
+/// change is the TV's text.
+fn known_text(known: Option<FieldText>, reported: &FieldText) -> FieldText {
+    match known {
+        Some(known) if reported.predicted => FieldText {
+            id: reported.id,
+            ..known
+        },
+        _ => reported.clone(),
+    }
+}
+
+/// A position or length in the protocol's units (UTF-16 code units) as the protocol's number.
+fn protocol_len(text: &str) -> Result<i32, Error> {
+    i32::try_from(text_len(text))
+        .map_err(|_| Error::InvalidTextRequest("the text is beyond the protocol"))
+}
+
+/// A "batch edit" with one edit, for the editor `editor_id` and the text `text_id`; without an
+/// editor, for no known field.
+fn batch_edit(editor_id: Option<i32>, text_id: Option<i32>, edit: Edit) -> ToTv {
+    ToTv::RemoteImeBatchEdit(RemoteImeBatchEdit {
+        editor_info_id: editor_id,
+        extracted_text_id: text_id,
+        edits: vec![RemoteImeEdit { edit: Some(edit) }],
+    })
 }
 
 /// The volume of the TV's report. A level outside the range of `u32` counts as 0.
@@ -1246,9 +1615,10 @@ mod tests {
     use crate::core::voice::LegacyVoicePayload;
     use crate::core::voice::{self, RawConfig, VoiceConfig};
     use crate::proto::remote::{
-        RemoteConfigureDone, RemoteEditorInfo, RemoteError, RemoteImeShowRequest,
-        RemoteImeStartInput, RemoteKeyCode, RemotePingRequest, RemoteServerConfigure, RemoteStart,
-        RemoteVoiceBegin, RemoteVoiceSessionRequest, RemoteVolumeState,
+        RemoteAudioDevices, RemoteCompletionInfo, RemoteConfigureDone, RemoteEmpty, RemoteError,
+        RemoteImeCompletions, RemoteImeSelection, RemoteImeStartInput, RemoteImeTextChanged,
+        RemoteKeyCode, RemotePingRequest, RemoteServerConfigure, RemoteStart, RemoteVoiceBegin,
+        RemoteVoiceSessionRequest, RemoteVolumeState,
     };
     use rustls::AlertDescription;
 
@@ -1334,6 +1704,9 @@ mod tests {
         remote_app_link_launch_request: RemoteAppLinkLaunchRequest(RemoteAppLinkLaunchRequest),
         remote_set_volume_level: RemoteSetVolumeLevel(RemoteSetVolumeLevel),
         remote_adjust_volume_level: RemoteAdjustVolumeLevel(RemoteAdjustVolumeLevel),
+        remote_ime_batch_edit: RemoteImeBatchEdit(RemoteImeBatchEdit),
+        remote_ime_key_inject: RemoteImeKeyInject(RemoteImeKeyInject),
+        remote_ime_show_request: RemoteImeShowRequest(RemoteImeShowRequest),
     }
 
     /// A message of the TV.
@@ -2001,9 +2374,13 @@ mod tests {
             extracted_text: None,
         }));
         let out = m.handle(frame(&msg), now);
+        // Without an editor id no field has the focus.
         assert_eq!(
             reports(&out),
-            [Report::CurrentApp("com.google.android.youtube.tv".into())]
+            [
+                Report::CurrentApp("com.google.android.youtube.tv".into()),
+                Report::TextField(None)
+            ]
         );
     }
 
@@ -2293,6 +2670,518 @@ mod tests {
         ));
     }
 
+    // --- 13: text input --------------------------------------------------------------------
+
+    /// The search field of an app: editor 7, the action search, the hint `Search`.
+    fn search_field(id: Option<i32>) -> RemoteEditorInfo {
+        RemoteEditorInfo {
+            id,
+            input_type: Some(0x1),
+            ime_options: Some(0x1000_0003),
+            hint_text: Some("Search".into()),
+            label: Some("Search box".into()),
+            package_name: Some("com.example.app".into()),
+            field_id: Some(4711),
+            field_name: Some("search".into()),
+            ..Default::default()
+        }
+    }
+
+    fn extracted(id: i32, text: &str) -> RemoteExtractedText {
+        let end = protocol_len(text).expect("short");
+        RemoteExtractedText {
+            id: Some(id),
+            text: Some(text.into()),
+            selection_start: Some(end),
+            selection_end: Some(end),
+            ..Default::default()
+        }
+    }
+
+    fn start_input_msg(info: RemoteEditorInfo, text: Option<RemoteExtractedText>) -> ServerMessage {
+        tv(FromTv::RemoteImeStartInput(RemoteImeStartInput {
+            editor_info: Some(info),
+            extracted_text: text,
+        }))
+    }
+
+    fn text_changed_msg(predicted: bool, text: RemoteExtractedText) -> ServerMessage {
+        tv(FromTv::RemoteImeTextChanged(RemoteImeTextChanged {
+            is_predicted: Some(predicted),
+            extracted_text: Some(text),
+        }))
+    }
+
+    /// A ready machine with the search field focused, its text `text` with id `text_id`.
+    fn focused(text: &str, text_id: i32, now: Instant) -> SessionMachine {
+        let mut m = ready(now);
+        m.handle(
+            frame(&start_input_msg(
+                search_field(Some(7)),
+                Some(extracted(text_id, text)),
+            )),
+            now,
+        );
+        m
+    }
+
+    /// The only edit of the only batch edit among the outputs, with the batch's editor and text
+    /// ids.
+    fn only_edit(outputs: &[Output]) -> (Option<i32>, Option<i32>, Edit) {
+        let msgs = sent(outputs);
+        assert_eq!(msgs.len(), 1, "one message");
+        let batch = msgs[0].remote_ime_batch_edit().expect("a batch edit");
+        let [RemoteImeEdit { edit: Some(edit) }] = &batch.edits[..] else {
+            panic!("one edit: {batch:?}");
+        };
+        (batch.editor_info_id, batch.extracted_text_id, edit.clone())
+    }
+
+    fn replace(start: i32, end: i32, text: &str) -> Edit {
+        Edit::ReplaceText(RemoteImeReplaceText {
+            start: Some(start),
+            end: Some(end),
+            text: Some(text.into()),
+        })
+    }
+
+    #[test]
+    fn a_focused_field_is_reported_with_its_editor_and_text() {
+        let now = t0();
+        let mut m = ready(now);
+        let msg = start_input_msg(search_field(Some(7)), Some(extracted(3, "ab")));
+        let out = m.handle(frame(&msg), now);
+        let expected = TextField {
+            editor_id: 7,
+            input_type: 0x1,
+            ime_options: 0x1000_0003,
+            action_label: String::new(),
+            action_id: 0,
+            hint: "Search".into(),
+            label: "Search box".into(),
+            package: "com.example.app".into(),
+            field_id: 4711,
+            field_name: "search".into(),
+            text: Some(FieldText {
+                id: 3,
+                text: "ab".into(),
+                selection_start: 2,
+                selection_end: 2,
+                predicted: false,
+            }),
+        };
+        // The app is reported as before, then the field.
+        assert_eq!(
+            reports(&out),
+            [
+                Report::CurrentApp("com.example.app".into()),
+                Report::TextField(Some(expected.clone()))
+            ]
+        );
+        assert_eq!(m.text_field(), Some(&expected));
+    }
+
+    #[test]
+    fn without_an_editor_id_and_an_input_type_no_field_has_the_focus() {
+        let cases = [
+            (None, None),
+            (Some(0), None),
+            (Some(0), Some(1)),
+            (Some(7), None),
+            (Some(7), Some(0)),
+        ];
+        for (id, input_type) in cases {
+            let now = t0();
+            let mut m = focused("ab", 3, now);
+            let msg = start_input_msg(
+                RemoteEditorInfo {
+                    package_name: Some("com.example.app".into()),
+                    id,
+                    input_type,
+                    ..Default::default()
+                },
+                None,
+            );
+            let out = m.handle(frame(&msg), now);
+            assert_eq!(
+                reports(&out),
+                [
+                    Report::CurrentApp("com.example.app".into()),
+                    Report::TextField(None)
+                ],
+                "{id:?} {input_type:?}"
+            );
+            assert_eq!(m.text_field(), None);
+            // A field without its text is focused all the same.
+            m.handle(frame(&start_input_msg(search_field(Some(9)), None)), now);
+            assert_eq!(
+                m.text_field().map(|f| (f.editor_id, f.text.clone())),
+                Some((9, None))
+            );
+        }
+    }
+
+    #[test]
+    fn the_placeholder_package_of_the_tv_is_not_an_app() {
+        let now = t0();
+        let mut m = ready(now);
+        let app = |package: &str| {
+            start_input_msg(
+                RemoteEditorInfo {
+                    package_name: Some(package.into()),
+                    ..Default::default()
+                },
+                None,
+            )
+        };
+        let out = m.handle(frame(&app("com.example.app")), now);
+        assert_eq!(
+            reports(&out)[0],
+            Report::CurrentApp("com.example.app".into())
+        );
+        // The TV's keyboard app reports: the app stays, the focus is still reported.
+        let out = m.handle(frame(&app(PLACEHOLDER_PACKAGE)), now);
+        assert_eq!(reports(&out), [Report::TextField(None)]);
+        let field = RemoteEditorInfo {
+            package_name: Some(PLACEHOLDER_PACKAGE.into()),
+            ..search_field(Some(7))
+        };
+        let out = m.handle(frame(&start_input_msg(field, None)), now);
+        assert!(matches!(&reports(&out)[..], [Report::TextField(Some(f))] if f.editor_id == 7));
+    }
+
+    #[test]
+    fn a_key_from_elsewhere_is_an_event() {
+        let now = t0();
+        let mut m = ready(now);
+        let msg = tv(FromTv::RemoteImeExternalKeyEvent(RemoteEmpty {}));
+        assert_eq!(events(&m.handle(frame(&msg), now)), [Event::ExternalKey]);
+    }
+
+    #[test]
+    fn keyboard_visibility_and_selection_are_reported() {
+        let now = t0();
+        let mut m = focused("abc", 3, now);
+        for show in [true, false] {
+            let msg = tv(FromTv::RemoteImeVisibility(RemoteImeShowRequest {
+                show: Some(show),
+                flags: None,
+            }));
+            assert_eq!(
+                reports(&m.handle(frame(&msg), now)),
+                [Report::Keyboard(show)]
+            );
+        }
+        let msg = tv(FromTv::RemoteImeSelectionChanged(RemoteImeSelection {
+            start: Some(0),
+            end: Some(3),
+        }));
+        assert_eq!(
+            reports(&m.handle(frame(&msg), now)),
+            [Report::Selection { start: 0, end: 3 }]
+        );
+        let text = m.text_field().and_then(|f| f.text.clone()).expect("a text");
+        assert_eq!((text.selection_start, text.selection_end), (0, 3));
+    }
+
+    #[test]
+    fn a_text_change_on_the_tv_is_reported_and_becomes_the_known_text() {
+        let now = t0();
+        let mut m = focused("ab", 3, now);
+        let out = m.handle(frame(&text_changed_msg(false, extracted(4, "abc"))), now);
+        let expected = FieldText {
+            id: 4,
+            text: "abc".into(),
+            selection_start: 3,
+            selection_end: 3,
+            predicted: false,
+        };
+        assert_eq!(reports(&out), [Report::Text(expected.clone())]);
+        assert_eq!(m.text_field().and_then(|f| f.text.clone()), Some(expected));
+        // Without its text, a change is ignored.
+        let msg = tv(FromTv::RemoteImeTextChanged(RemoteImeTextChanged {
+            is_predicted: Some(false),
+            extracted_text: None,
+        }));
+        assert!(reports(&m.handle(frame(&msg), now)).is_empty());
+    }
+
+    #[test]
+    fn text_len_counts_utf16_code_units() {
+        for (text, len) in [
+            ("", 0),
+            ("abc", 3),
+            ("é", 1),
+            // e and a combining acute accent.
+            ("e\u{301}", 2),
+            ("😀", 2),
+            ("a😀é", 4),
+            ("日本", 2),
+        ] {
+            assert_eq!(text_len(text), len, "{text}");
+        }
+    }
+
+    #[test]
+    fn set_text_replaces_the_whole_text_in_utf16_units() {
+        for (current, new, end, cursor) in [
+            ("", "abc", 0, 3),
+            ("abc", "", 3, 0),
+            ("abc", "abd", 3, 3),
+            ("é", "éa", 1, 2),
+            ("😀", "😀😀", 2, 4),
+            ("a😀é", "x", 4, 1),
+        ] {
+            let now = t0();
+            let mut m = focused(current, 5, now);
+            let out = request(&mut m, 1, Request::SetText(new.into()), now);
+            assert_eq!(
+                only_edit(&out),
+                (Some(7), Some(5), replace(0, end, new)),
+                "{current} -> {new}"
+            );
+            assert!(matches!(results(out).as_slice(), [(1, Ok(Reply::Sent))]));
+            // The client knows its own text from now on, with the cursor after it.
+            let known = m.text_field().and_then(|f| f.text.clone()).expect("a text");
+            assert_eq!(
+                (
+                    known.id,
+                    known.text.as_str(),
+                    known.selection_start,
+                    known.selection_end
+                ),
+                (5, new, cursor, cursor),
+                "{current} -> {new}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_edit_before_the_tv_confirmed_the_last_counts_from_the_client_s_text() {
+        let now = t0();
+        let mut m = focused("", 5, now);
+        request(&mut m, 1, Request::SetText("a".into()), now);
+        // Sent before the TV confirmed "a": from the client's text, with the id it knows.
+        let out = request(&mut m, 2, Request::SetText("ab".into()), now);
+        assert_eq!(only_edit(&out), (Some(7), Some(5), replace(0, 1, "ab")));
+        // The TV confirms "a" as this client's edit: the client keeps "ab", takes the new id.
+        let out = m.handle(frame(&text_changed_msg(true, extracted(6, "a"))), now);
+        let [Report::Text(reported)] = &reports(&out)[..] else {
+            panic!("one text report");
+        };
+        assert_eq!((reported.text.as_str(), reported.predicted), ("a", true));
+        let out = request(&mut m, 3, Request::SetText("abc".into()), now);
+        assert_eq!(only_edit(&out), (Some(7), Some(6), replace(0, 2, "abc")));
+        // A change on the TV is the TV's text.
+        m.handle(frame(&text_changed_msg(false, extracted(9, "xy"))), now);
+        let out = request(&mut m, 4, Request::SetText("xyz".into()), now);
+        assert_eq!(only_edit(&out), (Some(7), Some(9), replace(0, 2, "xyz")));
+    }
+
+    #[test]
+    fn the_editor_action_is_the_action_of_the_field() {
+        let field = |ime_options, label: &str, action_id| TextField {
+            ime_options,
+            action_label: label.into(),
+            action_id,
+            ..TextField::default()
+        };
+        for (field, action) in [
+            (field(3, "", 0), Some(3)),
+            (field(2, "", 0), Some(2)),
+            (field(7, "", 0), Some(7)),
+            // Flags above the low byte do not count, but "no enter action".
+            (field(0x1000_0003, "", 0), Some(3)),
+            (field(0x4000_0006, "", 0), None),
+            (field(0x4000_0000, "", 9), None),
+            // Unspecified and none are no action.
+            (field(0, "", 0), None),
+            (field(1, "", 0), None),
+            // A custom action id wins, with or without a label.
+            (field(3, "Go!", 42), Some(42)),
+            (field(0, "", 42), Some(42)),
+        ] {
+            assert_eq!(field.action(), action, "{field:?}");
+        }
+        let now = t0();
+        let mut m = focused("abc", 5, now);
+        let out = request(&mut m, 1, Request::EditorAction, now);
+        let action = Edit::EditorAction(RemoteImeEditorAction { action: Some(3) });
+        assert_eq!(only_edit(&out), (Some(7), Some(5), action.clone()));
+        assert!(matches!(
+            &out[0],
+            Output::Send {
+                kind: "ime_batch_edit",
+                ..
+            }
+        ));
+        // Without a reported text the action is sent without a text id.
+        m.handle(frame(&start_input_msg(search_field(Some(8)), None)), now);
+        let out = request(&mut m, 2, Request::EditorAction, now);
+        assert_eq!(only_edit(&out), (Some(8), None, action));
+        // A field without an action gets the enter key.
+        let no_action = RemoteEditorInfo {
+            ime_options: Some(1),
+            ..search_field(Some(9))
+        };
+        m.handle(frame(&start_input_msg(no_action, None)), now);
+        let out = request(&mut m, 3, Request::EditorAction, now);
+        assert_eq!(
+            sent(&out)[0].remote_key_inject(),
+            Some(RemoteKeyInject {
+                key_code: Some(RemoteKeyCode::KeycodeEnter as i32),
+                direction: Some(Direction::Short.into()),
+            })
+        );
+        assert!(matches!(results(out).as_slice(), [(3, Ok(Reply::Sent))]));
+    }
+
+    #[test]
+    fn typing_blind_names_no_field_and_no_text() {
+        // Also without a focused field: the TV types the text as key events.
+        let now = t0();
+        let mut m = ready(now);
+        let out = request(&mut m, 1, Request::TypeText("a😀".into()), now);
+        let typed = Edit::ReplaceText(RemoteImeReplaceText {
+            start: None,
+            end: None,
+            text: Some("a😀".into()),
+        });
+        assert_eq!(only_edit(&out), (None, None, typed));
+        assert!(matches!(results(out).as_slice(), [(1, Ok(Reply::Sent))]));
+        let printed = format!("{:?}", Request::TypeText("hunter2".into()));
+        assert!(!printed.contains("hunter2"), "{printed}");
+    }
+
+    #[test]
+    fn an_input_method_key_and_the_keyboard_request_are_sent_also_without_a_field() {
+        let now = t0();
+        let mut m = ready(now);
+        let key = KeyCode::from(RemoteKeyCode::KeycodeA);
+        let out = request(&mut m, 1, Request::ImeKey(key), now);
+        assert!(matches!(
+            &out[0],
+            Output::Send {
+                kind: "ime_key_inject",
+                ..
+            }
+        ));
+        assert_eq!(
+            sent(&out)[0].remote_ime_key_inject(),
+            Some(RemoteImeKeyInject {
+                key_code: Some(RemoteKeyCode::KeycodeA as i32)
+            })
+        );
+        for show in [true, false] {
+            let out = request(&mut m, 2, Request::ShowKeyboard(show), now);
+            assert!(matches!(
+                &out[0],
+                Output::Send {
+                    kind: "ime_show_request",
+                    ..
+                }
+            ));
+            assert_eq!(
+                sent(&out)[0].remote_ime_show_request(),
+                Some(RemoteImeShowRequest {
+                    show: Some(show),
+                    flags: None
+                })
+            );
+            assert!(matches!(results(out).as_slice(), [(2, Ok(Reply::Sent))]));
+        }
+    }
+
+    #[test]
+    fn text_requests_that_cannot_be_sent_are_refused_and_send_nothing() {
+        let without_ime = |now| {
+            let mut m = configured(options(false, false), ALL.0, now);
+            m.handle(frame(&set_active_msg()), now);
+            m.handle(frame(&start_msg(true)), now);
+            settle(&mut m, now);
+            m.handle(
+                frame(&start_input_msg(
+                    search_field(Some(7)),
+                    Some(extracted(1, "a")),
+                )),
+                now,
+            );
+            m
+        };
+        let lost_focus = |now| {
+            let mut m = focused("a", 1, now);
+            m.handle(frame(&start_input_msg(search_field(Some(0)), None)), now);
+            m
+        };
+        let without_text = |now| {
+            let mut m = ready(now);
+            m.handle(frame(&start_input_msg(search_field(Some(7)), None)), now);
+            m
+        };
+        let key = Request::ImeKey(KeyCode::from(RemoteKeyCode::KeycodeA));
+        let set = Request::SetText("abc".into());
+        type Machine = fn(Instant) -> SessionMachine;
+        type Expected = fn(&Error) -> bool;
+        let not_granted: Expected = |e| matches!(e, Error::ImeNotGranted);
+        let no_field: Expected = |e| matches!(e, Error::NoTextField);
+        let cases: [(Machine, Request, Expected); 10] = [
+            (without_ime, set.clone(), not_granted),
+            (without_ime, Request::EditorAction, not_granted),
+            (without_ime, key, not_granted),
+            (without_ime, Request::TypeText("a".into()), not_granted),
+            (without_ime, Request::ShowKeyboard(true), not_granted),
+            (ready, set.clone(), no_field),
+            (ready, Request::EditorAction, no_field),
+            (lost_focus, set.clone(), no_field),
+            (lost_focus, Request::EditorAction, no_field),
+            (without_text, set, |e| {
+                matches!(e, Error::InvalidTextRequest(_))
+            }),
+        ];
+        for (machine, request, expected) in cases {
+            let now = t0();
+            let mut m = machine(now);
+            let out = self::request(&mut m, 9, request.clone(), now);
+            assert!(sent(&out).is_empty(), "{request:?}");
+            let error = only_error(out, 9);
+            assert!(expected(&error), "{request:?}: {error:?}");
+            assert_eq!(error.kind(), ErrorKind::InvalidRequest);
+        }
+        // The keyboard can be shown without a focused field: the TV decides.
+        let now = t0();
+        let mut m = ready(now);
+        let out = request(&mut m, 1, Request::ShowKeyboard(true), now);
+        assert!(matches!(results(out).as_slice(), [(1, Ok(Reply::Sent))]));
+    }
+
+    #[test]
+    fn completions_are_not_reported() {
+        let now = t0();
+        let mut m = focused("ab", 3, now);
+        let msg = tv(FromTv::RemoteImeCompletions(RemoteImeCompletions {
+            id: Some(1),
+            completions: vec![RemoteCompletionInfo {
+                text: Some("abc".into()),
+                ..Default::default()
+            }],
+        }));
+        let out = m.handle(frame(&msg), now);
+        assert!(out.is_empty(), "{out:?}");
+    }
+
+    #[test]
+    fn debug_output_shows_no_text() {
+        let secret = "hunter2";
+        let request = format!("{:?}", Request::SetText(secret.into()));
+        assert!(!request.contains(secret), "{request}");
+        assert!(request.contains("len: 7"), "{request}");
+        let now = t0();
+        let mut m = focused(secret, 3, now);
+        let out = m.handle(frame(&text_changed_msg(false, extracted(4, secret))), now);
+        let printed = format!("{out:?} {:?}", m.text_field());
+        assert!(!printed.contains(secret), "{printed}");
+    }
+
     /// Ported from androidtvremote2 0.3.3, tests/test_remote.py::test_remote_error_is_logged_as_an_error
     #[test]
     fn remote_error_is_logged_as_an_error() {
@@ -2341,13 +3230,10 @@ mod tests {
     fn unhandled_message_is_logged_and_ignored() {
         let now = t0();
         let mut m = ready(now);
-        // The keyboard was shown: nothing the client follows.
-        let shown = FromTv::RemoteImeVisibility(RemoteImeShowRequest {
-            show: Some(true),
-            flags: None,
-        });
-        assert_eq!(server_kind(&shown), "ime_visibility");
-        assert!(m.handle(frame(&tv(shown)), now).is_empty());
+        // The audio devices, which service 7.1 never sends: nothing the client follows.
+        let devices = FromTv::RemoteAudioDevices(RemoteAudioDevices {});
+        assert_eq!(server_kind(&devices), "audio_devices");
+        assert!(m.handle(frame(&tv(devices)), now).is_empty());
         // An unknown message type (field 99) and an empty message are ignored too.
         let unknown = Bytes::from_static(&[0x9a, 0x06, 0x02, 0x08, 0x01]);
         assert!(m.handle(Input::Frame(unknown), now).is_empty());
@@ -3095,6 +3981,16 @@ mod tests {
                             ..Default::default()
                         }))
                     }),
+                2 => (proptest::option::of(-1..3i32), proptest::option::of((0..4i32, ".{0,4}")))
+                    .prop_map(|(id, text)| start_input_msg(
+                        search_field(id),
+                        text.map(|(text_id, text)| extracted(text_id, &text)),
+                    )),
+                2 => (any::<bool>(), 0..6i32, ".{0,4}")
+                    .prop_map(|(predicted, id, text)| text_changed_msg(predicted, extracted(id, &text))),
+                1 => any::<bool>().prop_map(|show| tv(FromTv::RemoteImeVisibility(
+                    RemoteImeShowRequest { show: Some(show), flags: None }
+                ))),
             ]
         }
 
@@ -3142,6 +4038,11 @@ mod tests {
                     Just(VolumeAdjustment::ToggleMute),
                 ]
                 .prop_map(Request::AdjustVolume),
+                2 => ".{0,6}".prop_map(Request::SetText),
+                1 => Just(Request::EditorAction),
+                1 => ".{0,3}".prop_map(Request::TypeText),
+                1 => Just(Request::ImeKey(KeyCode::from(RemoteKeyCode::KeycodeA))),
+                1 => any::<bool>().prop_map(Request::ShowKeyboard),
             ]
         }
 
@@ -3164,10 +4065,14 @@ mod tests {
             /// 8192 to 20480 bytes of samples for the open session; "voice end" is sent for the
             /// open session or to decline a request; nothing is sent for a session after the TV
             /// ended it; no deadline is later than 16 s after the last activity; a volume request is
-            /// sent only after a volume report and names the output device of the last one.
+            /// sent only after a volume report and names the output device of the last one; a
+            /// text request is sent only with the input-method feature active; an edit of a field
+            /// names the focused field's editor and replaces from 0; blind typing names no editor,
+            /// no text id and no positions.
             #[test]
             fn the_session_machine_keeps_its_bounds(
                 voice in proptest::bool::weighted(0.8),
+                ime in proptest::bool::weighted(0.8),
                 ptt in proptest::bool::weighted(0.5),
                 negotiated in proptest::bool::weighted(0.7),
                 steps in proptest::collection::vec(step(), 0..60),
@@ -3181,13 +4086,15 @@ mod tests {
                 let steps = prefix.iter().cloned().chain(steps);
                 let start = t0();
                 let mut now = start;
-                let opts = Options { ptt, ..options(true, voice) };
+                let opts = Options { ptt, ..options(ime, voice) };
                 let mut m = SessionMachine::new(opts, now);
                 let mut last_activity = now;
                 let mut open: Option<(i32, VoiceConfig)> = None;
                 let mut starts: HashMap<RequestId, VoiceConfig> = HashMap::new();
                 // The device of the last volume report, once there was one.
                 let mut volume_device: Option<Option<i32>> = None;
+                // The editor of the focused field, as reported.
+                let mut editor: Option<i32> = None;
                 for (id, step) in (0u64..).zip(steps) {
                     let input = match step {
                         Step::Frame(bytes) => {
@@ -3233,6 +4140,9 @@ mod tests {
                             Output::Report(Report::Volume(volume)) => {
                                 volume_device = Some(volume.device_id);
                             }
+                            Output::Report(Report::TextField(field)) => {
+                                editor = field.as_ref().map(|f| f.editor_id);
+                            }
                             _ => {}
                         }
                     }
@@ -3262,6 +4172,32 @@ mod tests {
                                 if let Some(set) = msg.remote_set_volume_level() {
                                     prop_assert_eq!(Some(set.device_id), volume_device);
                                     prop_assert!(set.volume_level.is_some() || set.volume_muted.is_some());
+                                }
+                                if let Some(batch) = msg.remote_ime_batch_edit() {
+                                    prop_assert!(m.active().contains(Features::IME));
+                                    prop_assert_eq!(batch.edits.len(), 1);
+                                    let replace = match &batch.edits[0].edit {
+                                        Some(Edit::ReplaceText(replace)) => Some(replace),
+                                        _ => None,
+                                    };
+                                    if batch.editor_info_id.is_some() {
+                                        // An edit of the focused field.
+                                        prop_assert!(editor.is_some_and(|id| id != 0));
+                                        prop_assert_eq!(batch.editor_info_id, editor);
+                                        if let Some(replace) = replace {
+                                            prop_assert_eq!(replace.start, Some(0));
+                                            prop_assert!(replace.end.is_some_and(|end| end >= 0));
+                                        }
+                                    } else {
+                                        // Typed blind: only the text.
+                                        prop_assert!(replace.is_some_and(|r| r.start.is_none() && r.end.is_none()));
+                                        prop_assert_eq!(batch.extracted_text_id, None);
+                                    }
+                                }
+                                if msg.remote_ime_key_inject().is_some()
+                                    || msg.remote_ime_show_request().is_some()
+                                {
+                                    prop_assert!(m.active().contains(Features::IME));
                                 }
                                 if let Some(adjust) = msg.remote_adjust_volume_level() {
                                     prop_assert_eq!(Some(adjust.device_id), volume_device);

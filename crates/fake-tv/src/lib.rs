@@ -17,7 +17,9 @@
 //!   remote service accepts sessions, rejects the client's identity with a chosen alert, closes
 //!   sessions now or after a time, reports power, app and volume with its output device, applies
 //!   volume requests for that device, and records the keys, app links and volume requests it
-//!   receives. It plays voice as remote service 7.1 does: it asks for a session after a
+//!   receives. It has a text field on request: reports its focus, text and keyboard, applies the
+//!   client's text edits with matching ids, ignores stale ones, and takes input-method keys and
+//!   keyboard requests. It plays voice as remote service 7.1 does: it asks for a session after a
 //!   voice key, records the client's audio configuration and audio, ends a session on request,
 //!   starts or rejects push-to-talk, and rejects an invalid audio configuration with an error. Its pairing port presents the same certificate, with a chosen name and
 //!   MAC, and records whether a pairing was started. In a [`PairingMode`] it pairs: it shows a
@@ -35,6 +37,7 @@ mod cast;
 mod certificate;
 mod scripted;
 mod simulated;
+mod text;
 mod wire;
 
 pub use cast::{CastApp, CastMedia, CastMetadata, CastRecord, CastVolume, SimulatedCast};
@@ -44,6 +47,7 @@ pub use simulated::{
     ASSISTANT_PACKAGE, KeyPress, PING_INTERVAL, PairingMode, RECORDER_PACKAGE, Record, SimulatedTv,
     TvConfig, VoiceBegin, VolumeRequest,
 };
+pub use text::{BatchEdit, TextEdit};
 pub use wire::Wire;
 
 /// Every feature a current TV reports, push-to-talk (bit 4) included.

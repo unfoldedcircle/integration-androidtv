@@ -171,15 +171,16 @@ The Tokio pairing task reads the connection while the code is shown, so a TV tha
 - **Ready report:** device information, supported and active features, whether key presses and
   app links are missing (the parent logs this as an error; we report it and log a warning).
 - **Reports:** power from "remote start", the foreground app from the input-method message with
-  app information, the volume with its output device from "set volume level" (D18). The layer keeps the
-  latest state in a `watch` channel: one value, never a queue.
+  app information, the volume with its output device from "set volume level" (D18), the text
+  field, its text and the keyboard (D19). The layer keeps the latest state in a `watch` channel
+  (the text input in a second one): one value, never a queue.
 - **Pings** are answered with the value of the request.
 - **Idle:** the deadline is 16 s after the last frame received or written; when it passes, the
   session ends as lost.
 - **Ignored:** unknown message types, unknown fields, undecodable bodies. A TV error report is
   logged by its code and the kind of message it names, and reported as an event (D6).
 - **Requests:** a key with a direction; an app link (D9); the voice requests (D6); the volume
-  requests (D18). A request is
+  requests (D18); the text requests (D19). A request is
   answered once its messages are handed to the layer; the protocol has no acknowledgement.
 
 ### D6 The voice transport in the session core
@@ -488,6 +489,24 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
   `crossterm`** (MIT; raw mode and key events on Linux, macOS and Windows), only in `atv-probe`,
   without default features (`events`, `windows`); the probe's archive lists it in its generated
   `THIRD-PARTY-LICENSES.md`, the driver's list does not change.
+- **Text input (0.7.0, 2026-12-18)**, after the first device test of `keys`, where the TV's
+  on-screen keyboard took the key events in a text field (D19). `keys` prints the focused field
+  (hint, label, input type, enter action, text, app; a password as dots), the keyboard, the
+  text the TV confirms (`this client's edit` or `changed on the TV`) and a key from elsewhere.
+  `--ime-mode` chooses how characters reach the TV's text input: `text` (default: in a focused
+  field the probe keeps the text, starting from the TV's, and sets the whole text after each
+  key, Backspace deletes, Enter runs the field's action; with the keyboard shown and no field
+  known it types blind; otherwise key presses), `type` (always blind typing, Backspace the
+  input-method `DEL`), `key` (input-method keys in a field or with the keyboard shown; no Shift),
+  `off` (key presses). **Ctrl+T** cycles the modes while the command runs and prints the mode:
+  raw mode turns off the terminal's signals and its line editing on Linux and macOS (no
+  `SIGINFO` from Ctrl+T on macOS), and Windows consoles deliver Ctrl+T as a key event; no common
+  terminal binds it (new tabs are Ctrl+Shift+T or Cmd+T). Arrows, Esc and the function keys stay
+  key presses in every mode. What a key does is a pure function (`step`), table-tested; the
+  loop stays thin. `text <host> <TEXT> [--submit] [--wait <s>]` waits (10 s by default) for a
+  focused field, sets the text, prints what the TV confirms within 3 s, and with `--submit` runs
+  the field's action and prints what the TV reports within 3 s; without a field it says to open
+  a search field on the TV first. Both run against the simulated TV in tests.
 - Every command ends its session with `Session::close` (2026-12-18): the TLS close message, then
   what the TV still sends is read until it closes its side, each within one second. Dropping the
   session would end the connection with a reset when the TV's last messages are unread. It was
@@ -553,6 +572,73 @@ read as unknown fields of "set volume level":
 
 Alternative rejected: **the caller names the device.** Every caller would keep the last report
 and race with it the same way; the core already sees every report in order with the requests.
+
+### D19 Text input through the input method
+
+Added on 2026-12-18: in a text field the TV's on-screen keyboard takes the key events of
+`atv-probe keys`, so text has to go through the input method (feature IME). The rules follow the
+maintainers' analysis of Android TV Remote Service 7.1 (two rounds, 2026-12-17 and 2026-12-18);
+the comments of the "Text input" section of `remotemessage.proto` state them. Each rule is one
+function of the core, so that a device result changes one place.
+
+- **The focused field** (`TextField`, reported as `Report::TextField`): "start input" comes when a
+  field gets or loses the focus and when another app gets the input focus. A field the user can
+  type in has an editor id and an input type, both not 0 (the id is new for every focused
+  field); otherwise no field has the focus and only the package is set. The report carries the
+  editor id, input type, IME options, action label and id, hint, label, package, field id and
+  name, and the text (`FieldText`: id, text, selection) when the TV sent it.
+- **The current app** is reported from the same message as before, except for the placeholder
+  `com.google.android.tv.remote.service`, which the TV names when its own keyboard app reports:
+  not an app the user opened, so the current app stays. A fix for the driver as well.
+- **The keyboard** shown or hidden (`Report::Keyboard`), **text changes** (`Report::Text`, with
+  `predicted`: the TV's echo of this client's own edit), **the selection** (`Report::Selection`).
+  The layer keeps them in a second `watch` channel, `Session::text_input()`, so the driver's
+  `State` and its change loop are untouched. A key from elsewhere after blind typing (field 24)
+  is `Event::ExternalKey`: the text on the TV may have changed.
+- **Completions** are logged with their count and not reported: nothing uses them, and their
+  text repeats what was typed (D11).
+- **The ids:** every version of the text has a new id, a counter without meaning. A batch edit
+  is dropped without an answer when it has no edits, names another editor, or names an older
+  text id; the TV skips the text id check while this client made the last change. The core
+  sends the editor id and the newest text id it received. After its own edit it keeps its own
+  text (the TV's text may lag behind a later edit on its way) and takes the id of the TV's
+  predicted echo; a change the TV does not mark as predicted is the TV's text.
+- **Set text** (`Request::SetText`, `set_text`): one "replace text" from 0 to the length of the
+  current text, the robust way, as the TV runs `setComposingRegion` and `commitText`. Lengths and
+  positions are UTF-16 code units, as Android's `String` counts (`text_len`: `é` 1, `😀` 2).
+  Refused without IME granted (`ImeNotGranted`), without a focused field (`NoTextField`), or
+  before the TV reported the field's text (`InvalidTextRequest`); nothing is sent then.
+- **The field's action** (`Request::EditorAction`, `editor_action`): `action_id` when it is not 0,
+  otherwise `ime_options & 0xFF`; if that is 0 or 1, or the options have
+  `IME_FLAG_NO_ENTER_ACTION` (`0x40000000`), the field has no action and a short press of
+  `KEYCODE_ENTER` is sent instead.
+- **Blind typing** (`Request::TypeText`, `type_text`): a batch edit for the editor 0 with one
+  "replace text" that carries only the text. The TV checks no ids and types the text as key
+  events (after `end - start` deletions, none here). The fallback while no field is known, for
+  example when the keyboard shows but no field information arrived; delete with the
+  input-method key `KEYCODE_DEL`. Needs IME only.
+- **Input-method key** (`Request::ImeKey`, `ime_key`) and **show or hide the keyboard**
+  (`Request::ShowKeyboard`, `show_keyboard`): need IME only; the TV decides what they do without
+  a field. While no input method is registered on the TV (right after IME was activated) the
+  three IME requests do nothing, without an error.
+- **Passwords:** the TV's text of a password field is not reliable. The crate says so
+  (`TextField::is_password`); `atv-probe` prints a password's text as dots, and requests and
+  `FieldText` never print a text (D11), only its length.
+- **`fake-tv`** simulates a field: focus with an editor id and text, the batch edit applied with
+  matching ids (a new text id, "text changed" predicted only for the editing session), stale ids
+  and empty batches dropped, blind typing into the field or a record, the external key event,
+  input-method keys, the keyboard; the crate is tested against it.
+- The driver does not use text input: the Integration API has no text entry on the media player
+  (issue #13); a later change.
+
+**Open, for the device check 12.12:** which way types text on which device (set text, blind
+typing, input-method keys); whether a fast typist outruns the TV's echoes; what a password
+field's text is; whether the placeholder package and the external key event appear as
+described.
+
+Alternatives rejected: **the parent's way** (one batch with counters it reads from messages it
+misreads, `PARENT.md`); **text in `State`**, which would change the driver's state and wake its
+change loop on every key; **inserting at the cursor**, which depends on where the cursor is.
 
 ### Bounds
 
@@ -697,8 +783,8 @@ delta stays as it is.
   than the test's pause before it stops the clock.
 - **The full definition of service 7.1 (2026-12-18):** D17. The tests are adapted to the new
   types only. The parent's `test_unhandled_message_is_logged_and_ignored` now uses a message of
-  the TV the client does not follow (keyboard shown), since the parent's example, an app link
-  from the TV, is no message of the TV. A test of the TV's field 31 that is not a "voice end"
+  the TV the client does not follow (since D19 the audio devices, field 60, which service 7.1
+  never sends), since the parent's example, an app link from the TV, is no message of the TV. A test of the TV's field 31 that is not a "voice end"
   sends the raw bytes. The client's "voice begin" can no longer carry package names, so that
   assertion went. The spec delta names the new message types and `keycodes.proto` in the
   requirements on messages and keys; their behaviour is the same.
