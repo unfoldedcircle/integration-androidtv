@@ -889,9 +889,9 @@ mod tests {
         };
         let volume = |level, max| Report {
             volume: Some(androidtv_remote::session::Volume {
-                level,
-                max,
-                muted: false,
+                level: Some(level),
+                max: Some(max),
+                muted: Some(false),
                 ..androidtv_remote::session::Volume::default()
             }),
             ..Report::default()

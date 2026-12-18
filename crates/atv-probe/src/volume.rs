@@ -294,10 +294,10 @@ fn describe(volume: &Volume) -> String {
     format!(
         "volume {} (range {} to {}), muted {}, control {}; output device {device}, type {} ({}), \
          name {:?}",
-        volume.level,
-        volume.min,
-        volume.max,
-        yes_no(volume.muted),
+        reported(volume.level),
+        reported(volume.min),
+        reported(volume.max),
+        volume.muted.map_or("not reported", yes_no),
         volume.control,
         volume.device_type,
         device_type_name(volume.device_type),
@@ -312,10 +312,11 @@ fn level_notes(level: u32, volume: Option<&Volume>) -> Vec<String> {
         return Vec::new();
     };
     let mut notes = Vec::new();
-    if level < volume.min || level > volume.max {
+    if let (Some(min), Some(max)) = (volume.min, volume.max)
+        && (level < min || level > max)
+    {
         notes.push(format!(
-            "note: {level} is outside the range the TV reports, {} to {}; sent anyway",
-            volume.min, volume.max
+            "note: {level} is outside the range the TV reports, {min} to {max}; sent anyway"
         ));
     }
     if volume.control != VolumeControl::Variable {
@@ -329,6 +330,12 @@ fn level_notes(level: u32, volume: Option<&Volume>) -> Vec<String> {
 
 fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
+}
+
+/// A level as the TV reported it, or "not reported": the TV sends levels only for an output
+/// device with a variable volume.
+fn reported(level: Option<u32>) -> String {
+    level.map_or_else(|| "not reported".to_owned(), |level| level.to_string())
 }
 
 /// The name of an output device type: Android's `AudioDeviceInfo.TYPE_*`.
@@ -392,10 +399,10 @@ mod tests {
     /// A receiver over HDMI ARC at 20 of 0 to 50.
     fn receiver() -> Volume {
         Volume {
-            level: 20,
-            max: 50,
-            muted: false,
-            min: 0,
+            level: Some(20),
+            max: Some(50),
+            muted: Some(false),
+            min: Some(0),
             control: VolumeControl::Variable,
             device_id: Some(7),
             device_type: 10,
@@ -445,8 +452,8 @@ mod tests {
         let bare = Volume::default();
         assert_eq!(
             describe(&bare),
-            "volume 0 (range 0 to 0), muted no, control none; output device not reported, type 0 \
-             (unknown), name \"\""
+            "volume not reported (range not reported to not reported), muted not reported, \
+             control none; output device not reported, type 0 (unknown), name \"\""
         );
     }
 
@@ -460,19 +467,22 @@ mod tests {
             ["note: 51 is outside the range the TV reports, 0 to 50; sent anyway"]
         );
         let raised_floor = Volume {
-            min: 5,
+            min: Some(5),
             ..receiver()
         };
         assert_eq!(level_notes(4, Some(&raised_floor)).len(), 1);
         let incremental = Volume {
             control: VolumeControl::Incremental,
-            level: 0,
-            max: 0,
+            level: None,
+            max: None,
+            min: None,
+            muted: None,
             ..receiver()
         };
+        // Without a reported range only the control is worth a note.
         let notes = level_notes(10, Some(&incremental));
-        assert_eq!(notes.len(), 2, "{notes:?}");
-        assert!(notes[1].contains("as incremental"), "{notes:?}");
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("as incremental"), "{notes:?}");
     }
 
     #[test]
@@ -631,7 +641,7 @@ mod tests {
         let change = async {
             tokio::time::sleep(Duration::from_millis(200)).await;
             tv.set_volume(Volume {
-                muted: true,
+                muted: Some(true),
                 ..receiver()
             });
         };

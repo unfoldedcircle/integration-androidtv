@@ -310,9 +310,9 @@ async fn the_state_follows_the_tv() {
     assert!(screensaver["media_title"].is_null(), "{screensaver}");
 
     tv.set_volume(Volume {
-        level: 10,
-        max: 25,
-        muted: true,
+        level: Some(10),
+        max: Some(25),
+        muted: Some(true),
         ..Volume::default()
     });
     let volume = wait_attributes(&mut remote, &id, |a| a["volume"] == 40).await;

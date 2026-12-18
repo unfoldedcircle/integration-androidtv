@@ -193,7 +193,9 @@ impl PlayerState {
             if let Some(percent) = percent(volume) {
                 self.remote_volume = Some(percent);
             }
-            self.remote_muted = Some(volume.muted);
+            if let Some(muted) = volume.muted {
+                self.remote_muted = Some(muted);
+            }
             self.volume = Some(volume.clone());
         }
         let kind = self.app.as_deref().map(|app| apps.kind(app));
@@ -353,13 +355,14 @@ impl PlayerState {
     }
 }
 
-/// The level in percent of the range, rounded, at most 100; `None` for a range of 0.
+/// The level in percent of the range, rounded, at most 100; `None` for a range of 0 or a level
+/// the TV did not report.
 fn percent(volume: &Volume) -> Option<u8> {
-    if volume.max == 0 {
+    let (level, max) = (volume.level?, volume.max?);
+    if max == 0 {
         return None;
     }
-    let percent =
-        (u64::from(volume.level) * 100 + u64::from(volume.max) / 2) / u64::from(volume.max);
+    let percent = (u64::from(level) * 100 + u64::from(max) / 2) / u64::from(max);
     Some(u8::try_from(percent.min(100)).unwrap_or(100))
 }
 
@@ -388,11 +391,20 @@ mod tests {
     fn volume(level: u32, max: u32, muted: bool) -> Report {
         Report {
             volume: Some(Volume {
-                level,
-                max,
-                muted,
+                level: Some(level),
+                max: Some(max),
+                muted: Some(muted),
                 ..Volume::default()
             }),
+            ..Report::default()
+        }
+    }
+
+    /// A volume report without level, range and mute state, as from an output device whose
+    /// volume is not variable (a receiver over HDMI-CEC).
+    fn unreported() -> Report {
+        Report {
+            volume: Some(Volume::default()),
             ..Report::default()
         }
     }
@@ -548,6 +560,26 @@ mod tests {
         let never = after(&[volume(0, 0, false), volume(0, 0, true)]);
         assert_eq!(never.volume_percent, None);
         assert_eq!(never.muted, Some(true));
+    }
+
+    /// The TV sends level, range and mute state only for an output device with a variable
+    /// volume. A report without them neither makes up "not muted" nor clears what was known.
+    #[test]
+    fn a_volume_without_level_and_mute_state_reports_neither() {
+        let state = after(&[power(true), unreported()]);
+        assert_eq!((state.volume_percent, state.muted), (None, None));
+        assert_eq!(
+            state.update(),
+            MediaPlayerUpdate::new()
+                .state(MediaPlayerState::On)
+                .clear_media()
+                .source_list(Apps::built_in().source_list())
+        );
+        let before = after(&[volume(10, 25, true), unreported()]);
+        assert_eq!(
+            (before.volume_percent, before.muted),
+            (Some(40), Some(true))
+        );
     }
 
     #[test]
