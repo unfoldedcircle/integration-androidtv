@@ -839,3 +839,6 @@ key input works, and the terminal works normally after the exit.
 `atv-probe` 0.7.0 text input, 2026-12-18 (task 12.12, the maintainers' report): text input works
 in the search of the Android TV home screen, where the key events of `keys` were taken by the
 on-screen keyboard before. Other apps and fields are not tested yet.
+
+`atv-probe` built from the pairing definition of D20, 2026-12-18 (task 13.3, the maintainers'
+report): `pair` pairs a TV, and `connect` connects with the new pairing.

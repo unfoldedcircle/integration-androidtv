@@ -143,7 +143,7 @@ bytes (design D20, ADR 0005 item 4).
 
 - [x] 13.1 Replace `proto/polo.proto` by the maintainers' definition (the payload as a `oneof`, `protocol_version` an `int32`, `STATUS_UNKNOWN` and the default `STATUS_OK`, comments without how it was obtained, the AOSP copyright kept, package `polo.wire.protobuf`), regenerate with `cargo run -p protogen`; port the pairing core, `fake-tv` and the tests to the `oneof`; verify with a test of the bytes of the client's messages and `cargo test --locked`.
 - [x] 13.2 Records: `proto/NOTICE.md`, the licence notice of `about.hbs` and `THIRD-PARTY-LICENSES.md`, `PARENT.md`, ADR 0005 item 4 amended in place, design D20; verify `openspec validate --changes --strict`, `python3 tools/parent-version.py` and `tools/check-headers.sh`.
-- [ ] 13.3 Device check (maintainers): pair a TV with `atv-probe pair <host>` from this change, then `atv-probe connect <host>`.
+- [x] 13.3 Device check (maintainers): pair a TV with `atv-probe pair <host>` from this change, then `atv-probe connect <host>`. Done, 2026-12-18 (design, "Device results").
 
 ## Workflow follow-up
 
