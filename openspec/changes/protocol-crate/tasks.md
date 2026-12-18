@@ -85,13 +85,27 @@ request. Until then nothing in this change is verified on a real TV.
 - [ ] 8.4 `atv-probe connect` on each device: manufacturer, model, granted features; standby with the TV's own remote reports off and the connection stays; an app change and a volume change are reported.
 - [ ] 8.5 `atv-probe key` short and `--long`, and `atv-probe app` with a link and with a package identifier (the market prefix of design D9) on each device.
 - [ ] 8.6 Disconnect the device from the network during `connect`: the session ends as lost after about 16 seconds.
-- [ ] 8.7 `atv-probe voice` with a WAV of a spoken search phrase (design D16) on SHIELD and Chromecast with Google TV (onn if it grants voice): the search runs, no voice search stays open afterwards; note the time until "voice begin", first attempt and second (input for D-VA-2 and S5).
+- [ ] 8.7 `atv-probe voice` 0.5.0 (design D6, D16) with a WAV of a spoken search phrase on SHIELD and Chromecast with Google TV (onn if it grants voice), noting the remote service version and whether push-to-talk is offered (`connect`): A/B with `--repeat 5 --pause 5000`, the default (16 kHz, raw, 200-byte chunks, real time) against `--legacy`; then `--home`, `--tail 8000` (does the TV end the session itself?), `--ptt` where offered, and `--rate 8000` or `--voice-key assist` where the default fails. Note per attempt: begun or not, the time until "voice begin", ended by the TV or the client, errors by name, whether the search ran and the words were recognised; no voice search stays open afterwards (input for D-VA-2, S5 and the sample rate of M5).
 - [ ] 8.8 Clear the storage of "Android TV Remote Service" on one device and run `atv-probe connect`: the identity is reported as rejected, with the alert.
 
 ## 9. Records
 
 - [x] 9.1 `CHANGELOG.md`: an entry under "Unreleased" for `atv-probe` 0.2.0 (voice command, the alert in the TLS report); verify the entry follows Keep a Changelog.
 - [x] 9.2 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the device results of phase 8 in the pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict` passes.
+
+## 10. Voice after the analysis of remote service 7.1 (2026-12-18)
+
+The maintainers' analysis of Android TV Remote Service 7.1 (2026-12-17) changed what the crate
+knows about voice (design D6, D16). Device check 8.7 verifies it.
+
+- [x] 10.1 Change `remotemessage.proto` minimally (the audio fields of "voice begin", field 31 as bytes, the error code, the TV's voice codecs) and record each change in `proto/NOTICE.md`; regenerate with `cargo run -p protogen`; verify the analysis' bytes of "voice begin" (16 kHz, 48 kHz, legacy) in a test.
+- [x] 10.2 Voice in the core and the layer as design D6 revises it: `VoiceConfig` raw (rate, chunk) or legacy, keys, push-to-talk, the TV's end, declining a session nobody started, error codes by name, the events, the TV's codecs and service version; verify with unit tests, a property test of the chunking and the extended property test of the session machine.
+- [x] 10.3 Simulate it in `fake-tv` (a request after a voice key, the recorded begin and audio, the TV's end, a request nobody started, push-to-talk started or rejected with code 8, an invalid format rejected with `INVALID_ARGUMENT` and a disconnect) and test the crate against it.
+- [x] 10.4 `atv-probe` 0.5.0 with the options of design D16, the WAV conversion, the report per attempt and the summary; README section and `CHANGELOG.md`; verify with unit tests and runs against the simulated TV.
+- [x] 10.6 `Session::close`: a graceful close (the TLS close message, then reading until the TV closes, each within one second) used by every `atv-probe` command, so that a command ends without resetting the connection; verify against the simulated TV that the TV reads the last key and sees a clean end.
+- [x] 10.7 Ready 200 ms after "remote start" (`START_SETTLE`, design D5), since a Chromecast HD ignores a key sent at once; verify in the core's table tests (not ready before, ready after, the power state at once) and with the driver's tests against the simulated TV.
+- [x] 10.8 The settle time is the caller's (`Options::settle`, zero allowed) and `atv-probe --settle <ms>` sets it; ADR 0005 is amended in place (items 4 to 6), as the maintainers decided that ADRs are amended until the first stable release (ADR 0001 item 6 and the rule texts); verify with the core's table test of the settle time and the probe's parsing test.
+- [x] 10.5 Records: design D6, D16, bounds, risks, open questions and deviations; the spec delta's voice requirements; `PARENT.md`; verify `openspec validate --changes --strict` and `python3 tools/parent-version.py`.
 
 ## Workflow follow-up
 

@@ -9,6 +9,7 @@
 mod cast;
 mod commands;
 mod files;
+mod voice;
 mod wav;
 
 use std::path::PathBuf;
@@ -64,9 +65,14 @@ enum Command {
         /// Also ask for the voice feature.
         #[arg(long)]
         voice: bool,
+        /// Also ask for push-to-talk (and voice), if the TV offers it.
+        #[arg(long)]
+        ptt: bool,
         /// Do not ask for text input state. The foreground app is then not reported.
         #[arg(long)]
         no_ime: bool,
+        #[command(flatten)]
+        settle: Settle,
         #[command(flatten)]
         identity: IdentityFiles,
     },
@@ -86,18 +92,60 @@ enum Command {
         #[arg(long, value_name = "MS", value_parser = clap::value_parser!(u64).range(1..=10_000))]
         hold: Option<u64>,
         #[command(flatten)]
+        settle: Settle,
+        #[command(flatten)]
         identity: IdentityFiles,
     },
-    /// Send a spoken search to a paired TV: a voice session with the audio of a WAV file (PCM,
-    /// 16-bit, 8 kHz, mono). Prints how long the TV takes to begin the session.
+    /// Send a spoken search to a paired TV: voice sessions with the audio of a WAV file (PCM,
+    /// 16-bit, mono or stereo; converted to the chosen rate by an integer factor). Prints for
+    /// each attempt what was sent, when the TV began and whether it ended the session.
+    ///
+    /// By default after the analysis of remote service 7.1: the search key, then 16 kHz raw
+    /// audio in 200-byte chunks in real time.
     Voice {
         /// Address or host name of the TV.
         host: String,
         /// WAV file with the spoken search.
         file: PathBuf,
-        /// How long to wait for the TV to begin the voice session, in milliseconds.
-        #[arg(long, default_value_t = 2000)]
+        /// Sample rate the TV is told: 8000, 12000, 16000, 24000 or 48000.
+        #[arg(long, default_value_t = 16_000, value_parser = sample_rate)]
+        rate: u32,
+        /// Bytes of audio per message: even, 2 to 20480.
+        #[arg(long, default_value_t = 200, value_parser = chunk)]
+        chunk: usize,
+        /// `realtime`: one chunk per its duration, as a microphone; `fast`: all at once.
+        #[arg(long, value_enum, default_value_t = voice::Pace::Realtime)]
+        pace: voice::Pace,
+        /// Send as androidtvremote2 and the Python driver do, for comparison: no audio
+        /// configuration (8 kHz), the whole file at once, wrapped in 8 to 20 KB messages.
+        #[arg(long, conflicts_with_all = ["rate", "chunk", "pace", "tail"])]
+        legacy: bool,
+        /// The key that makes the TV listen.
+        // Not named `--key`: that is the identity's key file.
+        #[arg(long, value_enum, default_value_t = voice::VoiceKey::Search)]
+        voice_key: voice::VoiceKey,
+        /// Push-to-talk instead of a key: a session of the client's own (negative id), if the
+        /// TV offers it. Needs 8000 or 16000 Hz.
+        #[arg(long, conflicts_with = "voice_key")]
+        ptt: bool,
+        /// Press HOME and wait 2 s before each attempt, to close a voice search left open.
+        #[arg(long)]
+        home: bool,
+        /// How long to wait for the TV to ask for the session after the key, in milliseconds.
+        #[arg(long, default_value_t = 2000, value_parser = clap::value_parser!(u64).range(1..=60_000))]
         wait: u64,
+        /// Attempts on one connection.
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=100))]
+        repeat: u32,
+        /// Pause between attempts, in milliseconds.
+        #[arg(long, default_value_t = 3000, value_parser = clap::value_parser!(u64).range(0..=600_000))]
+        pause: u64,
+        /// After the file, keep the microphone open: silence in real time for at most this many
+        /// milliseconds, or until the TV ends the session. 0 ends the session after the file.
+        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u64).range(0..=60_000))]
+        tail: u64,
+        #[command(flatten)]
+        settle: Settle,
         #[command(flatten)]
         identity: IdentityFiles,
     },
@@ -107,6 +155,8 @@ enum Command {
         host: String,
         /// App identifier (com.netflix.ninja) or link (https://…, market://…).
         app: String,
+        #[command(flatten)]
+        settle: Settle,
         #[command(flatten)]
         identity: IdentityFiles,
     },
@@ -143,6 +193,66 @@ fn held(long: bool, hold: Option<u64>) -> Option<std::time::Duration> {
     Some(std::time::Duration::from_millis(millis))
 }
 
+/// A sample rate the TV takes.
+fn sample_rate(value: &str) -> Result<u32, String> {
+    let rate: u32 = value
+        .parse()
+        .map_err(|_| format!("{value:?} is not a sample rate in Hz"))?;
+    androidtv_remote::session::RawConfig::new(rate, 200)
+        .map(|config| config.sample_rate())
+        .map_err(|e| e.to_string())
+}
+
+/// A chunk size the TV takes.
+fn chunk(value: &str) -> Result<usize, String> {
+    let chunk: usize = value
+        .parse()
+        .map_err(|_| format!("{value:?} is not a number of bytes"))?;
+    androidtv_remote::session::RawConfig::new(16_000, chunk)
+        .map(|config| config.chunk())
+        .map_err(|e| e.to_string())
+}
+
+/// The plan of the voice command from its options.
+#[allow(clippy::too_many_arguments)]
+fn voice_plan(
+    rate: u32,
+    chunk: usize,
+    pace: voice::Pace,
+    legacy: bool,
+    voice_key: voice::VoiceKey,
+    ptt: bool,
+    home: bool,
+    wait: u64,
+    repeat: u32,
+    pause: u64,
+    tail: u64,
+) -> Result<voice::Plan, Error> {
+    let mode = if legacy {
+        voice::Mode::Legacy
+    } else {
+        voice::Mode::Raw {
+            config: androidtv_remote::session::RawConfig::new(rate, chunk)?,
+            pace,
+        }
+    };
+    let plan = voice::Plan {
+        mode,
+        trigger: if ptt {
+            voice::Trigger::PushToTalk
+        } else {
+            voice::Trigger::Key(voice_key)
+        },
+        home,
+        wait: std::time::Duration::from_millis(wait),
+        repeat,
+        pause: std::time::Duration::from_millis(pause),
+        tail: std::time::Duration::from_millis(tail),
+    };
+    plan.check()?;
+    Ok(plan)
+}
+
 /// A position in seconds: a number, not negative.
 fn seconds(value: &str) -> Result<f64, String> {
     let seconds: f64 = value
@@ -157,6 +267,30 @@ fn seconds(value: &str) -> Result<f64, String> {
 
 /// Where the client identity is stored.
 ///
+/// When the session is ready for the first message.
+#[derive(Debug, Args)]
+struct Settle {
+    /// Milliseconds after the TV's "remote start" before the first key or other message, 0 to
+    /// 5000. A Chromecast HD ignores a key sent at once; raise it for a device that loses the
+    /// first key, lower it to find the limit.
+    #[arg(
+        long = "settle",
+        value_name = "MS",
+        default_value_t = DEFAULT_SETTLE_MS,
+        value_parser = clap::value_parser!(u64).range(0..=5000)
+    )]
+    ms: u64,
+}
+
+/// [`START_SETTLE`](androidtv_remote::session::START_SETTLE) in milliseconds.
+const DEFAULT_SETTLE_MS: u64 = 200;
+
+impl Settle {
+    fn duration(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.ms)
+    }
+}
+
 /// To test an identity of the Python driver, point these at its
 /// `androidtv_<id>_remote_cert.pem` and `androidtv_<id>_remote_key.pem`.
 #[derive(Debug, Args)]
@@ -210,27 +344,50 @@ async fn main() -> ExitCode {
             host,
             watch,
             voice,
+            ptt,
             no_ime,
+            settle,
             identity,
-        } => commands::connect(&host, watch, voice, !no_ime, &identity).await,
+        } => {
+            let settle = settle.duration();
+            commands::connect(&host, watch, voice, ptt, !no_ime, settle, &identity).await
+        }
         Command::Key {
             host,
             code,
             long,
             hold,
+            settle,
             identity,
-        } => commands::key(&host, &code, held(long, hold), &identity).await,
+        } => commands::key(&host, &code, held(long, hold), settle.duration(), &identity).await,
         Command::App {
             host,
             app,
+            settle,
             identity,
-        } => commands::app(&host, &app, &identity).await,
+        } => commands::app(&host, &app, settle.duration(), &identity).await,
         Command::Voice {
             host,
             file,
+            rate,
+            chunk,
+            pace,
+            legacy,
+            voice_key,
+            ptt,
+            home,
             wait,
+            repeat,
+            pause,
+            tail,
+            settle,
             identity,
-        } => commands::voice(&host, &file, wait, &identity).await,
+        } => match voice_plan(
+            rate, chunk, pace, legacy, voice_key, ptt, home, wait, repeat, pause, tail,
+        ) {
+            Ok(plan) => commands::voice(&host, &file, &plan, settle.duration(), &identity).await,
+            Err(error) => Err(error),
+        },
         Command::Cast {
             host,
             watch,
@@ -297,6 +454,7 @@ mod tests {
             code,
             long,
             hold,
+            settle,
             identity,
         } = cli.command
         else {
@@ -306,8 +464,31 @@ mod tests {
             (host.as_str(), code.as_str(), long, hold),
             ("192.0.2.1", "HOME", true, None)
         );
+        assert_eq!(settle.duration(), androidtv_remote::session::START_SETTLE);
         assert_eq!(identity.key, std::path::PathBuf::from("k.pem"));
         assert_eq!(identity.cert, std::path::PathBuf::from("c.pem"));
+    }
+
+    #[test]
+    fn settle_is_taken_in_milliseconds_up_to_five_seconds() {
+        let Ok(Command::Key { settle, .. }) = key(&["--settle", "0"]) else {
+            panic!("parses");
+        };
+        assert_eq!(settle.duration(), Duration::ZERO);
+        let Ok(Command::Voice { settle, .. }) = voice_args(&["--settle", "5000"]) else {
+            panic!("parses");
+        };
+        assert_eq!(settle.duration(), Duration::from_secs(5));
+        let refused = key(&["--settle", "5001"]).expect_err("too long");
+        assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
+        for command in ["connect", "app"] {
+            let mut args = vec!["atv-probe", command, "192.0.2.1"];
+            if command == "app" {
+                args.push("com.example.app");
+            }
+            args.extend(["--settle", "750"]);
+            assert!(Cli::try_parse_from(args).is_ok(), "{command}");
+        }
     }
 
     fn key(args: &[&str]) -> Result<Command, clap::Error> {
@@ -341,6 +522,139 @@ mod tests {
         assert_eq!(held(long, hold), None);
         let both = key(&["--long", "--hold", "1000"]).expect_err("refused");
         assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    fn voice_args(args: &[&str]) -> Result<Command, clap::Error> {
+        let mut all = vec!["atv-probe", "voice", "192.0.2.1", "search.wav"];
+        all.extend_from_slice(args);
+        Cli::try_parse_from(all).map(|cli| cli.command)
+    }
+
+    fn plan_of(args: &[&str]) -> Result<voice::Plan, String> {
+        let Command::Voice {
+            rate,
+            chunk,
+            pace,
+            legacy,
+            voice_key,
+            ptt,
+            home,
+            wait,
+            repeat,
+            pause,
+            tail,
+            ..
+        } = voice_args(args).map_err(|e| e.to_string())?
+        else {
+            panic!("not the voice command");
+        };
+        voice_plan(
+            rate, chunk, pace, legacy, voice_key, ptt, home, wait, repeat, pause, tail,
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn voice_defaults_to_google_s_client() {
+        let plan = plan_of(&[]).expect("parses");
+        assert_eq!(
+            plan.mode,
+            voice::Mode::Raw {
+                config: androidtv_remote::session::RawConfig::default(),
+                pace: voice::Pace::Realtime
+            }
+        );
+        assert_eq!(plan.trigger, voice::Trigger::Key(voice::VoiceKey::Search));
+        assert_eq!(
+            (plan.home, plan.wait, plan.repeat, plan.pause, plan.tail),
+            (
+                false,
+                Duration::from_secs(2),
+                1,
+                Duration::from_secs(3),
+                Duration::ZERO
+            )
+        );
+    }
+
+    #[test]
+    fn voice_takes_every_option() {
+        let plan = plan_of(&[
+            "--rate",
+            "8000",
+            "--chunk",
+            "320",
+            "--pace",
+            "fast",
+            "--voice-key",
+            "voice-assist",
+            "--home",
+            "--wait",
+            "5000",
+            "--repeat",
+            "5",
+            "--pause",
+            "1000",
+            "--tail",
+            "3000",
+            "--cert",
+            "c.pem",
+            "--key",
+            "k.pem",
+        ])
+        .expect("parses");
+        assert_eq!(
+            plan.mode,
+            voice::Mode::Raw {
+                config: androidtv_remote::session::RawConfig::new(8_000, 320).expect("valid"),
+                pace: voice::Pace::Fast
+            }
+        );
+        assert_eq!(
+            plan.trigger,
+            voice::Trigger::Key(voice::VoiceKey::VoiceAssist)
+        );
+        assert!(plan.home);
+        assert_eq!(plan.repeat, 5);
+        assert_eq!(plan.tail, Duration::from_secs(3));
+        let ptt = plan_of(&["--ptt", "--rate", "8000"]).expect("parses");
+        assert_eq!(ptt.trigger, voice::Trigger::PushToTalk);
+        assert_eq!(
+            plan_of(&["--legacy"]).expect("parses").mode,
+            voice::Mode::Legacy
+        );
+    }
+
+    #[test]
+    fn voice_refuses_what_the_tv_does_not_take() {
+        for (args, why) in [
+            (&["--rate", "44100"][..], "crashes"),
+            (&["--rate", "32000"][..], "crashes"),
+            (&["--rate", "22050"][..], "not one of"),
+            (&["--chunk", "201"][..], "even"),
+            (&["--chunk", "0"][..], "even"),
+            (&["--chunk", "40000"][..], "even"),
+            (&["--ptt", "--rate", "48000"][..], "divides 16000"),
+            (&["--legacy", "--rate", "16000"][..], "cannot be used with"),
+            (&["--legacy", "--tail", "100"][..], "cannot be used with"),
+            (
+                &["--ptt", "--voice-key", "assist"][..],
+                "cannot be used with",
+            ),
+            (&["--repeat", "0"][..], "0"),
+            (&["--wait", "0"][..], "0"),
+            (&["--voice-key", "home"][..], "home"),
+        ] {
+            let error = plan_of(args).expect_err(why);
+            assert!(error.contains(why), "{args:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn connect_asks_for_push_to_talk_on_request() {
+        let cli =
+            Cli::try_parse_from(["atv-probe", "connect", "192.0.2.1", "--ptt"]).expect("parses");
+        assert!(matches!(cli.command, Command::Connect { ptt: true, .. }));
     }
 
     fn cast(args: &[&str]) -> Result<Command, clap::Error> {

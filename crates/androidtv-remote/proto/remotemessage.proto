@@ -1,5 +1,6 @@
 // Copied from https://github.com/louis49/androidtv-remote/blob/main/src/remote/remotemessage.proto
 // Comments on RemoteKeyCode enum added from https://android.googlesource.com/platform/frameworks/native/+/master/include/android/keycodes.h
+// Changed in this repository for voice, the TV's configuration and errors: see NOTICE.md.
 
 syntax = "proto3";
 package remote;
@@ -39,17 +40,32 @@ message RemoteVoiceEnd {
   int32 session_id = 1;
 }
 
+// Not a message the TV knows: androidtvremote2 sends it in field 31, and the TV plays all of its
+// bytes, the header included, as audio. Kept to reproduce androidtvremote2 for comparison.
 message RemoteVoicePayload {
   int32 session_id = 1;
-  // Audio configuration in RemoteVoiceBegin is unknown.
   // Default audio sample payload is a sequence of 16-bit PCM, 8 kHz, mono samples, split into 20 KB messages.
   bytes samples = 2;
 }
 
 message RemoteVoiceBegin {
+  // From the TV: the session it asks for. From the client: that session, or a negative one of
+  // its own for push-to-talk.
   int32 session_id = 1;
-  // Package name is sent from the Android device as a response to sending KEYCODE_SEARCH and not required when sending audio.
-  string package_name = 2;
+  // From the TV only: the packages of the app that records.
+  repeated string package_name = 2;
+  // From the client only: the audio configuration. Unset means 8000 Hz, mono, 16-bit.
+  // 48000 must be a multiple of the rate, 16000 for push-to-talk. Never 44100 or 32000.
+  int32 sample_rate = 10;
+  // Android's AudioFormat.CHANNEL_IN_MONO (16); any other value is rejected.
+  int32 channel_config = 11;
+  // Android's AudioFormat.ENCODING_PCM_16BIT (2); any other value is rejected.
+  int32 audio_format = 12;
+}
+
+enum RemoteVoiceCodec {
+  NONE = 0;
+  LC3 = 1;
 }
 
 message RemoteTextFieldStatus {
@@ -880,10 +896,26 @@ message RemoteDeviceInfo {
 message RemoteConfigure {
   int32 code1 = 1;
   RemoteDeviceInfo device_info = 2;
+  // From the TV only: the codecs it accepts besides PCM.
+  repeated RemoteVoiceCodec supported_voice_codecs = 3;
+}
+
+// The TV closes the connection after every error except VOICE_SESSION_REJECTED.
+enum RemoteErrorCode {
+  UNSPECIFIED = 0;
+  ALREADY_CONFIGURED = 1;
+  NOT_READY = 2;
+  FEATURE_NOT_AVAILABLE = 3;
+  FEATURE_NOT_REQUESTED = 4;
+  UNKNOWN_CLIENT_MESSAGE = 5;
+  GENERIC_FAILURE = 6;
+  INVALID_ARGUMENT = 7;
+  // A push-to-talk session could not be started. The name is a guess.
+  VOICE_SESSION_REJECTED = 8;
 }
 
 message RemoteError{
-  bool value = 1;
+  RemoteErrorCode code = 1;
   RemoteMessage message = 2;
 }
 
@@ -898,7 +930,9 @@ message RemoteMessage {
   RemoteImeBatchEdit remote_ime_batch_edit = 21;
   RemoteImeShowRequest remote_ime_show_request = 22;
   RemoteVoiceBegin remote_voice_begin = 30;
-  RemoteVoicePayload remote_voice_payload = 31;
+  // From the client: raw audio, 16-bit little-endian PCM, mono. From the TV: an encoded
+  // RemoteVoiceEnd, the TV stopped listening.
+  optional bytes remote_voice_payload = 31;
   RemoteVoiceEnd remote_voice_end = 32;
   RemoteStart remote_start = 40;
   RemoteSetVolumeLevel remote_set_volume_level = 50;

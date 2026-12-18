@@ -12,14 +12,14 @@ use bytes::Bytes;
 use prost::Message;
 use tracing::{debug, warn};
 
-use super::voice::{self, Voice};
+use super::voice::{Answer, Voice, VoiceEvent, VoiceStart, VoiceTrigger};
 use crate::Error;
 use crate::framing::encode;
 use crate::keycode::{Direction, KeyCode};
 use crate::proto::remote::{
-    RemoteAppLinkLaunchRequest, RemoteConfigure, RemoteDeviceInfo, RemoteKeyCode, RemoteKeyInject,
-    RemoteMessage, RemotePingResponse, RemoteSetActive, RemoteVoiceBegin, RemoteVoiceEnd,
-    RemoteVoicePayload,
+    RemoteAppLinkLaunchRequest, RemoteConfigure, RemoteDeviceInfo, RemoteErrorCode,
+    RemoteKeyInject, RemoteMessage, RemotePingResponse, RemoteSetActive, RemoteVoiceCodec,
+    RemoteVoiceEnd,
 };
 
 /// The connection is closed when nothing was received from or sent to the TV for this long.
@@ -30,6 +30,11 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(16);
 
 /// Limit for connecting and for the TV to become ready (ADR 0005).
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The default of [`Options::settle`]: how long after "remote start" the session becomes ready.
+/// A Chromecast HD (remote service 7.1) ignored a key sent at once or 7 ms after "remote start",
+/// and took every key sent 50 ms or more after it (2026-12-18); this leaves a margin.
+pub const START_SETTLE: Duration = Duration::from_millis(200);
 
 /// What the client says about itself, as the reference clients do (D-RP-4).
 const CLIENT_PACKAGE: &str = "atvremote";
@@ -51,23 +56,39 @@ impl Features {
     pub const IME: Self = Self(1 << 2);
     /// Voice sessions.
     pub const VOICE: Self = Self(1 << 3);
+    /// Push-to-talk: voice sessions the client begins without a key press. Offered only while
+    /// Google's assistant is the TV's default; androidtvremote2 calls it `UNKNOWN_1`.
+    pub const PTT_ASSISTANT: Self = Self(1 << 4);
     /// Power state.
     pub const POWER: Self = Self(1 << 5);
     /// Volume state.
     pub const VOLUME: Self = Self(1 << 6);
+    /// Media session; not offered by remote service 7.1. Named for reports only.
+    pub const MEDIA_SESSION: Self = Self(1 << 7);
+    /// Gamepad; named for reports only.
+    pub const GAMEPAD: Self = Self(1 << 8);
     /// Launching apps by link.
     pub const APP_LINK: Self = Self(1 << 9);
+    /// Choosing the audio output; not offered by remote service 7.1. Named for reports only.
+    pub const AUDIO_DEVICES: Self = Self(1 << 10);
+    /// Making the TV's own remote ring; named for reports only.
+    pub const FIND_MY_REMOTE: Self = Self(1 << 11);
     /// What the client cannot do without: key presses and app links.
     pub const ESSENTIAL: Self = Self(Self::KEY.0 | Self::APP_LINK.0);
 
-    const NAMES: [(Self, &'static str); 7] = [
+    const NAMES: [(Self, &'static str); 12] = [
         (Self::PING, "ping"),
         (Self::KEY, "key"),
         (Self::IME, "ime"),
         (Self::VOICE, "voice"),
+        (Self::PTT_ASSISTANT, "ptt_assistant"),
         (Self::POWER, "power"),
         (Self::VOLUME, "volume"),
+        (Self::MEDIA_SESSION, "media_session"),
+        (Self::GAMEPAD, "gamepad"),
         (Self::APP_LINK, "app_link"),
+        (Self::AUDIO_DEVICES, "audio_devices"),
+        (Self::FIND_MY_REMOTE, "find_my_remote"),
     ];
 
     /// No feature.
@@ -146,8 +167,14 @@ pub struct Options {
     pub ime: bool,
     /// Ask for voice sessions.
     pub voice: bool,
-    /// Limit for connecting and for the TV to become ready.
+    /// Ask for push-to-talk, and for voice with it. Only granted when the TV offers it.
+    pub ptt: bool,
+    /// Limit for connecting and for the TV to become ready, the settle time included.
     pub timeout: Duration,
+    /// How long after "remote start" the session becomes ready, so that the TV takes the first
+    /// key ([`START_SETTLE`] by default). A device that loses the first key after connecting may
+    /// need more; zero makes the session ready at "remote start", as the parent is.
+    pub settle: Duration,
 }
 
 impl Default for Options {
@@ -155,14 +182,16 @@ impl Default for Options {
         Self {
             ime: true,
             voice: false,
+            ptt: false,
             timeout: CONNECT_TIMEOUT,
+            settle: START_SETTLE,
         }
     }
 }
 
 impl Options {
-    /// The features to ask for: ping, key, power, volume and app link always, input method and
-    /// voice as the options say.
+    /// The features to ask for: ping, key, power, volume and app link always, input method,
+    /// voice and push-to-talk as the options say. The TV is asked only for those it offers.
     #[must_use]
     pub fn features(self) -> Features {
         let mut features = Features::PING
@@ -173,8 +202,11 @@ impl Options {
         if self.ime {
             features = features | Features::IME;
         }
-        if self.voice {
+        if self.voice || self.ptt {
             features = features | Features::VOICE;
+        }
+        if self.ptt {
+            features = features | Features::PTT_ASSISTANT;
         }
         features
     }
@@ -187,7 +219,8 @@ pub struct DeviceInfo {
     pub manufacturer: String,
     /// Model, for example `SHIELD Android TV`.
     pub model: String,
-    /// Version of the remote service on the TV.
+    /// Version of the Android TV Remote Service on the TV, for example `7.1.1035172387`
+    /// (`device_info.app_version` of its configuration).
     pub software_version: String,
 }
 
@@ -215,6 +248,54 @@ pub struct Ready {
     /// key presses or app links will not work; clearing the storage of the TV's remote service
     /// usually helps.
     pub missing: Features,
+    /// The voice codecs the TV takes besides PCM, as the numbers of `RemoteVoiceCodec`
+    /// (1 is LC3); see [`codec_name`]. Empty when it lists none.
+    pub voice_codecs: Vec<i32>,
+}
+
+/// An error the TV reported. It closes the connection after every error except
+/// `VOICE_SESSION_REJECTED` (8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TvError {
+    /// The number of `RemoteErrorCode`.
+    pub code: i32,
+    /// The kind of the client's message the TV names as the cause, `"unknown"` without one.
+    pub about: &'static str,
+}
+
+impl TvError {
+    /// The name of the code, for example `INVALID_ARGUMENT`, or `code <n>` for an unknown one.
+    #[must_use]
+    pub fn name(&self) -> String {
+        RemoteErrorCode::try_from(self.code).map_or_else(
+            |_| format!("code {}", self.code),
+            |code| code.as_str_name().to_owned(),
+        )
+    }
+}
+
+impl fmt::Display for TvError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({}) about {}", self.name(), self.code, self.about)
+    }
+}
+
+/// The name of a voice codec number of the TV's configuration, for example `LC3`.
+#[must_use]
+pub fn codec_name(codec: i32) -> String {
+    RemoteVoiceCodec::try_from(codec).map_or_else(
+        |_| format!("codec {codec}"),
+        |codec| codec.as_str_name().to_owned(),
+    )
+}
+
+/// Something the TV did that is not state: told once, to whoever listens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// About voice sessions.
+    Voice(VoiceEvent),
+    /// The TV reported an error.
+    TvError(TvError),
 }
 
 /// A change the TV reported. Every message is reported, also one that repeats the value.
@@ -230,6 +311,8 @@ pub enum Report {
     CurrentApp(String),
     /// Volume, from "set volume level".
     Volume(Volume),
+    /// Something the TV did that is not state.
+    Event(Event),
 }
 
 /// Number of a request, chosen by the layer, to match the [`Output::Result`] to it.
@@ -247,17 +330,16 @@ pub enum Request {
     },
     /// Opens an app by a link, or by a package identifier (design D9, see [`app_link`]).
     LaunchApp(String),
-    /// Starts a voice session; answered with the session identifier once the TV began it, or
-    /// with [`Error::RequestTimedOut`] when it did not within `timeout`.
-    StartVoice {
-        /// The caller's limit; [`voice::DEFAULT_START_TIMEOUT`] is the usual one.
-        timeout: Duration,
-    },
-    /// Audio for the open voice session: 16-bit PCM, mono, 8 kHz.
+    /// Starts a voice session. With a key it is answered with the session identifier once the
+    /// TV asked for the session, or with [`Error::RequestTimedOut`] when it did not in time;
+    /// push-to-talk is answered with its negative identifier at once.
+    StartVoice(VoiceStart),
+    /// Audio for the open voice session: 16-bit PCM, mono, at the rate of its configuration.
     VoiceAudio {
         /// The identifier returned by the start.
         session: i32,
-        /// The samples, of any length; they are split and filled as the TV needs.
+        /// The samples, of any length; they are cut (and in the legacy mode filled) as the TV
+        /// needs. Raw audio that does not fill a chunk waits for more, or for the end.
         audio: Bytes,
     },
     /// Ends the voice session. Ending one that is not open does nothing.
@@ -277,10 +359,7 @@ impl fmt::Debug for Request {
                 .field("direction", direction)
                 .finish(),
             Self::LaunchApp(link) => f.debug_tuple("LaunchApp").field(link).finish(),
-            Self::StartVoice { timeout } => f
-                .debug_struct("StartVoice")
-                .field("timeout", timeout)
-                .finish(),
+            Self::StartVoice(start) => f.debug_tuple("StartVoice").field(start).finish(),
             Self::VoiceAudio { session, audio } => f
                 .debug_struct("VoiceAudio")
                 .field("session", session)
@@ -377,6 +456,7 @@ struct Configured {
     device: DeviceInfo,
     supported: Features,
     active: Features,
+    voice_codecs: Vec<i32>,
 }
 
 /// The state machine of one session with the remote service.
@@ -423,9 +503,15 @@ pub struct SessionMachine {
     timeout: Duration,
     connect_deadline: Instant,
     configured: Option<Configured>,
+    /// The settle time of the options.
+    settle: Duration,
+    /// When the session becomes ready: the settle time after the first "remote start".
+    settle_until: Option<Instant>,
     phase: Phase,
     last_activity: Instant,
     voice: Voice,
+    /// The identifier of the next push-to-talk session: -1, -2, …
+    next_push_to_talk: i32,
 }
 
 impl SessionMachine {
@@ -436,10 +522,13 @@ impl SessionMachine {
             requested: options.features(),
             timeout: options.timeout,
             connect_deadline: now + options.timeout,
+            settle: options.settle,
+            settle_until: None,
             configured: None,
             phase: Phase::Connecting,
             last_activity: now,
             voice: Voice::default(),
+            next_push_to_talk: -1,
         }
     }
 
@@ -479,7 +568,12 @@ impl SessionMachine {
         let mut deadline = self.last_activity + IDLE_TIMEOUT;
         match self.phase {
             Phase::Ended { .. } => return None,
-            Phase::Connecting => deadline = deadline.min(self.connect_deadline),
+            Phase::Connecting => {
+                deadline = deadline.min(self.connect_deadline);
+                if let Some(settle) = self.settle_until {
+                    deadline = deadline.min(settle);
+                }
+            }
             Phase::Ready => {}
         }
         if let Some(voice) = self.voice.deadline() {
@@ -524,6 +618,12 @@ impl SessionMachine {
                     "waiting for the TV to begin voice",
                 )),
             ));
+        }
+        if self.phase == Phase::Connecting
+            && let Some(settle) = self.settle_until
+            && now >= settle
+        {
+            self.become_ready(out);
         }
         if self.phase == Phase::Connecting && now >= self.connect_deadline {
             self.end(
@@ -625,6 +725,7 @@ impl SessionMachine {
                 },
                 supported,
                 active,
+                voice_codecs: configure.supported_voice_codecs,
             });
             let reply = RemoteMessage {
                 remote_configure: Some(RemoteConfigure {
@@ -636,6 +737,7 @@ impl SessionMachine {
                         app_version: CLIENT_VERSION.to_owned(),
                         ..Default::default()
                     }),
+                    ..Default::default()
                 }),
                 ..Default::default()
             };
@@ -665,57 +767,199 @@ impl SessionMachine {
                 muted: volume.volume_muted,
             })));
         } else if let Some(start) = msg.remote_start {
-            self.on_remote_start(start.started, out);
+            self.on_remote_start(start.started, now, out);
         } else if let Some(ping) = msg.remote_ping_request {
             let reply = RemoteMessage {
                 remote_ping_response: Some(RemotePingResponse { val1: ping.val1 }),
                 ..Default::default()
             };
             self.send("ping_response", &reply, now, out);
-        } else if msg.remote_error.is_some() {
-            warn!("the TV reported an error");
-        } else if let Some(begin) = msg.remote_voice_begin {
-            self.on_voice_begin(begin.session_id, now, out);
+        } else if let Some(error) = msg.remote_error {
+            let about = error.message.as_deref().map_or("unknown", kind);
+            self.on_tv_error(
+                TvError {
+                    code: error.code,
+                    about,
+                },
+                out,
+            );
+        } else if let Some(request) = msg.remote_voice_begin {
+            self.on_voice_request(request.session_id, request.package_name, now, out);
+        } else if let Some(end) = msg.remote_voice_payload {
+            // From the TV, field 31 is an encoded "voice end": it stopped listening.
+            match RemoteVoiceEnd::decode(end.as_slice()) {
+                Ok(end) => self.on_voice_ended_by_tv(end.session_id, out),
+                Err(_) => debug!(bytes = end.len(), "a voice end cannot be decoded; ignored"),
+            }
         } else {
             debug!(kind = kind(&msg), "message not handled");
         }
     }
 
-    fn on_remote_start(&mut self, started: bool, out: &mut Vec<Output>) {
-        if self.phase == Phase::Connecting {
-            let Some(configured) = self.configured.clone() else {
+    /// "Remote start": the power state, and the start of the settle time after which the
+    /// session becomes ready ([`Options::settle`]).
+    fn on_remote_start(&mut self, started: bool, now: Instant, out: &mut Vec<Output>) {
+        if self.phase == Phase::Connecting && self.settle_until.is_none() {
+            if self.configured.is_none() {
                 self.end(
                     Error::Protocol("the TV became ready without sending its configuration".into()),
                     out,
                 );
                 return;
-            };
-            self.phase = Phase::Ready;
-            debug!("session ready");
-            out.push(Output::Report(Report::Ready(Ready {
-                device: configured.device,
-                supported: configured.supported,
-                active: configured.active,
-                missing: Features::ESSENTIAL & !configured.supported,
-            })));
+            }
+            self.settle_until = Some(now + self.settle);
         }
         out.push(Output::Report(Report::Power(started)));
+        // Without a settle time the session is ready at once.
+        if self.phase == Phase::Connecting && self.settle_until.is_some_and(|settle| now >= settle)
+        {
+            self.become_ready(out);
+        }
     }
 
-    fn on_voice_begin(&mut self, session: i32, now: Instant, out: &mut Vec<Output>) {
-        let Some(request) = self.voice.begin(session) else {
-            debug!("voice begin without a start; ignored");
+    /// The settle time after "remote start" has passed: requests are served from now on.
+    fn become_ready(&mut self, out: &mut Vec<Output>) {
+        let Some(configured) = self.configured.clone() else {
             return;
         };
-        let reply = RemoteMessage {
-            remote_voice_begin: Some(RemoteVoiceBegin {
+        self.phase = Phase::Ready;
+        debug!("session ready");
+        out.push(Output::Report(Report::Ready(Ready {
+            device: configured.device,
+            supported: configured.supported,
+            active: configured.active,
+            missing: Features::ESSENTIAL & !configured.supported,
+            voice_codecs: configured.voice_codecs,
+        })));
+    }
+
+    /// The TV asked for voice session `session`: begun when a start waits for it, declined when
+    /// nobody asked, otherwise left unanswered.
+    fn on_voice_request(
+        &mut self,
+        session: i32,
+        apps: Vec<String>,
+        now: Instant,
+        out: &mut Vec<Output>,
+    ) {
+        let event = match self.voice.on_request(session) {
+            Answer::Accept(request, config) => {
+                let reply = RemoteMessage {
+                    remote_voice_begin: Some(config.begin(session)),
+                    ..Default::default()
+                };
+                self.send("voice_begin", &reply, now, out);
+                out.push(Output::Result(request, Ok(Reply::VoiceStarted(session))));
+                VoiceEvent::Began { session, apps }
+            }
+            Answer::Decline => {
+                debug!(session, "a voice session nobody started; declined");
+                self.send_voice_end(session, now, out);
+                VoiceEvent::Declined { session, apps }
+            }
+            Answer::Ignore => {
+                debug!(
+                    session,
+                    "a voice session request while one is open; ignored"
+                );
+                VoiceEvent::Ignored { session, apps }
+            }
+        };
+        out.push(Output::Report(Report::Event(Event::Voice(event))));
+    }
+
+    fn on_voice_ended_by_tv(&mut self, session: i32, out: &mut Vec<Output>) {
+        if self.voice.ended_by_tv(session) {
+            debug!(session, "the TV ended the voice session");
+            out.push(Output::Report(Report::Event(Event::Voice(
+                VoiceEvent::EndedByTv { session },
+            ))));
+        } else {
+            debug!(
+                session,
+                "the TV ended a voice session that is not open; ignored"
+            );
+        }
+    }
+
+    /// An error of the TV. Code 8 ends a push-to-talk session that is open; the TV closes the
+    /// connection after any other code, which the layer then reports.
+    fn on_tv_error(&mut self, error: TvError, out: &mut Vec<Output>) {
+        warn!(code = %error.name(), about = error.about, "the TV reported an error");
+        let rejected = if error.code == RemoteErrorCode::VoiceSessionRejected as i32 {
+            self.voice.rejected()
+        } else {
+            None
+        };
+        let event = match rejected {
+            Some(session) => Event::Voice(VoiceEvent::Rejected { session }),
+            None => Event::TvError(error),
+        };
+        out.push(Output::Report(Report::Event(event)));
+    }
+
+    fn send_voice_end(&mut self, session: i32, now: Instant, out: &mut Vec<Output>) {
+        let msg = RemoteMessage {
+            remote_voice_end: Some(RemoteVoiceEnd {
                 session_id: session,
-                ..Default::default()
             }),
             ..Default::default()
         };
-        self.send("voice_begin", &reply, now, out);
-        out.push(Output::Result(request, Ok(Reply::VoiceStarted(session))));
+        self.send("voice_end", &msg, now, out);
+    }
+
+    fn send_voice_payloads(&mut self, bodies: Vec<Vec<u8>>, now: Instant, out: &mut Vec<Output>) {
+        for body in bodies {
+            let msg = RemoteMessage {
+                remote_voice_payload: Some(body),
+                ..Default::default()
+            };
+            self.send("voice_payload", &msg, now, out);
+        }
+    }
+
+    /// Starts a voice session as `start` says. Returns the result, or `None` when the TV's
+    /// request answers it later.
+    fn start_voice(
+        &mut self,
+        id: RequestId,
+        start: VoiceStart,
+        now: Instant,
+        out: &mut Vec<Output>,
+    ) -> Option<Result<Reply, Error>> {
+        let granted = self.active().contains(Features::VOICE);
+        match start.trigger {
+            VoiceTrigger::Key(key) => {
+                if let Err(error) = self
+                    .voice
+                    .start(granted, id, now, start.timeout, start.config)
+                {
+                    return Some(Err(error));
+                }
+                // Answered by the TV's request, or by the deadline.
+                self.send_key(key, Direction::Short, now, out);
+                None
+            }
+            VoiceTrigger::PushToTalk => {
+                if granted && !self.active().contains(Features::PTT_ASSISTANT) {
+                    return Some(Err(Error::PushToTalkNotGranted));
+                }
+                let session = self.next_push_to_talk;
+                if let Err(error) = self
+                    .voice
+                    .start_push_to_talk(granted, session, start.config)
+                {
+                    return Some(Err(error));
+                }
+                self.next_push_to_talk = session.checked_sub(1).unwrap_or(-1);
+                let begin = RemoteMessage {
+                    remote_voice_begin: Some(start.config.begin(session)),
+                    ..Default::default()
+                };
+                self.send("voice_begin", &begin, now, out);
+                Some(Ok(Reply::VoiceStarted(session)))
+            }
+        }
     }
 
     fn on_request(&mut self, id: RequestId, request: Request, now: Instant, out: &mut Vec<Output>) {
@@ -734,44 +978,20 @@ impl SessionMachine {
                 self.send("app_link_launch_request", &msg, now, out);
                 Ok(Reply::Sent)
             }
-            Request::StartVoice { timeout } => {
-                let granted = self.active().contains(Features::VOICE);
-                match self.voice.start(granted, id, now, timeout) {
-                    Ok(()) => {
-                        // Answered by "voice begin", or by the deadline.
-                        self.send_key(
-                            RemoteKeyCode::KeycodeSearch.into(),
-                            Direction::Short,
-                            now,
-                            out,
-                        );
-                        return;
-                    }
-                    Err(error) => Err(error),
-                }
+            Request::StartVoice(start) => match self.start_voice(id, start, now, out) {
+                Some(result) => result,
+                None => return,
+            },
+            Request::VoiceAudio { session, audio } => {
+                self.voice.audio(session, &audio).map(|bodies| {
+                    self.send_voice_payloads(bodies, now, out);
+                    Reply::Sent
+                })
             }
-            Request::VoiceAudio { session, audio } => self.voice.check_audio(session).map(|()| {
-                for samples in voice::payloads(&audio) {
-                    let msg = RemoteMessage {
-                        remote_voice_payload: Some(RemoteVoicePayload {
-                            session_id: session,
-                            samples,
-                        }),
-                        ..Default::default()
-                    };
-                    self.send("voice_payload", &msg, now, out);
-                }
-                Reply::Sent
-            }),
             Request::EndVoice { session } => {
-                if self.voice.end(session) {
-                    let msg = RemoteMessage {
-                        remote_voice_end: Some(RemoteVoiceEnd {
-                            session_id: session,
-                        }),
-                        ..Default::default()
-                    };
-                    self.send("voice_end", &msg, now, out);
+                if let Some(rest) = self.voice.end(session) {
+                    self.send_voice_payloads(rest, now, out);
+                    self.send_voice_end(session, now, out);
                 }
                 Ok(Reply::Sent)
             }
@@ -863,9 +1083,10 @@ fn kind(msg: &RemoteMessage) -> &'static str {
 mod tests {
     use super::*;
     use crate::ErrorKind;
+    use crate::core::voice::{self, RawConfig, VoiceConfig};
     use crate::proto::remote::{
-        RemoteAppInfo, RemoteError, RemoteImeKeyInject, RemotePingRequest, RemoteSetVolumeLevel,
-        RemoteStart,
+        RemoteAppInfo, RemoteError, RemoteImeKeyInject, RemoteKeyCode, RemotePingRequest,
+        RemoteSetVolumeLevel, RemoteStart, RemoteVoiceBegin, RemoteVoicePayload,
     };
     use rustls::AlertDescription;
 
@@ -897,6 +1118,77 @@ mod tests {
         }
     }
 
+    /// A start with the search key, the default configuration and `timeout`.
+    fn start(timeout: Duration) -> Request {
+        Request::StartVoice(VoiceStart {
+            timeout,
+            ..VoiceStart::default()
+        })
+    }
+
+    /// A start with the search key in the legacy mode.
+    fn start_legacy(timeout: Duration) -> Request {
+        Request::StartVoice(VoiceStart {
+            timeout,
+            config: VoiceConfig::Legacy,
+            ..VoiceStart::default()
+        })
+    }
+
+    /// A push-to-talk start with `config`.
+    fn push_to_talk(config: VoiceConfig) -> Request {
+        Request::StartVoice(VoiceStart {
+            trigger: VoiceTrigger::PushToTalk,
+            config,
+            ..VoiceStart::default()
+        })
+    }
+
+    /// The TV's field 31: it ended `session`.
+    fn voice_end_by_tv(session_id: i32) -> RemoteMessage {
+        RemoteMessage {
+            remote_voice_payload: Some(RemoteVoiceEnd { session_id }.encode_to_vec()),
+            ..Default::default()
+        }
+    }
+
+    fn tv_error(code: RemoteErrorCode, cause: Option<RemoteMessage>) -> RemoteMessage {
+        RemoteMessage {
+            remote_error: Some(Box::new(RemoteError {
+                code: code as i32,
+                message: cause.map(Box::new),
+            })),
+            ..Default::default()
+        }
+    }
+
+    fn events(outputs: &[Output]) -> Vec<Event> {
+        reports(outputs)
+            .into_iter()
+            .filter_map(|r| match r {
+                Report::Event(event) => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The legacy payloads among the messages.
+    fn legacy_payloads(outputs: &[Output]) -> Vec<RemoteVoicePayload> {
+        sent(outputs)
+            .into_iter()
+            .filter_map(|msg| msg.remote_voice_payload)
+            .map(|body| RemoteVoicePayload::decode(body.as_slice()).expect("a wrapper"))
+            .collect()
+    }
+
+    /// The raw payloads among the messages.
+    fn raw_payloads(outputs: &[Output]) -> Vec<Vec<u8>> {
+        sent(outputs)
+            .into_iter()
+            .filter_map(|msg| msg.remote_voice_payload)
+            .collect()
+    }
+
     fn frame(msg: &RemoteMessage) -> Input {
         Input::Frame(msg.encode_to_vec().into())
     }
@@ -911,6 +1203,7 @@ mod tests {
                     app_version: "1.2.3".into(),
                     ..Default::default()
                 }),
+                ..Default::default()
             }),
             ..Default::default()
         }
@@ -934,6 +1227,7 @@ mod tests {
         RemoteMessage {
             remote_voice_begin: Some(RemoteVoiceBegin {
                 session_id,
+                package_name: vec!["com.google.android.katniss".into()],
                 ..Default::default()
             }),
             ..Default::default()
@@ -1001,8 +1295,15 @@ mod tests {
         let mut m = configured(options(true, true), ALL.0, now);
         m.handle(frame(&set_active_msg(622)), now);
         m.handle(frame(&start_msg(true)), now);
-        assert!(m.is_ready());
+        settle(&mut m, now);
         m
+    }
+
+    /// Lets the settle time after a "remote start" at `start` pass; returns the outputs.
+    fn settle(m: &mut SessionMachine, start: Instant) -> Vec<Output> {
+        let out = m.handle(Input::Tick, start + START_SETTLE);
+        assert!(m.is_ready());
+        out
     }
 
     fn request(
@@ -1016,7 +1317,16 @@ mod tests {
 
     /// Opens voice session `session` on a ready machine with request 1.
     fn open_voice(m: &mut SessionMachine, session: i32, now: Instant) {
-        let start = request(m, 1, Request::StartVoice { timeout: secs(1) }, now);
+        open_voice_with(m, start(secs(1)), session, now);
+    }
+
+    /// Opens voice session `session` in the legacy mode.
+    fn open_legacy_voice(m: &mut SessionMachine, session: i32, now: Instant) {
+        open_voice_with(m, start_legacy(secs(1)), session, now);
+    }
+
+    fn open_voice_with(m: &mut SessionMachine, start: Request, session: i32, now: Instant) {
+        let start = request(m, 1, start, now);
         assert!(results(start).is_empty());
         let begun = m.handle(frame(&voice_begin_msg(session)), now);
         assert!(matches!(
@@ -1040,30 +1350,36 @@ mod tests {
     // --- 4.1: table tests of the machine ------------------------------------------------
 
     #[test]
-    fn the_negotiation_becomes_ready_at_remote_start() {
+    fn the_negotiation_becomes_ready_after_the_settle_time() {
         let now = t0();
         let mut m = SessionMachine::new(Options::default(), now);
         assert_eq!(m.deadline(), Some(now + CONNECT_TIMEOUT));
         let out = m.handle(frame(&configure_msg(ALL.0)), now);
         assert_eq!(sent(&out).len(), 1);
         assert!(!m.is_ready());
-        let out = m.handle(frame(&start_msg(true)), now + secs(1));
-        assert!(m.is_ready());
+        // "Remote start" tells the power state; the session is not ready yet.
+        let start = now + secs(1);
+        let out = m.handle(frame(&start_msg(true)), start);
+        assert!(!m.is_ready());
+        assert_eq!(reports(&out), [Report::Power(true)]);
+        assert_eq!(m.deadline(), Some(start + START_SETTLE));
+        let early = m.handle(Input::Tick, start + START_SETTLE - Duration::from_millis(1));
+        assert!(early.is_empty() && !m.is_ready());
+        // Ready once the settle time has passed.
+        let out = settle(&mut m, start);
         assert_eq!(
             reports(&out),
-            [
-                Report::Ready(Ready {
-                    device: DeviceInfo {
-                        manufacturer: "NVIDIA".into(),
-                        model: "SHIELD Android TV".into(),
-                        software_version: "1.2.3".into(),
-                    },
-                    supported: ALL,
-                    active: Options::default().features(),
-                    missing: Features::empty(),
-                }),
-                Report::Power(true),
-            ]
+            [Report::Ready(Ready {
+                device: DeviceInfo {
+                    manufacturer: "NVIDIA".into(),
+                    model: "SHIELD Android TV".into(),
+                    software_version: "1.2.3".into(),
+                },
+                supported: ALL,
+                active: Options::default().features(),
+                missing: Features::empty(),
+                voice_codecs: Vec::new(),
+            }),]
         );
         // The connect deadline is gone; the idle limit counts from the last frame.
         assert_eq!(m.deadline(), Some(now + secs(1) + IDLE_TIMEOUT));
@@ -1258,6 +1574,11 @@ mod tests {
     #[test]
     fn debug_output_shows_no_audio_or_message_content() {
         let audio = Bytes::from_static(&[0x5a; 64]);
+        let printed = format!(
+            "{:?}",
+            Input::Request(1, Request::StartVoice(VoiceStart::default()))
+        );
+        assert!(printed.contains("StartVoice"), "{printed}");
         let input = Input::Request(
             1,
             Request::VoiceAudio {
@@ -1279,6 +1600,41 @@ mod tests {
         assert_eq!(format!("{output:?}"), "Send(voice_payload, 64 bytes)");
     }
 
+    #[test]
+    fn the_settle_time_is_the_callers() {
+        let now = t0();
+        // Zero: ready at "remote start", as the parent is.
+        let zero = Options {
+            settle: Duration::ZERO,
+            ..Options::default()
+        };
+        let mut m = configured(zero, ALL.0, now);
+        let out = m.handle(frame(&start_msg(true)), now);
+        assert!(m.is_ready());
+        assert!(matches!(
+            reports(&out).as_slice(),
+            [Report::Power(true), Report::Ready(_)]
+        ));
+        // Longer: not ready before it has passed.
+        let long = Options {
+            settle: Duration::from_millis(800),
+            ..Options::default()
+        };
+        let mut m = configured(long, ALL.0, now);
+        m.handle(frame(&start_msg(true)), now);
+        assert_eq!(m.deadline(), Some(now + Duration::from_millis(800)));
+        m.handle(Input::Tick, now + START_SETTLE);
+        assert!(!m.is_ready());
+        m.handle(Input::Tick, now + Duration::from_millis(800));
+        assert!(m.is_ready());
+        // A second "remote start" does not move it.
+        let mut m = configured(long, ALL.0, now);
+        m.handle(frame(&start_msg(false)), now);
+        m.handle(frame(&start_msg(true)), now + Duration::from_millis(500));
+        m.handle(Input::Tick, now + Duration::from_millis(800));
+        assert!(m.is_ready());
+    }
+
     // --- 4.2: ported from test_remote.py -------------------------------------------------
 
     /// Ported from androidtvremote2 0.3.3, tests/test_remote.py::test_configure_reports_device_info_and_negotiates_features
@@ -1294,7 +1650,8 @@ mod tests {
         assert_eq!(info.package_name, "atvremote");
         assert_eq!(info.app_version, "1.0.0");
         assert_eq!((info.unknown1, info.unknown2.as_str()), (1, "1"));
-        let out = m.handle(frame(&start_msg(true)), now);
+        m.handle(frame(&start_msg(true)), now);
+        let out = settle(&mut m, now);
         let Some(Report::Ready(ready)) = reports(&out).into_iter().next() else {
             panic!("ready first");
         };
@@ -1322,7 +1679,7 @@ mod tests {
         );
         // A start is then refused.
         m.handle(frame(&start_msg(true)), now);
-        let out = request(&mut m, 1, Request::StartVoice { timeout: secs(2) }, now);
+        let out = request(&mut m, 1, start(secs(2)), now);
         assert!(sent(&out).is_empty());
         assert!(matches!(
             results(out).as_slice(),
@@ -1349,7 +1706,8 @@ mod tests {
         for missing in [Features::KEY, Features::APP_LINK] {
             let now = t0();
             let mut m = configured(Options::default(), (ALL & !missing).0, now);
-            let out = m.handle(frame(&start_msg(true)), now);
+            m.handle(frame(&start_msg(true)), now);
+            let out = settle(&mut m, now);
             let Some(Report::Ready(ready)) = reports(&out).into_iter().next() else {
                 panic!("ready first");
             };
@@ -1403,13 +1761,11 @@ mod tests {
         let now = t0();
         let mut m = configured(Options::default(), ALL.0, now);
         let first = m.handle(frame(&start_msg(true)), now);
-        assert!(m.is_ready());
-        let second = m.handle(frame(&start_msg(false)), now);
-        let first_reports = reports(&first);
-        assert!(matches!(
-            first_reports.as_slice(),
-            [Report::Ready(_), Report::Power(true)]
-        ));
+        // Unlike the parent, ready only after the settle time (design D7).
+        let settled = settle(&mut m, now);
+        let second = m.handle(frame(&start_msg(false)), now + START_SETTLE);
+        assert_eq!(reports(&first), [Report::Power(true)]);
+        assert!(matches!(reports(&settled).as_slice(), [Report::Ready(_)]));
         assert_eq!(reports(&second), [Report::Power(false)]);
         // Nothing is sent in response to remote_start, and standby keeps the session.
         assert!(sent(&first).is_empty() && sent(&second).is_empty());
@@ -1468,15 +1824,45 @@ mod tests {
     fn remote_error_is_logged_as_an_error() {
         let now = t0();
         let mut m = ready(now);
-        let msg = RemoteMessage {
-            remote_error: Some(Box::new(RemoteError {
-                value: true,
-                message: None,
-            })),
+        let out = m.handle(frame(&tv_error(RemoteErrorCode::GenericFailure, None)), now);
+        assert!(sent(&out).is_empty());
+        // Besides the log, the error is reported with its code; the TV closes the connection.
+        assert_eq!(
+            events(&out),
+            [Event::TvError(TvError {
+                code: 6,
+                about: "unknown"
+            })]
+        );
+        assert!(m.is_ready());
+    }
+
+    #[test]
+    fn a_tv_error_names_its_code_and_the_message_it_is_about() {
+        let now = t0();
+        let mut m = ready(now);
+        let cause = RemoteMessage {
+            remote_voice_begin: Some(RemoteVoiceBegin::default()),
             ..Default::default()
         };
-        assert!(m.handle(frame(&msg), now).is_empty());
-        assert!(m.is_ready());
+        let out = m.handle(
+            frame(&tv_error(RemoteErrorCode::InvalidArgument, Some(cause))),
+            now,
+        );
+        let [Event::TvError(error)] = events(&out)[..] else {
+            panic!("one TV error");
+        };
+        assert_eq!(error.name(), "INVALID_ARGUMENT");
+        assert_eq!(error.about, "voice_begin");
+        assert_eq!(error.to_string(), "INVALID_ARGUMENT (7) about voice_begin");
+        assert_eq!(
+            TvError {
+                code: 99,
+                about: "unknown"
+            }
+            .name(),
+            "code 99"
+        );
     }
 
     /// Ported from androidtvremote2 0.3.3, tests/test_remote.py::test_unhandled_message_is_logged_and_ignored
@@ -1660,7 +2046,7 @@ mod tests {
     fn start_voice_sends_search_then_voice_begin() {
         let now = t0();
         let mut m = ready(now);
-        let start = request(&mut m, 1, Request::StartVoice { timeout: secs(1) }, now);
+        let start = request(&mut m, 1, start_legacy(secs(1)), now);
         let [search] = sent(&start).try_into().expect("one message");
         let search = search.remote_key_inject.expect("key inject");
         assert_eq!(search.key_code, RemoteKeyCode::KeycodeSearch as i32);
@@ -1670,8 +2056,19 @@ mod tests {
         let begun = m.handle(frame(&voice_begin_msg(77)), now);
         let [begin] = sent(&begun).try_into().expect("one message");
         assert_eq!(
-            begin.remote_voice_begin.expect("voice begin").session_id,
-            77
+            begin.remote_voice_begin.expect("voice begin"),
+            RemoteVoiceBegin {
+                session_id: 77,
+                ..Default::default()
+            },
+            "the legacy mode sends no audio configuration"
+        );
+        assert_eq!(
+            events(&begun),
+            [Event::Voice(VoiceEvent::Began {
+                session: 77,
+                apps: vec!["com.google.android.katniss".into()]
+            })]
         );
         assert!(matches!(
             results(begun).as_slice(),
@@ -1680,13 +2077,42 @@ mod tests {
         assert_eq!(m.voice_session(), Some(77));
     }
 
+    #[test]
+    fn voice_begin_carries_the_audio_configuration() {
+        let now = t0();
+        let mut m = ready(now);
+        let config = VoiceConfig::Raw(RawConfig::new(24_000, 320).expect("valid"));
+        let assist: KeyCode = "ASSIST".parse().expect("a key");
+        let start = VoiceStart {
+            trigger: VoiceTrigger::Key(assist),
+            config,
+            timeout: secs(1),
+        };
+        let out = request(&mut m, 1, Request::StartVoice(start), now);
+        let [key] = sent(&out).try_into().expect("one message");
+        assert_eq!(key.remote_key_inject.expect("key").key_code, 219);
+        let begun = m.handle(frame(&voice_begin_msg(2)), now);
+        let [begin] = sent(&begun).try_into().expect("one message");
+        let begin = begin.remote_voice_begin.expect("voice begin");
+        assert_eq!(
+            (
+                begin.session_id,
+                begin.sample_rate,
+                begin.channel_config,
+                begin.audio_format
+            ),
+            (2, 24_000, 16, 2)
+        );
+        assert!(begin.package_name.is_empty());
+    }
+
     /// Ported from androidtvremote2 0.3.3, tests/test_remote.py::test_start_voice_times_out_without_a_response
     #[test]
     fn start_voice_times_out_without_a_response() {
         let now = t0();
         let mut m = ready(now);
         let limit = Duration::from_millis(10);
-        request(&mut m, 1, Request::StartVoice { timeout: limit }, now);
+        request(&mut m, 1, start(limit), now);
         let out = m.handle(Input::Tick, now + limit);
         assert!(sent(&out).is_empty());
         let error = only_error(out, 1);
@@ -1703,7 +2129,7 @@ mod tests {
         let now = t0();
         let mut m = ready(now);
         open_voice(&mut m, 77, now);
-        let out = request(&mut m, 2, Request::StartVoice { timeout: secs(1) }, now);
+        let out = request(&mut m, 2, start(secs(1)), now);
         assert!(sent(&out).is_empty());
         assert!(matches!(
             results(out).as_slice(),
@@ -1720,8 +2146,8 @@ mod tests {
     fn start_voice_rejects_a_concurrent_session() {
         let now = t0();
         let mut m = ready(now);
-        request(&mut m, 1, Request::StartVoice { timeout: secs(1) }, now);
-        let out = request(&mut m, 2, Request::StartVoice { timeout: secs(1) }, now);
+        request(&mut m, 1, start(secs(1)), now);
+        let out = request(&mut m, 2, start(secs(1)), now);
         assert!(sent(&out).is_empty());
         assert!(matches!(
             results(out).as_slice(),
@@ -1745,7 +2171,7 @@ mod tests {
         let out = audio(&mut m, 77, 100, now);
         assert!(sent(&out).is_empty());
         assert!(matches!(results(out).as_slice(), [(2, Err(_))]));
-        let out = request(&mut m, 3, Request::StartVoice { timeout: secs(1) }, now);
+        let out = request(&mut m, 3, start(secs(1)), now);
         assert!(sent(&out).is_empty());
         assert!(matches!(results(out).as_slice(), [(3, Err(_))]));
     }
@@ -1754,7 +2180,7 @@ mod tests {
     fn losing_the_connection_fails_a_waiting_start() {
         let now = t0();
         let mut m = ready(now);
-        request(&mut m, 1, Request::StartVoice { timeout: secs(1) }, now);
+        request(&mut m, 1, start(secs(1)), now);
         let out = m.handle(Input::ConnectionEnded(Error::ConnectionClosed), now);
         assert!(matches!(
             out.as_slice(),
@@ -1775,6 +2201,8 @@ mod tests {
     }
 
     /// Ported from androidtvremote2 0.3.3, tests/test_remote.py::test_voice_chunks_are_split_and_padded
+    ///
+    /// In the legacy mode.
     #[test]
     fn voice_chunks_are_split_and_padded() {
         let (min, max) = (voice::MIN_PAYLOAD, voice::MAX_PAYLOAD);
@@ -1790,11 +2218,11 @@ mod tests {
         for (size, expected) in cases {
             let now = t0();
             let mut m = ready(now);
-            open_voice(&mut m, 77, now);
+            open_legacy_voice(&mut m, 77, now);
             let out = audio(&mut m, 77, size, now);
-            let payloads: Vec<Vec<u8>> = sent(&out)
+            let payloads: Vec<Vec<u8>> = legacy_payloads(&out)
                 .into_iter()
-                .map(|msg| msg.remote_voice_payload.expect("payload").samples)
+                .map(|payload| payload.samples)
                 .collect();
             let sizes: Vec<usize> = payloads.iter().map(Vec::len).collect();
             assert_eq!(sizes, expected, "{size}");
@@ -1808,17 +2236,43 @@ mod tests {
     }
 
     /// Ported from androidtvremote2 0.3.3, tests/test_remote.py::test_voice_chunk_payloads_carry_the_session_id
+    ///
+    /// In the legacy mode; raw audio carries no session identifier.
     #[test]
     fn voice_chunk_payloads_carry_the_session_id() {
         let now = t0();
         let mut m = ready(now);
-        open_voice(&mut m, 12, now);
+        open_legacy_voice(&mut m, 12, now);
         let out = audio(&mut m, 12, 2 * voice::MAX_PAYLOAD, now);
-        let ids: Vec<i32> = sent(&out)
+        let ids: Vec<i32> = legacy_payloads(&out)
             .into_iter()
-            .map(|msg| msg.remote_voice_payload.expect("payload").session_id)
+            .map(|payload| payload.session_id)
             .collect();
         assert_eq!(ids, [12, 12]);
+    }
+
+    #[test]
+    fn raw_audio_is_sent_in_chunks_of_200_bytes_and_the_rest_before_the_end() {
+        let now = t0();
+        let mut m = ready(now);
+        open_voice(&mut m, 12, now);
+        let out = audio(&mut m, 12, 1_050, now);
+        let sizes: Vec<usize> = raw_payloads(&out).iter().map(Vec::len).collect();
+        assert_eq!(sizes, [200; 5]);
+        assert!(
+            raw_payloads(&out)
+                .iter()
+                .all(|p| p.iter().all(|&b| b == b'a'))
+        );
+        assert!(matches!(results(out).as_slice(), [(2, Ok(Reply::Sent))]));
+        let out = request(&mut m, 3, Request::EndVoice { session: 12 }, now);
+        let messages = sent(&out);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(
+            messages[0].remote_voice_payload.as_deref(),
+            Some(&[b'a'; 50][..])
+        );
+        assert_eq!(messages[1].remote_voice_end.map(|e| e.session_id), Some(12));
     }
 
     #[test]
@@ -1833,25 +2287,250 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::InvalidRequest);
     }
 
-    /// Ported from androidtvremote2 0.3.3, tests/test_remote.py::test_unexpected_voice_begin_is_ignored
+    /// The parent ignores a request it did not ask for (`test_unexpected_voice_begin_is_ignored`);
+    /// here it is declined with "voice end" (design D6).
     #[test]
-    fn unexpected_voice_begin_is_ignored() {
+    fn a_voice_session_nobody_started_is_declined() {
         let now = t0();
         let mut m = ready(now);
-        assert!(m.handle(frame(&voice_begin_msg(3)), now).is_empty());
+        let out = m.handle(frame(&voice_begin_msg(3)), now);
+        let [end] = sent(&out).try_into().expect("one message");
+        assert_eq!(end.remote_voice_end.map(|e| e.session_id), Some(3));
+        assert_eq!(
+            events(&out),
+            [Event::Voice(VoiceEvent::Declined {
+                session: 3,
+                apps: vec!["com.google.android.katniss".into()]
+            })]
+        );
         assert_eq!(m.voice_session(), None);
         assert!(m.is_ready());
+        // The TV rejects 0 in "voice end": a request for 0 is not answered.
+        let out = m.handle(frame(&voice_begin_msg(0)), now);
+        assert!(sent(&out).is_empty());
+    }
+
+    #[test]
+    fn a_second_request_while_a_session_is_open_is_not_answered() {
+        let now = t0();
+        let mut m = ready(now);
+        open_voice(&mut m, 4, now);
+        let out = m.handle(frame(&voice_begin_msg(5)), now);
+        assert!(sent(&out).is_empty());
+        assert!(matches!(
+            events(&out).as_slice(),
+            [Event::Voice(VoiceEvent::Ignored { session: 5, .. })]
+        ));
+        assert_eq!(m.voice_session(), Some(4));
+    }
+
+    #[test]
+    fn the_tv_ends_the_session_and_no_audio_or_end_follows() {
+        let now = t0();
+        let mut m = ready(now);
+        open_voice(&mut m, 4, now);
+        audio(&mut m, 4, 150, now);
+        // Another session's end changes nothing.
+        let out = m.handle(frame(&voice_end_by_tv(9)), now);
+        assert!(out.is_empty());
+        assert_eq!(m.voice_session(), Some(4));
+        let out = m.handle(frame(&voice_end_by_tv(4)), now);
+        assert!(sent(&out).is_empty(), "no voice end in reply");
+        assert_eq!(
+            events(&out),
+            [Event::Voice(VoiceEvent::EndedByTv { session: 4 })]
+        );
+        assert_eq!(m.voice_session(), None);
+        let out = audio(&mut m, 4, 200, now);
+        assert!(sent(&out).is_empty());
+        assert!(matches!(
+            results(out).as_slice(),
+            [(2, Err(Error::NoVoiceSession(4)))]
+        ));
+        let out = request(&mut m, 3, Request::EndVoice { session: 4 }, now);
+        assert!(sent(&out).is_empty());
+        assert!(matches!(results(out).as_slice(), [(3, Ok(Reply::Sent))]));
+        // A new session can start.
+        open_voice(&mut m, 5, now);
+    }
+
+    #[test]
+    fn an_undecodable_end_of_the_tv_is_ignored() {
+        let now = t0();
+        let mut m = ready(now);
+        open_voice(&mut m, 4, now);
+        let msg = RemoteMessage {
+            remote_voice_payload: Some(vec![0xff, 0xff]),
+            ..Default::default()
+        };
+        assert!(m.handle(frame(&msg), now).is_empty());
+        assert_eq!(m.voice_session(), Some(4));
+    }
+
+    /// A ready machine that asked for push-to-talk from a TV that offers it.
+    fn ready_with_push_to_talk(now: Instant) -> SessionMachine {
+        let opts = Options {
+            ptt: true,
+            ..Options::default()
+        };
+        let mut m = configured(opts, (ALL | Features::PTT_ASSISTANT).0, now);
+        m.handle(frame(&start_msg(true)), now);
+        settle(&mut m, now);
+        assert!(
+            m.active()
+                .contains(Features::PTT_ASSISTANT | Features::VOICE)
+        );
+        m
+    }
+
+    #[test]
+    fn push_to_talk_begins_a_negative_session_without_a_key() {
+        let now = t0();
+        let mut m = ready_with_push_to_talk(now);
+        let out = request(&mut m, 1, push_to_talk(VoiceConfig::default()), now);
+        let [begin] = sent(&out).try_into().expect("one message");
+        let begin = begin.remote_voice_begin.expect("voice begin");
+        assert_eq!((begin.session_id, begin.sample_rate), (-1, 16_000));
+        assert!(matches!(
+            results(out).as_slice(),
+            [(1, Ok(Reply::VoiceStarted(-1)))]
+        ));
+        assert_eq!(m.voice_session(), Some(-1));
+        request(&mut m, 2, Request::EndVoice { session: -1 }, now);
+        let out = request(&mut m, 3, push_to_talk(VoiceConfig::default()), now);
+        assert!(matches!(
+            results(out).as_slice(),
+            [(3, Ok(Reply::VoiceStarted(-2)))]
+        ));
+    }
+
+    #[test]
+    fn error_8_ends_push_to_talk_and_keeps_the_connection() {
+        let now = t0();
+        let mut m = ready_with_push_to_talk(now);
+        request(&mut m, 1, push_to_talk(VoiceConfig::default()), now);
+        let out = m.handle(
+            frame(&tv_error(RemoteErrorCode::VoiceSessionRejected, None)),
+            now,
+        );
+        assert_eq!(
+            events(&out),
+            [Event::Voice(VoiceEvent::Rejected { session: -1 })]
+        );
+        assert!(close_reason(out).is_none());
+        assert!(m.is_ready());
+        assert_eq!(m.voice_session(), None);
+        // Without a push-to-talk session, the code is reported as an error.
+        let out = m.handle(
+            frame(&tv_error(RemoteErrorCode::VoiceSessionRejected, None)),
+            now,
+        );
+        assert!(matches!(
+            events(&out).as_slice(),
+            [Event::TvError(TvError { code: 8, .. })]
+        ));
+    }
+
+    #[test]
+    fn push_to_talk_needs_the_feature_and_a_rate_that_divides_16000() {
+        let now = t0();
+        // Offered, but not asked for.
+        let mut m = configured(options(true, true), (ALL | Features::PTT_ASSISTANT).0, now);
+        m.handle(frame(&start_msg(true)), now);
+        let out = request(&mut m, 1, push_to_talk(VoiceConfig::default()), now);
+        assert!(sent(&out).is_empty());
+        assert!(matches!(
+            results(out).as_slice(),
+            [(1, Err(Error::PushToTalkNotGranted))]
+        ));
+        // Asked for, but not offered: not asked for at all, nor granted.
+        let opts = Options {
+            ptt: true,
+            ..Options::default()
+        };
+        let mut m = configured(opts, ALL.0, now);
+        let out = m.handle(frame(&start_msg(true)), now);
+        assert!(!m.active().contains(Features::PTT_ASSISTANT));
+        assert!(sent(&out).is_empty());
+        let out = request(&mut m, 1, push_to_talk(VoiceConfig::default()), now);
+        assert!(matches!(
+            results(out).as_slice(),
+            [(1, Err(Error::PushToTalkNotGranted))]
+        ));
+        let mut m = ready_with_push_to_talk(now);
+        let wide = VoiceConfig::Raw(RawConfig::new(24_000, 200).expect("valid"));
+        let out = request(&mut m, 1, push_to_talk(wide), now);
+        assert!(sent(&out).is_empty());
+        assert!(matches!(
+            results(out).as_slice(),
+            [(1, Err(Error::InvalidVoiceConfig(_)))]
+        ));
+    }
+
+    #[test]
+    fn push_to_talk_is_asked_for_only_when_the_tv_offers_it() {
+        let now = t0();
+        let opts = Options {
+            ptt: true,
+            voice: false,
+            ..Options::default()
+        };
+        let mut m = SessionMachine::new(opts, now);
+        let out = m.handle(frame(&configure_msg(ALL.0)), now);
+        let [reply] = sent(&out).try_into().expect("one reply");
+        let asked = Features::from_bits(reply.remote_configure.expect("configure").code1);
+        assert!(
+            asked.contains(Features::VOICE),
+            "push-to-talk asks for voice"
+        );
+        assert!(!asked.contains(Features::PTT_ASSISTANT));
+    }
+
+    #[test]
+    fn the_ready_report_holds_the_voice_codecs_and_the_service_version() {
+        let now = t0();
+        let mut m = SessionMachine::new(Options::default(), now);
+        let mut configure = configure_msg(ALL.0);
+        if let Some(c) = configure.remote_configure.as_mut() {
+            c.supported_voice_codecs = vec![RemoteVoiceCodec::Lc3 as i32];
+            if let Some(info) = c.device_info.as_mut() {
+                info.app_version = "7.1.1035172387".into();
+            }
+        }
+        m.handle(frame(&configure), now);
+        m.handle(frame(&start_msg(true)), now);
+        let out = settle(&mut m, now);
+        let Some(Report::Ready(ready)) = reports(&out).into_iter().next() else {
+            panic!("ready first");
+        };
+        assert_eq!(ready.voice_codecs, [1]);
+        assert_eq!(codec_name(1), "LC3");
+        assert_eq!(codec_name(5), "codec 5");
+        assert_eq!(ready.device.software_version, "7.1.1035172387");
+    }
+
+    #[test]
+    fn features_are_named_with_push_to_talk() {
+        assert_eq!(
+            format!("{:?}", Features::from_bits(0x27f)),
+            "ping key ime voice ptt_assistant power volume app_link"
+        );
+        assert_eq!(
+            format!("{:?}", Features::from_bits(0xf00 | 1 << 20)),
+            "gamepad app_link audio_devices find_my_remote +0x100000"
+        );
     }
 
     /// Ported from androidtvremote2 0.3.3, tests/test_voice_stream.py::test_send_chunk_forwards_to_the_protocol
+    ///
+    /// In the legacy mode.
     #[test]
     fn send_chunk_forwards_to_the_protocol() {
         let now = t0();
         let mut m = ready(now);
-        open_voice(&mut m, 42, now);
+        open_legacy_voice(&mut m, 42, now);
         let out = audio(&mut m, 42, voice::MIN_PAYLOAD, now);
-        let [msg] = sent(&out).try_into().expect("one message");
-        let payload = msg.remote_voice_payload.expect("payload");
+        let [payload] = legacy_payloads(&out).try_into().expect("one message");
         assert_eq!(payload.session_id, 42);
         assert_eq!(payload.samples, vec![b'a'; voice::MIN_PAYLOAD]);
         assert!(matches!(results(out).as_slice(), [(2, Ok(Reply::Sent))]));
@@ -1891,6 +2570,7 @@ mod tests {
     mod properties {
         use super::*;
         use proptest::prelude::*;
+        use std::collections::{HashMap, HashSet};
 
         #[derive(Debug, Clone)]
         enum Step {
@@ -1907,7 +2587,12 @@ mod tests {
                 1 => Just(configure_msg(ALL.0)),
                 1 => any::<i32>().prop_map(set_active_msg),
                 1 => any::<bool>().prop_map(start_msg),
-                4 => (0..4i32).prop_map(voice_begin_msg),
+                4 => (-2..4i32).prop_map(voice_begin_msg),
+                2 => (-2..4i32).prop_map(voice_end_by_tv),
+                1 => (0..10i32).prop_map(|code| RemoteMessage {
+                    remote_error: Some(Box::new(RemoteError { code, message: None })),
+                    ..Default::default()
+                }),
                 1 => any::<i32>().prop_map(|val1| RemoteMessage {
                     remote_ping_request: Some(RemotePingRequest { val1, val2: 0 }),
                     ..Default::default()
@@ -1926,6 +2611,17 @@ mod tests {
             ]
         }
 
+        fn config() -> impl Strategy<Value = VoiceConfig> {
+            prop_oneof![
+                Just(VoiceConfig::Legacy),
+                (0..voice::SAMPLE_RATES.len(), 1..600usize).prop_map(|(rate, half)| {
+                    VoiceConfig::Raw(
+                        RawConfig::new(voice::SAMPLE_RATES[rate], half * 2).expect("valid"),
+                    )
+                }),
+            ]
+        }
+
         fn request() -> impl Strategy<Value = Request> {
             prop_oneof![
                 1 => (0..300i32, 0..4i32).prop_map(|(key, direction)| Request::Key {
@@ -1935,14 +2631,22 @@ mod tests {
                     direction: Direction::try_from(direction).unwrap_or(Direction::Short),
                 }),
                 1 => ".{0,20}".prop_map(Request::LaunchApp),
-                3 => (0..5_000u64).prop_map(|ms| Request::StartVoice {
-                    timeout: Duration::from_millis(ms),
+                3 => (0..5_000u64, config(), any::<bool>()).prop_map(|(ms, config, ptt)| {
+                    Request::StartVoice(VoiceStart {
+                        trigger: if ptt {
+                            VoiceTrigger::PushToTalk
+                        } else {
+                            VoiceTrigger::default()
+                        },
+                        config,
+                        timeout: Duration::from_millis(ms),
+                    })
                 }),
-                3 => (0..4i32, 0..70_000usize).prop_map(|(session, len)| Request::VoiceAudio {
+                3 => (-2..4i32, 0..70_000usize).prop_map(|(session, len)| Request::VoiceAudio {
                     session,
                     audio: Bytes::from(vec![1u8; len]),
                 }),
-                1 => (0..4i32).prop_map(|session| Request::EndVoice { session }),
+                1 => (-2..4i32).prop_map(|session| Request::EndVoice { session }),
             ]
         }
 
@@ -1961,26 +2665,31 @@ mod tests {
             #![proptest_config(ProptestConfig::with_cases(512))]
 
             /// Arbitrary frames, requests and ticks never panic; there is at most one voice
-            /// session; every payload has 8192 to 20480 bytes; no deadline is later than 16 s
-            /// after the last activity.
+            /// session; every raw payload is even and at most its chunk, every legacy payload has
+            /// 8192 to 20480 bytes of samples for the open session; "voice end" is sent for the
+            /// open session or to decline a request; nothing is sent for a session after the TV
+            /// ended it; no deadline is later than 16 s after the last activity.
             #[test]
             fn the_session_machine_keeps_its_bounds(
                 voice in proptest::bool::weighted(0.8),
+                ptt in proptest::bool::weighted(0.5),
                 negotiated in proptest::bool::weighted(0.7),
                 steps in proptest::collection::vec(step(), 0..60),
             ) {
                 // Most runs start ready, so that voice sessions are opened often.
                 let prefix = [
-                    Step::Message(Box::new(configure_msg(ALL.0))),
+                    Step::Message(Box::new(configure_msg((ALL | Features::PTT_ASSISTANT).0))),
                     Step::Message(Box::new(start_msg(true))),
                 ];
                 let prefix = if negotiated { &prefix[..] } else { &[] };
                 let steps = prefix.iter().cloned().chain(steps);
                 let start = t0();
                 let mut now = start;
-                let mut m = SessionMachine::new(options(true, voice), now);
+                let opts = Options { ptt, ..options(true, voice) };
+                let mut m = SessionMachine::new(opts, now);
                 let mut last_activity = now;
-                let mut open: Option<i32> = None;
+                let mut open: Option<(i32, VoiceConfig)> = None;
+                let mut starts: HashMap<RequestId, VoiceConfig> = HashMap::new();
                 for (id, step) in (0u64..).zip(steps) {
                     let input = match step {
                         Step::Frame(bytes) => {
@@ -1991,7 +2700,12 @@ mod tests {
                             last_activity = now;
                             frame(&msg)
                         }
-                        Step::Request(request) => Input::Request(id, request),
+                        Step::Request(request) => {
+                            if let Request::StartVoice(start) = &request {
+                                starts.insert(id, start.config);
+                            }
+                            Input::Request(id, request)
+                        }
                         Step::Advance(ms) => {
                             now += Duration::from_millis(ms);
                             Input::Tick
@@ -2000,26 +2714,56 @@ mod tests {
                     };
                     let ended_before = m.has_ended();
                     let outputs = m.handle(input, now);
+                    let mut declined = HashSet::new();
+                    for output in &outputs {
+                        match output {
+                            Output::Report(Report::Event(Event::Voice(event))) => match event {
+                                VoiceEvent::Declined { session, .. } => {
+                                    declined.insert(*session);
+                                }
+                                VoiceEvent::EndedByTv { session }
+                                | VoiceEvent::Rejected { session } => {
+                                    prop_assert_eq!(open.map(|(s, _)| s), Some(*session));
+                                    open = None;
+                                }
+                                _ => {}
+                            },
+                            Output::Result(request, Ok(Reply::VoiceStarted(session))) => {
+                                prop_assert_eq!(open, None, "a second voice session");
+                                open = Some((*session, starts[request]));
+                            }
+                            _ => {}
+                        }
+                    }
                     for output in &outputs {
                         match output {
                             Output::Send { kind, frame } => {
                                 last_activity = now;
                                 let msg = RemoteMessage::decode_length_delimited(frame.clone())
                                     .expect("our own frames decode");
-                                if let Some(payload) = msg.remote_voice_payload {
+                                if let Some(body) = msg.remote_voice_payload {
                                     prop_assert_eq!(*kind, "voice_payload");
-                                    prop_assert!((voice::MIN_PAYLOAD..=voice::MAX_PAYLOAD)
-                                        .contains(&payload.samples.len()));
-                                    prop_assert_eq!(Some(payload.session_id), open);
+                                    match open {
+                                        Some((_, VoiceConfig::Raw(raw))) => {
+                                            prop_assert!(body.len() % 2 == 0);
+                                            prop_assert!(!body.is_empty() && body.len() <= raw.chunk());
+                                        }
+                                        Some((session, VoiceConfig::Legacy)) => {
+                                            let payload = RemoteVoicePayload::decode(body.as_slice())
+                                                .expect("a wrapper");
+                                            prop_assert!((voice::MIN_PAYLOAD..=voice::MAX_PAYLOAD)
+                                                .contains(&payload.samples.len()));
+                                            prop_assert_eq!(payload.session_id, session);
+                                        }
+                                        None => prop_assert!(false, "audio without a session"),
+                                    }
                                 }
-                                if let Some(end) = msg.remote_voice_end {
-                                    prop_assert_eq!(Some(end.session_id), open);
+                                if let Some(end) = msg.remote_voice_end
+                                    && !declined.contains(&end.session_id)
+                                {
+                                    prop_assert_eq!(Some(end.session_id), open.map(|(s, _)| s));
                                     open = None;
                                 }
-                            }
-                            Output::Result(_, Ok(Reply::VoiceStarted(session))) => {
-                                prop_assert_eq!(open, None, "a second voice session");
-                                open = Some(*session);
                             }
                             Output::Close(_) => {
                                 prop_assert!(!ended_before, "closed twice");
@@ -2028,7 +2772,7 @@ mod tests {
                             _ => {}
                         }
                     }
-                    prop_assert_eq!(m.voice_session(), open);
+                    prop_assert_eq!(m.voice_session(), open.map(|(s, _)| s));
                     if let Some(deadline) = m.deadline() {
                         prop_assert!(deadline <= last_activity + IDLE_TIMEOUT);
                     } else {

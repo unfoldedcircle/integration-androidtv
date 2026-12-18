@@ -18,16 +18,19 @@ The machine-readable record is `[package.metadata.parent]` in [`Cargo.toml`](Car
 
 ## What was taken over
 
-- **The protocol definitions** `proto/remotemessage.proto` and `proto/polo.proto`, unchanged;
-  their origin is in [`proto/NOTICE.md`](proto/NOTICE.md).
+- **The protocol definitions** `proto/remotemessage.proto` and `proto/polo.proto`; their origin is
+  in [`proto/NOTICE.md`](proto/NOTICE.md). `polo.proto` is unchanged; `remotemessage.proto` is
+  changed for voice, the TV's configuration and its errors, as listed there.
 - **The pairing secret:** SHA-256 over the client's modulus and exponent, the TV's modulus and
   exponent (big-endian, without leading zero bytes) and the last four hex digits of the code;
   the first byte of the hash must equal the first two hex digits of the code.
-- **The feature bits** of the negotiation: ping, key, IME, voice, power, volume, app link.
+- **The feature bits** of the negotiation: ping, key, IME, voice, power, volume, app link
+  (push-to-talk, the parent's `UNKNOWN_1`, comes from the maintainers' analysis).
 - **The device information** the client sends (D-RP-4): package name `atvremote`, version
   `1.0.0`, the two fields of unknown meaning set to 1.
-- **The voice sizes:** audio is sent in payloads of at most 20480 bytes, a shorter payload is
-  filled with zeros to 8192 bytes.
+- **The voice sizes**, in the legacy mode only: audio is sent in payloads of at most 20480 bytes,
+  a shorter payload is filled with zeros to 8192 bytes, wrapped in `RemoteVoicePayload`, without
+  an audio format in "voice begin".
 - **The tests** listed as ported below. Each is written anew in Rust and carries the doc comment
   `Ported from androidtvremote2 0.3.3, tests/<file>::<test>`; that comment and this file are the
   parent's attribution. No source code was copied.
@@ -87,13 +90,12 @@ test of each row by its doc comment.
 | `tests/test_remote.py::test_start_voice_rejects_a_concurrent_session` | |
 | `tests/test_remote.py::test_losing_the_connection_clears_the_voice_session` | |
 | `tests/test_remote.py::test_end_voice_sends_the_end_message` | |
-| `tests/test_remote.py::test_voice_chunks_are_split_and_padded` | |
-| `tests/test_remote.py::test_voice_chunk_payloads_carry_the_session_id` | |
+| `tests/test_remote.py::test_voice_chunks_are_split_and_padded` | In the legacy mode. |
+| `tests/test_remote.py::test_voice_chunk_payloads_carry_the_session_id` | In the legacy mode. |
 | `tests/test_remote.py::test_send_voice_chunk_requires_a_connection` | |
-| `tests/test_remote.py::test_unexpected_voice_begin_is_ignored` | |
 | `tests/test_remote.py::test_idle_disconnect_task_is_replaced_on_activity` | As: activity moves the deadline. |
 | `tests/test_remote.py::test_idle_disconnect_closes_the_connection` | |
-| `tests/test_voice_stream.py::test_send_chunk_forwards_to_the_protocol` | |
+| `tests/test_voice_stream.py::test_send_chunk_forwards_to_the_protocol` | In the legacy mode. |
 | `tests/test_voice_stream.py::test_end_sends_voice_end_once` | |
 | `tests/test_voice_stream.py::test_send_chunk_after_end_is_refused` | |
 | `tests/test_voice_stream.py::test_send_chunk_raises_when_the_connection_is_gone` | |
@@ -124,6 +126,7 @@ test of each row by its doc comment.
 | `tests/test_remote.py::test_send_key_command_dispatches_the_text_prefix` | Text input (D-RP-6, deferred). |
 | `tests/test_remote.py::test_send_text_builds_the_batch_edit` | Text input (D-RP-6, deferred). |
 | `tests/test_remote.py::test_send_text_rejects_empty_text` | Text input (D-RP-6, deferred). |
+| `tests/test_remote.py::test_unexpected_voice_begin_is_ignored` | Deliberate difference: a session nobody started is declined (`a_voice_session_nobody_started_is_declined`). |
 | `tests/test_remote.py::test_send_key_command_accepts_directions` | Our API takes a typed direction. The same holds for the direction part of `test_send_key_command_rejects_unknown_names`. |
 | `tests/test_remote.py::test_connection_lost_cancels_the_idle_disconnect_task` | asyncio task glue; our timer belongs to the task. |
 | `tests/test_remote.py::test_close_cancels_the_idle_disconnect_task` | asyncio task glue; our timer belongs to the task. |
@@ -164,3 +167,10 @@ is in [`openspec/`](../../openspec/) and [`docs/adr/`](../../docs/adr/).
 | A new identity's key is stored as PKCS#8; the parent writes PKCS#1. Both are read. | D-RP-2 |
 | No text input. | D-RP-6 |
 | Loading an identity refuses a key that does not belong to the certificate; the parent only finds out in the TLS handshake, where it looks like a TV that refuses the identity. | Review of #216 |
+| Voice by default as the analysis describes it: the audio format in "voice begin" (16 kHz by default), raw audio in field 31 in chunks of 200 bytes, no padding. The parent's way (no format, wrapped payloads of 8 to 20 KB) is kept as the legacy mode. | Design D6 of `protocol-crate`, after the maintainers' analysis of Android TV Remote Service 7.1 (2026-12-17) |
+| Field 31 from the TV ends the voice session; the parent reads it as a payload and ignores it, so its session stays open until `end_voice()`. | Design D6 |
+| A voice session nobody started is declined with "voice end"; the parent ignores it. | Design D6 |
+| Push-to-talk (feature 16), on request and only where the TV offers it; the parent does not know the feature. | Design D6 |
+| The TV's error is read as its code and reported by name; the parent reads a bool. | Design D6 |
+| `remotemessage.proto` differs from the parent's for these (`proto/NOTICE.md`). | Design D6 |
+| The session is ready a settle time after "remote start" (200 ms by default, the caller's choice), not at it: a Chromecast HD ignores a key sent at once. The ported test `test_remote_start_updates_is_on_and_resolves_the_future` checks the power state at once and the ready report after the settle time. | Design D5 |

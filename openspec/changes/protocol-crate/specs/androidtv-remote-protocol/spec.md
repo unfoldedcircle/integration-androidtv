@@ -2,6 +2,92 @@
 
 ## MODIFIED Requirements
 
+### Requirement: The remote service starts with a negotiation
+
+After the TLS connection to the remote service, the TV sends its configuration with its device
+information (manufacturer, model, version) and the features it supports. The client SHALL answer
+with the features it wants and the TV supports, and with its own device information. It SHALL
+answer the "set active" message of the TV with the same features. The connection is usable a
+settle time after "remote start", 200 ms unless the caller sets it.
+
+#### Scenario: Connection becomes usable
+
+- **WHEN** the client has answered configuration and "set active" and the TV sends "remote start"
+- **THEN** the connection is usable after the settle time, and manufacturer and model of the TV
+  are known
+
+#### Scenario: No key at the start
+
+- **WHEN** the TV has just sent "remote start" (a TV ignores a key sent at once)
+- **THEN** the client sends no key press, app link or voice key before the settle time has passed
+
+#### Scenario: Another settle time
+
+- **WHEN** the caller asks for a settle time of 800 ms, or of zero
+- **THEN** the connection is usable 800 ms after "remote start", or at "remote start"
+
+### Requirement: Features are a bit set
+
+The features SHALL be encoded as bits: ping 1, key 2, input method 4, voice 8, push-to-talk 16,
+power 32, volume 64, app link 512. The client SHALL ask for ping, key, input method, power, volume
+and app link, for voice when voice is enabled for the TV, and for push-to-talk only on request,
+each only when the TV offers it. Whether the TV granted voice and push-to-talk SHALL be known after
+the negotiation.
+
+#### Scenario: TV without voice
+
+- **GIVEN** voice is enabled for the TV
+- **WHEN** the TV's configuration does not hold the voice bit
+- **THEN** the client does not ask for voice and reports that the TV does not support it
+
+#### Scenario: Push-to-talk not offered
+
+- **GIVEN** push-to-talk is asked for
+- **WHEN** the TV's configuration does not hold the bit 16
+- **THEN** the client does not ask for push-to-talk, and a push-to-talk start is rejected without sending anything
+
+### Requirement: A voice session is opened by the search key
+
+To start a voice session the client SHALL send a key, `KEYCODE_SEARCH` unless another is asked
+for, wait for the TV's "voice begin", which carries a session identifier, and answer it with its
+own "voice begin" for that identifier. There SHALL be at most one voice session per connection; a
+second start while one is open or being opened SHALL be rejected. A lost connection ends the
+session.
+
+#### Scenario: Session opened
+
+- **WHEN** the client sends `KEYCODE_SEARCH` and the TV answers with "voice begin" for session 3
+- **THEN** the client sends "voice begin" for session 3 and the session is open
+
+#### Scenario: Second start
+
+- **GIVEN** a voice session is open
+- **WHEN** another one is started
+- **THEN** the start is rejected and the open session is not affected
+
+### Requirement: Audio is sent in pieces of limited size
+
+Audio SHALL be sent as raw samples in "voice payload" messages, in chunks of one even size, 200
+bytes unless another is chosen, without padding. Audio that does not fill a chunk SHALL wait for
+more or for the end, when it is sent without an odd last byte, followed by "voice end" for the
+session. A legacy mode SHALL send as androidtvremote2: wrapped pieces of at most 20480 bytes, a
+shorter one filled with zeros to 8192. Audio SHALL NOT be logged.
+
+#### Scenario: 1050 bytes
+
+- **WHEN** 1050 bytes of audio are sent and the session is ended
+- **THEN** five payloads of 200 bytes are sent, then one of 50 bytes, then "voice end"
+
+#### Scenario: 50000 bytes
+
+- **WHEN** 50000 bytes of audio are sent in the legacy mode
+- **THEN** three payloads are sent: 20480, 20480 and 9040 bytes
+
+#### Scenario: Short audio
+
+- **WHEN** 3000 bytes of audio are sent in the legacy mode
+- **THEN** one payload of 8192 bytes is sent, the audio followed by zero bytes
+
 ### Requirement: Apps are opened by a link
 
 The client SHALL ask the TV to open an app with an "app link launch request". A link that starts
@@ -47,3 +133,89 @@ connection failure, not as a pairing problem.
 - **GIVEN** the TLS handshake with the remote service succeeded
 - **WHEN** the TV closes the connection with `close_notify` before "remote start"
 - **THEN** the client reports a connection failure, not that pairing is needed
+
+## ADDED Requirements
+
+### Requirement: The audio format is stated when the session begins
+
+The client's "voice begin" SHALL state the sample rate, mono (16) and 16-bit (2). The rate SHALL
+be 8000, 12000, 16000, 24000 or 48000 Hz, 16000 unless another is chosen; any other, 44100 and
+32000 in particular, SHALL be refused before anything is sent. The legacy mode SHALL state no
+format, which the TV takes as 8000 Hz.
+
+#### Scenario: Default format
+
+- **WHEN** the TV asks for session 1 after the search key
+- **THEN** the client's "voice begin" for session 1 states 16000 Hz, mono and 16-bit
+
+#### Scenario: 44.1 kHz
+
+- **WHEN** a voice configuration with 44100 Hz is made
+- **THEN** it is refused as an invalid request
+
+### Requirement: The TV can end the voice session
+
+A "voice payload" from the TV SHALL be read as "voice end" for the session it names: the TV stopped
+listening. When it names the open session, the client SHALL close it, drop its pending audio,
+tell its caller, send no "voice end" and refuse further audio for it.
+
+#### Scenario: TV stops listening
+
+- **GIVEN** voice session 4 is open
+- **WHEN** the TV sends a "voice payload" that holds "voice end" for session 4
+- **THEN** the caller is told that the TV ended session 4, and audio for session 4 is refused
+
+### Requirement: A voice session nobody started is declined
+
+When the TV asks for a voice session while no start waits for one, the client SHALL decline it
+with "voice end" for that session and tell its caller. A request while a session is open SHALL be
+told and not answered; a request for session 0 SHALL NOT be answered.
+
+#### Scenario: An app on the TV records
+
+- **GIVEN** no voice start waits
+- **WHEN** the TV sends "voice begin" for session 3
+- **THEN** the client sends "voice end" for session 3
+
+### Requirement: Push-to-talk begins a session without a key
+
+When push-to-talk was granted and is asked for, the client SHALL begin a voice session of its own,
+with a negative identifier (-1, then -2, …) and without a key, at 8000 or 16000 Hz. Error code 8
+from the TV SHALL end that session and leave the connection open.
+
+#### Scenario: Push-to-talk
+
+- **GIVEN** the TV granted push-to-talk
+- **WHEN** a push-to-talk session is started
+- **THEN** the client sends "voice begin" for session -1 and no key, and the session is open
+
+#### Scenario: Assistant cannot start
+
+- **GIVEN** push-to-talk session -1 is open
+- **WHEN** the TV sends error code 8
+- **THEN** the session ends, the caller is told, and the connection stays open
+
+### Requirement: Errors of the TV are read by their code
+
+The client SHALL read the TV's error report as an error code and tell its caller the code by name
+(for example `INVALID_ARGUMENT`) and the kind of message it is about. It SHALL NOT send ping
+requests, and SHALL ask only for features the TV offers: the TV answers both with an error and
+closes the connection.
+
+#### Scenario: Invalid argument
+
+- **WHEN** the TV sends an error with code 7 about a "voice begin"
+- **THEN** the caller is told `INVALID_ARGUMENT` about `voice_begin`
+
+### Requirement: A session can be closed gracefully
+
+The crate SHALL let its caller close a session gracefully: the messages already handed over are
+written, the TV gets the TLS close message, and what the TV still sends is read until it closes
+its side, each step within one second. Dropping the session SHALL still end the connection at
+once.
+
+#### Scenario: The last key reaches the TV
+
+- **WHEN** the caller sends a key and closes the session while the TV still sends a message
+- **THEN** the TV reads the key
+- **AND** the connection ends with the TLS close message, not with a reset

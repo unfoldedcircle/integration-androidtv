@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::pairing::Pairing;
-use androidtv_remote::session::{Features, Options, Session, State};
+use androidtv_remote::session::{Features, Options, Session, SessionInfo, State, codec_name};
 use androidtv_remote::tls::{self, TlsInfo};
 use androidtv_remote::{DeviceCertificate, Identity, MDNS_SERVICE_TYPE, PAIRING_PORT, REMOTE_PORT};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -179,30 +179,20 @@ pub(crate) async fn pair(host: &str, name: &str, identity: &IdentityFiles) -> Re
     Ok(())
 }
 
-async fn open(host: &str, identity: &IdentityFiles, options: Options) -> Result<Session, Error> {
+/// Opens the remote session with `options`, ready `settle` after the TV's "remote start".
+async fn open(
+    host: &str,
+    identity: &IdentityFiles,
+    options: Options,
+    settle: Duration,
+) -> Result<Session, Error> {
     let id = files::load(identity)?;
+    let options = Options { settle, ..options };
     Ok(Session::connect(host, REMOTE_PORT, &id, options).await?)
 }
 
-pub(crate) async fn connect(
-    host: &str,
-    watch: u64,
-    voice: bool,
-    ime: bool,
-    identity: &IdentityFiles,
-) -> Result<(), Error> {
-    println!(
-        "atv-probe {} — session report for {host}",
-        env!("CARGO_PKG_VERSION")
-    );
-    let options = Options {
-        ime,
-        voice,
-        timeout: CONNECT_TIMEOUT,
-    };
-    let session = open(host, identity, options).await?;
-
-    let info = session.info();
+/// Prints what the TV told about itself and what was negotiated.
+pub(crate) fn print_session(info: &SessionInfo) {
     print_tls(REMOTE_PORT, &info.tls);
     println!("  manufacturer    {}", info.device.manufacturer);
     println!("  model           {}", info.device.model);
@@ -213,14 +203,48 @@ pub(crate) async fn connect(
         info.supported.bits()
     );
     println!("  active          {:?}", info.active);
-    println!(
-        "  voice           {}",
-        if info.supported.contains(Features::VOICE) {
-            "supported"
+    let offered = |feature| {
+        if info.supported.contains(feature) {
+            "offered"
         } else {
-            "not supported"
+            "not offered"
+        }
+    };
+    println!("  voice           {}", offered(Features::VOICE));
+    println!("  push-to-talk    {}", offered(Features::PTT_ASSISTANT));
+    let codecs: Vec<String> = info.voice_codecs.iter().map(|&c| codec_name(c)).collect();
+    println!(
+        "  voice codecs    {}",
+        if codecs.is_empty() {
+            "none listed besides PCM".to_owned()
+        } else {
+            codecs.join(", ")
         }
     );
+}
+
+pub(crate) async fn connect(
+    host: &str,
+    watch: u64,
+    voice: bool,
+    ptt: bool,
+    ime: bool,
+    settle: Duration,
+    identity: &IdentityFiles,
+) -> Result<(), Error> {
+    println!(
+        "atv-probe {} — session report for {host}",
+        env!("CARGO_PKG_VERSION")
+    );
+    let options = Options {
+        ime,
+        voice,
+        ptt,
+        timeout: CONNECT_TIMEOUT,
+        ..Options::default()
+    };
+    let session = open(host, identity, options, settle).await?;
+    print_session(session.info());
 
     let mut state = session.state();
     print_state(&state.borrow_and_update());
@@ -232,6 +256,7 @@ pub(crate) async fn connect(
         tokio::select! {
             () = &mut deadline => {
                 println!("still connected after {watch} s");
+                session.close().await;
                 return Ok(());
             }
             changed = state.changed() => {
@@ -248,10 +273,11 @@ pub(crate) async fn key(
     host: &str,
     key: &str,
     hold: Option<Duration>,
+    settle: Duration,
     identity: &IdentityFiles,
 ) -> Result<(), Error> {
     let code: KeyCode = key.parse()?;
-    let session = open(host, identity, Options::default()).await?;
+    let session = open(host, identity, Options::default(), settle).await?;
     let pressed = press(&session, code, hold).await?;
     let name = code.name().unwrap_or("unnamed key code");
     match pressed {
@@ -263,6 +289,8 @@ pub(crate) async fn key(
             println!("  held for          {:>6} ms", (end - start).as_millis());
         }
     }
+    // Closed rather than dropped, which would reset the connection.
+    session.close().await;
     Ok(())
 }
 
@@ -295,10 +323,16 @@ pub(crate) async fn press(
     Ok(Pressed::Held { start, end })
 }
 
-pub(crate) async fn app(host: &str, app: &str, identity: &IdentityFiles) -> Result<(), Error> {
-    let session = open(host, identity, Options::default()).await?;
+pub(crate) async fn app(
+    host: &str,
+    app: &str,
+    settle: Duration,
+    identity: &IdentityFiles,
+) -> Result<(), Error> {
+    let session = open(host, identity, Options::default(), settle).await?;
     session.launch_app(app).await?;
     println!("sent the request to launch {app}");
+    session.close().await;
     Ok(())
 }
 
@@ -429,43 +463,33 @@ fn reaction(read: std::io::Result<usize>) -> String {
 pub(crate) async fn voice(
     host: &str,
     file: &std::path::Path,
-    wait_ms: u64,
+    plan: &crate::voice::Plan,
+    settle: Duration,
     identity: &IdentityFiles,
 ) -> Result<(), Error> {
+    plan.check()?;
     let bytes = tokio::fs::read(file).await.map_err(|source| Error::File {
         path: file.to_owned(),
         source,
     })?;
-    let audio = crate::wav::samples(&bytes)
-        .map_err(|why| {
-            Error::Input(format!(
-                "{}: {why}\n{}",
-                file.display(),
-                crate::wav::CONVERT_HINT
-            ))
-        })?
-        .to_vec();
-    let options = Options {
-        voice: true,
-        ..Options::default()
-    };
-    let session = open(host, identity, options).await?;
-    if !session.info().active.contains(Features::VOICE) {
-        return Err(Error::Input(
-            "the TV did not grant voice for this connection".to_owned(),
-        ));
-    }
-    let started = std::time::Instant::now();
-    let id = session.start_voice(Duration::from_millis(wait_ms)).await?;
+    let audio = crate::wav::prepare(&bytes, plan.sample_rate()).map_err(|why| {
+        Error::Input(format!(
+            "{}: {why}\n{}",
+            file.display(),
+            crate::wav::CONVERT_HINT
+        ))
+    })?;
     println!(
-        "voice session {id} began after {} ms",
-        started.elapsed().as_millis()
+        "atv-probe {} — voice report for {host}",
+        env!("CARGO_PKG_VERSION")
     );
-    let seconds = audio.len() as f64 / 16_000.0;
-    session.send_voice(id, bytes::Bytes::from(audio)).await?;
-    session.end_voice(id).await?;
-    println!("sent {seconds:.1} s of audio and ended the voice session");
-    Ok(())
+    let session = open(host, identity, plan.options(CONNECT_TIMEOUT), settle).await?;
+    print_session(session.info());
+    println!("file: {}", audio.note);
+    println!("voice: {}", plan.describe());
+    let result = crate::voice::voice(&session, &audio.bytes, plan).await;
+    session.close().await;
+    result
 }
 
 #[cfg(test)]

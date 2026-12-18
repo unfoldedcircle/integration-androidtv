@@ -32,14 +32,16 @@
 //! | Silence on a session | 16 s ([`session::IDLE_TIMEOUT`]) | The session is lost |
 //! | One write | 10 s ([`session::WRITE_TIMEOUT`]) | The session is lost |
 //! | Requests waiting for a session | 16 | The caller waits |
-//! | One voice payload | 20,480 bytes; a shorter last one is filled to 8,192 | Split; filled |
+//! | One voice payload | 200 bytes by default, even, at most 20,480; in the legacy mode 8,192 to 20,480 | Cut; legacy: split and filled |
+//! | Events kept for a slow receiver | 64 | The oldest are dropped |
 //!
 //! # The parent
 //!
 //! The protocol is not published. This crate rebuilds what the Python library
 //! [androidtvremote2](https://github.com/tronikos/androidtvremote2) (Apache-2.0) does, and tracks
 //! it as its parent (ADR 0008): `PARENT.md` lists what was taken over, the ported tests and the
-//! deliberate differences. The message definitions in `proto/` come from it.
+//! deliberate differences. The message definitions in `proto/` come from it; for voice they are
+//! changed after the maintainers' analysis of the TV's remote service (`proto/NOTICE.md`).
 
 pub mod core;
 pub mod device_cert;

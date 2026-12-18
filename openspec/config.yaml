@@ -50,8 +50,9 @@ context: |
 
   Never log secrets (pairing PINs, private keys, certificates, values of setup fields, tokens).
 
-  Where things live: durable architecture decisions in docs/adr/ (immutable — supersede, never
-  edit); behaviour in openspec/; guides in docs/. `CHANGELOG.md` gets an entry for every
+  Where things live: durable architecture decisions in docs/adr/ (amended in place until the
+  first stable release of the rewrite, with an Amended row in the header; immutable after it —
+  supersede, never edit); behaviour in openspec/; guides in docs/. `CHANGELOG.md` gets an entry for every
   user-visible change; commit messages follow Conventional Commits.
 
 # Per-artifact rules — appended to the matching artifact's instructions.

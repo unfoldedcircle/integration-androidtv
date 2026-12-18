@@ -21,7 +21,10 @@ No ADR is superseded; all eight are in force.
   may reuse its TLS setup (design D10).
 - docs/adr/0005-the-protocol-client-is-a-workspace-crate-with-a-core-without-io.md - implemented:
   scope, core without I/O, Tokio layer, bounds, typed errors, no secrets in the log
-  (design D1 to D11).
+  (design D1 to D11). Amended on 2026-12-18 (items 4 to 6): the changes of `remotemessage.proto`,
+  the analysis of remote service 7.1 as a reference, the settle time (design D5, D6).
+- docs/adr/0001-adopt-openspec.md - amended on 2026-12-18 (item 6): ADRs are amended in place
+  until the first stable release.
 - docs/adr/0006-aws-lc-rs-is-the-only-crypto-provider.md - unchanged: the TLS setup passes
   `aws-lc-rs` explicitly (design D10).
 - docs/adr/0007-the-release-is-a-static-musl-executable-built-on-arm64.md - not affected.

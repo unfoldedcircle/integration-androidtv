@@ -17,9 +17,12 @@ what is currently in force. See [docs/workflow.md](../workflow.md) and
 - **One decision per record.** If it needs two decisions, it needs two ADRs.
 - **Format:** title, a small status/date/supersedes header table, then Context / Decision /
   Consequences.
-- **Immutable once accepted.** Don't edit a decided ADR's substance — record a **new** ADR whose
-  `Status` is "accepted, supersedes ADR-NNNN" and whose `Supersedes:` field names the prior one;
-  leave the old file frozen. ADRs are history.
+- **Amended in place until the first stable release.** While the rewrite is in initial
+  development, an accepted ADR that no longer fits is changed in place, and its header gets an
+  `Amended` row with the date and what changed. That keeps one clean baseline for the release.
+- **Immutable after the first stable release.** From then on, don't edit a decided ADR's
+  substance — record a **new** ADR whose `Status` is "accepted, supersedes ADR-NNNN" and whose
+  `Supersedes:` field names the prior one; leave the old file frozen. ADRs are history.
 - **Keep it short.** An ADR is 10–20 minutes of writing. If it is taking an afternoon, it is
   probably a change, not an ADR.
 

@@ -92,8 +92,9 @@ one short file per decision (Context / Decision / Consequences).
 | A convention every artifact has to follow               | `openspec/config.yaml`                |
 | What a user notices in a release                        | `CHANGELOG.md`                        |
 
-ADRs are **immutable** once accepted — a changed mind is a _new_ ADR whose `Supersedes:` field
-names the old one.
+Until the first stable release of the rewrite, an accepted ADR that no longer fits is **amended in
+place**, with an `Amended` row in its header. After that release ADRs are **immutable** — a changed
+mind is a _new_ ADR whose `Supersedes:` field names the old one.
 
 ## Tooling
 

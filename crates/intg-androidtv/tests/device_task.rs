@@ -131,6 +131,20 @@ impl Tvs {
         panic!("viewed: {:?}", self.hooks.viewed.lines());
     }
 
+    /// Waits until the task of `id` told the views `times` times that it connected: the session is
+    /// ready, after the TV's "remote start" and the settle time of the protocol crate.
+    async fn wait_connected(&self, id: &str, times: usize) {
+        let line = format!("{id} connected");
+        for _ in 0..250 {
+            let lines = self.hooks.viewed.lines();
+            if lines.iter().filter(|l| l.starts_with(&line)).count() >= times {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("viewed: {:?}", self.hooks.viewed.lines());
+    }
+
     /// Waits until the stored TV satisfies `condition`.
     async fn wait_stored(&self, id: &str, condition: impl Fn(&Tv) -> bool) -> Tv {
         for _ in 0..250 {
@@ -499,9 +513,7 @@ async fn the_simulated_tv_is_connected_gets_a_key_and_is_reconnected() {
     let tvs = start_simulated(&tv).await;
     let mut remote = tvs.remote(&[&id]).await;
     let wait = Duration::from_secs(5);
-    tokio::time::timeout(wait, tv.wait_for(|r| r.open == 1))
-        .await
-        .expect("connected");
+    tvs.wait_connected(&id, 1).await;
     assert_eq!(push(&mut remote, &id).await, 200);
     tokio::time::timeout(wait, tv.wait_for(|r| r.keys.len() == 1))
         .await
@@ -512,6 +524,7 @@ async fn the_simulated_tv_is_connected_gets_a_key_and_is_reconnected() {
     tokio::time::timeout(wait, tv.wait_for(|r| r.sessions == 2 && r.open == 1))
         .await
         .expect("connected again");
+    tvs.wait_connected(&id, 2).await;
     let states = states(&mut remote).await;
     assert_eq!(
         states,
@@ -764,9 +777,7 @@ async fn the_directions_of_the_key_press_actions_reach_the_simulated_tv() {
     let tvs = start_simulated(&tv).await;
     let _remote = tvs.remote(&[&id]).await;
     let wait = Duration::from_secs(5);
-    tokio::time::timeout(wait, tv.wait_for(|r| r.open == 1))
-        .await
-        .expect("connected");
+    tvs.wait_connected(&id, 1).await;
     let (short, start, end) = (
         Direction::Short as i32,
         Direction::StartLong as i32,
@@ -811,9 +822,7 @@ async fn the_simulated_tv_gets_the_end_of_a_begun_press_before_the_close() {
     let tvs = start_simulated(&tv).await;
     let mut remote = tvs.remote(&[&id]).await;
     let wait = Duration::from_secs(5);
-    tokio::time::timeout(wait, tv.wait_for(|r| r.open == 1))
-        .await
-        .expect("connected");
+    tvs.wait_connected(&id, 1).await;
     let begin = one("MEDIA_FAST_FORWARD", Direction::StartLong);
     assert_eq!(tvs.send(&id, begin).await.expect("answered").0, Ok(()));
     remote
@@ -1372,9 +1381,7 @@ mod remote_runs {
         let tvs = start_simulated(&tv).await;
         let _remote = tvs.remote(&[&id]).await;
         let wait = Duration::from_secs(5);
-        tokio::time::timeout(wait, tv.wait_for(|r| r.open == 1))
-            .await
-            .expect("connected");
+        tvs.wait_connected(&id, 1).await;
         let entity = EntityId(format!("remote.{id}"));
         let held = Command::Hold(
             Run::new(vec![press("DPAD_CENTER", Direction::StartLong)]).of(entity.clone()),
@@ -1397,9 +1404,7 @@ mod remote_runs {
         let tvs = start_simulated(&tv).await;
         let mut remote = tvs.remote(&[&id]).await;
         let wait = Duration::from_secs(5);
-        tokio::time::timeout(wait, tv.wait_for(|r| r.open == 1))
-            .await
-            .expect("connected");
+        tvs.wait_connected(&id, 1).await;
         let entity = EntityId(format!("remote.{id}"));
         let held =
             Command::Hold(Run::new(vec![press("VOLUME_DOWN", Direction::StartLong)]).of(entity));
