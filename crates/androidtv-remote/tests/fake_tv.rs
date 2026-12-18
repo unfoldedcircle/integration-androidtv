@@ -10,9 +10,10 @@ use std::time::Duration;
 use androidtv_remote::device_cert::RsaPublicKey;
 use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::pairing::Pairing;
-use androidtv_remote::proto::polo::outer_message::Status;
+use androidtv_remote::proto::polo::outer_message::{Payload, Status};
 use androidtv_remote::proto::polo::{
-    ConfigurationAck, Options as PoloOptions, OuterMessage, PairingRequestAck, SecretAck,
+    Configuration, ConfigurationAck, Options as PoloOptions, OuterMessage, PairingRequest,
+    PairingRequestAck, Secret, SecretAck,
 };
 use androidtv_remote::proto::remote::client_message::MessageType as FromClient;
 use androidtv_remote::proto::remote::server_message::MessageType as ToClient;
@@ -36,6 +37,44 @@ const LEGACY_KEY: &str = include_str!("data/python_driver_key.pem");
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The client's messages of the pairing, by the payload the test expects.
+trait Sent {
+    fn pairing_request(self) -> PairingRequest;
+    fn options(self) -> PoloOptions;
+    fn configuration(self) -> Configuration;
+    fn secret(self) -> Secret;
+}
+
+impl Sent for OuterMessage {
+    fn pairing_request(self) -> PairingRequest {
+        match self.payload {
+            Some(Payload::PairingRequest(request)) => request,
+            other => panic!("a pairing request, not {other:?}"),
+        }
+    }
+
+    fn options(self) -> PoloOptions {
+        match self.payload {
+            Some(Payload::Options(options)) => options,
+            other => panic!("options, not {other:?}"),
+        }
+    }
+
+    fn configuration(self) -> Configuration {
+        match self.payload {
+            Some(Payload::Configuration(configuration)) => configuration,
+            other => panic!("a configuration, not {other:?}"),
+        }
+    }
+
+    fn secret(self) -> Secret {
+        match self.payload {
+            Some(Payload::Secret(secret)) => secret,
+            other => panic!("a secret, not {other:?}"),
+        }
+    }
+}
+
 fn ok(msg: OuterMessage) -> OuterMessage {
     OuterMessage {
         protocol_version: 2,
@@ -49,12 +88,12 @@ async fn serve_pairing(tv: &FakeTv) -> Vec<u8> {
     let mut framed = Wire::<OuterMessage>::new(tv.accept().await);
 
     let request = framed.next().await.expect("message").expect("valid");
-    let request = request.pairing_request.expect("pairing request");
+    let request = request.pairing_request();
     assert_eq!(request.service_name, "atvremote");
     assert_eq!(request.client_name.as_deref(), Some("Test Remote"));
     framed
         .send(ok(OuterMessage {
-            pairing_request_ack: Some(PairingRequestAck::default()),
+            payload: Some(Payload::PairingRequestAck(PairingRequestAck::default())),
             ..Default::default()
         }))
         .await
@@ -65,13 +104,12 @@ async fn serve_pairing(tv: &FakeTv) -> Vec<u8> {
         .await
         .expect("message")
         .expect("valid")
-        .options
-        .expect("options");
+        .options();
     assert_eq!(options.input_encodings.len(), 1);
     assert_eq!(options.input_encodings[0].symbol_length, 6);
     framed
         .send(ok(OuterMessage {
-            options: Some(PoloOptions::default()),
+            payload: Some(Payload::Options(PoloOptions::default())),
             ..Default::default()
         }))
         .await
@@ -82,12 +120,11 @@ async fn serve_pairing(tv: &FakeTv) -> Vec<u8> {
         .await
         .expect("message")
         .expect("valid")
-        .configuration
-        .expect("configuration");
+        .configuration();
     assert_eq!(configuration.encoding.symbol_length, 6);
     framed
         .send(ok(OuterMessage {
-            configuration_ack: Some(ConfigurationAck::default()),
+            payload: Some(Payload::ConfigurationAck(ConfigurationAck::default())),
             ..Default::default()
         }))
         .await
@@ -98,12 +135,11 @@ async fn serve_pairing(tv: &FakeTv) -> Vec<u8> {
         .await
         .expect("message")
         .expect("valid")
-        .secret
-        .expect("secret")
+        .secret()
         .secret;
     framed
         .send(ok(OuterMessage {
-            secret_ack: Some(SecretAck { secret: Vec::new() }),
+            payload: Some(Payload::SecretAck(SecretAck { secret: Vec::new() })),
             ..Default::default()
         }))
         .await
@@ -302,15 +338,15 @@ async fn a_mistyped_code_is_refused_without_telling_the_tv() {
         let mut framed = Wire::<OuterMessage>::new(tv.accept().await);
         for answer in [
             OuterMessage {
-                pairing_request_ack: Some(PairingRequestAck::default()),
+                payload: Some(Payload::PairingRequestAck(PairingRequestAck::default())),
                 ..Default::default()
             },
             OuterMessage {
-                options: Some(PoloOptions::default()),
+                payload: Some(Payload::Options(PoloOptions::default())),
                 ..Default::default()
             },
             OuterMessage {
-                configuration_ack: Some(ConfigurationAck::default()),
+                payload: Some(Payload::ConfigurationAck(ConfigurationAck::default())),
                 ..Default::default()
             },
         ] {
@@ -638,15 +674,15 @@ async fn serve_pairing_until_code(tv: &FakeTv) -> Wire<OuterMessage> {
     let mut wire = Wire::<OuterMessage>::new(tv.accept().await);
     for answer in [
         OuterMessage {
-            pairing_request_ack: Some(PairingRequestAck::default()),
+            payload: Some(Payload::PairingRequestAck(PairingRequestAck::default())),
             ..Default::default()
         },
         OuterMessage {
-            options: Some(PoloOptions::default()),
+            payload: Some(Payload::Options(PoloOptions::default())),
             ..Default::default()
         },
         OuterMessage {
-            configuration_ack: Some(ConfigurationAck::default()),
+            payload: Some(Payload::ConfigurationAck(ConfigurationAck::default())),
             ..Default::default()
         },
     ] {

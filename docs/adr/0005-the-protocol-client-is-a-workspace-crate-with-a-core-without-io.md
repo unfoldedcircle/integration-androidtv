@@ -5,7 +5,7 @@
 | **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-16                                                                          |
-| **Amended**    | 2026-12-18: items 4 to 6, after the maintainers' analysis of remote service 7.1 and the device results of a Chromecast HD (change `protocol-crate`, design D5, D6); 2026-12-18: item 6, the settle time is 100 ms by default (change `voice-assistant`, design D11); 2026-12-18: item 4, the full definition of service 7.1 with separate client and TV messages (change `protocol-crate`, design D17) |
+| **Amended**    | 2026-12-18: items 4 to 6, after the maintainers' analysis of remote service 7.1 and the device results of a Chromecast HD (change `protocol-crate`, design D5, D6); 2026-12-18: item 6, the settle time is 100 ms by default (change `voice-assistant`, design D11); 2026-12-18: item 4, the full definition of service 7.1 with separate client and TV messages (change `protocol-crate`, design D17); 2026-12-18: item 4, the maintainers' definition of the pairing channel (change `protocol-crate`, design D20) |
 | **Deciders**   | integration-androidtv maintainers                                                   |
 | **Related**    | ADR 0002 (item 2), ADR 0003, ADR 0004; [migration plan](../specs/rust-migration/PLAN.md) Q7, spike S1, change M2; baseline `androidtv-remote-protocol`, dispositions D-RP-1 to D-RP-8 |
 
@@ -58,9 +58,13 @@ production-ready and testable without I/O.
    thin Tokio layer owns the TLS stream and the timers, and only executes. The spike's session
    task is split this way in M2; the spike code is brought up to this ADR and the specs, not
    assumed to meet them.
-4. **The protocol definitions: pairing taken over, the remote channel from the analysis.**
-   - `polo.proto` is from the Android Open Source Project, taken over unchanged from
-     `androidtvremote2` 0.3.3 (Apache-2.0), as are the key code names (`keycodes.proto`).
+4. **The protocol definitions: both channels from the analysis, the key code names taken over.**
+   - `polo.proto` is the maintainers' definition of the pairing channel of service 7.1: the
+     message names and structure of the Android Open Source Project's `polo.proto`
+     (Apache-2.0), the payload as a `oneof`, comments on what the TV accepts. Its bytes are those
+     of `androidtvremote2` 0.3.3.
+   - The key code names (`keycodes.proto`) are taken over unchanged from `androidtvremote2` 0.3.3
+     (Apache-2.0).
    - `remotemessage.proto` is the maintainers' full definition of the remote channel of Android
      TV Remote Service 7.1, from their analysis. Each direction has its own envelope: the client
      sends `ClientMessage` and reads `ServerMessage`. Names follow `androidtvremote2` where the

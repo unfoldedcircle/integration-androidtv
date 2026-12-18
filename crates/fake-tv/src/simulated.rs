@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use androidtv_remote::DeviceCertificate;
 use androidtv_remote::device_cert::RsaPublicKey;
-use androidtv_remote::proto::polo::outer_message::Status;
+use androidtv_remote::proto::polo::outer_message::{Payload, Status};
 use androidtv_remote::proto::polo::{
     ConfigurationAck, Options as PoloOptions, OuterMessage, PairingRequestAck, SecretAck,
 };
@@ -1426,65 +1426,66 @@ async fn serve_pairing(
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .mode;
-        let answer = if message.pairing_request.is_some() {
-            shared.record.send_modify(|r| r.pairing_requests += 1);
-            match mode {
-                PairingMode::Never => break,
-                PairingMode::Silent => continue,
-                PairingMode::Pairs => OuterMessage {
-                    pairing_request_ack: Some(PairingRequestAck::default()),
+        let answer = match message.payload {
+            Some(Payload::PairingRequest(_)) => {
+                shared.record.send_modify(|r| r.pairing_requests += 1);
+                match mode {
+                    PairingMode::Never => break,
+                    PairingMode::Silent => continue,
+                    PairingMode::Pairs => OuterMessage {
+                        payload: Some(Payload::PairingRequestAck(PairingRequestAck::default())),
+                        ..Default::default()
+                    },
+                }
+            }
+            _ if mode != PairingMode::Pairs => continue,
+            Some(Payload::Options(_)) => OuterMessage {
+                payload: Some(Payload::Options(PoloOptions::default())),
+                ..Default::default()
+            },
+            Some(Payload::Configuration(_)) => {
+                // The code is on the screen before the client learns that it is.
+                secret = client
+                    .as_deref()
+                    .and_then(|client| show_code(&shared, client));
+                OuterMessage {
+                    payload: Some(Payload::ConfigurationAck(ConfigurationAck::default())),
                     ..Default::default()
-                },
+                }
             }
-        } else if mode != PairingMode::Pairs {
-            continue;
-        } else if message.options.is_some() {
-            OuterMessage {
-                options: Some(PoloOptions::default()),
-                ..Default::default()
+            Some(Payload::Secret(sent)) => {
+                let refuse = std::mem::take(
+                    &mut shared
+                        .pairing
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .refuse_next,
+                );
+                if refuse || secret.as_deref() != Some(sent.secret.as_slice()) {
+                    let status = if refuse {
+                        Status::Error
+                    } else {
+                        Status::BadSecret
+                    };
+                    let _ = wire.send(polo(status, OuterMessage::default())).await;
+                    break;
+                }
+                if let Some(client) = client.clone() {
+                    shared
+                        .paired
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(client);
+                }
+                shared.record.send_modify(|r| r.paired += 1);
+                OuterMessage {
+                    payload: Some(Payload::SecretAck(SecretAck { secret: Vec::new() })),
+                    ..Default::default()
+                }
             }
-        } else if message.configuration.is_some() {
-            // The code is on the screen before the client learns that it is.
-            secret = client
-                .as_deref()
-                .and_then(|client| show_code(&shared, client));
-            OuterMessage {
-                configuration_ack: Some(ConfigurationAck::default()),
-                ..Default::default()
-            }
-        } else if let Some(sent) = message.secret {
-            let refuse = std::mem::take(
-                &mut shared
-                    .pairing
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .refuse_next,
-            );
-            if refuse || secret.as_deref() != Some(sent.secret.as_slice()) {
-                let status = if refuse {
-                    Status::Error
-                } else {
-                    Status::BadSecret
-                };
-                let _ = wire.send(polo(status, OuterMessage::default())).await;
-                break;
-            }
-            if let Some(client) = client.clone() {
-                shared
-                    .paired
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(client);
-            }
-            shared.record.send_modify(|r| r.paired += 1);
-            OuterMessage {
-                secret_ack: Some(SecretAck { secret: Vec::new() }),
-                ..Default::default()
-            }
-        } else {
-            continue;
+            _ => continue,
         };
-        let shows_code = answer.configuration_ack.is_some();
+        let shows_code = matches!(answer.payload, Some(Payload::ConfigurationAck(_)));
         if wire.send(polo(Status::Ok, answer)).await.is_err() {
             break;
         }

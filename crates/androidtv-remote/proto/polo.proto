@@ -1,71 +1,77 @@
-// Copied from https://android.googlesource.com/platform/external/google-tv-pairing-protocol/+/refs/heads/master/proto/polo.proto
-// with a change in OuterMessage based on https://github.com/louis49/androidtv-remote/blob/main/src/pairing/pairingmessage.proto
-
-// Copyright 2009 Google Inc. All Rights Reserved.
+// Android TV Remote protocol v2, pairing channel ("Polo").
+//
+// Message names and structure: polo.proto of the Android Open Source Project,
+// platform/external/google-tv-pairing-protocol. Copyright 2009 Google Inc., Apache-2.0.
+// Comments: the maintainers' analysis of Android TV Remote Service 7.1. See NOTICE.md.
+//
+// Transport: TLS on port 6467. The TV demands a client certificate and accepts any; the RSA
+// certificate paired here is the one the remote channel (port 6466) accepts afterwards. Every
+// message is prefixed with its length as a varint, as on the remote channel, and every message
+// in both directions is an OuterMessage.
+//
+// Flow:
+//   client -> TV  pairing_request      service and client name
+//   TV -> client  pairing_request_ack
+//   client -> TV  options              input encoding HEXADECIMAL, 6 symbols
+//   TV -> client  options              output encoding HEXADECIMAL, 6 symbols
+//   client -> TV  configuration        HEXADECIMAL, 6 symbols, client_role ROLE_TYPE_INPUT
+//   TV -> client  configuration_ack    the TV now shows the code
+//   client -> TV  secret               32 bytes computed from the code
+//   TV -> client  secret_ack           paired: the TV has stored the client certificate
+//
+// The TV handles one pairing connection at a time and lets the next one wait.
 
 syntax = "proto2";
 
 package polo.wire.protobuf;
 
-option java_outer_classname = "PoloProto";
-option java_package = "com.google.polo.wire.protobuf";
-option optimize_for = LITE_RUNTIME;
-
-// OuterMessage - base outer message type used in the protocol.
-
 message OuterMessage {
-  // Protocol status states.
   enum Status {
+    STATUS_UNKNOWN = 0;
     STATUS_OK = 200;
     STATUS_ERROR = 400;
     STATUS_BAD_CONFIGURATION = 401;
     STATUS_BAD_SECRET = 402;
   }
 
-  required uint32 protocol_version = 1 [default = 1];
+  // Send 2. The TV accepts 2 to 9 and rejects everything else.
+  required int32 protocol_version = 1;
 
-  // Protocol status. Any status other than STATUS_OK implies a fault.
-  required Status status = 2;
+  // Anything but STATUS_OK ends the session. An error arrives as a message with only the
+  // status (400 error, 401 bad configuration, 402 bad secret); the TV then closes the
+  // connection.
+  required Status status = 2 [default = STATUS_OK];
 
-  // Initialization phase
-  optional PairingRequest pairing_request = 10;
-  optional PairingRequestAck pairing_request_ack = 11;
-
-  // Configuration phase
-  optional Options options = 20;
-  optional Configuration configuration = 30;
-  optional ConfigurationAck configuration_ack = 31;
-
-  // Pairing phase
-  optional Secret secret = 40;
-  optional SecretAck secret_ack = 41;
+  oneof payload {
+    PairingRequest pairing_request = 10;         // client -> TV
+    PairingRequestAck pairing_request_ack = 11;  // TV -> client
+    Options options = 20;                        // both
+    Configuration configuration = 30;            // client -> TV
+    ConfigurationAck configuration_ack = 31;     // TV -> client
+    Secret secret = 40;                          // client -> TV
+    SecretAck secret_ack = 41;                   // TV -> client
+  }
 }
 
-
-//
-// Initialization messages
-//
-
 message PairingRequest {
-  // String name of the service to pair with.  The name used should be an
-  // established convention of the application protocol.
+  // Only logged by the TV.
   required string service_name = 1;
-
-  // Descriptive name of the client.
+  // Shown on the TV next to the code and when the pairing succeeded.
   optional string client_name = 2;
 }
 
 message PairingRequestAck {
-  // Descriptive name of the server.
+  // Not set by service 7.1.
   optional string server_name = 1;
 }
 
-
-//
-// Configuration messages
-//
-
 message Options {
+  enum RoleType {
+    ROLE_TYPE_UNKNOWN = 0;
+    ROLE_TYPE_INPUT = 1;   // the side where the user types the code
+    ROLE_TYPE_OUTPUT = 2;  // the side that shows the code
+  }
+
   message Encoding {
     enum EncodingType {
       ENCODING_TYPE_UNKNOWN = 0;
@@ -76,46 +82,39 @@ message Options {
     }
 
     required EncodingType type = 1;
+    // Number of characters of the code.
     required uint32 symbol_length = 2;
   }
 
-  enum RoleType {
-    ROLE_TYPE_UNKNOWN = 0;
-    ROLE_TYPE_INPUT = 1;
-    ROLE_TYPE_OUTPUT = 2;
-  }
-
-  // List of encodings this endpoint accepts when serving as an input device.
+  // The encodings this side accepts as the input side. The TV reads the client's options but
+  // does nothing with them.
   repeated Encoding input_encodings = 1;
-
-  // List of encodings this endpoint can generate as an output device.
+  // The encodings this side can show. The TV offers exactly one: HEXADECIMAL with 6 symbols.
   repeated Encoding output_encodings = 2;
-
-  // Preferred role, if any.
   optional RoleType preferred_role = 3;
 }
 
 message Configuration {
-  // The encoding to be used in this session.
+  // Must be HEXADECIMAL with 6 symbols. Anything else ends the session with an error status.
   required Options.Encoding encoding = 1;
-
-  // The role of the client (ie, the one initiating pairing). This implies the
-  // peer (server) acts as the complementary role.
+  // Must be ROLE_TYPE_INPUT: the TV can only show a code.
   required Options.RoleType client_role = 2;
 }
 
-message ConfigurationAck {
-}
-
-
-//
-// Pairing messages
-//
+message ConfigurationAck {}
 
 message Secret {
+  // SHA-256 over the modulus and the exponent of the client's public key, then those of the
+  // TV's public key (each big-endian without leading zero bytes), then the last 2 bytes of the
+  // code. The code is 6 hexadecimal characters, so 3 bytes; its first byte is the first byte
+  // of the hash, which shows a mistyped code before it is sent. A wrong secret ends the session
+  // with STATUS_BAD_SECRET and counts as a failed attempt. The TV makes the next attempt wait
+  // 30 seconds at the 5th failure in a row and at every one from the 10th on, doubling every 10
+  // failures from the 30th on, up to one day. A successful pairing resets the count.
   required bytes secret = 1;
 }
 
 message SecretAck {
+  // The same 32 bytes echoed back: paired.
   required bytes secret = 1;
 }
