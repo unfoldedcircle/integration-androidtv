@@ -345,6 +345,32 @@ pub(crate) async fn volume(
     result
 }
 
+pub(crate) async fn keys(
+    host: &str,
+    settle: Duration,
+    identity: &IdentityFiles,
+) -> Result<(), Error> {
+    println!("atv-probe {} — keys for {host}", env!("CARGO_PKG_VERSION"));
+    let options = Options {
+        timeout: CONNECT_TIMEOUT,
+        ..Options::default()
+    };
+    let session = open(host, identity, options, settle).await?;
+    print_session(session.info());
+    println!("{}", crate::keys::LEGEND);
+    let result = match crate::keys::Terminal::start() {
+        Ok((terminal, input)) => {
+            let result = crate::keys::run(&session, input, &mut std::io::stdout()).await;
+            // Restores the terminal before anything else is printed.
+            drop(terminal);
+            result
+        }
+        Err(error) => Err(error),
+    };
+    session.close().await;
+    result
+}
+
 pub(crate) async fn app(
     host: &str,
     app: &str,
