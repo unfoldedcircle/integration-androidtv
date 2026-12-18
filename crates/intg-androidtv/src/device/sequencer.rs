@@ -426,7 +426,8 @@ impl Sequencer {
                     command @ (Command::LaunchApp(_)
                     | Command::Seek(_)
                     | Command::SetVolume(_)
-                    | Command::Volume { .. }),
+                    | Command::Volume { .. }
+                    | Command::Voice { .. }),
                 )) => {
                     self.hand_over(Payload::Command(command), None, out);
                 }

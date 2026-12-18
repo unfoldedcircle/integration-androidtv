@@ -146,6 +146,7 @@ async fn the_network_identifies_pairs_and_reads_a_simulated_tv() {
     assert_eq!(read.manufacturer, "NVIDIA");
     assert_eq!(read.model, "SHIELD Android TV");
     assert!(read.voice);
+    assert!(read.push_to_talk);
 }
 
 #[tokio::test]
@@ -161,6 +162,24 @@ async fn a_tv_without_voice_reports_it() {
         .await
         .expect("read");
     assert!(!read.voice);
+}
+
+/// Push-to-talk support is read after the pairing (`device-pairing` "What the TV supports is
+/// determined after pairing").
+#[tokio::test]
+async fn a_tv_without_push_to_talk_reports_it() {
+    let tv = SimulatedTv::start(TvConfig {
+        features: fake_tv::TV_FEATURES & !(1 << 4),
+        ..TvConfig::default()
+    })
+    .await;
+    let network = SetupNetwork::new().with_ports(tv.remote_port(), tv.pairing_port());
+    let read = network
+        .read_device(tv.address().to_owned(), Arc::new(pooled(0)))
+        .await
+        .expect("read");
+    assert!(read.voice);
+    assert!(!read.push_to_talk);
 }
 
 #[tokio::test]
@@ -340,6 +359,8 @@ async fn a_pairing_with_the_shown_code_returns_the_paired_tv() {
     assert_eq!(paired.address(), A);
     assert_eq!(paired.manufacturer(), "NVIDIA");
     assert_eq!(paired.model(), "SHIELD Android TV");
+    // The simulated TV offers push-to-talk.
+    assert!(paired.supports_push_to_talk());
     assert!(!paired.needs_pairing());
     let identity = paired
         .identity()
@@ -460,6 +481,7 @@ async fn a_tv_that_cannot_be_read_after_pairing_is_stored_without_its_informatio
     let script = pairing_script(&[&code]);
     let paired = setup.pair(&mut script.ui(), found).await.expect("paired");
     assert_eq!(paired.manufacturer(), "");
+    assert!(!paired.supports_push_to_talk());
     assert!(paired.identity().is_some());
 }
 

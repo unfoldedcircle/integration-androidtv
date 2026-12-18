@@ -106,6 +106,8 @@ fn tv(members: Value, identity: Option<(Value, Value)>) -> Value {
         "volume_step": 10,
         "internet_metadata": false,
         "voice": false,
+        // Not known until the first connection (design D17 of the change voice-assistant).
+        "supports_push_to_talk": false,
         // An imported TV has the default long-press duration (design D15 of the change
         // remote-entity).
         "long_press_ms": 800,

@@ -8,7 +8,8 @@
     "pair_again": "nomal kopple: Dr Fernseh het d Kopplig abglehnt"
   },
   "entity": {
-    "remote": "{name} Fernbedienung"
+    "remote": "{name} Fernbedienung",
+    "voice": "{name} Sprachbefähl"
   },
   "error": {
     "cancelled": "D Kopplig isch am Fernseh abbroche worde.",
@@ -58,7 +59,7 @@
     "long_press_range": "D Duur vom e lange Tastedruck isch e ganzi Zahl vo 500 bis 3000.",
     "preview": "Optione mit «Vorschau» sind nöi und chönd sich in ere spätere Version ändere.",
     "title": "Optione vom Fernseh",
-    "voice": "Vorschau: Google-Sprachbefähl",
+    "voice": "Google-Sprachbefähl",
     "volume_step": "Lutstärchi-Schritt in Prozent (nur Lutstärchi über Google Cast)",
     "volume_step_range": "Dr Lutstärchi-Schritt isch e ganzi Zahl vo 1 bis 50."
   },

@@ -8,12 +8,13 @@
 //! to the machine as a command. It decides nothing itself: connecting, the SDK's view and whether
 //! a step can be sent are the machine's; the order and timing of the steps are the sequencer's.
 //!
-//! Its inputs: the stored TV, the SDK's `wanted` and `woken`, the attempt, the reports and the
-//! end of the session, the Google Cast attempt with the snapshots and the end of its session
-//! (design D2 of the change cast-media-info), the identifications and the search, the commands of
-//! the entities, the results of the steps, the replies nobody waits for, and the deadlines of the
-//! machine and the sequencer. It ends when the registry closes the stored TV's channel, when the
-//! SDK stops the device, or when the SDK cannot be told the connection any more.
+//! Its inputs: the stored TV, `wanted` and `woken`, the attempt, the reports, voice events and end
+//! of the session, the Google Cast attempt, snapshots and end (design D2 of the change
+//! cast-media-info), the lookups, the commands, the results of the steps, abandoned replies, the
+//! guard of the open voice session, and the deadlines. It ends when the registry closes the stored
+//! TV's channel or the SDK stops. It keeps the open voice session (design D5 of the change
+//! voice-assistant) and ends it when its [`VoiceLink`] is dropped, before another start and before
+//! a close on purpose.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -29,16 +30,19 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use androidtv_remote::keycode::Direction;
-use androidtv_remote::session::{Options, State};
+use androidtv_remote::session::{Event as TvEvent, Options, State, VoiceEvent};
 use androidtv_remote::{Error, ErrorKind, Identity};
 use google_cast::api::{CastConnector, CastSession, CastState};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{broadcast, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
 use ucr_integration::{DeviceConnection, DeviceHandle, Wanted};
 
-use super::commands::{Command, CommandError, CommandReceiver, Queued, Run};
+use super::commands::{
+    Command, CommandError, CommandReceiver, LinkEnds, Queued, Run, Ticket, VoiceAudio, VoiceEnd,
+    VoiceLink,
+};
 use super::machine::{
     CommandId, Effect, Event, Fingerprint, Generation, Link, Machine, Notice, Present, Reason,
     Rejection, Report, Route, Store, Target,
@@ -48,6 +52,7 @@ use super::retry;
 use super::sequencer::{self, Payload, ReplyId, Sequencer, StepId};
 use super::view::TvView;
 use crate::entities::cast::{self, CastRequest};
+use crate::profiles::Profiles;
 use crate::store::{DeviceInfo, StoredIdentity, Tv, TvStore};
 
 /// How long a write into the stored TV may take. A write that fails or takes longer is logged;
@@ -81,6 +86,7 @@ pub struct DeviceTask<N: Network, V: TvView> {
     target: watch::Receiver<Tv>,
     commands: CommandReceiver,
     jitter: Box<dyn FnMut() -> f64 + Send>,
+    profiles: Arc<Profiles>,
 }
 
 impl<N: Network, V: TvView> std::fmt::Debug for DeviceTask<N, V> {
@@ -114,7 +120,16 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             target,
             commands,
             jitter: Box::new(retry::jitter),
+            profiles: Arc::new(Profiles::built_in()),
         }
+    }
+
+    /// The same task with the device profiles, whose settle time each connection takes (design
+    /// D11 of the change voice-assistant); the built-in default by default.
+    #[must_use]
+    pub fn with_profiles(mut self, profiles: Arc<Profiles>) -> Self {
+        self.profiles = profiles;
+        self
     }
 
     /// The same task with another source of the jitter of the delays, values in `0.0..1.0`;
@@ -141,6 +156,7 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             mut target,
             commands,
             jitter,
+            profiles,
         } = self;
         let tv = target.borrow_and_update().clone();
         let mut identities = Identities::default();
@@ -168,6 +184,10 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             next_reply: 0,
             pending: HashMap::new(),
             next_command: 0,
+            profiles,
+            voice: None,
+            voice_links: HashMap::new(),
+            voice_to_end: None,
         }
     }
 }
@@ -182,6 +202,10 @@ enum Input<R, S, C> {
     Attempt(Generation, Result<Connection<R, S>, Error>),
     /// The session of this generation reported a change.
     Report(Generation),
+    /// The session of this generation reported what the TV did about voice.
+    Voice(Generation, VoiceEvent),
+    /// The link of the open voice session finished (`true`) or was dropped without it.
+    VoiceGuard(bool),
     /// The session of this generation ended.
     Ended(Generation, Error),
     /// The Google Cast attempt of this generation returned.
@@ -195,7 +219,7 @@ enum Input<R, S, C> {
     /// A command of an entity.
     Command(Queued),
     /// A step was handed to the TV, or why not.
-    Sent(StepId, Result<(), CommandError>),
+    Sent(StepId, Result<Done, CommandError>),
     /// Nobody waits for the reply of a run anymore.
     Abandoned(ReplyId),
     /// Something finished that needs no event: the end of the queue.
@@ -243,6 +267,10 @@ struct Live<R, S> {
     generation: Generation,
     requests: R,
     state: watch::Receiver<State>,
+    /// What the TV does that is not state; `None` once its sender is gone.
+    events: Option<broadcast::Receiver<TvEvent>>,
+    /// The last voice session the TV ended or rejected, for a link registered after the event.
+    last_end: Option<(i32, VoiceEnd)>,
     /// What was reported last; `None` before the first report.
     last: Option<State>,
     /// Tells when the session has ended; dropping it closes the connection.
@@ -259,8 +287,36 @@ struct Spawned {
     abort: AbortHandle,
 }
 
+/// What a step that was handed to the TV did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Done {
+    /// A key or a link.
+    Handed,
+    /// A voice start: the TV's session began.
+    Voice {
+        /// The link's place.
+        ticket: Ticket,
+        /// The TV's identifier of the session.
+        session: i32,
+    },
+}
+
 /// The result of a step that was sent.
-type Sent = (StepId, Result<(), CommandError>);
+type Sent = (StepId, Result<Done, CommandError>);
+
+/// The open voice session of a connection (design D5 of the change voice-assistant).
+struct OpenVoice {
+    generation: Generation,
+    session: i32,
+    ends: LinkEnds,
+}
+
+impl OpenVoice {
+    /// Tells the link how the session ended; nobody listening is fine.
+    fn report(self, end: VoiceEnd) {
+        let _ = self.ends.end.send(end);
+    }
+}
 
 /// The I/O of the task, keyed by generation.
 struct Io<R, S, C> {
@@ -384,6 +440,8 @@ impl Identities {
             cast: tv.options().cast_media_info,
             needs_pairing: tv.needs_pairing(),
             manufacturer_known: !tv.manufacturer().is_empty(),
+            voice: tv.options().voice,
+            push_to_talk: tv.supports_push_to_talk(),
         }
     }
 
@@ -434,6 +492,14 @@ struct Runner<N: Network, V: TvView> {
     /// The steps the machine was asked about and has not answered yet.
     pending: HashMap<CommandId, (StepId, Payload)>,
     next_command: u64,
+    profiles: Arc<Profiles>,
+    /// The open voice session, while its link is held.
+    voice: Option<OpenVoice>,
+    /// Where the links of the voice starts go that wait in the sequencer.
+    voice_links: HashMap<Ticket, oneshot::Sender<VoiceLink>>,
+    /// A voice session whose link was dropped without being finished: ended before anything
+    /// else.
+    voice_to_end: Option<(Generation, i32)>,
 }
 
 /// The SDK cannot be told the connection anymore: the driver stops.
@@ -465,8 +531,10 @@ impl<N: Network, V: TvView> Runner<N, V> {
     }
 
     /// Hands the event, if any, to the machine, and then the steps the sequencer sends meanwhile,
-    /// each followed by the execution of the machine's effects, until nothing is left.
+    /// each followed by the execution of the machine's effects, until nothing is left. A voice
+    /// session whose link was dropped is ended first.
     async fn on_events(&mut self, event: Option<Event>) -> Result<(), SdkStopped> {
+        self.end_dropped_voice().await;
         let mut events: VecDeque<Event> = event.into_iter().collect();
         loop {
             events.extend(self.follow());
@@ -518,6 +586,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
             changed,
             woken,
             io,
+            voice,
             ..
         } = self;
         let deadline = machine.deadline().map(Instant::from_std);
@@ -548,17 +617,21 @@ impl<N: Network, V: TvView> Runner<N, V> {
             },
             heard = heard(&mut io.session) => match heard {
                 Heard::Report(generation) => Input::Report(generation),
+                Heard::Voice(generation, event) => Input::Voice(generation, event),
                 Heard::Ended(generation, reason) => {
                     io.session = None;
                     Input::Ended(generation, reason)
                 }
             },
+            finished = guarded(voice) => Input::VoiceGuard(finished),
             (generation, result) = attempt_cast(&mut io.cast_attempt) => {
                 io.cast_attempt = None;
                 Input::CastAttempt(generation, result)
             },
             heard = heard_cast(&mut io.cast) => match heard {
                 Heard::Report(generation) => Input::CastReport(generation),
+                // Google Cast has no voice.
+                Heard::Voice(..) => Input::Nothing,
                 Heard::Ended(generation, reason) => {
                     io.cast = None;
                     Input::CastEnded(generation, reason)
@@ -626,6 +699,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     info,
                     requests,
                     mut state,
+                    events,
                     session,
                 } = connection;
                 // What the TV reported while the session started is its first report.
@@ -634,8 +708,10 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     generation,
                     requests,
                     state,
-                    last: None,
+                    events: Some(events),
+                    last_end: None,
                     session,
+                    last: None,
                 });
                 Some(Event::AttemptSucceeded { generation, info })
             }
@@ -653,8 +729,27 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 live.last = Some(now);
                 report.map(|report| Event::Report { generation, report })
             }
+            Input::Voice(generation, event) => {
+                self.voice_event(generation, event);
+                None
+            }
+            Input::VoiceGuard(finished) => {
+                if let Some(open) = self.voice.take()
+                    && !finished
+                {
+                    // The handler let go without ending the session: the task ends it (design
+                    // D5 of the change voice-assistant).
+                    self.voice_to_end = Some((open.generation, open.session));
+                }
+                None
+            }
             Input::Ended(generation, reason) => {
                 debug!(tv = %self.id, reason = %reason, "the session ended");
+                // The crate ended the voice session with the connection.
+                if let Some(open) = self.voice.take_if(|open| open.generation == generation) {
+                    open.report(VoiceEnd::Lost);
+                }
+                self.voice_to_end = None;
                 // Nothing of a run is sent on another session (ADR 0009 item 4).
                 let now = Instant::now().into_std();
                 self.follow.extend(self.sequencer.connection_ended(now));
@@ -712,7 +807,16 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 generation,
                 addresses,
             }),
-            Input::Command(Queued { command, reply }) => {
+            Input::Command(Queued {
+                command,
+                reply,
+                link,
+            }) => {
+                if let (Some(link), Command::Voice { ticket, .. }) = (link, &command) {
+                    // Starts nobody waits for anymore leave no link behind.
+                    self.voice_links.retain(|_, waiting| !waiting.is_closed());
+                    self.voice_links.insert(*ticket, link);
+                }
                 self.next_reply += 1;
                 let id = ReplyId(self.next_reply);
                 self.replies.insert(id, reply);
@@ -726,7 +830,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 None
             }
             Input::Sent(step, result) => {
-                self.step_done(step, result);
+                self.step_sent(step, result);
                 None
             }
             Input::Abandoned(reply) => {
@@ -765,12 +869,12 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 generation,
                 address,
             } => {
+                let options = session_options(&self.target.borrow(), &self.profiles);
+                debug!(tv = %self.id, voice = options.voice, settle = ?options.settle, "the session options");
                 let attempt: Attempt<N::Requests, N::Session> = match &self.identities.loaded {
-                    Some(identity) => Box::pin(self.network.connect(
-                        address,
-                        identity.clone(),
-                        Options::default(),
-                    )),
+                    Some(identity) => {
+                        Box::pin(self.network.connect(address, identity.clone(), options))
+                    }
                     None => Box::pin(std::future::ready(Err(no_identity()))),
                 };
                 self.io.attempt = Some((generation, attempt));
@@ -883,6 +987,155 @@ impl<N: Network, V: TvView> Runner<N, V> {
         self.follow.extend(self.sequencer.sent(step, result, now));
     }
 
+    /// Hands the result of a step that was sent to the sequencer. The link of a voice session
+    /// that began goes to its handler first, so that it has the link with the answer.
+    fn step_sent(&mut self, step: StepId, result: Result<Done, CommandError>) {
+        let result = match result {
+            Ok(Done::Handed) => Ok(()),
+            Ok(Done::Voice { ticket, session }) => self.voice_began(ticket, session),
+            Err(failed) => {
+                // The links of starts that failed are not needed anymore.
+                self.voice_links.retain(|_, waiting| !waiting.is_closed());
+                Err(failed)
+            }
+        };
+        self.step_done(step, result);
+    }
+
+    /// Keeps the voice session that began and hands its link to the handler (design D5 of the
+    /// change voice-assistant).
+    fn voice_began(&mut self, ticket: Ticket, session: i32) -> Result<(), CommandError> {
+        let waiting = self.voice_links.remove(&ticket);
+        let Some(live) = self.io.session.as_mut() else {
+            // The connection ended meanwhile, and the session with it.
+            return Err(CommandError::NotConnected);
+        };
+        let audio: Arc<dyn VoiceAudio> = Arc::new(live.requests.clone());
+        let (link, ends) = VoiceLink::new(session, audio);
+        let generation = live.generation;
+        let ended = live
+            .last_end
+            .take()
+            .filter(|(ended, _)| *ended == session)
+            .map(|(_, end)| end);
+        let Some(waiting) = waiting else {
+            self.voice_to_end = Some((generation, session));
+            return Err(CommandError::NotConnected);
+        };
+        if let Err(link) = waiting.send(link) {
+            // Nobody waits for the link anymore: the session is ended.
+            drop(link);
+            self.voice_to_end = Some((generation, session));
+            return Err(CommandError::NotConnected);
+        }
+        let open = OpenVoice {
+            generation,
+            session,
+            ends,
+        };
+        debug!(tv = %self.id, session, "a voice session began");
+        match ended {
+            Some(end) => open.report(end),
+            None => self.voice = Some(open),
+        }
+        Ok(())
+    }
+
+    /// Hands what the TV did about voice to the link of the open session.
+    fn voice_event(&mut self, generation: Generation, event: VoiceEvent) {
+        let Some(live) = self
+            .io
+            .session
+            .as_mut()
+            .filter(|live| live.generation == generation)
+        else {
+            return;
+        };
+        let (session, end) = match event {
+            VoiceEvent::EndedByTv { session } => {
+                debug!(tv = %self.id, session, "the TV ended the voice session");
+                (session, VoiceEnd::ByTv)
+            }
+            VoiceEvent::Rejected { session } => {
+                warn!(
+                    tv = %self.id,
+                    "the TV rejected push-to-talk: voice sessions on this connection use the \
+                     search key; the voice profile \"Voice search\" avoids it for this TV"
+                );
+                // The view remembers it for the connection (design D2 of the change
+                // voice-assistant).
+                self.view.push_to_talk_rejected();
+                (session, VoiceEnd::Rejected)
+            }
+            VoiceEvent::Began { session, apps } => {
+                info!(tv = %self.id, session, ?apps, "the TV asked for the voice session");
+                return;
+            }
+            VoiceEvent::Declined { session, apps } => {
+                debug!(tv = %self.id, session, ?apps, "the TV asked for a voice session nobody started");
+                return;
+            }
+            VoiceEvent::Ignored { session, apps } => {
+                debug!(tv = %self.id, session, ?apps, "the TV asked for a voice session while one is open");
+                return;
+            }
+        };
+        match self.voice.take_if(|open| open.session == session) {
+            Some(open) => open.report(end),
+            // The link is not registered yet: it learns the end when it is.
+            None => live.last_end = Some((session, end)),
+        }
+    }
+
+    /// Ends the voice session whose link was dropped without being finished, at most
+    /// [`RELEASE_LIMIT`].
+    async fn end_dropped_voice(&mut self) {
+        let Some((generation, session)) = self.voice_to_end.take() else {
+            return;
+        };
+        let Some(live) = self
+            .io
+            .session
+            .as_ref()
+            .filter(|live| live.generation == generation)
+        else {
+            return;
+        };
+        debug!(tv = %self.id, session, "the voice session was left open: it is ended");
+        let ended = tokio::time::timeout(RELEASE_LIMIT, live.requests.end_voice(session)).await;
+        if !matches!(ended, Ok(Ok(()))) {
+            debug!(tv = %self.id, session, "the voice session was not ended");
+        }
+    }
+
+    /// Ends the open voice session of the generation before its connection is closed, at most
+    /// [`RELEASE_LIMIT`]; its link learns that it was lost.
+    async fn end_voice_before_close(&mut self, generation: Generation) {
+        let open = self
+            .voice
+            .take_if(|open| open.generation == generation)
+            .map(|open| {
+                let session = open.session;
+                open.report(VoiceEnd::Lost);
+                session
+            });
+        let dropped = self
+            .voice_to_end
+            .take_if(|(dropped, _)| *dropped == generation)
+            .map(|(_, session)| session);
+        let Some(session) = open.or(dropped) else {
+            return;
+        };
+        let Some(live) = self.io.session.as_ref() else {
+            return;
+        };
+        debug!(tv = %self.id, session, "the voice session is ended before the close");
+        let ended = tokio::time::timeout(RELEASE_LIMIT, live.requests.end_voice(session)).await;
+        if !matches!(ended, Ok(Ok(()))) {
+            debug!(tv = %self.id, session, "the voice session was not ended before the close");
+        }
+    }
+
     /// Sends the step on the session of the generation: the remote session or the Google Cast
     /// session. A check sends nothing: the machine let it pass.
     fn send(&mut self, generation: Generation, id: CommandId) {
@@ -915,10 +1168,22 @@ impl<N: Network, V: TvView> Runner<N, V> {
             Payload::Command(command) => command,
         };
         let requests = live.requests.clone();
+        // Another start ends the open voice session first (design D5 of the change
+        // voice-assistant); its link learns that it was lost.
+        let mut open = None;
+        if matches!(command, Command::Voice { .. }) {
+            if let Some(voice) = self.voice.take() {
+                open = Some(voice.session);
+                voice.report(VoiceEnd::Lost);
+            }
+            if let Some((_, session)) = self.voice_to_end.take() {
+                open = Some(session);
+            }
+        }
         let abort = self
             .io
             .sending
-            .spawn(async move { (step, send(&requests, command).await) });
+            .spawn(async move { (step, send(&requests, command, open).await) });
         self.io.sent.insert(
             abort.id(),
             Spawned {
@@ -953,7 +1218,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
         let abort = self.io.sending.spawn(async move {
             let result = send_cast(&*session, request).await;
             debug!(tv, ?request, ?result, "Google Cast command");
-            (step, result)
+            (step, result.map(|()| Done::Handed))
         });
         self.io.sent.insert(
             abort.id(),
@@ -976,9 +1241,15 @@ impl<N: Network, V: TvView> Runner<N, V> {
             .as_ref()
             .is_some_and(|live| live.generation == generation);
         if !live {
+            if let Some(open) = self.voice.take_if(|open| open.generation == generation) {
+                open.report(VoiceEnd::Lost);
+            }
             self.io.stop(generation);
             return;
         }
+        // The open voice session ends with "voice end" before the close (design D5 of the change
+        // voice-assistant).
+        self.end_voice_before_close(generation).await;
         let ends = self.sequencer.release();
         if !ends.is_empty() {
             let deadline = Instant::now() + RELEASE_LIMIT;
@@ -1007,7 +1278,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
             match joined {
                 Ok((task, (step, result))) => {
                     self.io.sent.remove(&task);
-                    self.step_done(step, result);
+                    self.step_sent(step, result);
                 }
                 Err(failed) => {
                     self.io.sent.remove(&failed.id());
@@ -1020,7 +1291,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
         let requests = live.requests.clone();
         for end in ends {
             debug!(tv = %self.id, command = ?end, "the long press is ended before the close");
-            if let Err(failed) = send(&requests, end).await {
+            if let Err(failed) = send(&requests, end, None).await {
                 debug!(tv = %self.id, error = %failed, "the end of a long press was not sent");
             }
         }
@@ -1034,6 +1305,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
             Store::NeedsPairing { needs: false, .. } => "the removal of the mark \"needs pairing\"",
             Store::Address(_) => "the address",
             Store::DeviceInfo { .. } => "the manufacturer and the model",
+            Store::PushToTalk(_) => "the push-to-talk support",
         };
         let written = match store {
             Store::NeedsPairing { needs, identity } => {
@@ -1064,6 +1336,11 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     voice: None,
                 };
                 tokio::time::timeout(STORE_LIMIT, self.store.complete_device_info(id, info)).await
+            }
+            Store::PushToTalk(supports) => {
+                info!(tv = %id, supports, "the push-to-talk support of the TV changed");
+                let write = self.store.set_push_to_talk(id, supports);
+                tokio::time::timeout(STORE_LIMIT, write).await
             }
         };
         match written {
@@ -1170,8 +1447,28 @@ fn changes(before: Option<&State>, now: &State) -> Option<Report> {
     (!empty).then_some(report)
 }
 
-/// Sends a key or a link on a session.
-async fn send<R: TvRequests>(requests: &R, command: Command) -> Result<(), CommandError> {
+/// Sends a key, a link or a voice start on a session. A voice start ends the open voice session
+/// first, if any.
+async fn send<R: TvRequests>(
+    requests: &R,
+    command: Command,
+    open: Option<i32>,
+) -> Result<Done, CommandError> {
+    if let Command::Voice { start, ticket } = command {
+        if let Some(session) = open {
+            let _ = requests.end_voice(session).await;
+        }
+        return match requests.start_voice(start).await {
+            Ok(session) => Ok(Done::Voice { ticket, session }),
+            Err(Error::VoiceNotGranted | Error::PushToTalkNotGranted) => {
+                Err(CommandError::VoiceNotGranted)
+            }
+            Err(failed) => Err(match failed.kind() {
+                ErrorKind::Lost => CommandError::NotConnected,
+                kind => CommandError::Failed(kind),
+            }),
+        };
+    }
     let sent = match command {
         Command::Key { key, direction } => requests.key(key, direction).await,
         Command::LaunchApp(app) => requests.launch_app(app).await,
@@ -1183,12 +1480,14 @@ async fn send<R: TvRequests>(requests: &R, command: Command) -> Result<(), Comma
         Command::Run(_) | Command::Hold(_) | Command::Release(_) => {
             return Err(CommandError::Failed(ErrorKind::InvalidRequest));
         }
+        Command::Voice { .. } => unreachable!("a voice start is sent above"),
     };
-    sent.map_err(|failed| match failed.kind() {
-        // The connection ended before the command was handed to the TV.
-        ErrorKind::Lost => CommandError::NotConnected,
-        kind => CommandError::Failed(kind),
-    })
+    sent.map(|()| Done::Handed)
+        .map_err(|failed| match failed.kind() {
+            // The connection ended before the command was handed to the TV.
+            ErrorKind::Lost => CommandError::NotConnected,
+            kind => CommandError::Failed(kind),
+        })
 }
 
 /// Sends a request on a Google Cast session, at most [`CAST_COMMAND_LIMIT`] (design D4 of the
@@ -1278,6 +1577,8 @@ async fn attempt<R, S>(
 enum Heard<E = Error> {
     /// It reported a change.
     Report(Generation),
+    /// It reported what the TV did about voice.
+    Voice(Generation, VoiceEvent),
     /// It ended for this reason.
     Ended(Generation, E),
 }
@@ -1322,8 +1623,49 @@ async fn heard<R, S: TvSession>(slot: &mut Option<Live<R, S>>) -> Heard {
         biased;
         // An error: the session's task has ended, and its end follows.
         Ok(()) = live.state.changed() => Heard::Report(generation),
+        // `recv()` is cancel-safe too.
+        event = voice_event(&mut live.events) => Heard::Voice(generation, event),
         // `closed()` is cancel-safe: a wait that loses to a report loses nothing.
         reason = live.session.closed() => Heard::Ended(generation, reason),
+    }
+}
+
+/// The next voice event of the session; waits forever once its sender is gone.
+async fn voice_event(events: &mut Option<broadcast::Receiver<TvEvent>>) -> VoiceEvent {
+    loop {
+        let Some(receiver) = events else {
+            return std::future::pending().await;
+        };
+        match receiver.recv().await {
+            Ok(TvEvent::Voice(event)) => return event,
+            // The TV's errors are logged by the crate.
+            Ok(_) => {}
+            Err(broadcast::error::RecvError::Lagged(lost)) => {
+                debug!(lost, "voice events were lost");
+            }
+            Err(broadcast::error::RecvError::Closed) => *events = None,
+        }
+    }
+}
+
+/// Whether the link of the open voice session finished (`true`) or was dropped without it;
+/// waits forever without an open session. Cancel-safe.
+async fn guarded(voice: &mut Option<OpenVoice>) -> bool {
+    match voice {
+        Some(open) => (&mut open.ends.guard).await.is_ok(),
+        None => std::future::pending().await,
+    }
+}
+
+/// The options of a connection to the stored TV (design D9, D11 of the change voice-assistant):
+/// voice and push-to-talk as the option "voice" says, and the settle time of its device profile.
+fn session_options(tv: &Tv, profiles: &Profiles) -> Options {
+    let voice = tv.options().voice;
+    Options {
+        voice,
+        ptt: voice,
+        settle: profiles.select(tv.manufacturer(), tv.model()).settle(),
+        ..Options::default()
     }
 }
 
@@ -1383,6 +1725,34 @@ mod tests {
 
         async fn launch_app(&self, app: String) -> Result<(), Error> {
             self.0.push(format!("app {app}"));
+            Ok(())
+        }
+
+        /// A session with the identifier 7 for a key, -7 for push-to-talk.
+        async fn start_voice(
+            &self,
+            start: androidtv_remote::session::VoiceStart,
+        ) -> Result<i32, Error> {
+            Ok(match start.trigger {
+                androidtv_remote::session::VoiceTrigger::Key(key) => {
+                    self.0.push(format!("voice start key {}", key.value()));
+                    7
+                }
+                androidtv_remote::session::VoiceTrigger::PushToTalk => {
+                    self.0.push("voice start ptt");
+                    -7
+                }
+            })
+        }
+
+        async fn send_voice(&self, session: i32, audio: Vec<u8>) -> Result<(), Error> {
+            self.0
+                .push(format!("voice audio {session} {}", audio.len()));
+            Ok(())
+        }
+
+        async fn end_voice(&self, session: i32) -> Result<(), Error> {
+            self.0.push(format!("voice end {session}"));
             Ok(())
         }
     }
@@ -1457,12 +1827,18 @@ mod tests {
             &self,
             address: String,
             _: Arc<Identity>,
-            _: Options,
+            options: Options,
         ) -> impl Future<Output = Result<Connection<StubRequests, StubSession>, Error>> + Send + 'static
         {
             let calls = self.0.clone();
             async move {
-                calls.push(format!("connect {address}"));
+                calls.push(format!(
+                    "connect {address} voice {} settle {}",
+                    options.voice,
+                    options.settle.as_millis()
+                ));
+                // A TV that does nothing about voice.
+                let (_, events) = broadcast::channel(1);
                 let (report, state) = watch::channel(State {
                     is_on: true,
                     ..State::default()
@@ -1472,9 +1848,13 @@ mod tests {
                         manufacturer: "Acme".to_owned(),
                         model: "Stub".to_owned(),
                         identifier: Some(ID.to_owned()),
+                        voice: options.voice,
+                        push_to_talk: options.ptt,
+                        offers_push_to_talk: true,
                     },
                     requests: StubRequests(calls),
                     state,
+                    events,
                     session: StubSession { _report: report },
                 })
             }
@@ -1761,10 +2141,12 @@ mod tests {
             model: "Stub".to_owned(),
         };
         run(runner, Effect::Store(info)).await;
+        run(runner, Effect::Store(Store::PushToTalk(true))).await;
         let stored = setup.store.get(ID).expect("stored");
         assert_eq!(stored.address(), "192.0.2.7");
         assert!(!stored.needs_pairing());
         assert_eq!(stored.manufacturer(), "Acme");
+        assert!(stored.supports_push_to_talk());
 
         // The view, in order.
         let runner = &mut setup.runner;
@@ -1991,6 +2373,24 @@ mod tests {
             2,
             "{calls:?}"
         );
+    }
+
+    /// Design D9, D11 of the change voice-assistant.
+    #[test]
+    fn the_options_of_a_connection_follow_the_voice_option_and_the_device_profile() {
+        let mut tv = Tv::new(ID);
+        let off = session_options(&tv, &Profiles::built_in());
+        assert!(!off.voice && !off.ptt, "{off:?}");
+        assert_eq!(off.settle, androidtv_remote::session::START_SETTLE);
+        assert_eq!(off.timeout, Options::default().timeout);
+
+        tv.options_mut().voice = true;
+        tv.set_manufacturer("Acme");
+        let profile = br#"{"manufacturer": "Acme", "settle_ms": 0}"#;
+        let profile = crate::profiles::parse("acme.json", profile).expect("a profile");
+        let on = session_options(&tv, &Profiles::new(vec![profile.profile]));
+        assert!(on.voice && on.ptt, "{on:?}");
+        assert_eq!(on.settle, Duration::ZERO);
     }
 
     #[test]

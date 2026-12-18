@@ -672,6 +672,9 @@ mod tests {
             "use_chromecast": false, "use_chromecast_volume": false, "volume_step": 10,
             "use_voice": true}));
         assert!(tv.options().voice);
+        // The Python driver never stored push-to-talk support: not offered until the next
+        // connection (design D17 of the change voice-assistant).
+        assert!(!tv.supports_push_to_talk());
         assert!(report.replaced.is_empty());
     }
 

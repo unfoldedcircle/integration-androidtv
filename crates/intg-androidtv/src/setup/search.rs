@@ -61,6 +61,8 @@ pub struct DeviceRead {
     pub model: String,
     /// Whether the TV supports voice.
     pub voice: bool,
+    /// Whether the TV offers push-to-talk (design D17 of the change voice-assistant).
+    pub push_to_talk: bool,
 }
 
 /// All I/O of the setup towards the network. Each call returns a future that owns what it
@@ -214,6 +216,7 @@ impl PairingNetwork for SetupNetwork {
                 manufacturer: info.device.manufacturer.clone(),
                 model: info.device.model.clone(),
                 voice: info.supported.contains(Features::VOICE),
+                push_to_talk: info.supported.contains(Features::PTT_ASSISTANT),
             })
         }
     }

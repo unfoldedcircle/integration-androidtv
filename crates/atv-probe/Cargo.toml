@@ -1,6 +1,6 @@
 [package]
 name = "atv-probe"
-version = "0.5.0"
+version = "0.6.0"
 description = "Tests whether an Android TV works with the protocol and Google Cast clients of the driver"
 edition.workspace = true
 license.workspace = true

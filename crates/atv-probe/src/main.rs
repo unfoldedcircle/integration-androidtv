@@ -282,8 +282,11 @@ struct Settle {
     ms: u64,
 }
 
-/// [`START_SETTLE`](androidtv_remote::session::START_SETTLE) in milliseconds.
-const DEFAULT_SETTLE_MS: u64 = 200;
+/// [`START_SETTLE`](androidtv_remote::session::START_SETTLE) in milliseconds: the driver's
+/// settle time for a TV whose device profile sets none.
+// 100 ms fits in any integer.
+#[allow(clippy::cast_possible_truncation)]
+const DEFAULT_SETTLE_MS: u64 = androidtv_remote::session::START_SETTLE.as_millis() as u64;
 
 impl Settle {
     fn duration(&self) -> std::time::Duration {

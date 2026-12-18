@@ -1369,6 +1369,65 @@ async fn a_voice_search_reaches_the_tv_in_order_and_in_pieces() {
     assert_eq!(bodies.concat(), audio[..50_000]);
 }
 
+/// The voice requests of a [`Requests`](androidtv_remote::session::Requests) clone take their
+/// place in the session's queue (design D4 of the change voice-assistant): a key, the voice
+/// session started, fed and ended, and a key again reach the TV in that order; after the session
+/// ended, every request of the clone fails as lost.
+#[tokio::test]
+async fn a_voice_session_through_a_clone_keeps_its_place_between_two_keys() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (mut wire, session) = voice_session(&tv, &identity).await;
+    let requests = session.requests().clone();
+    let home = "HOME".parse::<KeyCode>().expect("key");
+    let back = "BACK".parse::<KeyCode>().expect("key");
+
+    let client = async {
+        requests.key(home, Direction::Short).await.expect("sent");
+        let id = requests
+            .start_voice_with(VoiceStart::default())
+            .await
+            .expect("starts");
+        requests
+            .send_voice(id, bytes::Bytes::from(vec![7u8; 400]))
+            .await
+            .expect("audio");
+        requests.end_voice(id).await.expect("ends");
+        requests.key(back, Direction::Short).await.expect("sent");
+        id
+    };
+    let tv_side = async {
+        let first = wire.next().await.expect("message").expect("valid");
+        assert_eq!(first.remote_key_inject().and_then(|k| k.key_code), Some(3));
+        let begin = serve_voice_start(&mut wire, 4).await;
+        assert_eq!(begin.sample_rate, Some(16_000));
+        let bodies = payloads_until_the_end(&mut wire, 4).await;
+        assert_eq!(bodies, [vec![7u8; 200], vec![7u8; 200]]);
+        let last = wire.next().await.expect("message").expect("valid");
+        assert_eq!(last.remote_key_inject().and_then(|k| k.key_code), Some(4));
+        wire
+    };
+    let (id, wire) = tokio::time::timeout(TIMEOUT, async { tokio::join!(client, tv_side) })
+        .await
+        .expect("in time");
+    assert_eq!(id, 4);
+
+    drop(wire);
+    let reason = tokio::time::timeout(TIMEOUT, session.closed())
+        .await
+        .expect("ends");
+    assert_eq!(reason.kind(), ErrorKind::Lost, "{reason:?}");
+    assert!(is_lost(
+        &requests.start_voice_with(VoiceStart::default()).await
+    ));
+    assert!(is_lost(
+        &requests
+            .send_voice(id, bytes::Bytes::from_static(&[0, 0]))
+            .await
+    ));
+    assert!(is_lost(&requests.end_voice(id).await));
+}
+
 /// The same in the legacy mode: no audio configuration, and the payloads in the sizes of the
 /// former spec scenario "50000 bytes", wrapped with the session identifier.
 #[tokio::test]

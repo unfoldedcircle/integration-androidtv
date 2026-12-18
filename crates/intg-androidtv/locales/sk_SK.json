@@ -8,7 +8,8 @@
     "pair_again": "spárujte znova: televízor odmietol párovanie"
   },
   "entity": {
-    "remote": "Diaľkový ovládač {name}"
+    "remote": "Diaľkový ovládač {name}",
+    "voice": "Hlasový príkaz {name}"
   },
   "error": {
     "cancelled": "Párovanie bolo na televízore zrušené.",
@@ -58,7 +59,7 @@
     "long_press_range": "Trvanie dlhého stlačenia je celé číslo od 500 do 3000.",
     "preview": "Možnosti označené „Predbežná verzia“ sú nové a v neskoršej verzii sa môžu zmeniť.",
     "title": "Možnosti televízora",
-    "voice": "Predbežná verzia: hlasové príkazy Google",
+    "voice": "Hlasové príkazy Google",
     "volume_step": "Krok hlasitosti v percentách (len hlasitosť cez Google Cast)",
     "volume_step_range": "Krok hlasitosti je celé číslo od 1 do 50."
   },

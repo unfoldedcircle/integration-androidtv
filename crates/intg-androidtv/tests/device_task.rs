@@ -8,6 +8,7 @@
 mod support;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use androidtv_remote::keycode::Direction;
@@ -23,6 +24,7 @@ use intg_androidtv::device::network::{Network, TvNetwork};
 use intg_androidtv::device::registry::{Devices, STOP_LIMIT};
 use intg_androidtv::device::task::DeviceTask;
 use intg_androidtv::device::view::DeviceHooks;
+use intg_androidtv::profiles::Profiles;
 use intg_androidtv::store::{Tv, TvStore};
 use support::TestDir;
 use support::devices::{
@@ -60,6 +62,16 @@ impl Tvs {
         tvs: Vec<Tv>,
         network: impl FnOnce(&Driver) -> N,
     ) -> Self {
+        Self::start_profiled(tvs, network, Profiles::built_in()).await
+    }
+
+    /// As [`start_with`](Self::start_with), with these device profiles.
+    async fn start_profiled<N: Network + Clone>(
+        tvs: Vec<Tv>,
+        network: impl FnOnce(&Driver) -> N,
+        profiles: Profiles,
+    ) -> Self {
+        let profiles = Arc::new(profiles);
         let dir = TestDir::new();
         let (store, _) = TvStore::open(dir.path()).await.expect("a store");
         store.devices().replace(tvs.clone()).await.expect("stored");
@@ -83,6 +95,7 @@ impl Tvs {
                 network.clone(),
                 hooks.view(&tv.id().to_owned()),
             )
+            .with_profiles(profiles.clone())
             .with_jitter(|| 0.0);
             tokio::spawn(task.run());
             targets.insert(tv.id().to_owned(), target);
@@ -1418,6 +1431,432 @@ mod remote_runs {
             .expect("closed");
         let (start, end) = (Direction::StartLong as i32, Direction::EndLong as i32);
         assert_eq!(received(&tv), [(25, start), (25, end)]);
+        tvs.driver.stop().await;
+    }
+}
+
+// The voice start in the task (design D4, D5, D9, D11, D17 of the change voice-assistant).
+mod voice_start {
+    use androidtv_remote::session::{VoiceEvent, VoiceStart, VoiceTrigger};
+    use intg_androidtv::device::commands::{EntityId, VoiceEnd, VoiceLink};
+    use intg_androidtv::profiles;
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::support::devices::SILENCE;
+
+    /// The line of a start with the search key, the trigger of "Voice search".
+    const START_KEY: &str = "voice start key 84";
+    const START_PTT: &str = "voice start ptt";
+
+    /// A paired TV with the option "voice".
+    fn voice_tv() -> Tv {
+        let mut tv = tv(TV, A);
+        tv.options_mut().voice = true;
+        tv
+    }
+
+    fn push_to_talk() -> VoiceStart {
+        VoiceStart {
+            trigger: VoiceTrigger::PushToTalk,
+            ..VoiceStart::default()
+        }
+    }
+
+    /// A connected TV with voice, used by a Remote.
+    async fn connected_voice(net: &ScriptedNetwork) -> (Tvs, RemoteSimulator) {
+        net.answer(A, Answer::Accept);
+        net.offer_push_to_talk(true);
+        let tvs = Tvs::start(vec![voice_tv()], net).await;
+        let remote = tvs.remote(&[TV]).await;
+        tvs.wait_connected(TV, 1).await;
+        (tvs, remote)
+    }
+
+    impl Tvs {
+        /// Starts a voice session on the TV.
+        fn voice(
+            &self,
+            start: VoiceStart,
+        ) -> tokio::task::JoinHandle<Result<VoiceLink, CommandError>> {
+            let commands = self.commands[TV].clone();
+            tokio::spawn(async move { commands.voice(start).await })
+        }
+    }
+
+    async fn link(tvs: &Tvs, start: VoiceStart) -> VoiceLink {
+        tvs.voice(start)
+            .await
+            .expect("answered")
+            .expect("a voice session")
+    }
+
+    // 5.1, 5.2: what a connection asks for and learns.
+
+    #[tokio::test]
+    async fn a_tv_with_voice_asks_for_voice_and_push_to_talk_and_learns_the_offer() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected_voice(&net).await;
+        let options = &net.record().options[0];
+        assert!(options.voice && options.ptt, "{options:?}");
+        assert_eq!(options.settle, Duration::from_millis(100));
+        assert_eq!(
+            tvs.hooks.viewed.lines()[0],
+            format!("{TV} connected Acme voice ptt")
+        );
+        // Stored without push-to-talk, offered: stored with it at the connection.
+        tvs.wait_stored(TV, Tv::supports_push_to_talk).await;
+
+        // No longer offered: stored without it at the next connection.
+        net.offer_push_to_talk(false);
+        net.session(0).end();
+        tvs.wait_connected(TV, 2).await;
+        tvs.wait_stored(TV, |tv| !tv.supports_push_to_talk()).await;
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_tv_without_voice_asks_for_neither() {
+        let net = ScriptedNetwork::default();
+        net.offer_push_to_talk(true);
+        let (tvs, _remote) = connected(&net).await;
+        tvs.wait_connected(TV, 1).await;
+        let options = &net.record().options[0];
+        assert!(!options.voice && !options.ptt, "{options:?}");
+        assert_eq!(tvs.hooks.viewed.lines()[0], format!("{TV} connected Acme"));
+        // What the TV offers is stored all the same.
+        tvs.wait_stored(TV, Tv::supports_push_to_talk).await;
+        let refused = tvs.voice(VoiceStart::default()).await.expect("answered");
+        assert_eq!(refused.err(), Some(CommandError::VoiceNotGranted));
+        assert!(net.record().lines().is_empty(), "nothing at the TV");
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_settle_time_comes_from_the_device_profile() {
+        let net = ScriptedNetwork::default();
+        net.answer(A, Answer::Accept);
+        let mut stored = voice_tv();
+        stored.set_manufacturer("Acme");
+        let profile = br#"{"manufacturer": "Acme", "settle_ms": 400}"#;
+        let profile = profiles::parse("acme.json", profile).expect("a profile");
+        let profiles = Profiles::new(vec![profile.profile]);
+        let tvs = Tvs::start_profiled(vec![stored], |_| net.clone(), profiles).await;
+        let _remote = tvs.remote(&[TV]).await;
+        tvs.wait_connected(TV, 1).await;
+        assert_eq!(net.record().options[0].settle, Duration::from_millis(400));
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_changed_voice_option_connects_again() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected(&net).await;
+        tvs.wait_connected(TV, 1).await;
+        let mut changed = tvs.stored(TV);
+        changed.options_mut().voice = true;
+        tvs.targets[TV].send_replace(changed);
+        tvs.wait_connected(TV, 2).await;
+        let record = net.record();
+        assert_eq!(record.attempts.len(), 2, "{record:?}");
+        assert!(record.options[1].voice && record.options[1].ptt);
+        assert_eq!(record.open, 1);
+        tvs.driver.stop().await;
+    }
+
+    // 5.3: the start among the commands.
+
+    #[tokio::test]
+    async fn a_start_queued_behind_a_key_is_sent_after_it() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected_voice(&net).await;
+        net.ask_for_voice(false);
+        let home = tvs.send(TV, one("HOME", Direction::Short));
+        let started = tvs.voice(VoiceStart::default());
+        net.wait_for(|r| r.at(START_KEY).is_some()).await;
+        // A key queued behind the start waits for the TV's request.
+        let back = tvs.send(TV, one("BACK", Direction::Short));
+        tokio::time::sleep(SILENCE).await;
+        assert_eq!(net.record().lines(), ["key 3 SHORT", START_KEY]);
+        net.ask_for_voice(true);
+        let link = started.await.expect("answered").expect("a voice session");
+        assert_eq!(link.session(), 1);
+        assert_eq!(home.await.expect("answered").0, Ok(()));
+        assert_eq!(back.await.expect("answered").0, Ok(()));
+        assert_eq!(
+            net.record().lines(),
+            ["key 3 SHORT", START_KEY, "key 4 SHORT"]
+        );
+        drop(link);
+        tvs.driver.stop().await;
+    }
+
+    /// ADR 0009 item 3.
+    #[tokio::test]
+    async fn a_held_button_is_ended_before_the_start() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected_voice(&net).await;
+        let remote_entity = EntityId(format!("remote.{TV}"));
+        let hold = Command::Hold(
+            Run::new(vec![press("DPAD_CENTER", Direction::StartLong)]).of(remote_entity),
+        );
+        let held = tvs.send(TV, hold);
+        assert_eq!(held.await.expect("answered").0, Ok(()));
+        let link = link(&tvs, VoiceStart::default()).await;
+        assert_eq!(net.record().lines(), [START_CENTER, END_CENTER, START_KEY]);
+        link.finish().await.expect("ended");
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_start_without_a_connection_is_answered_at_once() {
+        let net = ScriptedNetwork::default();
+        net.answer(A, Answer::Refuse);
+        let tvs = Tvs::start(vec![voice_tv()], &net).await;
+        let _remote = tvs.remote(&[TV]).await;
+        net.attempts(1).await;
+        let refused = tvs.voice(VoiceStart::default()).await.expect("answered");
+        assert_eq!(refused.err(), Some(CommandError::NotConnected));
+        assert!(net.record().lines().is_empty());
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_start_for_a_tv_that_needs_pairing_is_answered_at_once() {
+        let net = ScriptedNetwork::default();
+        net.answer(A, Answer::Reject);
+        net.certificate(A, TV);
+        let tvs = Tvs::start(vec![voice_tv()], &net).await;
+        let _remote = tvs.remote(&[TV]).await;
+        tvs.wait_stored(TV, Tv::needs_pairing).await;
+        let refused = tvs.voice(VoiceStart::default()).await.expect("answered");
+        assert_eq!(refused.err(), Some(CommandError::NeedsPairing));
+        assert!(net.record().lines().is_empty());
+        tvs.driver.stop().await;
+    }
+
+    // 5.4: the open voice session.
+
+    #[tokio::test]
+    async fn a_finished_session_is_ended_once() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected_voice(&net).await;
+        let link = link(&tvs, VoiceStart::default()).await;
+        link.send(vec![0; 400]).await.expect("sent");
+        link.finish().await.expect("ended");
+        tokio::time::sleep(SILENCE).await;
+        assert_eq!(
+            net.record().lines(),
+            [START_KEY, "voice audio 400", "voice end 1"]
+        );
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_dropped_link_ends_the_session() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected_voice(&net).await;
+        let link = link(&tvs, push_to_talk()).await;
+        assert_eq!(link.session(), -1);
+        drop(link);
+        net.wait_for(|r| r.voice_open.is_none()).await;
+        assert_eq!(net.record().lines(), [START_PTT, "voice end -1"]);
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn another_start_ends_the_open_session_first() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected_voice(&net).await;
+        let mut first = link(&tvs, VoiceStart::default()).await;
+        let second = link(&tvs, VoiceStart::default()).await;
+        assert_eq!(first.ended().await, VoiceEnd::Lost);
+        assert_eq!(second.session(), 2);
+        assert_eq!(net.record().lines(), [START_KEY, "voice end 1", START_KEY]);
+        // The first link's finish ends nothing more.
+        first.finish().await.expect("nothing to end");
+        second.finish().await.expect("ended");
+        assert_eq!(
+            net.record().lines(),
+            [START_KEY, "voice end 1", START_KEY, "voice end 2"]
+        );
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn standby_ends_the_session_before_the_close() {
+        let net = ScriptedNetwork::default();
+        let (tvs, mut remote) = connected_voice(&net).await;
+        let mut link = link(&tvs, VoiceStart::default()).await;
+        remote
+            .send_event("enter_standby", None)
+            .await
+            .expect("sent");
+        assert_eq!(link.ended().await, VoiceEnd::Lost);
+        net.wait_for(|r| r.open == 0).await;
+        assert_eq!(net.record().lines(), [START_KEY, "voice end 1", "closed"]);
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_end_by_the_tv_and_of_the_connection_reach_the_link() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected_voice(&net).await;
+        let mut first = link(&tvs, VoiceStart::default()).await;
+        net.session(0).voice(VoiceEvent::EndedByTv { session: 1 });
+        assert_eq!(first.ended().await, VoiceEnd::ByTv);
+        first.finish().await.expect("nothing to end");
+
+        let mut second = link(&tvs, VoiceStart::default()).await;
+        net.session(0).end();
+        assert_eq!(second.ended().await, VoiceEnd::Lost);
+        let record = net.record();
+        assert_eq!(record.lines(), [START_KEY, START_KEY, "closed"]);
+        tvs.driver.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_rejected_push_to_talk_is_reported_and_remembered() {
+        let net = ScriptedNetwork::default();
+        let (tvs, _remote) = connected_voice(&net).await;
+        let mut link = link(&tvs, push_to_talk()).await;
+        net.session(0).voice(VoiceEvent::Rejected { session: -1 });
+        assert_eq!(link.ended().await, VoiceEnd::Rejected);
+        tvs.wait_viewed(2).await;
+        assert!(
+            tvs.hooks
+                .viewed
+                .lines()
+                .contains(&format!("{TV} push-to-talk rejected")),
+            "{:?}",
+            tvs.hooks.viewed.lines()
+        );
+        // The connection stays.
+        assert_eq!(net.record().open, 1);
+        assert_eq!(net.record().attempts.len(), 1);
+        tvs.driver.stop().await;
+    }
+
+    /// What a test does to a voice session.
+    #[derive(Debug, Clone, Copy)]
+    enum Act {
+        /// Starts one with the key or push-to-talk; its link is kept.
+        Start(bool),
+        /// Drops the oldest link kept.
+        Drop,
+        /// Finishes the oldest link kept.
+        Finish,
+        /// The TV ends its open session.
+        EndedByTv,
+        /// A key.
+        Key,
+    }
+
+    fn act() -> impl Strategy<Value = Act> {
+        prop_oneof![
+            any::<bool>().prop_map(Act::Start),
+            Just(Act::Drop),
+            Just(Act::Finish),
+            Just(Act::EndedByTv),
+            Just(Act::Key),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 12,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        /// No voice session stays open on the TV once its link is gone, while the connection is
+        /// open (design D5).
+        #[test]
+        fn no_session_stays_open_after_its_link_is_gone(
+            acts in proptest::collection::vec(act(), 1..10)
+        ) {
+            let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+            runtime.block_on(async {
+                let net = ScriptedNetwork::default();
+                let (tvs, _remote) = connected_voice(&net).await;
+                let mut links: Vec<VoiceLink> = Vec::new();
+                for act in &acts {
+                    match act {
+                        Act::Start(ptt) => {
+                            let start = if *ptt { push_to_talk() } else { VoiceStart::default() };
+                            links.push(link(&tvs, start).await);
+                        }
+                        Act::Drop => {
+                            if !links.is_empty() {
+                                links.remove(0);
+                            }
+                        }
+                        Act::Finish => {
+                            if !links.is_empty() {
+                                links.remove(0).finish().await.expect("ended");
+                            }
+                        }
+                        Act::EndedByTv => {
+                            if let Some(session) = net.record().voice_open {
+                                net.session(0).voice(VoiceEvent::EndedByTv { session });
+                            }
+                        }
+                        Act::Key => {
+                            let home = tvs.send(TV, one("HOME", Direction::Short));
+                            assert_eq!(home.await.expect("answered").0, Ok(()));
+                        }
+                    }
+                }
+                drop(links);
+                net.wait_for(|r| r.voice_open.is_none()).await;
+                let record = net.record();
+                assert_eq!(record.open, 1, "the connection stays: {record:?}");
+                tvs.driver.stop().await;
+            });
+        }
+    }
+
+    // The simulated TV over TLS.
+
+    #[tokio::test]
+    async fn the_simulated_tv_gets_voice_end_for_a_dropped_link_and_before_the_close() {
+        let tv = SimulatedTv::start(TvConfig::default()).await;
+        let id = tv.device_id();
+        let mut stored = simulated(&tv);
+        stored.options_mut().voice = true;
+        let (remote_port, pairing) = (tv.remote_port(), tv.pairing_port());
+        let tvs = Tvs::start_with(vec![stored], |driver| {
+            TvNetwork::new(driver.handle.discovery()).with_ports(remote_port, pairing)
+        })
+        .await;
+        let mut remote = tvs.remote(&[&id]).await;
+        tvs.wait_connected(&id, 1).await;
+        let wait = Duration::from_secs(5);
+        let commands = tvs.commands[&id].clone();
+
+        // A dropped link: "voice end".
+        let link = commands.voice(push_to_talk()).await.expect("a session");
+        let session = link.session();
+        drop(link);
+        tokio::time::timeout(wait, tv.wait_for(|r| r.voice_ends.contains(&session)))
+            .await
+            .expect("voice end");
+
+        // Standby during a session: "voice end" before the close.
+        let link = commands
+            .voice(VoiceStart::default())
+            .await
+            .expect("a session");
+        let session = link.session();
+        remote
+            .send_event("enter_standby", None)
+            .await
+            .expect("sent");
+        let record = tokio::time::timeout(wait, tv.wait_for(|r| r.open == 0))
+            .await
+            .expect("closed");
+        assert!(record.voice_ends.contains(&session), "{record:?}");
+        drop(link);
         tvs.driver.stop().await;
     }
 }

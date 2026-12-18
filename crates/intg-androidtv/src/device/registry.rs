@@ -309,7 +309,8 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
             self.store.clone(),
             self.network.clone(),
             self.hooks.view(&entry.entities),
-        );
+        )
+        .with_profiles(self.hooks.profiles());
         let handle = self.tasks.spawn(task.run());
         entry.task = Some(handle.id());
         self.owners

@@ -8,7 +8,8 @@
     "pair_again": "erneut koppeln: Der Fernseher hat die Kopplung abgelehnt"
   },
   "entity": {
-    "remote": "{name} Fernbedienung"
+    "remote": "{name} Fernbedienung",
+    "voice": "{name} Sprachbefehl"
   },
   "error": {
     "cancelled": "Die Kopplung wurde am Fernseher abgebrochen.",
@@ -58,7 +59,7 @@
     "long_press_range": "Die Dauer eines langen Tastendrucks ist eine ganze Zahl von 500 bis 3000.",
     "preview": "Mit „Vorschau“ markierte Optionen sind neu und können sich in einer späteren Version ändern.",
     "title": "Optionen des Fernsehers",
-    "voice": "Vorschau: Google-Sprachbefehle",
+    "voice": "Google-Sprachbefehle",
     "volume_step": "Lautstärkeschritt in Prozent (nur Lautstärke über Google Cast)",
     "volume_step_range": "Der Lautstärkeschritt ist eine ganze Zahl von 1 bis 50."
   },

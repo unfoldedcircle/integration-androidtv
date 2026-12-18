@@ -60,7 +60,7 @@ alert as "pairing needed", so this line is especially useful in a report.
 
 The TV says "remote start" when the connection is set up, but a Chromecast HD ignores a key that
 arrives right then: keys sent 0 or 7 ms after it were lost, keys sent 50 ms or more after it
-arrived. So `connect`, `key`, `app` and `voice` wait 200 ms after "remote start" before the first
+arrived. So `connect`, `key`, `app` and `voice` wait 100 ms after "remote start" before the first
 message. `--settle <ms>` (0 to 5000) changes that wait:
 
 ```shell
@@ -70,7 +70,9 @@ atv-probe key 192.168.1.20 DPAD_RIGHT --settle 1000
 ```
 
 Please report the smallest value at which the key works every time (try each value three times),
-and whether 200 ms is not enough on your device: the driver waits the same 200 ms.
+and whether 100 ms is not enough on your device. The driver takes the wait from the device profile
+of the TV (`settle_ms`, see [command mapping](../../docs/command_mapping.md)), and waits the same
+100 ms for a TV whose profile sets none.
 
 ### Holding a key
 
@@ -223,7 +225,7 @@ a device prints its own values.
 1. **TLS and the receiver status:** `atv-probe cast <host>`.
 
    ```text
-   atv-probe 0.5.0 — Google Cast report for 192.168.1.20
+   atv-probe 0.6.0 — Google Cast report for 192.168.1.20
    port 8009: TLS handshake ok
      protocol        TLSv1_3
      cipher suite    TLS13_AES_256_GCM_SHA384

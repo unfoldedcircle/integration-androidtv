@@ -100,6 +100,12 @@ pub struct Target {
     pub needs_pairing: bool,
     /// Whether the record knows the manufacturer; if not, it is stored at the next connection.
     pub manufacturer_known: bool,
+    /// The option "voice": a connection asks the TV for voice and push-to-talk with it, and a
+    /// change connects again (design D9 of the change voice-assistant).
+    pub voice: bool,
+    /// Whether the record says that the TV offers push-to-talk; compared at every connection
+    /// (design D17 of the change voice-assistant).
+    pub push_to_talk: bool,
 }
 
 /// What a ready session tells about the TV.
@@ -111,6 +117,12 @@ pub struct TvInfo {
     pub model: String,
     /// The identifier in the certificate the TV presented, if it could be read.
     pub identifier: Option<String>,
+    /// Whether the TV granted voice on the connection.
+    pub voice: bool,
+    /// Whether the TV granted push-to-talk on the connection.
+    pub push_to_talk: bool,
+    /// Whether the TV offers push-to-talk, whether or not it was asked for.
+    pub offers_push_to_talk: bool,
 }
 
 /// What the TV reported on the current session: only the fields that changed.
@@ -261,6 +273,9 @@ pub enum Store {
         /// The model.
         model: String,
     },
+    /// Whether the TV offers push-to-talk, when it differs from the record (design D17 of the
+    /// change voice-assistant).
+    PushToTalk(bool),
 }
 
 /// What the task passes to the view of the entities (design D13), in order.
@@ -883,10 +898,33 @@ impl Machine {
         let old = std::mem::replace(&mut self.target, target);
         let identity_changed = old.identity != self.target.identity;
         let address_changed = old.address != self.target.address;
+        // Another option "voice" asks the TV for other features (design D9 of the change
+        // voice-assistant): a ready session or a running attempt is replaced.
+        let voice_changed = old.voice != self.target.voice;
         if identity_changed {
             // A new pairing: the record's mark belongs to it, and its problems are logged anew.
             self.marked = self.target.needs_pairing;
             self.noticed = false;
+        }
+        if voice_changed && !identity_changed {
+            match &self.remote {
+                Remote::Connected { .. } => {
+                    self.stop_cast(now, out);
+                    self.stop_remote(now, out);
+                    self.failed = 0;
+                    // The entities keep their state through the new attempt.
+                    self.link(Link::Connecting, out);
+                    out.push(Effect::Present(Present::Ended));
+                    self.attempt(now, out);
+                }
+                Remote::Connecting(_) => {
+                    self.stop_remote(now, out);
+                    self.attempt(now, out);
+                }
+                Remote::Verifying(_) | Remote::Waiting { .. } | Remote::Stopped | Remote::Idle => {}
+            }
+        }
+        if identity_changed {
             match &mut self.remote {
                 Remote::Stopped | Remote::Waiting { .. } => {
                     self.failed = 0;
@@ -956,6 +994,12 @@ impl Machine {
                 manufacturer: info.manufacturer,
                 model: info.model,
             }));
+        }
+        // At every connection, whatever is known of the TV (design D17 of the change
+        // voice-assistant).
+        if info.offers_push_to_talk != self.target.push_to_talk {
+            self.target.push_to_talk = info.offers_push_to_talk;
+            out.push(Effect::Store(Store::PushToTalk(info.offers_push_to_talk)));
         }
         if let Some(identifier) = info.identifier
             && !self.target.identifier.is_empty()
@@ -1596,6 +1640,8 @@ mod tests {
             cast: false,
             needs_pairing: false,
             manufacturer_known: true,
+            voice: false,
+            push_to_talk: false,
         }
     }
 
@@ -1604,6 +1650,7 @@ mod tests {
             manufacturer: "NVIDIA".to_owned(),
             model: "SHIELD Android TV".to_owned(),
             identifier: Some(ID.to_owned()),
+            ..TvInfo::default()
         }
     }
 
@@ -1842,6 +1889,101 @@ mod tests {
         });
         let generation = connect_of(&tv.wake()).expect("an attempt");
         assert!(tv.succeed(generation).contains(&stored));
+    }
+
+    /// Push-to-talk support is compared at every connection and stored when it differs, also
+    /// for a TV whose manufacturer is known (design D17 of the change voice-assistant).
+    #[test]
+    fn push_to_talk_support_is_stored_when_it_differs_at_every_connection() {
+        let offering = TvInfo {
+            offers_push_to_talk: true,
+            ..info()
+        };
+        let succeed = |tv: &mut Tv, generation, info: &TvInfo| {
+            tv.on(Event::AttemptSucceeded {
+                generation,
+                info: info.clone(),
+            })
+        };
+        let stored = |effects: &[Effect]| -> Vec<bool> {
+            effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    Effect::Store(Store::PushToTalk(supports)) => Some(*supports),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Stored without, offered: stored once.
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert_eq!(stored(&succeed(&mut tv, generation, &offering)), [true]);
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let generation = connect_of(&tv.next()).expect("the immediate attempt");
+        assert!(stored(&succeed(&mut tv, generation, &offering)).is_empty());
+        // No longer offered: stored as not offered.
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let generation = connect_of(&tv.next()).expect("the immediate attempt");
+        assert_eq!(stored(&succeed(&mut tv, generation, &info())), [false]);
+        // The record says so already: nothing.
+        let mut tv = Tv::new(Target {
+            push_to_talk: true,
+            ..target()
+        });
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert!(stored(&succeed(&mut tv, generation, &offering)).is_empty());
+    }
+
+    /// A changed option "voice" connects again, so that the TV is asked for the new features
+    /// (design D9 of the change voice-assistant); a running attempt is replaced.
+    #[test]
+    fn a_changed_voice_option_connects_again() {
+        let mut tv = Tv::new(target());
+        let generation = tv.connected();
+        tv.wait(secs(60));
+        let effects = tv.on(Event::Configured(Target {
+            voice: true,
+            ..target()
+        }));
+        assert!(
+            effects.contains(&Effect::Stop { generation }),
+            "{effects:?}"
+        );
+        assert!(effects.contains(&Effect::Present(Present::Ended)));
+        let next = match connect_of(&effects) {
+            Some(next) => next,
+            None => connect_of(&tv.next()).expect("an attempt after the gap"),
+        };
+        assert_ne!(next, generation);
+        // Another option changes nothing of the connection.
+        tv.succeed(next);
+        let effects = tv.on(Event::Configured(Target {
+            voice: true,
+            cast: false,
+            needs_pairing: false,
+            ..target()
+        }));
+        assert!(effects.is_empty(), "{effects:?}");
+        // During an attempt: the attempt is replaced.
+        let mut tv = Tv::new(target());
+        let attempt = connect_of(&tv.wake()).expect("an attempt");
+        let effects = tv.on(Event::Configured(Target {
+            voice: true,
+            ..target()
+        }));
+        assert!(
+            effects.contains(&Effect::Stop {
+                generation: attempt
+            }),
+            "{effects:?}"
+        );
+        let next = match connect_of(&effects) {
+            Some(next) => next,
+            None => connect_of(&tv.next()).expect("an attempt after the gap"),
+        };
+        assert_ne!(next, attempt);
     }
 
     #[test]
@@ -3958,6 +4100,8 @@ mod tests {
                 cast,
                 needs_pairing: marked,
                 manufacturer_known: known,
+                voice: false,
+                push_to_talk: false,
             }
         }
 

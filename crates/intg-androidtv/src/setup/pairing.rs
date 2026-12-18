@@ -306,8 +306,8 @@ fn finish_error(texts: &Catalog, name: &str, error: &Error) -> SetupError {
     }
 }
 
-/// Reads manufacturer, model and voice support with the new identity (D6). `None` when the TV
-/// cannot be read: it is stored without them (D-DP-7).
+/// Reads manufacturer, model, voice and push-to-talk support with the new identity (D6). `None`
+/// when the TV cannot be read: it is stored without them (D-DP-7).
 ///
 /// # Errors
 ///
@@ -347,7 +347,8 @@ async fn read<N: PairingNetwork>(
 }
 
 /// The TV with its new pairing: the address where it was paired, the new identity, the mark
-/// removed, and what the reading learned; voice off when the TV does not support it.
+/// removed, and what the reading learned, push-to-talk support included; voice off when the TV
+/// does not support it.
 fn paired<N>(
     setup: &TvSetup<N>,
     mut tv: Tv,
@@ -371,6 +372,7 @@ fn paired<N>(
         if !read.voice {
             tv.options_mut().voice = false;
         }
+        tv.set_supports_push_to_talk(read.push_to_talk);
         setup.voice_supported_is(tv.id(), read.voice);
     }
     tv

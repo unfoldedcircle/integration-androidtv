@@ -41,6 +41,8 @@ pub mod keys {
     pub const ATTENTION_PAIR_AGAIN: &str = "attention.pair_again";
     /// The name of the remote entity of a TV: `{name}` (the change remote-entity).
     pub const ENTITY_REMOTE: &str = "entity.remote";
+    /// The name of the voice-assistant entity of a TV: `{name}` (the change voice-assistant).
+    pub const ENTITY_VOICE: &str = "entity.voice";
     /// The user dismissed the pairing dialog on the TV.
     pub const ERROR_CANCELLED: &str = "error.cancelled";
     /// The client name cannot be in a certificate.
@@ -117,6 +119,7 @@ pub mod keys {
         ATTENTION_NOT_PAIRED,
         ATTENTION_PAIR_AGAIN,
         ENTITY_REMOTE,
+        ENTITY_VOICE,
         ERROR_CANCELLED,
         ERROR_CLIENT_NAME,
         ERROR_NOT_FOUND,

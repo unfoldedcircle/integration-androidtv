@@ -8,7 +8,8 @@
     "pair_again": "opnieuw koppelen: de tv heeft de koppeling geweigerd"
   },
   "entity": {
-    "remote": "{name} afstandsbediening"
+    "remote": "{name} afstandsbediening",
+    "voice": "{name} spraakopdracht"
   },
   "error": {
     "cancelled": "De koppeling is op de tv geannuleerd.",
@@ -58,7 +59,7 @@
     "long_press_range": "De duur van lang indrukken is een geheel getal van 500 tot 3000.",
     "preview": "Opties met ‘Preview’ zijn nieuw en kunnen in een latere versie veranderen.",
     "title": "Tv-opties",
-    "voice": "Preview: Google-spraakopdrachten",
+    "voice": "Google-spraakopdrachten",
     "volume_step": "Volumestap in procenten (alleen volume via Google Cast)",
     "volume_step_range": "De volumestap is een geheel getal van 1 tot 50."
   },

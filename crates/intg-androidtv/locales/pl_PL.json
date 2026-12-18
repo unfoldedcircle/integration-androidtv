@@ -8,7 +8,8 @@
     "pair_again": "sparuj ponownie: telewizor odrzucił parowanie"
   },
   "entity": {
-    "remote": "Pilot {name}"
+    "remote": "Pilot {name}",
+    "voice": "Polecenie głosowe {name}"
   },
   "error": {
     "cancelled": "Parowanie zostało anulowane na telewizorze.",
@@ -58,7 +59,7 @@
     "long_press_range": "Czas długiego naciśnięcia to liczba całkowita od 500 do 3000.",
     "preview": "Opcje oznaczone jako „Wersja zapoznawcza” są nowe i mogą się zmienić w późniejszej wersji.",
     "title": "Opcje telewizora",
-    "voice": "Wersja zapoznawcza: polecenia głosowe Google",
+    "voice": "Polecenia głosowe Google",
     "volume_step": "Krok głośności w procentach (tylko głośność przez Google Cast)",
     "volume_step_range": "Krok głośności to liczba całkowita od 1 do 50."
   },

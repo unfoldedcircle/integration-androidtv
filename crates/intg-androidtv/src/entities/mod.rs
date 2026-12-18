@@ -1,8 +1,9 @@
 //! The entities of a TV (design D11 of the change media-player): the hooks of the registry that
 //! add, redefine and remove them, and what each TV's entities share with its device task.
 //!
-//! A TV has one media-player entity ([`media_player`]) and one remote entity ([`remote`]); the
-//! voice entity of M5 joins them in [`TvEntities`]. The command resolution ([`resolve`]), the planning of a
+//! A TV has one media-player entity ([`media_player`]), one remote entity ([`remote`]) and, with
+//! the option "voice", one voice-assistant entity ([`voice`]), kept in [`TvEntities`]. The command
+//! resolution ([`resolve`]), the planning of a
 //! command into a run ([`plan`]), the reducer of the TV's reports ([`state`]) and what the media
 //! player shows of the app in front ([`present`]) are pure and shared by them.
 //!
@@ -16,6 +17,7 @@ pub mod present;
 pub mod remote;
 pub mod resolve;
 pub mod state;
+pub mod voice;
 
 use std::sync::Arc;
 
@@ -23,7 +25,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{error, info};
 use ucr_integration::artwork::ArtworkStore;
-use ucr_integration::entity::{EntityHandle, MediaPlayer, Remote};
+use ucr_integration::entity::{EntityHandle, MediaPlayer, Remote, VoiceAssistant};
 use ucr_integration::i18n::{Args, Catalog};
 use ucr_integration::{DeviceHandle, Text};
 
@@ -32,6 +34,8 @@ use self::media_player::{
 };
 use self::remote::RemoteHandler;
 use self::state::PlayerState;
+use self::voice::plan::Offered;
+use self::voice::{Granted, VoiceSessions};
 use crate::apps::Apps;
 use crate::device::commands::{DeviceCommands, EntityId};
 use crate::device::view::DeviceHooks;
@@ -102,6 +106,15 @@ impl MediaPlayers {
         }
     }
 
+    /// The name of the voice-assistant entity of a TV named `name`, in every language of the
+    /// catalog (D-VA-7).
+    fn voice_name(&self, name: &str) -> Text {
+        match &self.texts {
+            Some(texts) => texts.format(keys::ENTITY_VOICE, &Args::new().with("name", name)),
+            None => Text::en(format!("{name} Voice Command")),
+        }
+    }
+
     /// The configuration of the entities of `tv`: its profile by its manufacturer and model.
     fn config(&self, tv: &Tv) -> EntityConfig {
         EntityConfig {
@@ -131,6 +144,21 @@ pub struct TvEntities {
     /// The remote entity; `None` if the SDK refused it.
     remote: Option<EntityHandle<Remote>>,
     remote_updater: Option<JoinHandle<()>>,
+    /// The voice-assistant entity, while the TV has the option "voice" and the SDK took it.
+    voice: Option<Voice>,
+    /// The commands of the TV, for a voice entity added later.
+    commands: DeviceCommands,
+    /// The voice profiles the entity offers, from the stored TV.
+    offered: watch::Sender<Offered>,
+    /// What the ready connection granted, as the view publishes it (design D6 of the change
+    /// voice-assistant).
+    granted: watch::Sender<Option<Granted>>,
+}
+
+/// The voice-assistant entity of a TV and its updater.
+struct Voice {
+    entity: EntityHandle<VoiceAssistant>,
+    updater: JoinHandle<()>,
 }
 
 impl TvEntities {
@@ -171,6 +199,84 @@ impl MediaPlayers {
                 error!(tv = %id, error = %failed, "the remote entity of the TV cannot be added");
                 (None, None)
             }
+        }
+    }
+
+    /// Adds the voice-assistant entity of a TV, with the state of its media player (the change
+    /// voice-assistant).
+    async fn add_voice(
+        &self,
+        device: &DeviceHandle,
+        entities: &TvEntities,
+        tv: &Tv,
+    ) -> Option<Voice> {
+        let id = &entities.id;
+        let shown = voice::voice_state(entities.state.borrow().state);
+        let offered = *entities.offered.borrow();
+        let entity =
+            voice::definition(id, self.voice_name(tv.name()), offered).with_attributes(shown);
+        let handler = VoiceSessions {
+            id: id.clone(),
+            commands: entities.commands.clone(),
+            offered: entities.offered.subscribe(),
+            connection: entities.granted.subscribe(),
+        };
+        match device.add_voice_assistant(entity, handler).await {
+            Ok(entity) => {
+                let updater =
+                    voice::updater(id.clone(), entity.clone(), entities.state.subscribe());
+                Some(Voice { entity, updater })
+            }
+            Err(failed) => {
+                error!(tv = %id, error = %failed, "the voice entity of the TV cannot be added");
+                None
+            }
+        }
+    }
+
+    /// Adds, removes or redefines the voice-assistant entity of a TV after a change of the stored
+    /// TV: the option "voice", the name, or the push-to-talk support (design D16 of the change
+    /// voice-assistant).
+    async fn follow_voice(
+        &self,
+        entities: &mut TvEntities,
+        device: &DeviceHandle,
+        old: &Tv,
+        new: &Tv,
+    ) {
+        let offered = Offered {
+            push_to_talk: new.supports_push_to_talk(),
+        };
+        entities.offered.send_replace(offered);
+        if !new.options().voice {
+            if let Some(voice) = entities.voice.take() {
+                voice.updater.abort();
+                if let Err(failed) = voice.entity.remove().await {
+                    error!(tv = %entities.id, error = %failed, "the voice entity of the TV cannot be removed");
+                }
+            }
+            return;
+        }
+        let Some(voice) = &entities.voice else {
+            entities.voice = self.add_voice(device, entities, new).await;
+            return;
+        };
+        let before = Offered {
+            push_to_talk: old.supports_push_to_talk(),
+        };
+        if offered == before && old.name() == new.name() {
+            return;
+        }
+        if offered != before {
+            info!(tv = %entities.id, push_to_talk = offered.push_to_talk, "the voice profiles of the TV change");
+        }
+        let redefine = voice::definition(&entities.id, self.voice_name(new.name()), offered);
+        if let Err(failed) = voice.entity.redefine(redefine).await {
+            error!(
+                tv = %entities.id,
+                error = %failed,
+                "the voice entity of the TV cannot be redefined: the old definition stays"
+            );
         }
     }
 
@@ -223,7 +329,7 @@ impl DeviceHooks for MediaPlayers {
         };
         let handler = MediaPlayerHandler {
             id: id.clone(),
-            commands,
+            commands: commands.clone(),
             config: config_rx,
             state: state_rx,
             apps: self.apps.clone(),
@@ -247,7 +353,10 @@ impl DeviceHooks for MediaPlayers {
         let (remote, remote_updater) = self
             .add_remote(device, &id, &config, &state, remote_handler)
             .await;
-        TvEntities {
+        let offered = Offered {
+            push_to_talk: tv.supports_push_to_talk(),
+        };
+        let mut entities = TvEntities {
             id,
             player,
             config,
@@ -255,14 +364,23 @@ impl DeviceHooks for MediaPlayers {
             updater,
             remote,
             remote_updater,
+            voice: None,
+            commands,
+            offered: watch::channel(offered).0,
+            granted: watch::channel(None).0,
+        };
+        if tv.options().voice {
+            entities.voice = self.add_voice(device, &entities, tv).await;
         }
+        entities
     }
 
-    async fn updated(&self, entities: &mut TvEntities, _: &DeviceHandle, old: &Tv, new: &Tv) {
+    async fn updated(&self, entities: &mut TvEntities, device: &DeviceHandle, old: &Tv, new: &Tv) {
         let changed = new.changed(old);
         if !changed.entities && !changed.device_info {
             return;
         }
+        self.follow_voice(entities, device, old, new).await;
         let config = Arc::new(self.config(new));
         let before = entities.config.borrow().clone();
         if config.profile.name() != before.profile.name() {
@@ -293,6 +411,9 @@ impl DeviceHooks for MediaPlayers {
         if let Some(updater) = entities.remote_updater {
             updater.abort();
         }
+        if let Some(voice) = entities.voice {
+            voice.updater.abort();
+        }
     }
 
     fn view(&self, entities: &TvEntities) -> MediaPlayerView {
@@ -302,7 +423,12 @@ impl DeviceHooks for MediaPlayers {
             published: entities.state.clone(),
             apps: self.apps.clone(),
             config: entities.config.subscribe(),
+            granted: entities.granted.clone(),
         }
+    }
+
+    fn profiles(&self) -> Arc<Profiles> {
+        self.profiles.clone()
     }
 }
 

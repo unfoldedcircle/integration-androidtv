@@ -36,8 +36,10 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The default of [`Options::settle`]: how long after "remote start" the session becomes ready.
 /// A Chromecast HD (remote service 7.1) ignored a key sent at once or 7 ms after "remote start",
-/// and took every key sent 50 ms or more after it (2026-12-18); this leaves a margin.
-pub const START_SETTLE: Duration = Duration::from_millis(200);
+/// and took every key sent 50 ms or more after it (2026-12-18); this is twice that, short enough
+/// for a fast reconnect after a wake (ADR 0005 item 6). A device that needs more gets it from its
+/// caller, such as the driver's device profile.
+pub const START_SETTLE: Duration = Duration::from_millis(100);
 
 /// What the client says about itself, as the reference clients do (D-RP-4).
 const CLIENT_PACKAGE: &str = "atvremote";
@@ -1616,6 +1618,23 @@ mod tests {
             frame: audio,
         };
         assert_eq!(format!("{output:?}"), "Send(voice_payload, 64 bytes)");
+    }
+
+    /// The default settle time is 100 ms (design D11 of the change voice-assistant): ready at
+    /// 100 ms after "remote start", not at 99 ms.
+    #[test]
+    fn the_default_settle_time_is_100_ms() {
+        assert_eq!(START_SETTLE, Duration::from_millis(100));
+        assert_eq!(Options::default().settle, Duration::from_millis(100));
+        let now = t0();
+        let mut m = configured(Options::default(), ALL.0, now);
+        m.handle(frame(&start_msg(true)), now);
+        assert_eq!(m.deadline(), Some(now + Duration::from_millis(100)));
+        m.handle(Input::Tick, now + Duration::from_millis(99));
+        assert!(!m.is_ready());
+        let out = m.handle(Input::Tick, now + Duration::from_millis(100));
+        assert!(m.is_ready());
+        assert!(matches!(reports(&out).as_slice(), [Report::Ready(_)]));
     }
 
     #[test]

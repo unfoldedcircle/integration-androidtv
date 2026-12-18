@@ -511,13 +511,73 @@ async fn each_update_comes_back_through_the_changes_with_its_flags() {
         .complete_device_info("AABBCCDDEEFF", info)
         .await
         .expect("ok");
+    // The voice option is turned off: the TV is asked for other features.
     assert_eq!(
         next().await,
         Changed {
+            connection: true,
             device_info: true,
             entities: true,
             ..Changed::default()
         }
+    );
+}
+
+/// Push-to-talk support is stored whatever the manufacturer; the same value writes nothing, a
+/// change is an entity change and not a connection change (design D17 of the change
+/// voice-assistant).
+#[tokio::test]
+async fn push_to_talk_support_is_stored_when_it_differs() {
+    let dir = TestDir::new();
+    let store = store_with_a_tv(&dir).await;
+    let mut changes = store.changes();
+    let Some(DeviceChange::Added(_)) = changes.next().await else {
+        panic!("the stored TV first");
+    };
+    assert!(
+        !store
+            .get("AABBCCDDEEFF")
+            .expect("a TV")
+            .supports_push_to_talk()
+    );
+    let written = read(&dir, FILE_NAME);
+    assert!(
+        !store
+            .set_push_to_talk("AABBCCDDEEFF", false)
+            .await
+            .expect("ok")
+    );
+    assert_eq!(read(&dir, FILE_NAME), written, "nothing is written");
+    assert!(
+        store
+            .set_push_to_talk("AABBCCDDEEFF", true)
+            .await
+            .expect("ok")
+    );
+    let Some(DeviceChange::Updated { old, new }) = changes.next().await else {
+        panic!("an update");
+    };
+    assert_eq!(
+        new.changed(&old),
+        Changed {
+            entities: true,
+            ..Changed::default()
+        }
+    );
+    assert!(new.supports_push_to_talk());
+    let stored: Vec<Tv> = serde_json::from_str(&read(&dir, FILE_NAME)).expect("stored TVs");
+    assert!(stored[0].supports_push_to_talk());
+    assert!(
+        !store
+            .set_push_to_talk("AABBCCDDEEFF", true)
+            .await
+            .expect("ok")
+    );
+    assert!(
+        store
+            .set_push_to_talk("AABBCCDDEEFF", false)
+            .await
+            .expect("ok")
     );
 }
 

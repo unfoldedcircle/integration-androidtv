@@ -18,8 +18,10 @@ mod load;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use androidtv_remote::keycode::KeyCode;
+use androidtv_remote::session::START_SETTLE;
 use serde_json::{Map, Value};
 use ucr_integration::entity::MediaPlayerFeature;
 
@@ -37,6 +39,11 @@ pub const MAX_SIMPLE_COMMANDS: usize = 256;
 
 /// The longest simple command name the SDK takes.
 const MAX_COMMAND_NAME: usize = 60;
+
+/// The largest settle time a profile can set, in milliseconds (design D11 of the change
+/// voice-assistant): ten times the largest value tested, well inside the 10 s limit of a
+/// connection, which includes it.
+pub const MAX_SETTLE_MS: u64 = 2000;
 
 /// The manufacturer of the profile that replaces the built-in default.
 pub const DEFAULT_MANUFACTURER: &str = "default";
@@ -100,6 +107,8 @@ pub struct Profile {
     features: Vec<MediaPlayerFeature>,
     simple_commands: Vec<String>,
     command_map: HashMap<String, Mapping>,
+    /// The settle time of `settle_ms`; `None` without one.
+    settle: Option<Duration>,
 }
 
 impl Profile {
@@ -143,6 +152,7 @@ impl Profile {
             ],
             simple_commands: Vec::new(),
             command_map: HashMap::new(),
+            settle: None,
         }
     }
 
@@ -188,6 +198,14 @@ impl Profile {
         self.command_map.get(name).copied()
     }
 
+    /// How long the driver waits after the TV's "remote start" before it sends the first key on
+    /// a connection (`command-mapping` "A profile can set how long the driver waits after
+    /// connecting"): the profile's `settle_ms`, or [`START_SETTLE`] (100 ms) without one.
+    #[must_use]
+    pub fn settle(&self) -> Duration {
+        self.settle.unwrap_or(START_SETTLE)
+    }
+
     /// The names of the command map, in no particular order.
     pub fn mapped_names(&self) -> impl Iterator<Item = &str> {
         self.command_map.keys().map(String::as_str)
@@ -225,6 +243,8 @@ pub enum Skipped {
     },
     /// Entries of `command_map` over [`MAX_ENTRIES`]: how many.
     Entries(usize),
+    /// A `settle_ms` that is not a whole number from 0 to [`MAX_SETTLE_MS`], as written.
+    Settle(String),
 }
 
 impl fmt::Display for Skipped {
@@ -247,6 +267,11 @@ impl fmt::Display for Skipped {
                     "{count} command map entries over the bound of {MAX_ENTRIES}"
                 )
             }
+            Skipped::Settle(value) => write!(
+                f,
+                "the settle time {value}: not a whole number of milliseconds from 0 to \
+                 {MAX_SETTLE_MS} (100 ms is used)"
+            ),
         }
     }
 }
@@ -297,7 +322,8 @@ impl std::error::Error for ParseError {}
 /// the command map are left out and listed in [`Parsed::skipped`].
 ///
 /// `manufacturer` is required; `model`, `features`, `simple_commands` and `command_map` are empty
-/// when missing. `description` and unknown members are ignored.
+/// when missing; `settle_ms` is optional, and left out with a [`Skipped::Settle`] when it is not
+/// a whole number from 0 to [`MAX_SETTLE_MS`]. `description` and unknown members are ignored.
 ///
 /// # Errors
 ///
@@ -330,6 +356,9 @@ pub fn parse(name: &str, bytes: &[u8]) -> Result<Parsed, ParseError> {
         None | Some(Value::Null) => HashMap::new(),
         Some(_) => return Err(ParseError::Invalid("command_map")),
     };
+    let settle = object
+        .get("settle_ms")
+        .and_then(|value| settle(value, &mut skipped));
     Ok(Parsed {
         profile: Profile {
             name: name.to_owned(),
@@ -339,9 +368,32 @@ pub fn parse(name: &str, bytes: &[u8]) -> Result<Parsed, ParseError> {
             features,
             simple_commands,
             command_map,
+            settle,
         },
         skipped,
     })
+}
+
+/// The settle time of a `settle_ms` member: a whole number from 0 to [`MAX_SETTLE_MS`], also
+/// written as a decimal number such as `400.0`; anything else, `null` included, is skipped.
+fn settle(value: &Value, skipped: &mut Vec<Skipped>) -> Option<Duration> {
+    let millis = value.as_u64().or_else(|| {
+        let decimal = value.as_f64()?;
+        if decimal.fract() != 0.0 || !(0.0..=2000.0).contains(&decimal) {
+            return None;
+        }
+        // A whole number from 0 to 2000, checked above.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let whole = decimal as u64;
+        Some(whole)
+    });
+    match millis.filter(|millis| *millis <= MAX_SETTLE_MS) {
+        Some(millis) => Some(Duration::from_millis(millis)),
+        None => {
+            skipped.push(Skipped::Settle(value.to_string()));
+            None
+        }
+    }
 }
 
 /// The member as a list of texts; empty when missing.
@@ -649,6 +701,69 @@ mod tests {
         }
     }
 
+    /// `settle_ms` (design D11 of the change voice-assistant): absent gives 100 ms; a whole number
+    /// from 0 to 2000 is kept; anything else gives 100 ms with one skip, and the rest of the
+    /// profile is used.
+    #[test]
+    fn the_settle_time_of_a_profile() {
+        let with = |settle: &str| {
+            let member = if settle.is_empty() {
+                String::new()
+            } else {
+                format!(r#", "settle_ms": {settle}"#)
+            };
+            let text = format!(
+                r#"{{"manufacturer": "Acme", "simple_commands": ["APPS"],
+                    "command_map": {{"APPS": {{"keycode": "HOME"}}}}{member}}}"#
+            );
+            parse("acme.json", text.as_bytes()).expect("a profile")
+        };
+        let ms = Duration::from_millis;
+        for (settle, expected) in [
+            ("", ms(100)),
+            ("0", ms(0)),
+            ("400", ms(400)),
+            ("400.0", ms(400)),
+            ("2000", ms(2000)),
+        ] {
+            let parsed = with(settle);
+            assert_eq!(parsed.profile.settle(), expected, "{settle}");
+            assert!(parsed.skipped.is_empty(), "{settle}: {:?}", parsed.skipped);
+        }
+        for settle in ["2001", "-1", "2.5", r#""fast""#, "null", "5000"] {
+            let parsed = with(settle);
+            assert_eq!(parsed.profile.settle(), ms(100), "{settle}");
+            assert_eq!(
+                parsed.skipped,
+                [Skipped::Settle(settle.to_owned())],
+                "{settle}"
+            );
+            assert_eq!(parsed.profile.simple_commands(), ["APPS"], "{settle}");
+            assert_eq!(
+                parsed.profile.mapping("APPS"),
+                Some(mapping("HOME", Action::Short)),
+                "{settle}"
+            );
+        }
+        assert_eq!(Profile::built_in_default().settle(), ms(100));
+    }
+
+    /// The example of `docs/command_mapping.md` is a profile the loader takes.
+    #[test]
+    fn the_documented_settle_time_example_loads() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/command_mapping.md");
+        let text = std::fs::read_to_string(docs).expect("the documentation");
+        let example = text
+            .split("```json")
+            .skip(1)
+            .filter_map(|block| block.split("```").next())
+            .find(|block| block.contains("\"settle_ms\""))
+            .expect("an example with settle_ms");
+        let parsed = parse("example.json", example.as_bytes()).expect("a profile");
+        assert!(parsed.skipped.is_empty(), "{:?}", parsed.skipped);
+        assert_eq!(parsed.profile.settle(), Duration::from_millis(300));
+    }
+
     #[test]
     fn every_shipped_profile_loads_with_what_it_holds() {
         use MediaPlayerFeature as F;
@@ -684,6 +799,16 @@ mod tests {
             Some(mapping("DPAD_CENTER", Action::Long))
         );
         assert_eq!(chromecast.profile.features().len(), 19);
+
+        // No shipped profile sets a settle time (design D11 of the change voice-assistant).
+        for profile in [&default, &shield, &chromecast] {
+            assert_eq!(
+                profile.profile.settle(),
+                START_SETTLE,
+                "{}",
+                profile.profile.name()
+            );
+        }
 
         let onn = shipped("onn_Streaming_Device.json");
         assert!(onn.profile.simple_commands().is_empty());

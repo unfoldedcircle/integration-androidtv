@@ -4,7 +4,8 @@
 //! The exceptions are imports of pure types of the SDK, each listed with its file as the exact
 //! line: the retry policy the machine applies (design D2 of the change sdk-update), and the names
 //! of the media player's features, commands and updates that the tables of the entities need
-//! (design D1 of the change media-player).
+//! (design D1 of the change media-player), and the audio format a voice session is checked
+//! against (design D1 of the change voice-assistant).
 //!
 //! The check covers the code of each file up to its `#[cfg(test)]` line: the tests at the end of a
 //! file may read the clock to get a starting time. Keep the tests after that line, and never
@@ -33,6 +34,10 @@ const FILES: &[(&str, &[&str])] = &[
     (
         "src/entities/state.rs",
         &["use ucr_integration::entity::{MediaPlayerState, MediaPlayerUpdate};"],
+    ),
+    (
+        "src/entities/voice/plan.rs",
+        &["use ucr_integration::voice::{AudioConfig, SampleFormat};"],
     ),
     ("src/metadata/page.rs", &[]),
     ("src/metadata/policy.rs", &[]),
