@@ -13,7 +13,8 @@ See proposal.md for why. Constraints:
 - **Living specs.** `voice-assistant` (the Python driver's behaviour, with dispositions D-VA-1 to
   D-VA-8 of the baseline), `androidtv-remote-protocol`, `connection-lifecycle` ("A short
   interruption does not make entities unavailable"; a TV is connected while a Remote uses it),
-  `driver-setup`, `device-configuration`, `command-mapping`, `driver-runtime` ("Every text for a
+  `driver-setup`, `device-configuration`, `device-pairing` ("What the TV supports is determined
+  after pairing"), `command-mapping`, `driver-runtime` ("Every text for a
   user is available in every language of the Remote").
 - **Unarchived changes this one builds on.** `protocol-crate` (M2: the voice transport, design D5,
   D6, D16 and "Device results"), `device-connection` (M3a: the task and its machine),
@@ -30,7 +31,8 @@ See proposal.md for why. Constraints:
 | # | Decision | Where |
 |---|---|---|
 | 1 | **16 kHz.** The entity asks for 1 channel, 16000 Hz, signed 16-bit. The driver takes exactly this format and tells the TV 16000 Hz in "voice begin"; any other format is answered "invalid audio" (it does not arrive in practice: 16 kHz is also the API default). No conversion. | D1 |
-| 2 | **Push-to-talk is a per-TV option, on by default where the TV offers it.** Push-to-talk when the option is on and the TV offers `PTT_ASSISTANT`; otherwise the search key. It needs more device testing (it may open the Assistant rather than the plain voice search on some devices), hence the option. | D2, D10 |
+| 2 | **Push-to-talk and the search key are voice profiles of the entity** (replaces the per-TV setup option `push_to_talk` of the first draft, on review, 2026-12-18). Two profiles, id `ptt` named "Push-to-talk" and id `search` named "Voice search", names untranslated; `ptt` preferred. **`ptt` is offered only for a TV that offers push-to-talk** (`PTT_ASSISTANT`); a TV without it gets `search` only. The user chooses per activity or globally on the Remote, which also covers devices where push-to-talk opens the Assistant rather than the plain voice search. | D2, D16 |
+| 2a | **Push-to-talk support is stored with the TV's device information**, learned after the pairing and kept up to date at every connection; a change redefines the voice entity. A `ptt` session where push-to-talk is not granted uses the search key and is logged. | D16, D17 |
 | 3 | **No preview flag for voice.** The setup text loses "Preview:" in all 15 languages; the living spec's Purpose loses its preview sentence. The driver itself stays "Android TV (Preview)" until M8. | D10 |
 | 4 | **Settle time 100 ms by default, optional per device profile.** The protocol crate's `START_SETTLE` and the `atv-probe --settle` default follow; ADR 0005 item 6 is amended in place in this change. | D11 |
 | 5 | **"Invalid audio"** for any other format; no other rate is passed on (2026-12-18, on review). | D1 |
@@ -79,6 +81,11 @@ on `main` at `7a498bb` (0.10.1).
   `src/store/mod.rs:111-113`, `:258-259` a TV that reports no voice support has the option
   turned off; `src/store/python.rs:193` imports `use_voice`. `Changed::connection` (`:330`) is
   the address or the identity only.
+- `src/store/mod.rs:236-262` `complete_device_info` stores manufacturer and model only while the
+  stored manufacturer is empty; nothing stores push-to-talk support. `src/setup/pairing.rs:365-376`
+  stores what the reading after the pairing learned.
+- `src/entities/mod.rs`: the registry's `changed` hook redefines the media-player and remote
+  entities when the stored TV changes (`redefine_remote`, `EntityHandle::redefine`).
 - `src/setup/settings.rs:85-91` shows the voice option only for a TV that did not report "no voice"
   (`src/setup/mod.rs:46-93`); `src/setup/search.rs:204-210` reads voice support after the pairing.
   `locales/*.json` key `settings.voice`, `en_US.json:61` "Preview: Google voice commands".
@@ -98,7 +105,20 @@ on `main` at `7a498bb` (0.10.1).
   another command → 501; a running session of another Remote → 503; the same Remote again → the
   old session is aborted. `:1188-1222`: an announced format other than that of `voice_start` ends
   the session with "invalid audio"; a frame for no session is ignored.
-- `ucr-integration-testing` (the SDK's test client): `voice_begin`, `voice_data`, `voice_end`.
+- `entity/voice_assistant.rs:72-97` `with_profiles([VoiceProfile::new(id, name)])` and
+  `with_preferred_profile(id)` (the API's entity options `profiles` and `preferred_profile`; a
+  name is one text of 1 to 50 characters, `:192`); `VoiceSession::profile_id()` is the profile
+  `voice_start` named, `None` without one. The SDK passes it on unchecked (`engine/core.rs:1170`)
+  and answers `voice_start` "ok" before the handler runs (`:1180-1183`).
+- The Remote chooses the voice assistant and its profile globally (Settings → Voice, set in the
+  Web Configurator) and per activity; `voice_start` carries `profile_id` when one is chosen, and
+  the core forwards it unchanged without filling in the preferred profile (remote-core
+  `actors/voice/voice_client.rs`). The Web Configurator's profile selection is in use for the Home
+  Assistant integration, which offers its Assist pipelines as profiles
+  (integration-home-assistant `src/client/get_entities.rs`; confirmed by the maintainer,
+  2026-12-18).
+- `ucr-integration-testing` (the SDK's test client): `voice_begin`, `voice_data`, `voice_end`;
+  `voice_start` is an entity command with `profile_id` in its parameters.
 
 **The Python driver** (`main` at `7a498bb`): `src/voice_command.py` — 8 kHz (`:78-100`), the
 search key and a 2 s wait (`:160-183`), audio collected and sent at the end with 4096 zero bytes
@@ -138,22 +158,31 @@ add cases and tests for audio that never arrives; converting other rates — rej
 
 ### D2 Push-to-talk or the search key, per session
 
-A pure function chooses the trigger of a session from the TV's option `push_to_talk`, whether the
-connection granted `PTT_ASSISTANT`, and whether push-to-talk was rejected on this connection:
+A pure function chooses the trigger of a session from the session's voice profile
+(`VoiceSession::profile_id()`), the profiles the entity offers (D16), whether the connection
+granted `PTT_ASSISTANT`, and whether push-to-talk was rejected on this connection:
 
-- option on, granted, not rejected → push-to-talk;
-- otherwise → `VoiceTrigger::Key(KEYCODE_SEARCH)`, as do the sessions after a rejection.
+- no profile, or one the entity does not offer → the preferred profile; an unknown id is logged
+  as a warning with the id. "Bad request" is not possible: the SDK has answered `voice_start`
+  "ok" before the handler sees the profile, and a Remote whose stored choice went stale (the TV
+  lost push-to-talk, D17) should still get a voice search, not an error;
+- `ptt`, granted, not rejected → push-to-talk;
+- `ptt` not granted on this connection (the stored support is stale) →
+  `VoiceTrigger::Key(KEYCODE_SEARCH)`, logged at `info`;
+- `search` → the search key; so do `ptt` sessions after a rejection.
 
 **A rejected push-to-talk** (error code 8, `VoiceEvent::Rejected`) ends the session with "service
-unavailable" and a warning in the log that names the TV and suggests switching push-to-talk off;
-the TV's task remembers it for the connection, so the next session uses the search key. Falling
+unavailable" and a warning in the log that names the TV and suggests choosing the profile "Voice
+search" for it; the TV's task remembers it for the connection, so the next `ptt` session uses the
+search key. Falling
 back to the key within the same session would need the audio that was already read to be kept
 until the TV asks, which is the buffering D3 avoids; the user presses again and it works. A new
 connection tries push-to-talk again, since the rejection may be a passing state of the TV.
 
-*Alternatives:* push-to-talk without an option (decision 2 asks for one); the key as the default
-with push-to-talk opt-in (rejected by decision 2: push-to-talk was the reliable path on the
-Chromecast HD); a fallback to the key inside the rejected session (above).
+*Alternatives:* a per-TV setup option `push_to_talk` (the first draft; replaced on review by the
+profiles, decision 2: the Remote already offers the choice per activity and globally, and it needs
+no setup field); the key as the default (rejected by decision 2: push-to-talk was the reliable path
+on the Chromecast HD); a fallback to the key inside the rejected session (above).
 
 ### D3 When the TV is asked to listen, and when the Remote records
 
@@ -245,6 +274,7 @@ audio for it anyway. The TV ended it, so nothing is sent back.
 | Voice not granted on the connection (checked from `TvInfo` before the start; `VoiceNotGranted` alike) | `service_unavailable` | SERVICE_UNAVAILABLE |
 | The TV did not ask within 2 s (`RequestTimedOut`) | `timeout` | TIMEOUT |
 | Push-to-talk rejected (D2) | `service_unavailable` | SERVICE_UNAVAILABLE |
+| Unknown voice profile; `ptt` without the grant (D2) | the session runs with the preferred profile, or the key | as for that session |
 | The connection ended during the audio | `unexpected` | UNEXPECTED_ERROR |
 | Any other failure of the start or of the audio | `unexpected` | UNEXPECTED_ERROR |
 | The Remote ended the audio | `Ok` after `end_voice` | finished |
@@ -255,28 +285,27 @@ audio for it anyway. The TV ended it, so nothing is sent back.
 
 ### D9 The session options per connection
 
-At every attempt the task builds `Options { voice: option voice, ptt: option voice and option
-push_to_talk, settle: the profile's (D11), ..Options::default() }` from the stored TV at that
-moment. A change of `voice` or `push_to_talk` counts as a connection change (`Changed::connection`),
-so the TV is connected again and the negotiation asks for the new features; a change of the
-profile's settle time (a new release) or of manufacturer and model applies at the next attempt.
+At every attempt the task builds `Options { voice: option voice, ptt: option voice, settle: the
+device profile's (D11), ..Options::default() }` from the stored TV at that moment: push-to-talk is
+asked for with voice, and the crate asks the TV only for what it offers. A change of `voice`
+counts as a connection change (`Changed::connection`), so the TV is connected again and the
+negotiation asks for the new features; a change of the device profile's settle time (a new
+release) or of manufacturer and model applies at the next attempt. Whether the TV offers
+push-to-talk is read from the TV's configuration (`SessionInfo::supported`), also when voice is
+off (D17).
 
-### D10 The push-to-talk option and the texts
+### D10 The texts
 
-- Stored as `push_to_talk` (bool) in M3b's record, default `true`, read as `true` when absent
-  (record, backup, Python import), kept by an older Rust driver as an unknown member.
-- On the settings page directly after `voice`, shown only where `voice` is shown (a TV that did not
-  report "no voice"), a checkbox, not marked as a preview: key `settings.push_to_talk`, English
-  "Push-to-talk for voice commands, when the TV offers it", German "Push-to-Talk für
-  Sprachbefehle, wenn der Fernseher es anbietet", and the 13 other catalogs (`da_DK`, `de_CH`,
+- `settings.voice` loses its preview word in all 15 catalogs (`da_DK`, `de_CH`, `de_DE`, `en_US`,
   `es_ES`, `fi_FI`, `fr_FR`, `hu_HU`, `it_IT`, `nl_NL`, `no_NO`, `pl_PL`, `pt_PT`, `sk_SK`,
-  `sv_SE`). An unticked box on a page that showed it is off; a page that did not show it keeps
-  the stored value (as `voice`).
-- `settings.voice` loses its preview word in all 15 catalogs: English "Google voice commands",
-  German "Google-Sprachbefehle". The page's note `settings.preview` stays for the other options.
+  `sv_SE`): English "Google voice commands", German "Google-Sprachbefehle". The page's note
+  `settings.preview` stays for the other options. No setup field is added.
+- The voice profile names "Push-to-talk" and "Voice search" are not translated: an entity option
+  holds one text per profile (the API's `name`, 1–50 characters), as for the Home Assistant
+  integration's pipeline names (decision 2).
 - The entity's name keeps the catalog text for "Voice Command" (D-VA-7).
 
-### D11 The settle time: 100 ms, and per profile
+### D11 The settle time: 100 ms, and per device profile
 
 - The protocol crate's `START_SETTLE` becomes 100 ms, and with it the `atv-probe --settle`
   default (its README says 100 ms and that the driver uses the profile's value), so the probe
@@ -309,14 +338,18 @@ each whole chunk at once; the TV gets the audio at the pace it is spoken (protoc
 | The format check and the trigger choice (pure) | `crates/intg-androidtv/src/entities/voice/plan.rs` |
 | The entity, its handler, the link's use | `crates/intg-androidtv/src/entities/voice/mod.rs`, `src/entities/mod.rs` |
 | `Command::Voice`, `VoiceLink`, the open voice session | `src/device/commands.rs`, `src/device/task.rs`, `src/device/network.rs`, `src/device/machine.rs` (`TvInfo`) |
-| `push_to_talk` | `src/store/record.rs`, `src/store/python.rs`, `src/setup/settings.rs`, `locales/*.json` |
+| `supports_push_to_talk`, learned and kept up to date | `src/store/record.rs`, `src/store/mod.rs`, `src/setup/search.rs`, `src/setup/pairing.rs`, `src/device/machine.rs`, `src/device/task.rs` |
+| The voice profiles, the redefine | `src/entities/voice/mod.rs`, `src/entities/mod.rs` (`changed`) |
+| The voice label | `locales/*.json` |
 | `settle_ms` | `src/profiles.rs`, `src/device/registry.rs` |
 
 ### D14 Logging
 
 No audio and no sample in any log line (D-RP-7). `info`: a session began (TV, trigger, rate, the
 time until the TV asked, the recording app) and how it ended (by the Remote, by the TV, error);
-`warn`: a rejected push-to-talk, a format refused, a `settle_ms` ignored; `debug`: each chunk count
+`warn`: a rejected push-to-talk, an unknown voice profile, a format refused, a `settle_ms`
+ignored; `info`: a `ptt` session that uses the search key because push-to-talk is not granted, a
+change of the stored push-to-talk support; `debug`: each chunk count
 at the end, declined and ignored requests of the TV.
 
 ### D15 Spike S5, closed
@@ -327,6 +360,40 @@ HD (service 7.1) the transport works with raw 16 kHz audio in 200-byte chunks in
 search key opens the voice search at the first press once the settle time is kept, and
 push-to-talk works reliably. Buffering is not needed (D3). SHIELD, Chromecast with Google TV,
 Google TV Streamer and a TV with Android TV are device checks of this change (`tasks.md` V).
+
+### D16 The voice profiles of the entity
+
+The entity is defined with `with_profiles` and `with_preferred_profile` from the stored TV:
+
+| Stored `supports_push_to_talk` | Profiles | Preferred |
+|---|---|---|
+| `true` | `ptt` "Push-to-talk", `search` "Voice search" | `ptt` |
+| `false` (also when unknown) | `search` "Voice search" | `search` |
+
+The profiles have no `language` and no `features` (the entity has none). When
+`supports_push_to_talk` changes, the registry's `changed` hook redefines the voice entity with
+`EntityHandle::redefine`, as it does for the media-player and remote entities; a Remote sees the
+new profiles when it asks for the available entities again. A Remote that has `ptt` chosen for an
+activity of a TV that no longer offers it gets the search key (D2). The user chooses the profile
+in the Web Configurator, globally or per activity, as for Home Assistant's profiles.
+
+*Alternatives:* always offer both profiles (rejected by decision 2: a profile that cannot work
+should not be offered); one entity per mode (two entities to configure, where the Remote already
+has a choice of profile).
+
+### D17 Push-to-talk support with the TV's device information
+
+- Stored as `supports_push_to_talk` (bool) in M3b's record, beside manufacturer and model, default
+  `false`, read as `false` when absent (an older record, a backup, the Python import), kept by an
+  older Rust driver as an unknown member. It is device information, not an option: the setup does
+  not show it.
+- Learned by the reading after the pairing (`DeviceRead` gains it from `SessionInfo::supported`,
+  `device-pairing`), and **at every connection** from the ready report: `TvInfo` carries it, the
+  machine emits a store effect when it differs from the stored value (not only while the
+  manufacturer is missing, as for manufacturer and model), and the task writes it. A change of it
+  counts as an entity change (`Changed::entities`), which runs the `changed` hook (D16).
+- So a TV imported from the Python driver offers "Voice search" until its first connection, then
+  both profiles.
 
 ### Bounds
 
@@ -367,12 +434,16 @@ the setup are touched):
 - [100 ms is too short on some device] → Tested 3 of 3 on one device, 50 ms also worked; every
   device check runs with 100 ms (V.3) and a profile raises it per model; the old 200 ms is one
   line of a profile away.
-- [Push-to-talk opens the Assistant instead of the voice search on a device] → The per-TV option
-  (D10); the device checks note what opens (V.1); the option's text tells users where to switch.
+- [Push-to-talk opens the Assistant instead of the voice search on a device] → The user chooses
+  "Voice search" for the activity or globally (D16); the device checks note what opens (V.1).
+- [The stored push-to-talk support is stale] → Kept up to date at every connection (D17); a `ptt`
+  session without the grant uses the search key (D2).
+- [A Remote's chosen profile disappears after a redefine] → The preferred profile is used for an
+  unknown id (D2).
 - [Push-to-talk is rejected (code 8)] → "service unavailable" for that session, the key for the
   rest of the connection (D2); the connection stays.
-- [Granting push-to-talk changes something else on a device] → The option off does not ask for
-  it (D9); device checks.
+- [Granting push-to-talk changes something else on a device] → Device checks (V.1); if one does,
+  a device profile member can stop asking for it in a follow-up.
 - [A second Remote, or the same Remote starting again] → The SDK answers 503, or aborts the old
   session; the guard ends the old TV session before the task starts the new one (D5).
 - [The TV asks for a session nobody started (an app records)] → Declined by the crate; logged.
@@ -381,7 +452,7 @@ the setup are touched):
   crate's 2 s.
 - [The task panics during a session] → M3a restarts the task; the session closes with it; the
   handler's link reports "lost".
-- [The setup changes voice or push-to-talk while a session runs] → The TV reconnects (D9); the
+- [The setup changes voice while a session runs] → The TV reconnects (D9); the
   running session ends as "lost"; rare and only in the setup.
 - [Audio in a log] → No log line carries audio (D14); a test captures the log of a session.
 - Trade-off: no fallback to the key inside a rejected push-to-talk session (D2).
@@ -390,8 +461,8 @@ the setup are touched):
 
 ## Migration Plan
 
-The stored TV gains `push_to_talk` (D10), default `true` by M3b's rules; an upgrade from the
-Python driver or an older Rust build reads `true`; `use_voice`/`voice` keep their value. The
+The stored TV gains `supports_push_to_talk` (D17), default `false` by M3b's rules and learned at
+the next connection; `use_voice`/`voice` keep their value. The
 entity identifier is the Python driver's. Profiles without `settle_ms` read as before. Rollback is
 reverting the implementation: the entity goes away (a configured one becomes unavailable), the
 member is kept unread; a revert of the crate's default brings back 200 ms.
@@ -403,8 +474,10 @@ implementation.
 
 **Verification target:**
 
-- **Unit tests:** the format check and the trigger choice (D1, D2) as tables; the record's
-  `push_to_talk` (default, absent, Python import, unknown-member round trip); `settle_ms`
+- **Unit tests:** the format check and the trigger choice (D1, D2) as tables, with every profile
+  id (none, `ptt`, `search`, unknown) against granted, not granted and rejected; the profiles of
+  the definition (D16); the record's `supports_push_to_talk` (default, absent, Python import,
+  unknown-member round trip, an entity change); `settle_ms`
   (absent, 0, 2000, 2001, a text, a fraction); the session options per stored TV (D9).
 - **The task with the scripted network and paused time:** the start as a run behind a queued key;
   a held button ended first; the guard ends the TV's session on drop, before a new start and before
@@ -414,7 +487,9 @@ implementation.
 - **The simulated TV** (`fake-tv`, which simulates voice): the key, the TV's request, "voice
   begin" with 16000 Hz, 200-byte chunks in order, "voice end"; push-to-talk with session -1; error
   code 8; the TV's end; the settle time of 100 ms and of a profile.
-- **The SDK's test client** with a fake TV: the entity and its `audio_cfg`; `ready` only after the
+- **The SDK's test client** with a fake TV: the entity with its `audio_cfg`, profiles and
+  preferred profile for a TV with and without push-to-talk, and redefined when the support changes;
+  `voice_start` with `profile_id` `ptt`, `search`, an unknown id and none; `ready` only after the
   TV asked; push-to-talk `ready` at once and nothing on the TV for a tap; "finished" after the
   end and after the TV's end; INVALID_AUDIO for 8000 Hz and stereo without anything on the TV;
   SERVICE_UNAVAILABLE after 3 s without a connection and at once when voice is not granted;
@@ -428,7 +503,8 @@ None blocks the implementation; each is answered by the device checks and change
 default or a profile:
 
 - Whether push-to-talk opens the plain voice search or the Assistant on SHIELD, Google TV and a TV
-  (V.1); if the Assistant, whether the option's default should differ per profile.
+  (V.1); if the Assistant, whether the preferred profile should be `search` for that device
+  family (a device profile member, a follow-up).
 - Whether 2 s is enough for the TV's request on SHIELD at the first press (D-VA-2, #133) once the
   settle time is kept (V.2).
 - Whether any device needs a settle time over 100 ms (V.3), then its profile gets `settle_ms`.

@@ -21,8 +21,8 @@ Remote sends the audio after "ready", so no audio is lost while the TV starts li
 
 #### Scenario: Session starts
 
-- **GIVEN** the driver is connected to a TV without push-to-talk
-- **WHEN** the Remote sends `voice_start` with session 7
+- **GIVEN** the driver is connected to a TV
+- **WHEN** the Remote sends `voice_start` with session 7 and the profile `search`
 - **THEN** the result is "ok", the TV receives the search key and shows its voice search, and the Remote receives "ready" for session 7 after the TV asked for a voice session
 
 #### Scenario: Not ready before the TV
@@ -145,30 +145,79 @@ on the TV and send the Remote the event "finished".
 
 ## ADDED Requirements
 
-### Requirement: Push-to-talk is used where the TV offers it
+### Requirement: The entity offers the voice modes of the TV as profiles
 
-When push-to-talk is enabled for the TV and the TV granted it on the connection, the driver SHALL
-send "ready" at once and begin a push-to-talk session on the TV, without a key, when the first
-audio arrives. Otherwise it SHALL use the search
-key. A session that ends without audio SHALL NOT reach the TV and SHALL end with "finished".
+The entity SHALL offer the profile `search`, named "Voice search", and, for a TV stored as
+offering push-to-talk, the profile `ptt`, named "Push-to-talk". Its preferred profile SHALL be
+`ptt` where offered, otherwise `search`. The names SHALL be the same in every language. When the
+stored push-to-talk support of the TV changes, the driver SHALL redefine the entity with its
+profiles.
+
+#### Scenario: A TV with push-to-talk
+
+- **GIVEN** a TV with voice, stored as offering push-to-talk
+- **WHEN** the Remote reads the voice-assistant entity
+- **THEN** it has the profiles "Push-to-talk" (`ptt`) and "Voice search" (`search`), and `ptt` is preferred
+
+#### Scenario: A TV without push-to-talk
+
+- **GIVEN** a TV with voice, stored as not offering push-to-talk
+- **WHEN** the Remote reads the voice-assistant entity
+- **THEN** it has only the profile "Voice search" (`search`), which is preferred
+
+#### Scenario: Push-to-talk learned later
+
+- **GIVEN** a TV stored as not offering push-to-talk
+- **WHEN** the driver connects and the TV offers push-to-talk
+- **THEN** the entity is redefined with both profiles, `ptt` preferred
+
+### Requirement: A session uses the profile the Remote chose
+
+The driver SHALL start a session in the mode of the profile named in `voice_start`. A start that
+names no profile, or one the entity does not offer, SHALL use the preferred profile; an unknown
+one SHALL be logged. A `ptt` session on a connection where the TV did not grant push-to-talk
+SHALL use the search key and be logged.
+
+#### Scenario: No profile named
+
+- **GIVEN** a TV whose entity prefers `ptt`
+- **WHEN** the Remote sends `voice_start` without a profile
+- **THEN** the session uses push-to-talk
+
+#### Scenario: Voice search chosen
+
+- **GIVEN** a TV that offers push-to-talk
+- **WHEN** the Remote sends `voice_start` with the profile `search`
+- **THEN** the session uses the search key
+
+#### Scenario: Unknown profile
+
+- **WHEN** the Remote sends `voice_start` with the profile `assistant`
+- **THEN** the session uses the preferred profile and the log names the unknown profile
+
+#### Scenario: Push-to-talk not granted
+
+- **GIVEN** a TV stored as offering push-to-talk that did not grant it on the current connection
+- **WHEN** the Remote sends `voice_start` with the profile `ptt`
+- **THEN** the session uses the search key and the log says so
+
+### Requirement: Push-to-talk begins at the first audio
+
+In a push-to-talk session the driver SHALL send "ready" at once and begin a push-to-talk session on
+the TV, without a key, when the first audio arrives. A session that ends without audio SHALL NOT
+reach the TV and SHALL end with "finished".
 
 #### Scenario: Push-to-talk
 
-- **GIVEN** a TV with push-to-talk enabled and granted
-- **WHEN** the Remote sends `voice_start` and then audio
+- **GIVEN** a TV that granted push-to-talk
+- **WHEN** the Remote sends `voice_start` with the profile `ptt` and then audio
 - **THEN** the Remote receives "ready" at once, and the TV receives a push-to-talk session with the audio and no key
 
 #### Scenario: A tap without audio
 
-- **GIVEN** a TV with push-to-talk enabled and granted
-- **WHEN** the Remote sends `voice_start` and ends the audio before any audio
+- **GIVEN** a TV that granted push-to-talk
+- **WHEN** the Remote sends `voice_start` with the profile `ptt` and ends the audio before any audio
 - **THEN** nothing is sent to the TV and the Remote receives "finished"
-
-#### Scenario: Option off
-
-- **GIVEN** a TV that offers push-to-talk, with push-to-talk disabled
-- **WHEN** the Remote sends `voice_start`
-- **THEN** the session uses the search key
 
 ### Requirement: A rejected push-to-talk session ends with an error
 
@@ -180,7 +229,7 @@ the same connection. The connection SHALL stay open.
 
 - **GIVEN** a push-to-talk session is open on the TV
 - **WHEN** the TV reports that it cannot start it
-- **THEN** the Remote receives the error "service unavailable", the connection stays open, and the next session uses the search key
+- **THEN** the Remote receives the error "service unavailable", the connection stays open, and the next session with the profile `ptt` on that connection uses the search key
 
 ### Requirement: The TV can end a session
 

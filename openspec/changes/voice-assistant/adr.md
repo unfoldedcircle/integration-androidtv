@@ -20,7 +20,9 @@ place (ADR 0001 item 6, `docs/adr/README.md`).
 - docs/adr/0003-one-sans-io-state-machine-owns-the-connections-of-a-tv.md - applied: the format
   check and the trigger choice are pure (design D1, D2); the task executes the start and holds the
   open voice session (item 3); the machine's gate answers a voice start as any command; the wait
-  for a connection is in the handler, not in the machine (design D6). Not reopened.
+  for a connection is in the handler, not in the machine (design D6); the machine decides when the
+  TV's push-to-talk support is stored, the task writes it, and the hooks redefine the entity
+  (design D16, D17). Not reopened.
 - docs/adr/0004-an-own-passive-google-cast-client.md - not affected.
 - docs/adr/0005-the-protocol-client-is-a-workspace-crate-with-a-core-without-io.md - **amended in
   place in this change, item 6:** the settle time is 100 ms by default (was 200 ms), and the driver
