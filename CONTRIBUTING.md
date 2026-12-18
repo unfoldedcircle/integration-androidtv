@@ -50,11 +50,13 @@ With that out of the way, here's the process of creating a pull request and maki
     //! :license: MPL-2.0, see LICENSE for more details.
     ```
 
-3. Make sure your changes are formatted, pass the lints and carry the header:
+3. Make sure your changes are formatted, pass the lints, carry the header and document without
+   warnings:
     ```shell
     cargo fmt --all -- --check
     cargo clippy --locked --all-targets -- -D warnings
     tools/check-headers.sh
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace
     ```
 
 4. Make sure the tests still pass and add tests for new or changed logic.

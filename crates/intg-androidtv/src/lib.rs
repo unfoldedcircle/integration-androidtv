@@ -4,7 +4,7 @@
 //! keeps the configured TVs ([`store`]), runs a task per TV that connects to it while a Remote
 //! uses it ([`device`]), offers a media-player entity per TV ([`entities`]) with the device
 //! profiles ([`profiles`]) and the app tables ([`apps`]), looks app names and icons up on the
-//! internet for TVs with that option ([`metadata`]), and sets TVs up on the SDK's standard setup
+//! internet for TVs with that option ([`metadata`](mod@metadata)), and sets TVs up on the SDK's standard setup
 //! flow ([`setup`]).
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.

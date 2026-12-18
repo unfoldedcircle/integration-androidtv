@@ -55,6 +55,11 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      - name: Documentation
+        run: cargo doc --locked --no-deps --workspace
+        env:
+          RUSTDOCFLAGS: -D warnings
+
       - name: Headers
         run: tools/check-headers.sh
 

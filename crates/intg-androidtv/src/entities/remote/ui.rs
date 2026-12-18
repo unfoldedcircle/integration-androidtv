@@ -20,7 +20,8 @@ const LONG_NAMES: [&str; 3] = ["CURSOR_ENTER_LONG", "HOME_LONG", "BACK_LONG"];
 
 /// The simple commands of the remote entity of a TV with `profile`: the names of the built-in
 /// mapping in upper case without `ON`, `OFF` and `TOGGLE` (with `DIGIT_0` to `DIGIT_9`), the long
-/// presses of [`LONG_NAMES`], then the simple commands of the profile, without duplicates.
+/// presses `CURSOR_ENTER_LONG`, `HOME_LONG` and `BACK_LONG`, then the simple commands of the
+/// profile, without duplicates.
 #[must_use]
 pub fn simple_commands(profile: &Profile) -> Vec<String> {
     let built_in = BUILT_IN_NAMES
