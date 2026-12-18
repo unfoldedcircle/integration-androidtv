@@ -10,10 +10,11 @@
 //! The task publishes the reason in a watch channel, so that `closed` can be called any number
 //! of times, and a wait that is dropped (a losing `select!` branch) loses nothing.
 //!
-//! [`Session::requests`] gives a cloneable [`Requests`] handle for key presses and app links, so
-//! that one future can wait for the end with [`Session::closed`] while others send requests
-//! (design D10 of the change device-connection). Events, such as the TV's end of a voice session,
-//! go to the receivers of [`Session::events`].
+//! [`Session::requests`] gives a cloneable [`Requests`] handle for key presses, app links and voice
+//! sessions, so that one future can wait for the end with [`Session::closed`] while others send
+//! requests (design D10 of the change device-connection, design D4 of the change
+//! voice-assistant). Events, such as the TV's end of a voice session, go to the receivers of
+//! [`Session::events`].
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -110,7 +111,8 @@ impl std::fmt::Debug for Command {
     }
 }
 
-/// A handle to send key presses and app links on a [`Session`], from [`Session::requests`].
+/// A handle to send key presses, app links and voice on a [`Session`], from
+/// [`Session::requests`].
 ///
 /// Clones share the session's request queue. A handle does not keep the connection open: once
 /// the session has ended, or its `Session` was dropped, every request fails with
@@ -140,6 +142,52 @@ impl Requests {
     /// [`Error::Lost`] if the session has ended.
     pub async fn launch_app(&self, app: &str) -> Result<(), Error> {
         self.request(Request::LaunchApp(app.to_owned()))
+            .await
+            .map(|_| ())
+    }
+
+    /// Starts a voice session as `start` says: with a key, waiting up to its timeout for the TV
+    /// to ask for the session, or with push-to-talk, which returns its negative identifier at
+    /// once. A push-to-talk session the TV cannot start ends with [`VoiceEvent::Rejected`].
+    ///
+    /// The request takes its place in the session's queue, after the requests of every clone
+    /// that came first: a key sent before the start reaches the TV before the voice key.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::VoiceNotGranted`], [`Error::VoiceBusy`], [`Error::RequestTimedOut`] if the TV did
+    /// not ask for a voice session in time (none is left open), [`Error::PushToTalkNotGranted`]
+    /// or [`Error::InvalidVoiceConfig`] for push-to-talk at a sample rate that does not divide
+    /// 16000, [`Error::Lost`] if the session has ended.
+    pub async fn start_voice_with(&self, start: VoiceStart) -> Result<i32, Error> {
+        match self.request(Request::StartVoice(start)).await? {
+            Reply::VoiceStarted(id) => Ok(id),
+            Reply::Sent => Err(Error::Protocol("no voice session was begun".into())),
+        }
+    }
+
+    /// Sends audio of the open voice session: 16-bit, mono samples at the rate of its
+    /// configuration, of any length. Raw audio goes in chunks of the configured size; what does
+    /// not fill a chunk waits for more audio or the end. Legacy audio is split and filled at once.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoVoiceSession`] if `session` is not the open voice session, [`Error::Lost`] if
+    /// the session has ended.
+    pub async fn send_voice(&self, session: i32, audio: Bytes) -> Result<(), Error> {
+        self.request(Request::VoiceAudio { session, audio })
+            .await
+            .map(|_| ())
+    }
+
+    /// Ends the open voice session: sends the audio still waiting (without an odd last byte),
+    /// then "voice end". A second end, or an end after the TV ended the session, does nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Lost`] if the session has ended.
+    pub async fn end_voice(&self, session: i32) -> Result<(), Error> {
+        self.request(Request::EndVoice { session })
             .await
             .map(|_| ())
     }
@@ -244,7 +292,7 @@ impl Session {
         self.events.subscribe()
     }
 
-    /// A cloneable handle to send key presses and app links on this session, while the owner
+    /// A cloneable handle to send key presses, app links and voice on this session, while the owner
     /// of the `Session` waits on [`Session::closed`].
     #[must_use]
     pub fn requests(&self) -> Requests {
@@ -287,45 +335,32 @@ impl Session {
         .await
     }
 
-    /// Starts a voice session as `start` says: with a key, waiting up to its timeout for the TV
-    /// to ask for the session, or with push-to-talk, which returns its negative identifier at
-    /// once. A push-to-talk session the TV cannot start ends with [`VoiceEvent::Rejected`].
+    /// Starts a voice session as `start` says; see [`Requests::start_voice_with`].
     ///
     /// # Errors
     ///
-    /// Those of [`Session::start_voice`], and [`Error::PushToTalkNotGranted`] or
-    /// [`Error::InvalidVoiceConfig`] for push-to-talk at a sample rate that does not divide 16000.
+    /// Those of [`Requests::start_voice_with`].
     pub async fn start_voice_with(&self, start: VoiceStart) -> Result<i32, Error> {
-        match self.request(Request::StartVoice(start)).await? {
-            Reply::VoiceStarted(id) => Ok(id),
-            Reply::Sent => Err(Error::Protocol("no voice session was begun".into())),
-        }
+        self.requests.start_voice_with(start).await
     }
 
-    /// Sends audio of the open voice session: 16-bit, mono samples at the rate of its
-    /// configuration, of any length. Raw audio goes in chunks of the configured size; what does
-    /// not fill a chunk waits for more audio or the end. Legacy audio is split and filled at once.
+    /// Sends audio of the open voice session; see [`Requests::send_voice`].
     ///
     /// # Errors
     ///
     /// [`Error::NoVoiceSession`] if `session` is not the open voice session, [`Error::Lost`] if
     /// the session has ended.
     pub async fn send_voice(&self, session: i32, audio: Bytes) -> Result<(), Error> {
-        self.request(Request::VoiceAudio { session, audio })
-            .await
-            .map(|_| ())
+        self.requests.send_voice(session, audio).await
     }
 
-    /// Ends the open voice session: sends the audio still waiting (without an odd last byte),
-    /// then "voice end". A second end, or an end after the TV ended the session, does nothing.
+    /// Ends the open voice session; see [`Requests::end_voice`].
     ///
     /// # Errors
     ///
     /// [`Error::Lost`] if the session has ended.
     pub async fn end_voice(&self, session: i32) -> Result<(), Error> {
-        self.request(Request::EndVoice { session })
-            .await
-            .map(|_| ())
+        self.requests.end_voice(session).await
     }
 
     /// Waits until the session ends and returns why: an error whose [`Error::kind`] tells the
@@ -348,10 +383,6 @@ impl Session {
             let _ = stop.send(());
         }
         let _ = tokio::time::timeout(2 * CLOSE_TIMEOUT, end_reason(&self.end)).await;
-    }
-
-    async fn request(&self, request: Request) -> Result<Reply, Error> {
-        self.requests.request(request).await
     }
 }
 
