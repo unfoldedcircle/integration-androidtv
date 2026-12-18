@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use androidtv_remote::keycode::{Direction, KeyCode};
-use androidtv_remote::session::{Options, State};
+use androidtv_remote::session::{Event, Options, State, VoiceEvent, VoiceStart, VoiceTrigger};
 use androidtv_remote::{Error, Identity};
 use google_cast::api::{CastConnector, CastSession, CastState};
 use intg_androidtv::device::commands::{Command, DeviceCommands};
@@ -23,7 +23,7 @@ use intg_androidtv::device::view::{DeviceHooks, TvView};
 use intg_androidtv::metadata;
 use intg_androidtv::store::{StoredIdentity, Tv};
 use serde_json::{Value, json};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{broadcast, oneshot, watch};
 use tokio::time::Instant;
 use ucr_integration::artwork::ArtworkConfig;
 use ucr_integration::entity::{
@@ -98,8 +98,13 @@ pub struct Record {
     /// Sessions open now.
     pub open: usize,
     /// What reached the sessions, in order, with when: `key <code> <direction>`,
-    /// `app <link>`, and `closed` when the driver dropped a session.
+    /// `app <link>`, `voice start key <code>` or `voice start ptt`, `voice audio <bytes>`,
+    /// `voice end <session>`, and `closed` when the driver dropped a session.
     pub wire: Vec<(Instant, String)>,
+    /// The options of the attempts, in order.
+    pub options: Vec<Options>,
+    /// The voice session open on the TV of the last session, if any.
+    pub voice_open: Option<i32>,
 }
 
 impl Record {
@@ -120,9 +125,31 @@ pub struct ScriptedSession {
     state: Arc<watch::Sender<State>>,
     end: Arc<watch::Sender<Option<Error>>>,
     open: Arc<AtomicBool>,
+    events: broadcast::Sender<Event>,
+    voice: Arc<Mutex<VoiceSide>>,
+    record: Arc<watch::Sender<Record>>,
+}
+
+/// The voice sessions of a scripted session: the open one and the last identifier given out.
+#[derive(Debug, Default)]
+struct VoiceSide {
+    open: Option<i32>,
+    last: i32,
 }
 
 impl ScriptedSession {
+    /// The TV does something about voice. An end or a rejection ends the open session first.
+    pub fn voice(&self, event: VoiceEvent) {
+        if let VoiceEvent::EndedByTv { session } | VoiceEvent::Rejected { session } = event {
+            let mut voice = self.voice.lock().unwrap_or_else(PoisonError::into_inner);
+            if voice.open == Some(session) {
+                voice.open = None;
+                self.record.send_modify(|r| r.voice_open = None);
+            }
+        }
+        let _ = self.events.send(Event::Voice(event));
+    }
+
     /// The TV reports a state.
     pub fn report(&self, change: impl FnOnce(&mut State)) {
         self.state.send_modify(change);
@@ -151,6 +178,17 @@ struct Script {
     certificates: HashMap<String, String>,
     found: Vec<String>,
     sessions: Vec<ScriptedSession>,
+    push_to_talk: bool,
+}
+
+/// Whether the TVs ask for a voice session after the key; they do at once while `true`.
+#[derive(Clone)]
+struct VoiceGate(Arc<watch::Sender<bool>>);
+
+impl Default for VoiceGate {
+    fn default() -> Self {
+        Self(Arc::new(watch::channel(true).0))
+    }
 }
 
 /// A network in memory: each address answers as the test says, the certificates carry the
@@ -161,6 +199,7 @@ pub struct ScriptedNetwork {
     script: Arc<Mutex<Script>>,
     record: Arc<watch::Sender<Record>>,
     cast: FakeCast,
+    gate: VoiceGate,
 }
 
 impl ScriptedNetwork {
@@ -179,6 +218,18 @@ impl ScriptedNetwork {
         self.script()
             .certificates
             .insert(address.to_owned(), identifier.to_owned());
+    }
+
+    /// Whether the TVs offer push-to-talk from now on; they do not by default. A session grants
+    /// voice and push-to-talk when it is asked for them.
+    pub fn offer_push_to_talk(&self, offers: bool) {
+        self.script().push_to_talk = offers;
+    }
+
+    /// Whether the TVs ask for the voice session after the key: at once while `true` (the
+    /// default); a start waits after its line while `false`, until it is `true` again.
+    pub fn ask_for_voice(&self, asks: bool) {
+        self.gate.0.send_replace(asks);
     }
 
     /// What a search finds from now on.
@@ -246,6 +297,8 @@ impl Drop for Closes {
         self.open.store(false, Ordering::SeqCst);
         self.record.send_modify(|r| {
             r.open -= 1;
+            // The TV's voice session ends with the connection.
+            r.voice_open = None;
             r.wire.push((Instant::now(), "closed".to_owned()));
         });
     }
@@ -275,6 +328,29 @@ impl TvSession for HeldSession {
 pub struct ScriptedRequests {
     open: Arc<AtomicBool>,
     record: Arc<watch::Sender<Record>>,
+    granted: Options,
+    voice: Arc<Mutex<VoiceSide>>,
+    gate: VoiceGate,
+}
+
+impl ScriptedRequests {
+    fn line(&self, line: String) -> Result<(), Error> {
+        if !self.open.load(Ordering::SeqCst) {
+            return Err(Error::Lost(Box::new(Error::ConnectionClosed)));
+        }
+        self.record
+            .send_modify(|r| r.wire.push((Instant::now(), line)));
+        Ok(())
+    }
+
+    fn voice(&self) -> std::sync::MutexGuard<'_, VoiceSide> {
+        self.voice.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_open(&self, open: Option<i32>) {
+        self.voice().open = open;
+        self.record.send_modify(|r| r.voice_open = open);
+    }
 }
 
 impl TvRequests for ScriptedRequests {
@@ -291,11 +367,55 @@ impl TvRequests for ScriptedRequests {
     }
 
     async fn launch_app(&self, app: String) -> Result<(), Error> {
-        if !self.open.load(Ordering::SeqCst) {
-            return Err(Error::Lost(Box::new(Error::ConnectionClosed)));
+        self.line(format!("app {app}"))
+    }
+
+    /// A key starts a session with the next positive identifier, push-to-talk with the next
+    /// negative one, at once.
+    async fn start_voice(&self, start: VoiceStart) -> Result<i32, Error> {
+        if !self.granted.voice {
+            return Err(Error::VoiceNotGranted);
         }
-        self.record
-            .send_modify(|r| r.wire.push((Instant::now(), format!("app {app}"))));
+        let line = match start.trigger {
+            VoiceTrigger::Key(key) => format!("voice start key {}", key.value()),
+            VoiceTrigger::PushToTalk if !self.granted.ptt => {
+                return Err(Error::PushToTalkNotGranted);
+            }
+            VoiceTrigger::PushToTalk => "voice start ptt".to_owned(),
+        };
+        if self.voice().open.is_some() {
+            return Err(Error::VoiceBusy);
+        }
+        self.line(line)?;
+        if matches!(start.trigger, VoiceTrigger::Key(_)) {
+            let mut gate = self.gate.0.subscribe();
+            let _ = gate.wait_for(|asks| *asks).await;
+        }
+        let session = {
+            let mut voice = self.voice();
+            voice.last += 1;
+            match start.trigger {
+                VoiceTrigger::PushToTalk => -voice.last,
+                VoiceTrigger::Key(_) => voice.last,
+            }
+        };
+        self.set_open(Some(session));
+        Ok(session)
+    }
+
+    async fn send_voice(&self, session: i32, audio: Vec<u8>) -> Result<(), Error> {
+        if self.voice().open != Some(session) {
+            return Err(Error::NoVoiceSession(session));
+        }
+        self.line(format!("voice audio {}", audio.len()))
+    }
+
+    async fn end_voice(&self, session: i32) -> Result<(), Error> {
+        if self.voice().open != Some(session) {
+            return Ok(());
+        }
+        self.line(format!("voice end {session}"))?;
+        self.set_open(None);
         Ok(())
     }
 }
@@ -313,18 +433,23 @@ impl Network for ScriptedNetwork {
         &self,
         address: String,
         _: Arc<Identity>,
-        _: Options,
+        options: Options,
     ) -> impl Future<Output = Result<Connection<ScriptedRequests, HeldSession>, Error>> + Send + 'static
     {
         let script = self.script.clone();
         let record = self.record.clone();
+        let gate = self.gate.clone();
         async move {
-            record.send_modify(|r| r.attempts.push((Instant::now(), address.clone())));
+            record.send_modify(|r| {
+                r.attempts.push((Instant::now(), address.clone()));
+                r.options.push(options);
+            });
             let mut dropped = Dropped(Some(record.clone()));
-            let (answer, identifier) = {
+            let (answer, identifier, offers_push_to_talk) = {
                 let script = script.lock().unwrap_or_else(PoisonError::into_inner);
                 let answer = script.answers.get(&address).copied();
-                (answer, script.certificates.get(&address).cloned())
+                let identifier = script.certificates.get(&address).cloned();
+                (answer, identifier, script.push_to_talk)
             };
             let result = match answer.unwrap_or(Answer::Refuse) {
                 Answer::Refuse => Err(Error::Io(std::sync::Arc::new(
@@ -345,10 +470,20 @@ impl Network for ScriptedNetwork {
                     });
                     let (end, ended) = watch::channel(None);
                     let open = Arc::new(AtomicBool::new(true));
+                    let (events, events_rx) = broadcast::channel(16);
+                    let voice = Arc::new(Mutex::new(VoiceSide::default()));
                     let session = ScriptedSession {
                         state: Arc::new(state),
                         end: Arc::new(end),
                         open: open.clone(),
+                        events,
+                        voice: voice.clone(),
+                        record: record.clone(),
+                    };
+                    let granted = Options {
+                        voice: options.voice,
+                        ptt: options.voice && options.ptt && offers_push_to_talk,
+                        ..options
                     };
                     script
                         .lock()
@@ -365,12 +500,19 @@ impl Network for ScriptedNetwork {
                             manufacturer: "Acme".to_owned(),
                             model: "Scripted".to_owned(),
                             identifier,
+                            voice: granted.voice,
+                            push_to_talk: granted.ptt,
+                            offers_push_to_talk,
                         },
                         requests: ScriptedRequests {
                             open,
                             record: record.clone(),
+                            granted,
+                            voice,
+                            gate,
                         },
                         state: state_rx,
+                        events: events_rx,
                         session: HeldSession {
                             end: ended,
                             _closes: closes,
@@ -734,9 +876,14 @@ pub struct TestView {
 }
 
 impl TvView for TestView {
+    /// `<id> connected <manufacturer>`, followed by ` voice` and ` ptt` for what the TV granted.
     fn connected(&mut self, info: &TvInfo) {
-        self.viewed
-            .push(format!("{} connected {}", self.id, info.manufacturer));
+        let voice = if info.voice { " voice" } else { "" };
+        let ptt = if info.push_to_talk { " ptt" } else { "" };
+        self.viewed.push(format!(
+            "{} connected {}{voice}{ptt}",
+            self.id, info.manufacturer
+        ));
     }
 
     fn report(&mut self, report: &Report) {
@@ -764,6 +911,11 @@ impl TvView for TestView {
 
     fn cast_lost(&mut self) {
         self.viewed.push(format!("{} cast lost", self.id));
+    }
+
+    fn push_to_talk_rejected(&mut self) {
+        self.viewed
+            .push(format!("{} push-to-talk rejected", self.id));
     }
 }
 

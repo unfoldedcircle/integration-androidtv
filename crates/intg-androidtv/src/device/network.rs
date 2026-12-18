@@ -16,12 +16,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use androidtv_remote::keycode::{Direction, KeyCode};
-use androidtv_remote::session::{Options, Requests, Session, State};
+use androidtv_remote::session::{Event, Features, Options, Requests, Session, State, VoiceStart};
 use androidtv_remote::{
     DeviceCertificate, Error, Identity, MDNS_SERVICE_TYPE, PAIRING_PORT, REMOTE_PORT, tls,
 };
 use google_cast::api::{CastConnector, TlsConnector};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tracing::debug;
 use ucr_integration::discovery::{Discovery, MdnsQuery};
 
@@ -43,6 +43,9 @@ pub struct Connection<R, S> {
     /// What the TV reports: power, foreground app, volume. What it reported while the
     /// connection started is the current value, not a change.
     pub state: watch::Receiver<State>,
+    /// What the TV does that is not state, from the moment the connection was ready: the voice
+    /// events (design D5 of the change voice-assistant) and its errors.
+    pub events: broadcast::Receiver<Event>,
     /// The session: tells when the connection has ended and why. Dropping it closes the
     /// connection.
     pub session: S,
@@ -67,6 +70,21 @@ pub trait TvRequests: Clone + Send + Sync + 'static {
 
     /// Asks the TV to open an app by a link or a package name.
     fn launch_app(&self, app: String) -> impl Future<Output = Result<(), Error>> + Send;
+
+    /// Starts a voice session as `start` says and returns the TV's identifier of it (design D4
+    /// of the change voice-assistant).
+    fn start_voice(&self, start: VoiceStart) -> impl Future<Output = Result<i32, Error>> + Send;
+
+    /// Sends audio of the open voice session: 16-bit mono samples at its rate.
+    fn send_voice(
+        &self,
+        session: i32,
+        audio: Vec<u8>,
+    ) -> impl Future<Output = Result<(), Error>> + Send;
+
+    /// Ends the open voice session with "voice end"; an end of a session that has ended does
+    /// nothing.
+    fn end_voice(&self, session: i32) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
 /// A ready session, as the task holds it.
@@ -125,6 +143,22 @@ impl TvRequests for Requests {
     fn launch_app(&self, app: String) -> impl Future<Output = Result<(), Error>> + Send {
         let requests = self.clone();
         async move { requests.launch_app(&app).await }
+    }
+
+    fn start_voice(&self, start: VoiceStart) -> impl Future<Output = Result<i32, Error>> + Send {
+        Requests::start_voice_with(self, start)
+    }
+
+    fn send_voice(
+        &self,
+        session: i32,
+        audio: Vec<u8>,
+    ) -> impl Future<Output = Result<(), Error>> + Send {
+        Requests::send_voice(self, session, audio.into())
+    }
+
+    fn end_voice(&self, session: i32) -> impl Future<Output = Result<(), Error>> + Send {
+        Requests::end_voice(self, session)
     }
 }
 
@@ -199,23 +233,29 @@ impl Network for TvNetwork {
         let port = self.remote_port;
         async move {
             let session = Session::connect(&address, port, &identity, options).await?;
-            let device = &session.info().device;
+            let negotiated = session.info();
+            let device = &negotiated.device;
             // The identifier is only compared with the stored one; a certificate that cannot
             // be read leaves it unknown.
-            let identifier = DeviceCertificate::parse(&session.info().tls.certificate)
+            let identifier = DeviceCertificate::parse(&negotiated.tls.certificate)
                 .ok()
                 .map(|certificate| certificate.device_id());
             let info = TvInfo {
                 manufacturer: device.manufacturer.clone(),
                 model: device.model.clone(),
                 identifier,
+                voice: negotiated.active.contains(Features::VOICE),
+                push_to_talk: negotiated.active.contains(Features::PTT_ASSISTANT),
+                offers_push_to_talk: negotiated.supported.contains(Features::PTT_ASSISTANT),
             };
             let requests = session.requests();
             let state = session.state();
+            let events = session.events();
             Ok(Connection {
                 info,
                 requests,
                 state,
+                events,
                 session,
             })
         }

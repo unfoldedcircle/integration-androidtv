@@ -383,7 +383,8 @@ pub fn request(command: &Command, state: &CastState) -> Option<CastRequest> {
         | Command::LaunchApp(_)
         | Command::Run(_)
         | Command::Hold(_)
-        | Command::Release(_) => None,
+        | Command::Release(_)
+        | Command::Voice { .. } => None,
     }
 }
 

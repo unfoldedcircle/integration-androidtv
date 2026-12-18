@@ -12,12 +12,14 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use std::future::Future;
+use std::sync::Arc;
 
 use google_cast::api::CastState;
 use ucr_integration::DeviceHandle;
 
 use super::commands::DeviceCommands;
 use super::machine::{Report, TvInfo};
+use crate::profiles::Profiles;
 use crate::store::Tv;
 
 /// What the connection of one TV tells its entities, called by the TV's task in the order it
@@ -51,6 +53,10 @@ pub trait TvView: Send + 'static {
     /// Google Cast ended and is not re-opened at once: what it showed is cleared (design D10 of
     /// the change cast-media-info). Nothing by default.
     fn cast_lost(&mut self) {}
+
+    /// The TV rejected a push-to-talk session on the ready session: later sessions on it use the
+    /// search key (design D2 of the change voice-assistant). Nothing by default.
+    fn push_to_talk_rejected(&mut self) {}
 }
 
 /// What the registry asks of the entities of the TVs. One value serves every TV; what belongs to
@@ -96,6 +102,12 @@ pub trait DeviceHooks: Send + Sync + 'static {
     /// A view for a task of the TV that starts. A task started again after a failure gets a new
     /// one.
     fn view(&self, entities: &Self::Entities) -> Self::View;
+
+    /// The device profiles, for the settle time of each connection (design D11 of the change
+    /// voice-assistant); the built-in default by default.
+    fn profiles(&self) -> Arc<Profiles> {
+        Arc::new(Profiles::built_in())
+    }
 }
 
 /// Hooks that add no entity: the driver connects to no TV, because no Remote can use one.

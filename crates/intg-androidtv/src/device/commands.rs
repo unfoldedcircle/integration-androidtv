@@ -9,20 +9,31 @@
 //! handed to the TV (`command-mapping` "The result of a command tells whether it was sent");
 //! nothing is kept to be sent later.
 //!
+//! A voice start is a command too (design D4, D5 of the change voice-assistant): a run of one
+//! step, answered with a [`VoiceLink`] once the TV's voice session began. The audio goes through
+//! the link, past the sequencer; the task keeps the TV's voice session and ends it when the link
+//! is dropped without [`VoiceLink::finish`].
+//!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use androidtv_remote::ErrorKind;
 use androidtv_remote::keycode::{Direction, KeyCode};
+use androidtv_remote::session::VoiceStart;
+use androidtv_remote::{Error, ErrorKind};
 use google_cast::ErrorKind as CastErrorKind;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, watch};
 use ucr_integration::entity;
 
 use super::machine::Route;
+use super::network::TvRequests;
 
 /// The commands that can wait in the queue of a TV. A further one is answered
 /// [`CommandError::Busy`].
@@ -73,6 +84,26 @@ pub enum Command {
         /// The key pressed instead.
         key: KeyCode,
     },
+    /// Start a voice session on the TV (design D4 of the change voice-assistant), answered with
+    /// a [`VoiceLink`] through [`DeviceCommands::voice`].
+    Voice {
+        /// How to start it.
+        start: VoiceStart,
+        /// The link's place in the task, from [`DeviceCommands::voice`].
+        ticket: Ticket,
+    },
+}
+
+/// The number that ties a voice start to the link it is answered with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Ticket(u64);
+
+impl Ticket {
+    /// A ticket no other start has had in this process.
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Ticket(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
 }
 
 /// What a volume command asks of Google Cast.
@@ -95,7 +126,8 @@ impl Command {
             | Command::LaunchApp(_)
             | Command::Run(_)
             | Command::Hold(_)
-            | Command::Release(_) => Route::Remote,
+            | Command::Release(_)
+            | Command::Voice { .. } => Route::Remote,
             Command::Seek(_) => Route::Cast,
             Command::SetVolume(_) => Route::CastVolume,
             Command::Volume { .. } => Route::CastVolumeOrKey,
@@ -246,6 +278,9 @@ pub enum CommandError {
     /// Google Cast failed the command; the kind tells why (design D4 of the change
     /// cast-media-info).
     Cast(google_cast::ErrorKind),
+    /// The TV did not grant voice, or push-to-talk, on the connection (design D8 of the change
+    /// voice-assistant).
+    VoiceNotGranted,
 }
 
 impl fmt::Display for CommandError {
@@ -257,6 +292,9 @@ impl fmt::Display for CommandError {
             CommandError::Failed(kind) => write!(f, "the command failed: {kind:?}"),
             CommandError::Stopped => f.write_str("the connection of the TV has ended"),
             CommandError::Cast(kind) => write!(f, "the Google Cast command failed: {kind:?}"),
+            CommandError::VoiceNotGranted => {
+                f.write_str("the TV did not grant voice on this connection")
+            }
         }
     }
 }
@@ -289,6 +327,134 @@ impl From<CommandError> for entity::CommandError {
 pub(crate) struct Queued {
     pub(crate) command: Command,
     pub(crate) reply: oneshot::Sender<Result<(), CommandError>>,
+    /// Where the link of a voice start goes, before its result.
+    pub(crate) link: Option<oneshot::Sender<VoiceLink>>,
+}
+
+/// How the TV's voice session of a [`VoiceLink`] ended without [`VoiceLink::finish`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceEnd {
+    /// The TV stopped listening (design D7 of the change voice-assistant).
+    ByTv,
+    /// The TV could not start the push-to-talk session (error code 8); the connection stays.
+    Rejected,
+    /// The connection ended, or the task ended the session for another start.
+    Lost,
+}
+
+/// The audio requests of a connection, without its type: what a [`VoiceLink`] sends.
+pub trait VoiceAudio: Send + Sync + 'static {
+    /// Sends audio of the voice session.
+    fn send(&self, session: i32, audio: Vec<u8>) -> BoxedSend<'_>;
+
+    /// Ends the voice session with "voice end".
+    fn end(&self, session: i32) -> BoxedSend<'_>;
+}
+
+/// The future of a [`VoiceAudio`] request.
+pub type BoxedSend<'a> = Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>>;
+
+impl<R: TvRequests> VoiceAudio for R {
+    fn send(&self, session: i32, audio: Vec<u8>) -> BoxedSend<'_> {
+        Box::pin(self.send_voice(session, audio))
+    }
+
+    fn end(&self, session: i32) -> BoxedSend<'_> {
+        Box::pin(self.end_voice(session))
+    }
+}
+
+/// An open voice session on the TV, as the handler of the voice entity holds it (design D5 of
+/// the change voice-assistant): the TV's identifier of the session, the audio requests of the
+/// connection, how the task reports its end, and a guard. Dropping it without
+/// [`finish`](Self::finish) makes the task end the TV's session.
+pub struct VoiceLink {
+    session: i32,
+    audio: Arc<dyn VoiceAudio>,
+    end: oneshot::Receiver<VoiceEnd>,
+    /// The end once it was reported.
+    ended: Option<VoiceEnd>,
+    /// Told `()` by [`finish`](Self::finish); dropped otherwise, which the task sees.
+    guard: Option<oneshot::Sender<()>>,
+}
+
+impl fmt::Debug for VoiceLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VoiceLink")
+            .field("session", &self.session)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The task's side of a [`VoiceLink`].
+#[derive(Debug)]
+pub(crate) struct LinkEnds {
+    /// Tells `Ok(())` once the link finished, an error once it was dropped without.
+    pub(crate) guard: oneshot::Receiver<()>,
+    /// Where the task reports an end of the session that the link did not make.
+    pub(crate) end: oneshot::Sender<VoiceEnd>,
+}
+
+impl VoiceLink {
+    /// A link to the voice session `session` with these audio requests, and the task's side.
+    pub(crate) fn new(session: i32, audio: Arc<dyn VoiceAudio>) -> (Self, LinkEnds) {
+        let (guard, guarded) = oneshot::channel();
+        let (end_tx, end) = oneshot::channel();
+        let link = Self {
+            session,
+            audio,
+            end,
+            ended: None,
+            guard: Some(guard),
+        };
+        let ends = LinkEnds {
+            guard: guarded,
+            end: end_tx,
+        };
+        (link, ends)
+    }
+
+    /// The TV's identifier of the session: negative for push-to-talk.
+    #[must_use]
+    pub fn session(&self) -> i32 {
+        self.session
+    }
+
+    /// Sends audio, as it arrives (design D3 of the change voice-assistant).
+    ///
+    /// # Errors
+    ///
+    /// The error of the connection: [`Error::NoVoiceSession`] when the session has ended,
+    /// [`Error::Lost`] when the connection has.
+    pub async fn send(&self, audio: Vec<u8>) -> Result<(), Error> {
+        self.audio.send(self.session, audio).await
+    }
+
+    /// Waits until the task reports that the session ended without the link: by the TV, rejected
+    /// or lost. Cancel-safe: a wait that is dropped loses nothing, and a later call returns the
+    /// same end.
+    pub async fn ended(&mut self) -> VoiceEnd {
+        if let Some(end) = self.ended {
+            return end;
+        }
+        // A task that is gone took the connection with it.
+        let end = (&mut self.end).await.unwrap_or(VoiceEnd::Lost);
+        self.ended = Some(end);
+        end
+    }
+
+    /// Ends the session: the audio still waiting, then "voice end", and the task forgets it.
+    ///
+    /// # Errors
+    ///
+    /// The error of the connection.
+    pub async fn finish(mut self) -> Result<(), Error> {
+        let ended = self.audio.end(self.session).await;
+        if let Some(guard) = self.guard.take() {
+            let _ = guard.send(());
+        }
+        ended
+    }
 }
 
 /// Sends the commands of the entities to the task of one TV. Cheap to clone; every clone sends
@@ -308,10 +474,42 @@ impl DeviceCommands {
     /// task answers, and [`CommandError::NotConnected`] when no answer comes in time or the
     /// connection the command was sent on ended.
     pub async fn send(&self, command: Command) -> Result<(), CommandError> {
+        self.queued(command, None).await
+    }
+
+    /// Starts a voice session on the TV as `start` says (design D4 of the change
+    /// voice-assistant): a command of one step, in its place among the other commands of the
+    /// TV, at most [`REPLY_LIMIT`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`send`](Self::send); [`CommandError::VoiceNotGranted`] when the TV did not grant
+    /// voice or push-to-talk; [`CommandError::Failed`] with
+    /// [`ErrorKind::RequestTimedOut`] when the TV did not ask for the session after the key.
+    pub async fn voice(&self, start: VoiceStart) -> Result<VoiceLink, CommandError> {
+        let (link, linked) = oneshot::channel();
+        let command = Command::Voice {
+            start,
+            ticket: Ticket::next(),
+        };
+        self.queued(command, Some(link)).await?;
+        // The task hands the link over before it answers.
+        linked.await.map_err(|_| CommandError::NotConnected)
+    }
+
+    async fn queued(
+        &self,
+        command: Command,
+        link: Option<oneshot::Sender<VoiceLink>>,
+    ) -> Result<(), CommandError> {
         let queue = self.queue.borrow().clone();
         let (reply, result) = oneshot::channel();
         queue
-            .try_send(Queued { command, reply })
+            .try_send(Queued {
+                command,
+                reply,
+                link,
+            })
             .map_err(|error| match error {
                 TrySendError::Full(_) => CommandError::Busy,
                 TrySendError::Closed(_) => CommandError::Stopped,
@@ -480,6 +678,7 @@ mod tests {
         assert_eq!(status(CommandError::Failed(ErrorKind::InvalidRequest)), 400);
         assert_eq!(status(CommandError::Failed(ErrorKind::Lost)), 503);
         assert_eq!(status(CommandError::Stopped), 503);
+        assert_eq!(status(CommandError::VoiceNotGranted), 503);
     }
 
     #[test]
@@ -514,6 +713,13 @@ mod tests {
             (Command::LaunchApp("netflix://".to_owned()), Route::Remote),
             (Command::Run(Run::new(Vec::new())), Route::Remote),
             (Command::Seek(600), Route::Cast),
+            (
+                Command::Voice {
+                    start: VoiceStart::default(),
+                    ticket: Ticket::next(),
+                },
+                Route::Remote,
+            ),
             (Command::SetVolume(30), Route::CastVolume),
             (volume_up, Route::CastVolumeOrKey),
         ] {
