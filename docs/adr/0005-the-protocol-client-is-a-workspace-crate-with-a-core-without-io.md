@@ -5,7 +5,7 @@
 | **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-16                                                                          |
-| **Amended**    | 2026-12-18: items 4 to 6, after the maintainers' analysis of remote service 7.1 and the device results of a Chromecast HD (change `protocol-crate`, design D5, D6) |
+| **Amended**    | 2026-12-18: items 4 to 6, after the maintainers' analysis of remote service 7.1 and the device results of a Chromecast HD (change `protocol-crate`, design D5, D6); 2026-12-18: item 6, the settle time is 100 ms by default (change `voice-assistant`, design D11) |
 | **Deciders**   | integration-androidtv maintainers                                                   |
 | **Related**    | ADR 0002 (item 2), ADR 0003, ADR 0004; [migration plan](../specs/rust-migration/PLAN.md) Q7, spike S1, change M2; baseline `androidtv-remote-protocol`, dispositions D-RP-1 to D-RP-8 |
 
@@ -77,8 +77,9 @@ production-ready and testable without I/O.
    - 10 seconds per pairing step and for connecting;
    - 16 seconds without traffic before a session counts as lost;
    - voice chunks of at most 20,480 bytes (200 bytes of raw audio by default);
-   - a settle time after "remote start" before the session is ready, 200 ms by default and
-     chosen by the caller: a Chromecast HD ignores a key sent at once.
+   - a settle time after "remote start" before the session is ready, 100 ms by default and
+     chosen by the caller: a Chromecast HD ignores a key sent at once and takes one sent 50 ms
+     after; the driver takes the value from the TV's device profile.
 
    The crate returns typed errors that tell a rejected identity from a failed connection, and
    never logs a code, a secret or a key.
