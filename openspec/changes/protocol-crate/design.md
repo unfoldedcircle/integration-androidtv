@@ -516,10 +516,14 @@ read as unknown fields of "set volume level":
 
 - **The report** (`Volume`) keeps level, maximum and mute and their meaning, and adds what the TV
   reports besides: the output device's id (Android's `AudioDeviceInfo.getId()`), type
-  (`getType()`) and name, the volume control (none; incremental: up and down only, the levels
-  are not set; variable; an unknown number kept as it is) and the minimum. A field the TV leaves
-  out has the default of the definition; only the device id keeps whether it was there, since a
-  request repeats it.
+  (`getType()`) and name, the volume control (none; incremental: up and down only; variable; an
+  unknown number kept as it is) and the minimum. The TV sends level, minimum, maximum and mute
+  only with variable control (the maintainers' analysis of Android TV Remote Service 7.1): the
+  report keeps them optional, `None` when left out, and a negative level counts as left out, so
+  a receiver over HDMI-CEC is not reported as "level 0, not muted". Another field the TV leaves
+  out has the default of the definition; the device id keeps whether it was there, since a
+  request repeats it. The driver takes a percentage and a mute state only from reported values
+  and keeps the last ones otherwise, as for a range that disappears (media-player D9).
 - **The requests:** "set volume level" with the level, mute or both (only what is given is set;
   neither is refused), and "adjust volume level" with raise, lower or toggle mute, the step
   always set. Both go through the request queue as keys do, on `Session` and `Requests`.

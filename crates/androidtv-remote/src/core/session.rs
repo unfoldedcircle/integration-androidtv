@@ -231,19 +231,22 @@ pub struct DeviceInfo {
     pub software_version: String,
 }
 
-/// Volume as the TV reports it: the state of the audio output device the TV plays on. A field the
-/// TV leaves out has the default of the definition (0, `false`, empty, [`VolumeControl::None`]);
-/// only the device id keeps whether it was there.
+/// Volume as the TV reports it: the state of the audio output device the TV plays on.
+///
+/// The TV sends the level, the range and the mute state only with [`VolumeControl::Variable`];
+/// otherwise they are `None`, not zero or "not muted". Another field the TV leaves out has the
+/// default of the definition (0, empty, [`VolumeControl::None`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Volume {
-    /// Current level, between 0 and `max`. Not set (0) with [`VolumeControl::Incremental`].
-    pub level: u32,
-    /// Highest level. Not set (0) with [`VolumeControl::Incremental`].
-    pub max: u32,
-    /// Whether the TV is muted.
-    pub muted: bool,
-    /// Lowest level. Not set (0) with [`VolumeControl::Incremental`].
-    pub min: u32,
+    /// Current level, between `min` and `max`; `None` when the TV did not send it (a negative
+    /// level counts as not sent).
+    pub level: Option<u32>,
+    /// Highest level; `None` when the TV did not send it.
+    pub max: Option<u32>,
+    /// Whether the TV is muted; `None` when the TV did not send it.
+    pub muted: Option<bool>,
+    /// Lowest level; `None` when the TV did not send it.
+    pub min: Option<u32>,
     /// How the volume of the output device can be changed.
     pub control: VolumeControl,
     /// The output device, Android's `AudioDeviceInfo.getId()`. The TV ignores a volume request
@@ -263,7 +266,7 @@ pub enum VolumeControl {
     /// It cannot be changed. Also when the TV does not report the control.
     #[default]
     None,
-    /// Up and down only: the levels are not set.
+    /// Up and down only: the TV sends no level, range or mute state.
     Incremental,
     /// Up and down, or set to a level between the minimum and the maximum.
     Variable,
@@ -1153,14 +1156,15 @@ impl SessionMachine {
     }
 }
 
-/// The volume of the TV's report. A level outside the range of `u32` counts as 0.
+/// The volume of the TV's report: what it left out stays `None`. A negative level counts as not
+/// sent.
 fn volume(state: RemoteVolumeState) -> Volume {
-    let level = |value: i32| u32::try_from(value).unwrap_or_default();
+    let level = |value: Option<i32>| value.and_then(|value| u32::try_from(value).ok());
     Volume {
-        level: level(state.volume_level()),
-        max: level(state.volume_max()),
-        muted: state.volume_muted(),
-        min: level(state.volume_min()),
+        level: level(state.volume_level),
+        max: level(state.volume_max),
+        muted: state.volume_muted,
+        min: level(state.volume_min),
         control: state
             .volume_control
             .map_or(VolumeControl::None, VolumeControl::from),
@@ -2022,9 +2026,9 @@ mod tests {
         assert_eq!(
             reports(&out),
             [Report::Volume(Volume {
-                level: 12,
-                max: 100,
-                muted: true,
+                level: Some(12),
+                max: Some(100),
+                muted: Some(true),
                 ..Volume::default()
             })]
         );
@@ -2056,10 +2060,10 @@ mod tests {
         let mut m = SessionMachine::new(Options::default(), now);
         let out = m.handle(frame(&volume_msg(volume_state(Some(23)))), now);
         let expected = Volume {
-            level: 12,
-            max: 100,
-            muted: false,
-            min: 0,
+            level: Some(12),
+            max: Some(100),
+            muted: Some(false),
+            min: Some(0),
             control: VolumeControl::Variable,
             device_id: Some(23),
             device_type: 10,
@@ -2101,7 +2105,7 @@ mod tests {
     }
 
     #[test]
-    fn a_negative_level_counts_as_zero() {
+    fn a_negative_level_counts_as_not_sent() {
         let now = t0();
         let mut m = SessionMachine::new(Options::default(), now);
         let state = RemoteVolumeState {
@@ -2114,7 +2118,10 @@ mod tests {
         let [Report::Volume(volume)] = &reports(&out)[..] else {
             panic!("one volume report");
         };
-        assert_eq!((volume.min, volume.level, volume.max), (0, 0, 10));
+        assert_eq!(
+            (volume.min, volume.level, volume.max),
+            (None, None, Some(10))
+        );
     }
 
     #[test]

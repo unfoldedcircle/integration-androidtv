@@ -1003,7 +1003,8 @@ async fn send_changes(
     Ok(())
 }
 
-/// The TV's volume message for `volume`, every field set.
+/// The TV's volume message for `volume`; a level or mute state that is `None` is left out, as a
+/// TV does for an output device without [`VolumeControl::Variable`].
 fn volume_state(volume: &Volume) -> RemoteVolumeState {
     let number = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
     let control = match volume.control {
@@ -1017,10 +1018,10 @@ fn volume_state(volume: &Volume) -> RemoteVolumeState {
         device_type: Some(volume.device_type),
         device_name: Some(volume.device_name.clone()),
         volume_control: Some(control),
-        volume_min: Some(number(volume.min)),
-        volume_max: Some(number(volume.max)),
-        volume_level: Some(number(volume.level)),
-        volume_muted: Some(volume.muted),
+        volume_min: volume.min.map(number),
+        volume_max: volume.max.map(number),
+        volume_level: volume.level.map(number),
+        volume_muted: volume.muted,
     }
 }
 
@@ -1054,26 +1055,48 @@ fn change_volume(shared: &Shared, active: i32, message: &ClientMessage) {
 
 /// Applies a volume request as a TV does: only for the current output device (silently ignored
 /// otherwise), a level within the minimum and the maximum, one step for "raise" and "lower".
-/// Returns whether the volume changed.
+/// A level or mute state the TV does not report (`None`) is not changed. Returns whether the
+/// volume changed.
 fn apply_volume(volume: &mut Volume, request: VolumeRequest) -> bool {
     if volume.device_id.unwrap_or_default() != request.device_id() {
         return false;
     }
     let before = volume.clone();
+    let (min, max) = (
+        volume.min.unwrap_or_default(),
+        volume.max.unwrap_or_default(),
+    );
+    let level = &mut volume.level;
+    let muted = &mut volume.muted;
     match request {
-        VolumeRequest::Set { level, muted, .. } => {
-            if let Some(level) = level {
-                let level = u32::try_from(level).unwrap_or_default();
-                volume.level = level.max(volume.min).min(volume.max);
+        VolumeRequest::Set {
+            level: new_level,
+            muted: new_muted,
+            ..
+        } => {
+            if let (Some(level), Some(new_level)) = (level.as_mut(), new_level) {
+                *level = u32::try_from(new_level).unwrap_or_default().clamp(min, max);
             }
-            if let Some(muted) = muted {
-                volume.muted = muted;
+            if let (Some(muted), Some(new_muted)) = (muted.as_mut(), new_muted) {
+                *muted = new_muted;
             }
         }
         VolumeRequest::Adjust { adjustment, .. } => match Adjustment::try_from(adjustment) {
-            Ok(Adjustment::Raise) => volume.level = (volume.level + 1).min(volume.max),
-            Ok(Adjustment::Lower) => volume.level = volume.level.saturating_sub(1).max(volume.min),
-            Ok(Adjustment::ToggleMute) => volume.muted = !volume.muted,
+            Ok(Adjustment::Raise) => {
+                if let Some(level) = level.as_mut() {
+                    *level = (*level + 1).min(max);
+                }
+            }
+            Ok(Adjustment::Lower) => {
+                if let Some(level) = level.as_mut() {
+                    *level = level.saturating_sub(1).max(min);
+                }
+            }
+            Ok(Adjustment::ToggleMute) => {
+                if let Some(muted) = muted.as_mut() {
+                    *muted = !*muted;
+                }
+            }
             Err(_) => {}
         },
     }
@@ -1417,14 +1440,14 @@ mod tests {
     /// Speakers at 5 of 2 to 10.
     fn speakers() -> Volume {
         Volume {
-            level: 5,
-            max: 10,
-            min: 2,
+            level: Some(5),
+            max: Some(10),
+            min: Some(2),
             control: VolumeControl::Variable,
             device_id: Some(4),
             device_type: 2,
             device_name: "Speaker".to_owned(),
-            muted: false,
+            muted: Some(false),
         }
     }
 
@@ -1469,19 +1492,23 @@ mod tests {
             let changed = apply_volume(&mut volume, request);
             assert_eq!(changed, after.is_some(), "{request:?}");
             let (level, muted) = after.unwrap_or((5, false));
-            assert_eq!((volume.level, volume.muted), (level, muted), "{request:?}");
+            assert_eq!(
+                (volume.level, volume.muted),
+                (Some(level), Some(muted)),
+                "{request:?}"
+            );
         }
     }
 
     #[test]
     fn steps_stop_at_the_ends_of_the_range() {
         let mut top = Volume {
-            level: 10,
+            level: Some(10),
             ..speakers()
         };
         assert!(!apply_volume(&mut top, adjust(Some(4), Adjustment::Raise)));
         let mut bottom = Volume {
-            level: 2,
+            level: Some(2),
             ..speakers()
         };
         assert!(!apply_volume(
@@ -1499,5 +1526,34 @@ mod tests {
         assert!(apply_volume(&mut volume, set(None, Some(7), None)));
         assert!(apply_volume(&mut volume, set(Some(0), Some(8), None)));
         assert!(!apply_volume(&mut volume, set(Some(4), Some(9), None)));
+    }
+
+    #[test]
+    fn a_level_and_mute_state_that_are_not_reported_stay_unknown() {
+        let mut receiver = Volume {
+            control: VolumeControl::Incremental,
+            level: None,
+            max: None,
+            min: None,
+            muted: None,
+            ..speakers()
+        };
+        for request in [
+            set(Some(4), Some(7), Some(true)),
+            adjust(Some(4), Adjustment::Raise),
+            adjust(Some(4), Adjustment::ToggleMute),
+        ] {
+            assert!(!apply_volume(&mut receiver, request), "{request:?}");
+        }
+        let state = volume_state(&receiver);
+        assert_eq!(
+            (
+                state.volume_level,
+                state.volume_min,
+                state.volume_max,
+                state.volume_muted
+            ),
+            (None, None, None, None)
+        );
     }
 }

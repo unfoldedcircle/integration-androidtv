@@ -470,9 +470,9 @@ async fn keys_and_app_links_reach_the_tv_and_state_comes_back() {
     assert_eq!(
         state.borrow_and_update().volume,
         Some(Volume {
-            level: 30,
-            max: 100,
-            muted: true,
+            level: Some(30),
+            max: Some(100),
+            muted: Some(true),
             ..Volume::default()
         })
     );
@@ -817,7 +817,10 @@ async fn an_undecodable_message_keeps_the_session() {
         .await
         .expect("in time")
         .expect("open");
-    assert_eq!(state.borrow().volume.as_ref().map(|v| v.level), Some(42));
+    assert_eq!(
+        state.borrow().volume.as_ref().and_then(|v| v.level),
+        Some(42)
+    );
 }
 
 #[tokio::test]

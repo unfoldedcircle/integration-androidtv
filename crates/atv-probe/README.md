@@ -211,8 +211,8 @@ seconds since the start:
 ```
 
 - **level, range:** the level and the minimum and maximum, in the TV's own units (not percent).
-- **control:** `variable` (a level can be set), `incremental` (up and down only; the levels are
-  not set and show as 0), `none` (the volume cannot be changed, also printed when the TV does not
+- **control:** `variable` (a level can be set), `incremental` (up and down only; the TV sends no
+  level, range or mute state, shown as `not reported`), `none` (the volume cannot be changed, also printed when the TV does not
   say), or `unknown (<n>)`.
 - **output device:** its id, its type as Android numbers it (2 built-in speaker, 9 HDMI, 10 HDMI
   ARC, 29 HDMI eARC, …) and its name. Each request names this device; the TV ignores a request

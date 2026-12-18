@@ -194,6 +194,13 @@ app is only reported by a TV that was granted the input-method feature.
   output device 23 of type HDMI ARC named "AV receiver"
 - **THEN** the client reports that volume with the output device 23, its type and its name
 
+#### Scenario: Volume without levels
+
+- **WHEN** the TV sends "set volume level" with incremental control and no level, range or mute
+  state
+- **THEN** the client reports the volume control and the output device with level, range and
+  mute state unknown, not as 0 or not muted
+
 ## ADDED Requirements
 
 ### Requirement: Volume requests name the TV's output device
