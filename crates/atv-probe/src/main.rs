@@ -10,6 +10,7 @@ mod cast;
 mod commands;
 mod files;
 mod voice;
+mod volume;
 mod wav;
 
 use std::path::PathBuf;
@@ -149,6 +150,37 @@ enum Command {
         #[command(flatten)]
         identity: IdentityFiles,
     },
+    /// Show the volume and the output device a paired TV reports, and set the level or mute or
+    /// step the volume through the remote protocol. Prints what the TV reports after each action.
+    Volume {
+        /// Address or host name of the TV.
+        host: String,
+        /// Set the level, in the TV's units: between the minimum and the maximum it reports. A
+        /// level outside them is sent anyway, with a note.
+        #[arg(long, value_name = "LEVEL")]
+        set: Option<u32>,
+        /// Mute or unmute.
+        #[arg(long)]
+        mute: Option<Switch>,
+        /// One step: up, down, or mute (toggles mute).
+        #[arg(long, value_enum, conflicts_with_all = ["set", "mute"])]
+        adjust: Option<volume::Adjust>,
+        /// How often `--adjust up|down` is sent, 1 to 50, 0.3 s apart.
+        #[arg(
+            long,
+            default_value_t = 1,
+            requires = "adjust",
+            value_parser = clap::value_parser!(u32).range(1..=i64::from(volume::MAX_TIMES))
+        )]
+        times: u32,
+        /// After the actions, print every volume change for this many seconds.
+        #[arg(long, default_value_t = 0)]
+        watch: u64,
+        #[command(flatten)]
+        settle: Settle,
+        #[command(flatten)]
+        identity: IdentityFiles,
+    },
     /// Launch an app on a paired TV.
     App {
         /// Address or host name of the TV.
@@ -251,6 +283,25 @@ fn voice_plan(
     };
     plan.check()?;
     Ok(plan)
+}
+
+/// The plan of the volume command from its options.
+fn volume_plan(
+    set: Option<u32>,
+    mute: Option<Switch>,
+    adjust: Option<volume::Adjust>,
+    times: u32,
+    watch: u64,
+) -> volume::Plan {
+    volume::Plan {
+        set,
+        mute: mute.map(|m| m == Switch::On),
+        adjust,
+        times,
+        watch: std::time::Duration::from_secs(watch),
+        report_wait: volume::REPORT_WAIT,
+        step_pause: volume::STEP_PAUSE,
+    }
 }
 
 /// A position in seconds: a number, not negative.
@@ -369,6 +420,19 @@ async fn main() -> ExitCode {
             settle,
             identity,
         } => commands::app(&host, &app, settle.duration(), &identity).await,
+        Command::Volume {
+            host,
+            set,
+            mute,
+            adjust,
+            times,
+            watch,
+            settle,
+            identity,
+        } => {
+            let plan = volume_plan(set, mute, adjust, times, watch);
+            commands::volume(&host, &plan, settle.duration(), &identity).await
+        }
         Command::Voice {
             host,
             file,
@@ -484,7 +548,7 @@ mod tests {
         assert_eq!(settle.duration(), Duration::from_secs(5));
         let refused = key(&["--settle", "5001"]).expect_err("too long");
         assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
-        for command in ["connect", "app"] {
+        for command in ["connect", "app", "volume"] {
             let mut args = vec!["atv-probe", command, "192.0.2.1"];
             if command == "app" {
                 args.push("com.example.app");
@@ -724,6 +788,92 @@ mod tests {
         for bad in ["yes", "true", "1", ""] {
             assert!(cast(&["--mute", bad]).is_err(), "{bad}");
         }
+    }
+
+    fn volume_args(args: &[&str]) -> Result<volume::Plan, clap::Error> {
+        let mut all = vec!["atv-probe", "volume", "192.0.2.1"];
+        all.extend_from_slice(args);
+        let Command::Volume {
+            set,
+            mute,
+            adjust,
+            times,
+            watch,
+            ..
+        } = Cli::try_parse_from(all)?.command
+        else {
+            panic!("not the volume command");
+        };
+        Ok(volume_plan(set, mute, adjust, times, watch))
+    }
+
+    #[test]
+    fn volume_only_reports_by_default() {
+        let plan = volume_args(&[]).expect("parses");
+        assert_eq!(
+            (plan.set, plan.mute, plan.adjust, plan.times, plan.watch),
+            (None, None, None, 1, Duration::ZERO)
+        );
+        assert_eq!(plan.report_wait, Duration::from_secs(3));
+    }
+
+    #[test]
+    fn volume_takes_a_level_and_mute_together() {
+        let plan = volume_args(&["--set", "12", "--mute", "off", "--watch", "30"]).expect("parses");
+        assert_eq!(
+            (plan.set, plan.mute, plan.watch),
+            (Some(12), Some(false), Duration::from_secs(30))
+        );
+    }
+
+    #[test]
+    fn volume_steps_up_to_50_times() {
+        let plan = volume_args(&["--adjust", "down", "--times", "50"]).expect("parses");
+        assert_eq!((plan.adjust, plan.times), (Some(volume::Adjust::Down), 50));
+        assert!(volume_args(&["--adjust", "mute"]).is_ok());
+    }
+
+    #[test]
+    fn volume_refuses_what_does_not_fit_together() {
+        for (args, kind) in [
+            (
+                &["--adjust", "up", "--set", "3"][..],
+                clap::error::ErrorKind::ArgumentConflict,
+            ),
+            (
+                &["--adjust", "up", "--mute", "on"][..],
+                clap::error::ErrorKind::ArgumentConflict,
+            ),
+            (
+                &["--times", "3"][..],
+                clap::error::ErrorKind::MissingRequiredArgument,
+            ),
+            (
+                &["--adjust", "up", "--times", "0"][..],
+                clap::error::ErrorKind::ValueValidation,
+            ),
+            (
+                &["--adjust", "up", "--times", "51"][..],
+                clap::error::ErrorKind::ValueValidation,
+            ),
+            (
+                &["--set", "-1"][..],
+                clap::error::ErrorKind::UnknownArgument,
+            ),
+            (
+                &["--set", "half"][..],
+                clap::error::ErrorKind::ValueValidation,
+            ),
+            (
+                &["--adjust", "left"][..],
+                clap::error::ErrorKind::InvalidValue,
+            ),
+        ] {
+            let error = volume_args(args).expect_err("refused");
+            assert_eq!(error.kind(), kind, "{args:?}: {error}");
+        }
+        let toggles = volume_args(&["--adjust", "mute", "--times", "2"]).expect("parses");
+        assert!(toggles.check().is_err());
     }
 
     #[test]

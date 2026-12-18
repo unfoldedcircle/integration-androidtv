@@ -170,7 +170,57 @@ before anything is sent.
 - **WHEN** the key `KEYCODE_NOSUCHKEY` is sent
 - **THEN** the client reports an invalid key and nothing is sent
 
+### Requirement: The TV reports power, app and volume
+
+The client SHALL take the power state from "remote start" (started or not), the package
+identifier of the foreground app from the input-method message that carries the app information,
+and from the "set volume level" message the volume level, minimum, maximum, mute state and volume
+control with the output device's id, type and name. It SHALL report each change. The foreground
+app is only reported by a TV that was granted the input-method feature.
+
+#### Scenario: App change
+
+- **WHEN** the TV sends an input-method message with the app `com.netflix.ninja`
+- **THEN** the client reports `com.netflix.ninja` as the foreground app
+
+#### Scenario: Standby
+
+- **WHEN** the TV sends "remote start" with started false
+- **THEN** the client reports the TV as off and the connection stays up
+
+#### Scenario: Volume through a receiver
+
+- **WHEN** the TV sends "set volume level" with level 12 of 0 to 100, variable control and the
+  output device 23 of type HDMI ARC named "AV receiver"
+- **THEN** the client reports that volume with the output device 23, its type and its name
+
+#### Scenario: Volume without levels
+
+- **WHEN** the TV sends "set volume level" with incremental control and no level, range or mute
+  state
+- **THEN** the client reports the volume control and the output device with level, range and
+  mute state unknown, not as 0 or not muted
+
 ## ADDED Requirements
+
+### Requirement: Volume requests name the TV's output device
+
+The client SHALL set the volume level, the mute state or both with "set volume level", and step
+the volume (raise, lower, toggle mute) with "adjust volume level", each naming the output device
+of the volume the TV reported last, since the TV ignores a request for another device. Before the
+TV reported a volume, or without the volume feature granted, the client SHALL refuse the request
+and send nothing.
+
+#### Scenario: Level for the current output device
+
+- **GIVEN** the TV reported its volume with the output device 23
+- **WHEN** the level 30 is set
+- **THEN** a "set volume level" with the device 23, the level 30 and no mute state is sent
+
+#### Scenario: No volume reported yet
+
+- **WHEN** a volume step is asked for before the TV reported its volume
+- **THEN** the client reports an invalid request and nothing is sent
 
 ### Requirement: The audio format is stated when the session begins
 

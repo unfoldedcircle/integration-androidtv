@@ -17,3 +17,5 @@ Evidence for the requirements this change modifies and adds. `androidtvremote2` 
 | A voice session nobody started is declined | the analysis (such a request is answered with field 32; 0 is rejected) | added; the parent ignores it (design D6) |
 | Push-to-talk begins a session without a key | the analysis (negative identifier, rate divides 16000, error 8 keeps the connection) | added, experimental (design D6) |
 | Errors of the TV are read by their code | the analysis (`RemoteError.code` is an enum; codes 0 to 8; ping requests are answered with `UNKNOWN_CLIENT_MESSAGE`); `remote.py` reads a bool | added (design D6) |
+| The TV reports power, app and volume | the maintainers' full definition of service 7.1 (`RemoteVolumeState`: device id, type and name, volume control, minimum; not tested on a TV); `remote.py` reads level, maximum and mute (fields 1 to 5 as unknown) | changed: the full volume state (design D18) |
+| Volume requests name the TV's output device | the definition (`RemoteSetVolumeLevel`, `RemoteAdjustVolumeLevel`; a request for another device than the current state's is ignored); the parent sends none | added (design D18); device check 12.5 |

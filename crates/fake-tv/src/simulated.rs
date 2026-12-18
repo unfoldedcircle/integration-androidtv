@@ -13,13 +13,15 @@ use androidtv_remote::proto::polo::{
     ConfigurationAck, Options as PoloOptions, OuterMessage, PairingRequestAck, SecretAck,
 };
 use androidtv_remote::proto::remote::client_message::MessageType as FromClient;
+use androidtv_remote::proto::remote::remote_adjust_volume_level::Adjustment;
+use androidtv_remote::proto::remote::remote_volume_state::VolumeControl as RemoteVolumeControl;
 use androidtv_remote::proto::remote::server_message::MessageType as ToClient;
 use androidtv_remote::proto::remote::{
     ClientMessage, RemoteConfigureDone, RemoteDeviceInfo, RemoteEditorInfo, RemoteError,
     RemoteErrorCode, RemoteImeStartInput, RemotePingRequest, RemoteServerConfigure, RemoteStart,
     RemoteVoiceBegin, RemoteVoiceEnd, RemoteVoiceSessionRequest, RemoteVolumeState, ServerMessage,
 };
-use androidtv_remote::session::Volume;
+use androidtv_remote::session::{Volume, VolumeControl};
 use rustls::pki_types::CertificateDer;
 use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream};
@@ -158,6 +160,40 @@ pub struct Record {
     pub voice_ended_by_tv: Vec<i32>,
     /// Error codes the TV sent, in order.
     pub errors: Vec<i32>,
+    /// The client's volume requests, in order: also those the TV ignored.
+    pub volume_requests: Vec<VolumeRequest>,
+}
+
+/// A volume request of the client, as it was sent: `None` is a field left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumeRequest {
+    /// "Set volume level".
+    Set {
+        /// The output device it names.
+        device_id: Option<i32>,
+        /// The level to set.
+        level: Option<i32>,
+        /// The mute state to set.
+        muted: Option<bool>,
+    },
+    /// "Adjust volume level".
+    Adjust {
+        /// The output device it names.
+        device_id: Option<i32>,
+        /// The number of the step (`RAISE` 0, `LOWER` 1, `TOGGLE_MUTE` 2), 0 when left out.
+        adjustment: i32,
+    },
+}
+
+impl VolumeRequest {
+    /// The output device the request names; 0 when left out, as the TV reads it.
+    fn device_id(self) -> i32 {
+        match self {
+            Self::Set { device_id, .. } | Self::Adjust { device_id, .. } => {
+                device_id.unwrap_or_default()
+            }
+        }
+    }
 }
 
 /// What the pairing port does with a pairing request.
@@ -438,7 +474,9 @@ impl SimulatedTv {
             .send_modify(|r| r.app = Some(package.to_owned()));
     }
 
-    /// Sets the volume and reports it to the open sessions.
+    /// Sets the volume and its output device and reports them to the open sessions. Volume
+    /// requests of a client that has the volume feature active and names this output device
+    /// change it, and the change is reported, as a TV does; others are recorded and ignored.
     pub fn set_volume(&self, volume: Volume) {
         self.shared
             .reported
@@ -622,6 +660,7 @@ async fn serve_remote(
                 None | Some(Err(_)) => break,
                 Some(Ok(message)) => {
                     record(&shared, &message);
+                    change_volume(&shared, active, &message);
                     voice.on_message(message)
                 }
             },
@@ -697,6 +736,8 @@ struct VoiceTv {
 
 /// Voice sessions.
 const VOICE: i32 = 1 << 3;
+/// Volume reports and requests.
+const VOLUME: i32 = 1 << 6;
 /// Push-to-talk.
 const PTT_ASSISTANT: i32 = 1 << 4;
 /// Android's `AudioFormat.CHANNEL_IN_MONO`.
@@ -953,18 +994,113 @@ async fn send_changes(
         )))
         .await?;
     }
-    if let Some(volume) = now.volume.filter(|_| now.volume != last.volume) {
-        wire.send(to_client(ToClient::RemoteSetVolumeLevel(
-            RemoteVolumeState {
-                volume_max: Some(i32::try_from(volume.max).unwrap_or(i32::MAX)),
-                volume_level: Some(i32::try_from(volume.level).unwrap_or(i32::MAX)),
-                volume_muted: Some(volume.muted),
-                ..Default::default()
-            },
-        )))
+    if let Some(volume) = now.volume.as_ref().filter(|_| now.volume != last.volume) {
+        wire.send(to_client(ToClient::RemoteSetVolumeLevel(volume_state(
+            volume,
+        ))))
         .await?;
     }
     Ok(())
+}
+
+/// The TV's volume message for `volume`; a level or mute state that is `None` is left out, as a
+/// TV does for an output device without [`VolumeControl::Variable`].
+fn volume_state(volume: &Volume) -> RemoteVolumeState {
+    let number = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+    let control = match volume.control {
+        VolumeControl::None => RemoteVolumeControl::None.into(),
+        VolumeControl::Incremental => RemoteVolumeControl::Incremental.into(),
+        VolumeControl::Variable => RemoteVolumeControl::Variable.into(),
+        VolumeControl::Other(value) => value,
+    };
+    RemoteVolumeState {
+        device_id: volume.device_id,
+        device_type: Some(volume.device_type),
+        device_name: Some(volume.device_name.clone()),
+        volume_control: Some(control),
+        volume_min: volume.min.map(number),
+        volume_max: volume.max.map(number),
+        volume_level: volume.level.map(number),
+        volume_muted: volume.muted,
+    }
+}
+
+/// Records a volume request of the client and applies it as a TV does ([`apply_volume`]), only
+/// with the volume feature active. A change is reported to every open session.
+fn change_volume(shared: &Shared, active: i32, message: &ClientMessage) {
+    let request = match &message.message_type {
+        Some(FromClient::RemoteSetVolumeLevel(set)) => VolumeRequest::Set {
+            device_id: set.device_id,
+            level: set.volume_level,
+            muted: set.volume_muted,
+        },
+        Some(FromClient::RemoteAdjustVolumeLevel(adjust)) => VolumeRequest::Adjust {
+            device_id: adjust.device_id,
+            adjustment: adjust.adjustment.unwrap_or_default(),
+        },
+        _ => return,
+    };
+    shared
+        .record
+        .send_modify(|r| r.volume_requests.push(request));
+    if active & VOLUME != 0 {
+        shared.reported.send_if_modified(|reported| {
+            reported
+                .volume
+                .as_mut()
+                .is_some_and(|v| apply_volume(v, request))
+        });
+    }
+}
+
+/// Applies a volume request as a TV does: only for the current output device (silently ignored
+/// otherwise), a level within the minimum and the maximum, one step for "raise" and "lower".
+/// A level or mute state the TV does not report (`None`) is not changed. Returns whether the
+/// volume changed.
+fn apply_volume(volume: &mut Volume, request: VolumeRequest) -> bool {
+    if volume.device_id.unwrap_or_default() != request.device_id() {
+        return false;
+    }
+    let before = volume.clone();
+    let (min, max) = (
+        volume.min.unwrap_or_default(),
+        volume.max.unwrap_or_default(),
+    );
+    let level = &mut volume.level;
+    let muted = &mut volume.muted;
+    match request {
+        VolumeRequest::Set {
+            level: new_level,
+            muted: new_muted,
+            ..
+        } => {
+            if let (Some(level), Some(new_level)) = (level.as_mut(), new_level) {
+                *level = u32::try_from(new_level).unwrap_or_default().clamp(min, max);
+            }
+            if let (Some(muted), Some(new_muted)) = (muted.as_mut(), new_muted) {
+                *muted = new_muted;
+            }
+        }
+        VolumeRequest::Adjust { adjustment, .. } => match Adjustment::try_from(adjustment) {
+            Ok(Adjustment::Raise) => {
+                if let Some(level) = level.as_mut() {
+                    *level = (*level + 1).min(max);
+                }
+            }
+            Ok(Adjustment::Lower) => {
+                if let Some(level) = level.as_mut() {
+                    *level = level.saturating_sub(1).max(min);
+                }
+            }
+            Ok(Adjustment::ToggleMute) => {
+                if let Some(muted) = muted.as_mut() {
+                    *muted = !*muted;
+                }
+            }
+            Err(_) => {}
+        },
+    }
+    *volume != before
 }
 
 /// Records a key press or an app link.
@@ -1298,6 +1434,126 @@ mod tests {
         assert_eq!(
             error_of(&tv.on_message(begin(-1, Some(16), Some(2)))),
             Some((7, true))
+        );
+    }
+
+    /// Speakers at 5 of 2 to 10.
+    fn speakers() -> Volume {
+        Volume {
+            level: Some(5),
+            max: Some(10),
+            min: Some(2),
+            control: VolumeControl::Variable,
+            device_id: Some(4),
+            device_type: 2,
+            device_name: "Speaker".to_owned(),
+            muted: Some(false),
+        }
+    }
+
+    fn set(device_id: Option<i32>, level: Option<i32>, muted: Option<bool>) -> VolumeRequest {
+        VolumeRequest::Set {
+            device_id,
+            level,
+            muted,
+        }
+    }
+
+    fn adjust(device_id: Option<i32>, adjustment: Adjustment) -> VolumeRequest {
+        VolumeRequest::Adjust {
+            device_id,
+            adjustment: adjustment as i32,
+        }
+    }
+
+    #[test]
+    fn a_volume_request_is_applied_to_its_output_device_only() {
+        let me = Some(4);
+        // (request, level and muted after it, or None when nothing changes)
+        let cases = [
+            (set(me, Some(7), None), Some((7, false))),
+            (set(me, None, Some(true)), Some((5, true))),
+            (set(me, Some(8), Some(true)), Some((8, true))),
+            (set(me, Some(50), None), Some((10, false))),
+            (set(me, Some(0), None), Some((2, false))),
+            (set(me, Some(-3), None), Some((2, false))),
+            (set(me, Some(5), Some(false)), None),
+            (set(me, None, None), None),
+            (adjust(me, Adjustment::Raise), Some((6, false))),
+            (adjust(me, Adjustment::Lower), Some((4, false))),
+            (adjust(me, Adjustment::ToggleMute), Some((5, true))),
+            (set(Some(9), Some(7), None), None),
+            (set(None, Some(7), None), None),
+            (adjust(Some(9), Adjustment::Raise), None),
+            (adjust(None, Adjustment::ToggleMute), None),
+        ];
+        for (request, after) in cases {
+            let mut volume = speakers();
+            let changed = apply_volume(&mut volume, request);
+            assert_eq!(changed, after.is_some(), "{request:?}");
+            let (level, muted) = after.unwrap_or((5, false));
+            assert_eq!(
+                (volume.level, volume.muted),
+                (Some(level), Some(muted)),
+                "{request:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn steps_stop_at_the_ends_of_the_range() {
+        let mut top = Volume {
+            level: Some(10),
+            ..speakers()
+        };
+        assert!(!apply_volume(&mut top, adjust(Some(4), Adjustment::Raise)));
+        let mut bottom = Volume {
+            level: Some(2),
+            ..speakers()
+        };
+        assert!(!apply_volume(
+            &mut bottom,
+            adjust(Some(4), Adjustment::Lower)
+        ));
+    }
+
+    #[test]
+    fn a_device_left_out_matches_a_state_without_one() {
+        let mut volume = Volume {
+            device_id: None,
+            ..speakers()
+        };
+        assert!(apply_volume(&mut volume, set(None, Some(7), None)));
+        assert!(apply_volume(&mut volume, set(Some(0), Some(8), None)));
+        assert!(!apply_volume(&mut volume, set(Some(4), Some(9), None)));
+    }
+
+    #[test]
+    fn a_level_and_mute_state_that_are_not_reported_stay_unknown() {
+        let mut receiver = Volume {
+            control: VolumeControl::Incremental,
+            level: None,
+            max: None,
+            min: None,
+            muted: None,
+            ..speakers()
+        };
+        for request in [
+            set(Some(4), Some(7), Some(true)),
+            adjust(Some(4), Adjustment::Raise),
+            adjust(Some(4), Adjustment::ToggleMute),
+        ] {
+            assert!(!apply_volume(&mut receiver, request), "{request:?}");
+        }
+        let state = volume_state(&receiver);
+        assert_eq!(
+            (
+                state.volume_level,
+                state.volume_min,
+                state.volume_max,
+                state.volume_muted
+            ),
+            (None, None, None, None)
         );
     }
 }

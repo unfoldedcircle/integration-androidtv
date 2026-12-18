@@ -10,10 +10,10 @@
 //! The task publishes the reason in a watch channel, so that `closed` can be called any number
 //! of times, and a wait that is dropped (a losing `select!` branch) loses nothing.
 //!
-//! [`Session::requests`] gives a cloneable [`Requests`] handle for key presses, app links and voice
-//! sessions, so that one future can wait for the end with [`Session::closed`] while others send
-//! requests (design D10 of the change device-connection, design D4 of the change
-//! voice-assistant). Events, such as the TV's end of a voice session, go to the receivers of
+//! [`Session::requests`] gives a cloneable [`Requests`] handle for key presses, app links, voice
+//! sessions and volume requests, so that one future can wait for the end with
+//! [`Session::closed`] while others send requests (design D10 of the change device-connection,
+//! design D4 of the change voice-assistant). Events, such as the TV's end of a voice session, go to the receivers of
 //! [`Session::events`].
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
@@ -39,7 +39,7 @@ use crate::{Error, Identity, tls};
 
 pub use crate::core::session::{
     CONNECT_TIMEOUT, DeviceInfo, Event, Features, IDLE_TIMEOUT, Options, START_SETTLE, TvError,
-    Volume, codec_name,
+    Volume, VolumeAdjustment, VolumeControl, codec_name,
 };
 pub use crate::core::voice::DEFAULT_START_TIMEOUT as VOICE_START_TIMEOUT;
 pub use crate::core::voice::{RawConfig, VoiceConfig, VoiceEvent, VoiceStart, VoiceTrigger};
@@ -65,7 +65,7 @@ pub struct State {
     /// Package name of the app in the foreground. Only known when the input method feature is
     /// active; empty otherwise.
     pub current_app: String,
-    /// Volume, once the TV reported it.
+    /// Volume and the output device, once the TV reported them.
     pub volume: Option<Volume>,
 }
 
@@ -111,7 +111,7 @@ impl std::fmt::Debug for Command {
     }
 }
 
-/// A handle to send key presses, app links and voice on a [`Session`], from
+/// A handle to send key presses, app links, voice and volume requests on a [`Session`], from
 /// [`Session::requests`].
 ///
 /// Clones share the session's request queue. A handle does not keep the connection open: once
@@ -188,6 +188,37 @@ impl Requests {
     /// [`Error::Lost`] if the session has ended.
     pub async fn end_voice(&self, session: i32) -> Result<(), Error> {
         self.request(Request::EndVoice { session })
+            .await
+            .map(|_| ())
+    }
+
+    /// Sets the volume level, the mute state or both, in the TV's units (from [`Volume::min`] to
+    /// [`Volume::max`] of [`State::volume`]); what is `None` stays. The request names the output
+    /// device of the last volume the TV reported, as the TV ignores one for another device; the
+    /// level is not checked against the range. The TV does not answer; it reports the new volume
+    /// when it applied the request.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::VolumeNotGranted`], [`Error::NoVolumeState`] before the TV reported its volume,
+    /// [`Error::InvalidVolumeRequest`] with neither a level nor mute or a level above
+    /// `i32::MAX`, [`Error::Lost`] if the session has ended.
+    pub async fn set_volume(&self, level: Option<u32>, muted: Option<bool>) -> Result<(), Error> {
+        self.request(Request::SetVolume { level, muted })
+            .await
+            .map(|_| ())
+    }
+
+    /// Raises or lowers the volume by one step of the TV, or toggles mute, for the output device
+    /// of the last volume the TV reported. The TV does not answer; it reports the new volume when
+    /// it applied the request.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::VolumeNotGranted`], [`Error::NoVolumeState`] before the TV reported its volume,
+    /// [`Error::Lost`] if the session has ended.
+    pub async fn adjust_volume(&self, adjustment: VolumeAdjustment) -> Result<(), Error> {
+        self.request(Request::AdjustVolume(adjustment))
             .await
             .map(|_| ())
     }
@@ -361,6 +392,24 @@ impl Session {
     /// [`Error::Lost`] if the session has ended.
     pub async fn end_voice(&self, session: i32) -> Result<(), Error> {
         self.requests.end_voice(session).await
+    }
+
+    /// Sets the volume level, the mute state or both; see [`Requests::set_volume`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Requests::set_volume`].
+    pub async fn set_volume(&self, level: Option<u32>, muted: Option<bool>) -> Result<(), Error> {
+        self.requests.set_volume(level, muted).await
+    }
+
+    /// One step of the volume, or mute toggled; see [`Requests::adjust_volume`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Requests::adjust_volume`].
+    pub async fn adjust_volume(&self, adjustment: VolumeAdjustment) -> Result<(), Error> {
+        self.requests.adjust_volume(adjustment).await
     }
 
     /// Waits until the session ends and returns why: an error whose [`Error::kind`] tells the
@@ -557,7 +606,14 @@ impl Reports {
                 });
             }
             Report::Volume(volume) => {
-                state.send_if_modified(|s| s.volume.replace(volume) != Some(volume));
+                state.send_if_modified(|s| {
+                    if s.volume.as_ref() == Some(&volume) {
+                        false
+                    } else {
+                        s.volume = Some(volume);
+                        true
+                    }
+                });
             }
             Report::Event(event) => {
                 // Nobody listening is fine.

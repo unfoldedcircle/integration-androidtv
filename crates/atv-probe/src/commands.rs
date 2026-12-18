@@ -47,15 +47,14 @@ fn print_tls(port: u16, info: &TlsInfo) {
 }
 
 fn print_state(state: &State) {
-    let volume = state.volume.map_or_else(
+    let volume = state.volume.as_ref().map_or_else(
         || "unknown".to_owned(),
-        |v| {
-            format!(
-                "{}/{}{}",
-                v.level,
-                v.max,
-                if v.muted { " muted" } else { "" }
-            )
+        |v| match (v.level, v.max) {
+            (Some(level), Some(max)) => format!(
+                "{level}/{max}{}",
+                if v.muted == Some(true) { " muted" } else { "" }
+            ),
+            _ => format!("no level ({} control)", v.control),
         },
     );
     let app = if state.current_app.is_empty() {
@@ -321,6 +320,28 @@ pub(crate) async fn press(
     session.key(code, Direction::EndLong).await?;
     let end = began.elapsed();
     Ok(Pressed::Held { start, end })
+}
+
+pub(crate) async fn volume(
+    host: &str,
+    plan: &crate::volume::Plan,
+    settle: Duration,
+    identity: &IdentityFiles,
+) -> Result<(), Error> {
+    plan.check()?;
+    println!(
+        "atv-probe {} — volume report for {host}",
+        env!("CARGO_PKG_VERSION")
+    );
+    let options = Options {
+        timeout: CONNECT_TIMEOUT,
+        ..Options::default()
+    };
+    let session = open(host, identity, options, settle).await?;
+    print_session(session.info());
+    let result = crate::volume::run(&session, plan, std::io::stdout()).await;
+    session.close().await;
+    result
 }
 
 pub(crate) async fn app(

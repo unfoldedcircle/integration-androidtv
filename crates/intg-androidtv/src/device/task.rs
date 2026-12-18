@@ -1435,12 +1435,12 @@ fn changes(before: Option<&State>, now: &State) -> Option<Report> {
         None => Report {
             power: Some(now.is_on),
             app: Some(now.current_app.clone()).filter(|app| !app.is_empty()),
-            volume: now.volume,
+            volume: now.volume.clone(),
         },
         Some(before) => Report {
             power: (before.is_on != now.is_on).then_some(now.is_on),
             app: (before.current_app != now.current_app).then(|| now.current_app.clone()),
-            volume: now.volume.filter(|_| before.volume != now.volume),
+            volume: now.volume.clone().filter(|_| before.volume != now.volume),
         },
     };
     let empty = report.power.is_none() && report.app.is_none() && report.volume.is_none();

@@ -171,14 +171,15 @@ The Tokio pairing task reads the connection while the code is shown, so a TV tha
 - **Ready report:** device information, supported and active features, whether key presses and
   app links are missing (the parent logs this as an error; we report it and log a warning).
 - **Reports:** power from "remote start", the foreground app from the input-method message with
-  app information, volume level, maximum and mute from "set volume level". The layer keeps the
+  app information, the volume with its output device from "set volume level" (D18). The layer keeps the
   latest state in a `watch` channel: one value, never a queue.
 - **Pings** are answered with the value of the request.
 - **Idle:** the deadline is 16 s after the last frame received or written; when it passes, the
   session ends as lost.
 - **Ignored:** unknown message types, unknown fields, undecodable bodies. A TV error report is
   logged by its code and the kind of message it names, and reported as an event (D6).
-- **Requests:** a key with a direction; an app link (D9); the voice requests (D6). A request is
+- **Requests:** a key with a direction; an app link (D9); the voice requests (D6); the volume
+  requests (D18). A request is
   answered once its messages are handed to the layer; the protocol has no acknowledgement.
 
 ### D6 The voice transport in the session core
@@ -460,6 +461,16 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
 - Its version becomes 0.2.0 (0.5.0 with the revision); a release tag is the maintainers' call.
 - `--settle <ms>` (0 to 5000, default 200) on `connect`, `key`, `app` and `voice`: the settle time
   of D5, to find on a device the smallest one at which the first key arrives.
+- **`volume <host>` (0.7.0, 2026-12-18)**, to find out on devices what a TV takes before the
+  driver uses the volume requests of D18: prints the full volume state as the TV reports it
+  (output device id, type with Android's name, name, control, minimum, maximum, level, mute) and
+  every change; `--set <level>` and `--mute on|off` in one "set volume level", `--adjust
+  up|down|mute` with `--times <n>` (1 to 50, 0.3 s apart) for "adjust volume level"; after each
+  request it waits up to 3 s for the TV's next volume state and prints it, or says that the TV
+  reported no change. A level outside the reported range, or a control that is not variable, is
+  noted and the level sent anyway: what the TV does with it is the question. `--watch <s>` prints
+  changes afterwards. Tested with unit tests (options, lines, notes) and runs against the
+  simulated TV, which applies the requests as D18 describes.
 - Every command ends its session with `Session::close` (2026-12-18): the TLS close message, then
   what the TV still sends is read until it closes its side, each within one second. Dropping the
   session would end the connection with a reset when the TV's last messages are unread. It was
@@ -497,6 +508,38 @@ definition of the remote channel of Android TV Remote Service 7.1 (from their an
 Alternative rejected: **one shared envelope, as the parent has.** It needs workarounds where the
 directions differ (field 31 as bytes decoded by hand in the session core) and reads the TV's
 messages 20 to 22 wrongly; text input and volume would add more.
+
+### D18 The full volume state and volume requests
+
+Added on 2026-12-18 with the full definition of service 7.1 (D17), which knows what the parent
+read as unknown fields of "set volume level":
+
+- **The report** (`Volume`) keeps level, maximum and mute and their meaning, and adds what the TV
+  reports besides: the output device's id (Android's `AudioDeviceInfo.getId()`), type
+  (`getType()`) and name, the volume control (none; incremental: up and down only; variable; an
+  unknown number kept as it is) and the minimum. The TV sends level, minimum, maximum and mute
+  only with variable control (the maintainers' analysis of Android TV Remote Service 7.1): the
+  report keeps them optional, `None` when left out, and a negative level counts as left out, so
+  a receiver over HDMI-CEC is not reported as "level 0, not muted". Another field the TV leaves
+  out has the default of the definition; the device id keeps whether it was there, since a
+  request repeats it. The driver takes a percentage and a mute state only from reported values
+  and keeps the last ones otherwise, as for a range that disappears (media-player D9).
+- **The requests:** "set volume level" with the level, mute or both (only what is given is set;
+  neither is refused), and "adjust volume level" with raise, lower or toggle mute, the step
+  always set. Both go through the request queue as keys do, on `Session` and `Requests`.
+- **The output device:** the TV silently ignores a volume request that does not name the device
+  of its current volume state. The core keeps the last volume it reported and names that device,
+  unchanged (also left out when the TV left it out). Before the TV reported a volume it refuses
+  the request (`NoVolumeState`) rather than guess; without the volume feature granted it refuses
+  it too (`VolumeNotGranted`). Both are `InvalidRequest`, and nothing is sent. The level is not
+  checked against the range: the TV decides.
+- **Not answered:** the TV sends no acknowledgement; it reports the new volume state when it
+  applied a request. A request answers `Sent`, as a key does.
+- The driver does not use the requests yet: native volume, mute and unmute, and the minimum in
+  the percentage are a later change, after the device checks of `atv-probe volume` (D16).
+
+Alternative rejected: **the caller names the device.** Every caller would keep the last report
+and race with it the same way; the core already sees every report in order with the requests.
 
 ### Bounds
 
