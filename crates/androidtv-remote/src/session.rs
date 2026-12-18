@@ -557,7 +557,8 @@ impl Session {
 
     /// Closes the connection gracefully and waits until it is closed: the messages already
     /// handed over are written, the TV gets the TLS close message and may answer what it still
-    /// has to say before it closes its side. Takes at most twice [`CLOSE_TIMEOUT`].
+    /// has to say before it closes its side. Takes at most two seconds: the TV gets one second to
+    /// take the close message and one to close its side.
     ///
     /// Dropping the session instead ends the connection at once, with a reset when the TV's last
     /// messages are still unread.

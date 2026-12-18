@@ -149,4 +149,4 @@ bytes (design D20, ADR 0005 item 4).
 
 - Merge the implementation pull request after review and the device checks.
 - Archive the change (`openspec archive protocol-crate`) in its own pull request after that merge, naming the implementation pull request.
-- Tag `atv-probe-v0.2.0` only when the maintainers ask for it.
+- Tag a release of `atv-probe` (`atv-probe-v<version>`) only when the maintainers ask for it.
