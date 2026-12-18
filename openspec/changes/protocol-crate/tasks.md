@@ -107,6 +107,16 @@ knows about voice (design D6, D16). Device check 8.7 verifies it.
 - [x] 10.8 The settle time is the caller's (`Options::settle`, zero allowed) and `atv-probe --settle <ms>` sets it; ADR 0005 is amended in place (items 4 to 6), as the maintainers decided that ADRs are amended until the first stable release (ADR 0001 item 6 and the rule texts); verify with the core's table test of the settle time and the probe's parsing test.
 - [x] 10.5 Records: design D6, D16, bounds, risks, open questions and deviations; the spec delta's voice requirements; `PARENT.md`; verify `openspec validate --changes --strict` and `python3 tools/parent-version.py`.
 
+## 11. The full definition of remote service 7.1 (2026-12-18)
+
+The maintainers replaced the message definition by their full definition of service 7.1, with a
+message type for each direction (design D17, ADR 0005 item 4).
+
+- [x] 11.1 Replace `proto/remotemessage.proto` by the maintainers' definition (comments without how it was obtained, every `[?]` kept, package `remote`), move the key code names to `proto/keycodes.proto`, regenerate with `cargo run -p protogen`; verify that the definition without comments equals the maintainers' (every message, enum, field number, type, label and default) and that `src/proto/remote.rs` is what `protogen` writes.
+- [x] 11.2 Port the session core, the framing tests, `fake-tv` (a `Wire` with a type for each direction) and the crate's tests to `ClientMessage` and `ServerMessage`; the current app from `remote_ime_start_input`, the TV's field 31 as `RemoteVoiceEnd`, the legacy wrapper as a crate-private message; verify `cargo test --locked` with every existing test passing, adapted to the new types only, the legacy bytes unchanged and the log test of D11 green.
+- [x] 11.3 Records: `proto/NOTICE.md` (origin, what the parent's definition has wrong), `PARENT.md`, the licence notice of `about.hbs` and `THIRD-PARTY-LICENSES.md`, ADR 0005 item 4 amended in place, design D17, the spec delta of the message and key code requirements, `CHANGELOG.md`; verify `openspec validate --changes --strict`, `python3 tools/parent-version.py` and the licence check.
+- [x] 11.4 Device check: `atv-probe` from this change against a TV, `connect`, `key DPAD_RIGHT`, `app`, `voice`, `voice --ptt` and `voice --legacy`, with the same results as 0.5.0. Done on the Chromecast HD, 2026-12-18 (design, "Device results").
+
 ## Workflow follow-up
 
 - Merge the implementation pull request after review and the device checks.

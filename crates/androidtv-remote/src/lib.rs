@@ -40,8 +40,10 @@
 //! The protocol is not published. This crate rebuilds what the Python library
 //! [androidtvremote2](https://github.com/tronikos/androidtvremote2) (Apache-2.0) does, and tracks
 //! it as its parent (ADR 0008): `PARENT.md` lists what was taken over, the ported tests and the
-//! deliberate differences. The message definitions in `proto/` come from it; for voice they are
-//! changed after the maintainers' analysis of the TV's remote service (`proto/NOTICE.md`).
+//! deliberate differences. The messages of the remote service are the maintainers' definition of
+//! Android TV Remote Service 7.1, with names that follow the parent and one message type for each
+//! direction; the pairing messages and the key code names come from the parent
+//! (`proto/NOTICE.md`).
 
 pub mod core;
 pub mod device_cert;
@@ -56,7 +58,9 @@ pub mod tls;
 /// Generated protobuf types. Regenerate with `cargo run -p protogen`.
 #[allow(missing_docs, clippy::all)]
 pub mod proto {
-    /// Messages of the remote service, `remotemessage.proto`.
+    /// Messages of the remote service, `remotemessage.proto`: [`ClientMessage`](remote::ClientMessage)
+    /// from the client, [`ServerMessage`](remote::ServerMessage) from the TV. Also the key code
+    /// names of `keycodes.proto`.
     pub mod remote {
         include!("proto/remote.rs");
     }

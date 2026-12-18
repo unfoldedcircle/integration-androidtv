@@ -18,16 +18,20 @@ The machine-readable record is `[package.metadata.parent]` in [`Cargo.toml`](Car
 
 ## What was taken over
 
-- **The protocol definitions** `proto/remotemessage.proto` and `proto/polo.proto`; their origin is
-  in [`proto/NOTICE.md`](proto/NOTICE.md). `polo.proto` is unchanged; `remotemessage.proto` is
-  changed for voice, the TV's configuration and its errors, as listed there.
+- **The pairing definition** `proto/polo.proto`, unchanged, and the **key code names** of
+  `proto/keycodes.proto` (the parent's `RemoteKeyCode`); their origin is in
+  [`proto/NOTICE.md`](proto/NOTICE.md). `proto/remotemessage.proto` is no longer the parent's:
+  see the deliberate differences.
+- **The names and field numbers** of the remote messages the parent knows, where the meaning is
+  the same.
 - **The pairing secret:** SHA-256 over the client's modulus and exponent, the TV's modulus and
   exponent (big-endian, without leading zero bytes) and the last four hex digits of the code;
   the first byte of the hash must equal the first two hex digits of the code.
 - **The feature bits** of the negotiation: ping, key, IME, voice, power, volume, app link
   (push-to-talk, the parent's `UNKNOWN_1`, comes from the maintainers' analysis).
 - **The device information** the client sends (D-RP-4): package name `atvremote`, version
-  `1.0.0`, the two fields of unknown meaning set to 1.
+  `1.0.0`, the two fields of unknown meaning to the parent set to 1 (the operating system Android
+  and its version "1").
 - **The voice sizes**, in the legacy mode only: audio is sent in payloads of at most 20480 bytes,
   a shorter payload is filled with zeros to 8192 bytes, wrapped in `RemoteVoicePayload`, without
   an audio format in "voice begin".
@@ -172,5 +176,5 @@ is in [`openspec/`](../../openspec/) and [`docs/adr/`](../../docs/adr/).
 | A voice session nobody started is declined with "voice end"; the parent ignores it. | Design D6 |
 | Push-to-talk (feature 16), on request and only where the TV offers it; the parent does not know the feature. | Design D6 |
 | The TV's error is read as its code and reported by name; the parent reads a bool. | Design D6 |
-| `remotemessage.proto` differs from the parent's for these (`proto/NOTICE.md`). | Design D6 |
+| `remotemessage.proto` is the maintainers' full definition of the remote channel of Android TV Remote Service 7.1, not the parent's: one message type for each direction (`ClientMessage`, `ServerMessage`) instead of one `RemoteMessage`, proto2, and the parent's misreadings corrected (the table in `proto/NOTICE.md`). The field numbers of the messages the parent knows are the same. A sync compares the parent's definition with it; it does not take the parent's over. | Design D17 of `protocol-crate` |
 | The session is ready a settle time after "remote start" (200 ms by default, the caller's choice), not at it: a Chromecast HD ignores a key sent at once. The ported test `test_remote_start_updates_is_on_and_resolves_the_future` checks the power state at once and the ready report after the settle time. | Design D5 |

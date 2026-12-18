@@ -134,6 +134,42 @@ connection failure, not as a pairing problem.
 - **WHEN** the TV closes the connection with `close_notify` before "remote start"
 - **THEN** the client reports a connection failure, not that pairing is needed
 
+### Requirement: Messages are protobuf messages with a length prefix
+
+On both services every message SHALL be sent as its length, encoded as a protobuf varint,
+followed by the encoded message. The pairing service uses the message `OuterMessage` of
+`polo.proto`; on the remote service the client sends `ClientMessage` and the TV `ServerMessage`,
+both of `remotemessage.proto`. A receiver SHALL cope with messages that arrive in parts or
+several at once, the split being anywhere, also inside the length.
+
+#### Scenario: Message in two parts
+
+- **WHEN** a message arrives split after the first byte of a two-byte length
+- **THEN** it is handled once it is complete
+
+#### Scenario: Two messages at once
+
+- **WHEN** two messages arrive in one read
+- **THEN** both are handled, in order
+
+### Requirement: Keys are sent with a direction
+
+A key press SHALL be sent as a "key inject" message with an Android key code and a direction:
+short (press and release), start of a long press, or end of a long press. Key codes are those of
+`RemoteKeyCode` in `keycodes.proto`. A key SHALL be accepted by name, with or without the
+prefix `KEYCODE_` and in any case, or by number. A name that is not known SHALL be rejected
+before anything is sent.
+
+#### Scenario: Name without prefix
+
+- **WHEN** the key `home` is sent
+- **THEN** a "key inject" with `KEYCODE_HOME` and the direction short is sent
+
+#### Scenario: Unknown name
+
+- **WHEN** the key `KEYCODE_NOSUCHKEY` is sent
+- **THEN** the client reports an invalid key and nothing is sent
+
 ## ADDED Requirements
 
 ### Requirement: The audio format is stated when the session begins

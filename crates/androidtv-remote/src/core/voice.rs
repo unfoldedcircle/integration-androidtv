@@ -9,9 +9,9 @@
 //!   padding. This follows the maintainers' analysis of Android TV Remote Service 7.1
 //!   (2026-12-17), not yet tested on a TV.
 //! - **Legacy**: what androidtvremote2 does, kept for comparison. "Voice begin" carries no audio
-//!   configuration (the TV assumes 8 kHz), and each piece of audio is wrapped in a
-//!   `RemoteVoicePayload` message of 8,192 to 20,480 bytes of samples. The TV plays the wrapper's
-//!   header as audio.
+//!   configuration (the TV assumes 8 kHz), and each piece of audio is wrapped in androidtvremote2's
+//!   `RemoteVoicePayload` message (`LegacyVoicePayload`) of 8,192 to 20,480 bytes of samples.
+//!   The TV does not know that message and plays the wrapper's header as audio.
 //!
 //! The session machine in [`super::session`] owns the voice state and turns its decisions into
 //! messages. Nothing here logs audio or message contents (design D11).
@@ -27,7 +27,7 @@ use prost::Message;
 use super::session::RequestId;
 use crate::Error;
 use crate::keycode::KeyCode;
-use crate::proto::remote::{RemoteKeyCode, RemoteVoiceBegin, RemoteVoicePayload};
+use crate::proto::remote::{RemoteKeyCode, RemoteVoiceBegin};
 
 /// Legacy: most audio bytes in one "voice payload" message. androidtvremote2 says the TV closes
 /// the connection on larger ones.
@@ -171,15 +171,16 @@ impl VoiceConfig {
     pub(crate) fn begin(self, session: i32) -> RemoteVoiceBegin {
         match self {
             Self::Raw(raw) => RemoteVoiceBegin {
-                session_id: session,
+                session_id: Some(session),
                 // One of SAMPLE_RATES, all far below i32::MAX.
-                sample_rate: i32::try_from(raw.sample_rate).unwrap_or(i32::MAX),
-                channel_config: CHANNEL_IN_MONO,
-                audio_format: ENCODING_PCM_16BIT,
-                ..RemoteVoiceBegin::default()
+                sample_rate: Some(i32::try_from(raw.sample_rate).unwrap_or(i32::MAX)),
+                channel_config: Some(CHANNEL_IN_MONO),
+                audio_format: Some(ENCODING_PCM_16BIT),
+                // PCM.
+                codec: None,
             },
             Self::Legacy => RemoteVoiceBegin {
-                session_id: session,
+                session_id: Some(session),
                 ..RemoteVoiceBegin::default()
             },
         }
@@ -533,13 +534,37 @@ fn cut(pending: &mut Vec<u8>, audio: &[u8], chunk: usize) -> Vec<Vec<u8>> {
 fn wrapped(session: i32, audio: &[u8]) -> Vec<Vec<u8>> {
     payloads(audio)
         .map(|samples| {
-            RemoteVoicePayload {
+            LegacyVoicePayload {
                 session_id: session,
                 samples,
             }
             .encode_to_vec()
         })
         .collect()
+}
+
+/// Legacy: androidtvremote2's `RemoteVoicePayload` (proto3), which it sends as the bytes of field
+/// 31. Not a message of the protocol: the TV takes field 31 as raw audio and plays this wrapper's
+/// header too. Kept here, not in `remotemessage.proto`, only to reproduce androidtvremote2.
+#[derive(Clone, PartialEq, Message)]
+#[prost(skip_debug)]
+pub(crate) struct LegacyVoicePayload {
+    /// The session the audio belongs to.
+    #[prost(int32, tag = "1")]
+    pub(crate) session_id: i32,
+    /// 16-bit PCM, 8 kHz, mono.
+    #[prost(bytes = "vec", tag = "2")]
+    pub(crate) samples: Vec<u8>,
+}
+
+/// Never prints audio (design D11).
+impl fmt::Debug for LegacyVoicePayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LegacyVoicePayload")
+            .field("session_id", &self.session_id)
+            .field("samples", &self.samples.len())
+            .finish()
+    }
 }
 
 #[cfg(test)]
@@ -728,9 +753,9 @@ mod tests {
     fn legacy_audio_is_wrapped_split_and_filled_at_once() {
         let mut voice = open(12, VoiceConfig::Legacy);
         let bodies = voice.audio(12, &[b'a'; 30_000]).expect("open");
-        let payloads: Vec<RemoteVoicePayload> = bodies
+        let payloads: Vec<LegacyVoicePayload> = bodies
             .iter()
-            .map(|b| RemoteVoicePayload::decode(b.as_slice()).expect("a payload"))
+            .map(|b| LegacyVoicePayload::decode(b.as_slice()).expect("a payload"))
             .collect();
         assert_eq!(
             payloads.iter().map(|p| p.samples.len()).collect::<Vec<_>>(),
