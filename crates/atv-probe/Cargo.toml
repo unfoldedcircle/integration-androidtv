@@ -11,6 +11,7 @@ publish.workspace = true
 bytes = { workspace = true }
 androidtv-remote = { workspace = true }
 clap = { workspace = true }
+crossterm = { workspace = true, features = ["events", "windows"] }
 google-cast = { workspace = true }
 mdns-sd = { workspace = true }
 # The crypto provider comes with the configuration of `androidtv-remote` (ADR 0006).

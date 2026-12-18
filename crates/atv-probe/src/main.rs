@@ -9,6 +9,7 @@
 mod cast;
 mod commands;
 mod files;
+mod keys;
 mod voice;
 mod volume;
 mod wav;
@@ -92,6 +93,16 @@ enum Command {
         /// start of the long press, the wait, its end. Prints when each was sent.
         #[arg(long, value_name = "MS", value_parser = clap::value_parser!(u64).range(1..=10_000))]
         hold: Option<u64>,
+        #[command(flatten)]
+        settle: Settle,
+        #[command(flatten)]
+        identity: IdentityFiles,
+    },
+    /// Send every key typed on the keyboard to a paired TV as a key press, until Ctrl+C or
+    /// Ctrl+D, and print what the TV reports meanwhile. Prints the key table at the start.
+    Keys {
+        /// Address or host name of the TV.
+        host: String,
         #[command(flatten)]
         settle: Settle,
         #[command(flatten)]
@@ -420,6 +431,11 @@ async fn main() -> ExitCode {
             settle,
             identity,
         } => commands::app(&host, &app, settle.duration(), &identity).await,
+        Command::Keys {
+            host,
+            settle,
+            identity,
+        } => commands::keys(&host, settle.duration(), &identity).await,
         Command::Volume {
             host,
             set,
@@ -548,7 +564,7 @@ mod tests {
         assert_eq!(settle.duration(), Duration::from_secs(5));
         let refused = key(&["--settle", "5001"]).expect_err("too long");
         assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
-        for command in ["connect", "app", "volume"] {
+        for command in ["connect", "app", "volume", "keys"] {
             let mut args = vec!["atv-probe", command, "192.0.2.1"];
             if command == "app" {
                 args.push("com.example.app");

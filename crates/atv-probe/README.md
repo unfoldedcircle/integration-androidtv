@@ -43,6 +43,7 @@ atv-probe key 192.168.1.20 DPAD_CENTER --long          # a long press of 0.8 s
 atv-probe key 192.168.1.20 VOLUME_DOWN --hold 3000     # a long press of 3 s; see below
 atv-probe app 192.168.1.20 com.google.android.youtube.tv
 atv-probe volume 192.168.1.20      # the volume and the output device the TV reports; see below
+atv-probe keys 192.168.1.20        # send what you type as key presses until Ctrl+C; see below
 atv-probe voice 192.168.1.20 search.wav   # a spoken search; see below
 atv-probe cast 192.168.1.20        # the Google Cast receiver; needs no pairing; see below
 ```
@@ -61,7 +62,7 @@ alert as "pairing needed", so this line is especially useful in a report.
 
 The TV says "remote start" when the connection is set up, but a Chromecast HD ignores a key that
 arrives right then: keys sent 0 or 7 ms after it were lost, keys sent 50 ms or more after it
-arrived. So `connect`, `key`, `app`, `voice` and `volume` wait 100 ms after "remote start" before the first
+arrived. So `connect`, `key`, `keys`, `app`, `voice` and `volume` wait 100 ms after "remote start" before the first
 message. `--settle <ms>` (0 to 5000) changes that wait:
 
 ```shell
@@ -183,6 +184,60 @@ atv-probe voice <host> search.wav --ptt --repeat 3              # only if push-t
 If the new way fails where the old one works, try `--rate 8000` (an older remote service may
 ignore the rate) and `--voice-key assist`. Please send the whole output of each run with the
 make, model and Android version of the TV, and what the TV showed.
+
+### Interactive keys
+
+`keys` connects once and then sends every key typed on the keyboard to the TV as a key press,
+until **Ctrl+C** or **Ctrl+D**. It prints a short legend at the start, each key it sends
+(`→ DPAD_UP`), and what the TV reports meanwhile (`← power off`, `← app com.google.android.youtube.tv`,
+`← volume 12 (range 0 to 100)`, errors of the TV). A key the table below does not map is printed as
+`not mapped: <key>` and nothing is sent.
+
+```text
+→ DPAD_DOWN
+→ DPAD_CENTER
+← app com.google.android.youtube.tv
+→ Y
+→ T with SHIFT_LEFT held
+not mapped: Ctrl+X
+```
+
+Holding a key sends the terminal's key repeats, each as a short press: a held arrow key moves on,
+as with the TV's remote, at the repeat rate of the computer. The terminal is in raw mode while the
+command runs and is restored when it ends, also after an error or a lost connection.
+
+| Keyboard | TV key |
+|---|---|
+| ↑ ↓ ← → | `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT` |
+| Enter | `DPAD_CENTER` |
+| Esc | `BACK` |
+| Backspace, Delete | `DEL`, `FORWARD_DEL` |
+| Tab (Shift+Tab: with Shift held) | `TAB` |
+| Home, End, Insert | `HOME`, `MENU`, `CAPTIONS` |
+| Page Up, Page Down | `CHANNEL_UP`, `CHANNEL_DOWN` |
+| `a`–`z`, `0`–`9`, space | `A`–`Z`, `0`–`9`, `SPACE` |
+| `,` `.` `-` `=` `/` `\` `;` `'` `` ` `` `[` `]` | `COMMA`, `PERIOD`, `MINUS`, `EQUALS`, `SLASH`, `BACKSLASH`, `SEMICOLON`, `APOSTROPHE`, `GRAVE`, `LEFT_BRACKET`, `RIGHT_BRACKET` |
+| `*` `+` `#` `@` | `STAR`, `PLUS`, `POUND`, `AT` |
+| `A`–`Z` | the letter with `SHIFT_LEFT` held |
+| `!` `$` `%` `^` `&` `(` `)` | `1`, `4`, `5`, `6`, `7`, `9`, `0` with `SHIFT_LEFT` held |
+| `_` `:` `"` `<` `>` `?` `{` `}` `\|` `~` | `MINUS`, `SEMICOLON`, `APOSTROPHE`, `COMMA`, `PERIOD`, `SLASH`, `LEFT_BRACKET`, `RIGHT_BRACKET`, `BACKSLASH`, `GRAVE` with `SHIFT_LEFT` held |
+| F1, F2, F3 | `SETTINGS`, `INFO`, `GUIDE` |
+| F4, F5, F6 | `SEARCH`, `ASSIST`, `TV_INPUT` |
+| F7, F8, F9 | `MEDIA_PREVIOUS`, `MEDIA_PLAY_PAUSE`, `MEDIA_NEXT` |
+| F10, F11, F12 | `VOLUME_MUTE`, `VOLUME_DOWN`, `VOLUME_UP` |
+| Shift+F1 to Shift+F4 | `PROG_RED`, `PROG_GREEN`, `PROG_YELLOW`, `PROG_BLUE` |
+| Shift+F7, Shift+F8, Shift+F9 | `MEDIA_REWIND`, `MEDIA_STOP`, `MEDIA_FAST_FORWARD` |
+| Ctrl+C, Ctrl+D | end the command |
+
+- The function keys follow a laptop's media row: F7 to F12 media and volume, F4 search and F5
+  dictation (the assistant) as on a Mac. On a Mac, hold Fn for a function key, or turn on "Use F1,
+  F2, etc. keys as standard function keys". A terminal may keep some function keys for itself (F1
+  help, F10 menu, F11 full screen): change its settings, or use another terminal.
+- Characters follow the TV's keyboard layout, which is a US layout: `!` is Shift+1 there. A
+  character the TV has no key for (`ä`, `€`) is not mapped. Holding Shift around a key (the start
+  and the end of a long press of `SHIFT_LEFT`) is not tested on a TV yet; please report whether a
+  search field gets upper-case letters and `!`.
+- Other combinations with Ctrl or Alt are not mapped. `q` is the letter Q, not the end.
 
 ### Volume
 

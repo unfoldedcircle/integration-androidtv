@@ -471,6 +471,23 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
   noted and the level sent anyway: what the TV does with it is the question. `--watch <s>` prints
   changes afterwards. Tested with unit tests (options, lines, notes) and runs against the
   simulated TV, which applies the requests as D18 describes.
+- **`keys <host>` (0.7.0, 2026-12-18)**, the maintainers' request for an interactive key mode:
+  connects once, prints a legend, then sends every key typed on the keyboard as a short press
+  until Ctrl+C or Ctrl+D (`q` is a letter), echoes each key sent (`→ DPAD_UP`) and prints what the
+  TV reports meanwhile (power, app, volume, its errors and voice events). Named `keys`, the plural
+  of `key`, which sends one. The mapping is a pure, table-tested function from a key event of the
+  terminal to the TV's key code (README "Interactive keys"): arrows to the D-pad, Enter
+  `DPAD_CENTER`, Esc `BACK`, letters, digits and punctuation with a code of their own one to one,
+  upper case and the other shifted characters with `SHIFT_LEFT` held around the key (start and
+  end of a long press; not tested on a TV), Home `HOME`, End `MENU`, Insert `CAPTIONS`, Page Up and
+  Down the channel, F1 to F12 the remote's other buttons in the order of a laptop's media row (F4
+  search and F5 dictation as on a Mac), Shift+F1 to F4 the colour keys, Shift+F7 to F9 rewind,
+  stop and fast forward; anything else is printed as "not mapped" and nothing is sent. A held key
+  sends the terminal's repeats, each a short press. The terminal runs in raw mode, restored on
+  every exit path (the end keys, an error, a lost connection, a panic). **New dependency
+  `crossterm`** (MIT; raw mode and key events on Linux, macOS and Windows), only in `atv-probe`,
+  without default features (`events`, `windows`); the probe's archive lists it in its generated
+  `THIRD-PARTY-LICENSES.md`, the driver's list does not change.
 - Every command ends its session with `Session::close` (2026-12-18): the TLS close message, then
   what the TV still sends is read until it closes its side, each within one second. Dropping the
   session would end the connection with a reset when the TV's last messages are unread. It was
@@ -711,3 +728,6 @@ delta stays as it is.
 **Chromecast HD**, 2026-12-18, `atv-probe` from the full message definition of service 7.1 (task
 11.4, the maintainers' report): `connect`, `key DPAD_RIGHT`, `app`, `voice`, `voice --ptt` and
 `voice --legacy` all work, with the same results as 0.5.0.
+
+`atv-probe` 0.7.0 `keys` in a macOS terminal, 2026-12-18 (task 12.7, the maintainers' report): the
+key input works, and the terminal works normally after the exit.
