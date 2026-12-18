@@ -132,6 +132,36 @@ For example, profile `manufacturer = "foo"`, `model = "bar"` will match the foll
 - FOO / Bart
 - Foot / Barista
 
+### Settle time after connecting
+
+The TV says "remote start" when the connection to it is set up, but some devices ignore a key that arrives right then:
+a Chromecast HD lost keys sent 0 or 7 ms after it and took every key sent 50 ms or more after it. The Rust rewrite
+therefore waits a settle time after "remote start" before it sends the first key, app link or voice key on a
+connection. A profile can set it with `settle_ms`:
+
+- A whole number of milliseconds from 0 to 2000.
+- Without `settle_ms` the driver waits 100 ms; none of the shipped profiles sets it.
+- A value outside 0 to 2000, or one that is not a whole number, is ignored with a warning in the log that names the
+  profile file; the rest of the profile is used, and the TV gets 100 ms.
+- The value applies from the next connection to the TV.
+
+Raise it for a device that loses the first key after connecting, for example the first press of the microphone button
+or of a key right after the Remote woke up. To find the value, use `atv-probe` with `--settle` (see the
+[atv-probe documentation](../crates/atv-probe/README.md#the-first-key-after-connecting)): try a key or a voice search
+three times at each value, in steps of 50 ms, and take the smallest value that works every time, with a margin. For
+example:
+
+```json
+{
+  "manufacturer": "Acme",
+  "model": "Streamer",
+  "features": ["on_off", "dpad", "home"],
+  "simple_commands": [],
+  "command_map": {},
+  "settle_ms": 300
+}
+```
+
 
 ## Testing Keycodes
 

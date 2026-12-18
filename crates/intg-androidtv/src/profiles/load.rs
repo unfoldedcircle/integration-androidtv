@@ -210,6 +210,25 @@ mod tests {
     }
 
     #[test]
+    fn a_settle_time_out_of_range_is_a_warning_with_its_file() {
+        let dir = dir_with(&[(
+            "acme.json",
+            r#"{"manufacturer": "Acme", "simple_commands": ["APPS"], "settle_ms": 5000}"#,
+        )]);
+        let (profiles, log) = capture_log(|| Profiles::load(dir.path()));
+        let profile = profiles.select("Acme", "");
+        assert_eq!(profile.settle(), std::time::Duration::from_millis(100));
+        assert_eq!(profile.simple_commands(), ["APPS"]);
+        let line = log
+            .lines()
+            .find(|line| line.contains("settle time"))
+            .unwrap_or_else(|| panic!("{log}"));
+        assert!(line.starts_with("WARN"), "{line}");
+        assert!(line.contains("acme.json"), "{line}");
+        assert!(line.contains("5000"), "{line}");
+    }
+
+    #[test]
     fn the_shipped_directory_loads_six_profiles() {
         let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config");
         let (profiles, log) = capture_log(|| Profiles::load(&config));
