@@ -36,7 +36,7 @@ context (`cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -
 
 - [ ] 5.1 Device check by a maintainer, on a Remote 3 and a Remote Two: install the archive of the pull request; it starts, is listed as `Android TV (Preview)` with the build version next to the Python driver, the log export shows its start lines; note the memory from the Remote's process list in the pull request.
 - [x] 5.2 `CHANGELOG.md`: an entry under "Unreleased" for the preview archive of the Rust driver.
-- [x] 5.3 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict` passes.
+- [x] 5.3 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; verify `npx @fission-ai/openspec@2.4.1 validate --changes --strict` passes.
 
 ## Workflow follow-up
 

@@ -312,7 +312,7 @@ device it ran on. Until then nothing in this change is verified on a device.
 
 - [x] 10.1 Feed every deviation found while implementing back into `design.md` and, where
   behaviour changed, into the spec deltas, in the same pull request. Verify
-  `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
+  `npx @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive` passes.
 
 ## Workflow follow-up
 

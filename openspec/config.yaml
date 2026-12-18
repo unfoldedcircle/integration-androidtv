@@ -107,3 +107,8 @@ operations:
     guidance:
       - Archive only after the implementing pull request has merged, and name the pull request
         in the archive summary.
+
+# The skills are installed per project and not tracked (`openspec init --scope project`, see
+# openspec/README.md). With this setting `openspec init` and `openspec update` keep that choice
+# and leave this file as it is.
+skillsScope: project

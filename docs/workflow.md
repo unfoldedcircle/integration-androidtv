@@ -99,7 +99,7 @@ mind is a _new_ ADR whose `Supersedes:` field names the old one.
 ## Tooling
 
 **Reading needs nothing** — it is all Markdown. **Authoring** needs Node 22.20+ and the OpenSpec
-CLI (`npx @fission-ai/openspec@2.3.0`). `openspec init --tools <tool> --scope project` installs the
+CLI (`npx @fission-ai/openspec@2.4.1`). `openspec init --tools <tool> --scope project` installs the
 skills for the AI coding tool you use: `/openspec-propose`, `/openspec-apply-change`,
 `/openspec-archive-change` and the `/openspec` router. The generated files are not tracked. See
 [openspec/README.md](../openspec/README.md).

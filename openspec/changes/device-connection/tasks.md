@@ -84,7 +84,7 @@ Google TV version and the Remote's firmware noted in the pull request. The log i
 
 - [x] 10.1 `CHANGELOG.md`: an entry under "Unreleased", "Added": the Rust preview connects to configured TVs while a Remote uses them, reconnects with one retry policy, finds a TV at a new address by its certificate and marks a TV whose pairing was removed; verify the entry follows Keep a Changelog.
 - [x] 10.2 Ask the SDK maintainers whether the SDK can expose the supervisor's retry policy as a type (design "What the SDK does not provide"), and record the issue link in `design.md`; verify the link is in the design. Filed as [integration-rust-sdk#169](https://github.com/unfoldedcircle/integration-rust-sdk/issues/169).
-- [ ] 10.3 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the results of phase 9 in the pull request; verify `npx @fission-ai/openspec@2.3.0 validate --changes --strict --no-interactive` passes.
+- [ ] 10.3 Feed every deviation found while implementing back into `design.md` and, where behaviour changed, into the spec delta, in the same pull request; record the results of phase 9 in the pull request; verify `npx @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive` passes.
 
 ## Workflow follow-up
 
