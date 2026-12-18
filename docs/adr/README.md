@@ -39,3 +39,4 @@ what is currently in force. See [docs/workflow.md](../workflow.md) and
 | [0007](0007-the-release-is-a-static-musl-executable-built-on-arm64.md) | The release is a static musl executable built natively on arm64 | Accepted |
 | [0008](0008-a-rebuilt-python-library-is-a-crate-that-tracks-its-parent.md) | A rebuilt Python library is a crate that tracks its parent | Accepted |
 | [0009](0009-the-device-task-sequences-the-key-presses-of-a-tv.md) | The device task sequences the key presses of a TV | Accepted |
+| [0010](0010-the-shield-service-is-an-optional-second-connection-in-its-own-crate.md) | The SHIELD's remote service is an optional second connection in its own crate | Accepted |
