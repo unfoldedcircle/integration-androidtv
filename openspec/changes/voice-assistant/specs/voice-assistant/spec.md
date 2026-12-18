@@ -99,30 +99,25 @@ connection, it SHALL send "service unavailable"; when starting fails for another
 
 ### Requirement: Audio in another format is refused
 
-A session's audio SHALL be one channel of signed 16-bit samples at 8000, 16000, 24000 or 48000
-Hz, the rates the TV takes; otherwise the driver SHALL send the Remote the error "invalid audio"
-and send nothing to the TV. When the Remote announces another format before its audio than at
-the start, the driver SHALL end the voice session on the TV and send "invalid audio".
+A session's audio SHALL be the format the entity states: one channel of signed 16-bit samples at
+16000 Hz. For any other format the driver SHALL send the Remote the error "invalid audio" and send
+nothing to the TV. When the Remote announces another format before its audio than at the start,
+the driver SHALL end the voice session on the TV and send "invalid audio".
 
-#### Scenario: 44.1 kHz
+#### Scenario: 16 kHz
 
-- **WHEN** the Remote starts a session with 44100 Hz
+- **WHEN** the Remote starts a session with one channel at 16000 Hz, signed 16-bit, as the entity asks
+- **THEN** the session is not refused, and the TV is told 16000 Hz when the session begins
+
+#### Scenario: Another sample rate
+
+- **WHEN** the Remote starts a session with 8000 Hz
 - **THEN** nothing is sent to the TV and the Remote receives the error "invalid audio"
 
 #### Scenario: Stereo
 
 - **WHEN** the Remote starts a session with two channels at 16000 Hz
 - **THEN** nothing is sent to the TV and the Remote receives the error "invalid audio"
-
-#### Scenario: 16 kHz
-
-- **WHEN** the Remote announces one channel at 16000 Hz, signed 16-bit, as the entity asks
-- **THEN** the session is not refused, and the TV is told 16000 Hz when the session begins
-
-#### Scenario: 8 kHz
-
-- **WHEN** the Remote starts a session with one channel at 8000 Hz, signed 16-bit
-- **THEN** the TV is told 8000 Hz when the session begins, and the audio reaches it unchanged
 
 #### Scenario: Announced format differs
 
@@ -133,8 +128,8 @@ the start, the driver SHALL end the voice session on the TV and send "invalid au
 ### Requirement: The audio is passed to the TV
 
 The driver SHALL pass the audio of a session to the TV as it arrives, in the order received,
-unchanged and at the sample rate it told the TV. When the Remote ends the audio, the driver SHALL
-end the voice session on the TV and send the Remote the event "finished".
+unchanged and at 16000 Hz. When the Remote ends the audio, the driver SHALL end the voice session
+on the TV and send the Remote the event "finished".
 
 #### Scenario: Spoken search
 
@@ -152,9 +147,9 @@ end the voice session on the TV and send the Remote the event "finished".
 
 ### Requirement: Push-to-talk is used where the TV offers it
 
-When push-to-talk is enabled for the TV, the TV granted it on the connection and the session's
-sample rate is 8000 or 16000 Hz, the driver SHALL send "ready" at once and begin a push-to-talk
-session on the TV, without a key, when the first audio arrives. Otherwise it SHALL use the search
+When push-to-talk is enabled for the TV and the TV granted it on the connection, the driver SHALL
+send "ready" at once and begin a push-to-talk session on the TV, without a key, when the first
+audio arrives. Otherwise it SHALL use the search
 key. A session that ends without audio SHALL NOT reach the TV and SHALL end with "finished".
 
 #### Scenario: Push-to-talk
@@ -173,12 +168,6 @@ key. A session that ends without audio SHALL NOT reach the TV and SHALL end with
 
 - **GIVEN** a TV that offers push-to-talk, with push-to-talk disabled
 - **WHEN** the Remote sends `voice_start`
-- **THEN** the session uses the search key
-
-#### Scenario: A rate push-to-talk cannot take
-
-- **GIVEN** a TV with push-to-talk enabled and granted
-- **WHEN** the Remote starts a session at 24000 Hz
 - **THEN** the session uses the search key
 
 ### Requirement: A rejected push-to-talk session ends with an error

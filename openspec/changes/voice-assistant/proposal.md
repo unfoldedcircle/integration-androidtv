@@ -15,11 +15,10 @@ rules for M5 on 2026-12-18 (design, Context). This change plans them.
 
 - **A voice-assistant entity per TV with the option "voice"**, `voice_assistant.<identifier>`,
   as in the living spec; its state follows the media-player entity.
-- **16 kHz.** The entity asks the Remote for one channel, 16000 Hz, signed 16-bit. The audio of a
-  session goes to the TV unchanged and in the session's own format: a rate the TV takes (8000,
-  16000, 24000, 48000 Hz of the rates the Remote can send) is told to the TV when the session
-  begins; any other rate (11025, 22050, 44100), stereo or another sample format is answered with
-  the error "invalid audio". **No conversion.**
+- **16 kHz.** The entity asks the Remote for one channel, 16000 Hz, signed 16-bit. It is also the
+  Integration API's default, so a Remote sends it in every case. The driver takes exactly this
+  format and tells the TV 16000 Hz when the session begins; any other format is answered with the
+  error "invalid audio". **No conversion.**
 - **Audio as it arrives.** The audio is passed to the TV while the user speaks, in chunks of 200
   bytes, not collected and sent at the end as the Python driver did.
 - **Push-to-talk, a per-TV option, on by default.** Where the option is on and the TV offers
@@ -58,8 +57,8 @@ None.
 - `voice-assistant`: MODIFIED "The entity states the audio it takes" (16 kHz), "Starting a
   session opens the voice search on the TV" (ready after the TV asked), "A start that cannot be
   served is rejected" (waits up to 3 s for a connection), "A TV that does not get ready ends the
-  session with an error" (voice not granted), "Audio in another format is refused" (the rates
-  the TV takes), "The audio is passed to the TV" (as it arrives, in the session's rate); ADDED
+  session with an error" (voice not granted), "Audio in another format is refused" (only 16
+  kHz), "The audio is passed to the TV" (as it arrives); ADDED
   "Push-to-talk is used where the TV offers it", "A rejected push-to-talk session ends with an
   error", "The TV can end a session". The Purpose loses its preview sentence at the archive
   (a delta cannot change a Purpose; `tasks.md`, Workflow follow-up).

@@ -29,11 +29,11 @@ See proposal.md for why. Constraints:
 
 | # | Decision | Where |
 |---|---|---|
-| 1 | **16 kHz.** The entity asks for 1 channel, 16000 Hz, signed 16-bit. The audio goes to the TV unchanged in the session's own format: a rate the TV takes is told to the TV in "voice begin" (push-to-talk: only rates that divide 16000); any other rate, stereo or another sample format is answered "invalid audio". No conversion. | D1 |
+| 1 | **16 kHz.** The entity asks for 1 channel, 16000 Hz, signed 16-bit. The driver takes exactly this format and tells the TV 16000 Hz in "voice begin"; any other format is answered "invalid audio" (it does not arrive in practice: 16 kHz is also the API default). No conversion. | D1 |
 | 2 | **Push-to-talk is a per-TV option, on by default where the TV offers it.** Push-to-talk when the option is on and the TV offers `PTT_ASSISTANT`; otherwise the search key. It needs more device testing (it may open the Assistant rather than the plain voice search on some devices), hence the option. | D2, D10 |
 | 3 | **No preview flag for voice.** The setup text loses "Preview:" in all 15 languages; the living spec's Purpose loses its preview sentence. The driver itself stays "Android TV (Preview)" until M8. | D10 |
 | 4 | **Settle time 100 ms by default, optional per device profile.** The protocol crate's `START_SETTLE` and the `atv-probe --settle` default follow; ADR 0005 item 6 is amended in place in this change. | D11 |
-| 5 | **"Invalid audio"** for rates the TV does not take. | D1 |
+| 5 | **"Invalid audio"** for any other format; no other rate is passed on (2026-12-18, on review). | D1 |
 
 ### Current State Analysis
 
@@ -116,37 +116,33 @@ a voice start without a Remote session (from the TV).
 
 ## Decisions
 
-### D1 The audio format: 16 kHz asked, the session's own format passed on
+### D1 The audio format: 16 kHz, nothing else
 
-The entity states `AudioConfig::new(1, 16000, SampleFormat::I16)`. A session's format is
-`VoiceSession::audio()`; a pure function decides before anything is sent to the TV:
+The entity states `AudioConfig::new(1, 16000, SampleFormat::I16)`. It is also the Integration
+API's default, which a Remote sends when it cannot provide the entity's format, so a Remote sends
+16 kHz in every case. The driver takes exactly this format: a pure function checks
+`VoiceSession::audio()` before anything is sent to the TV; 1 channel, I16, 16000 Hz gives
+`RawConfig::new(16000, 200)`, any other format "invalid audio" with nothing sent to the TV. The
+check exists because the SDK passes on what a Remote announces; it is not expected to refuse a
+session in practice.
 
-| Session format | Result |
-|---|---|
-| 1 channel, I16, 8000, 16000, 24000 or 48000 Hz | accepted; the TV is told the rate in "voice begin" (`RawConfig::new(rate, 200)`) |
-| 11025, 22050 or 44100 Hz | "invalid audio", nothing sent to the TV |
-| 2 channels, or a sample format other than I16 | "invalid audio", nothing sent to the TV |
-
-12000 Hz, which the TV takes, is not an API rate. The audio is passed unchanged: no resampling, no
-mixing, no format change (decision 1). The chunk size is the crate's 200 bytes at every rate, the
-size tested on a device; at 48 kHz that is about 480 messages per second, which the device checks
-do not cover, since a Remote sends 16 kHz when asked (Risks). The driver always uses the raw mode;
-the legacy mode stays for `atv-probe`.
+The audio is passed unchanged: no resampling, no mixing, no format change (decision 1). The chunk
+is the crate's 200 bytes, the size tested on a device. 16000 Hz also meets push-to-talk's own
+limit (a rate that divides 16000). The driver always uses the raw mode; the legacy mode stays for
+`atv-probe`.
 
 *Alternatives:* 8 kHz as before (the Python driver; the TV's default without a format) — rejected,
-the Remote records 16 kHz anyway and the TV takes it; converting other rates — rejected by the
-maintainers (decision 1).
+the Remote records 16 kHz anyway and the TV takes it; passing on any rate the TV takes (8, 24, 48
+kHz) — rejected by the maintainers: the entity asks for 16 kHz and gets it, so other rates would
+add cases and tests for audio that never arrives; converting other rates — rejected (decision 1).
 
 ### D2 Push-to-talk or the search key, per session
 
 A pure function chooses the trigger of a session from the TV's option `push_to_talk`, whether the
-connection granted `PTT_ASSISTANT`, whether push-to-talk was rejected on this connection, and the
-session's rate:
+connection granted `PTT_ASSISTANT`, and whether push-to-talk was rejected on this connection:
 
-- option on, granted, not rejected, rate 8000 or 16000 → push-to-talk;
-- otherwise → `VoiceTrigger::Key(KEYCODE_SEARCH)`. A rate of 24000 or 48000 with push-to-talk on
-  uses the key for that session (the crate refuses push-to-talk at a rate that does not divide
-  16000), as do the sessions after a rejection.
+- option on, granted, not rejected → push-to-talk;
+- otherwise → `VoiceTrigger::Key(KEYCODE_SEARCH)`, as do the sessions after a rejection.
 
 **A rejected push-to-talk** (error code 8, `VoiceEvent::Rejected`) ends the session with "service
 unavailable" and a warning in the log that names the TV and suggests switching push-to-talk off;
@@ -343,7 +339,7 @@ Google TV Streamer and a TV with Android TV are device checks of this change (`t
 | Chunks waiting for the handler | 64 (SDK) | the SDK ends the session with "unexpected error" |
 | Requests waiting in the crate | 16 (shared with keys) | the handler waits; a stalled write ends the connection after 10 s |
 | Chunk to the TV | 200 bytes | — |
-| Rates | 8000, 16000, 24000, 48000 Hz; push-to-talk 8000, 16000 | "invalid audio"; the search key |
+| Audio format | 1 channel, 16000 Hz, I16 | "invalid audio" |
 | Settle time | 100 ms default; profile 0–2000 ms | the member is ignored, 100 ms |
 | Commands waiting per TV | 8 (M3a) | the start is "service unavailable" |
 
@@ -381,8 +377,6 @@ the setup are touched):
   session; the guard ends the old TV session before the task starts the new one (D5).
 - [The TV asks for a session nobody started (an app records)] → Declined by the crate; logged.
 - [The TV asks again while a session is open] → Ignored by the crate; logged.
-- [A Remote sends 48 kHz] → Accepted, 200-byte chunks at 480 per second; untested on a device;
-  the entity asks for 16 kHz, which a Remote sends when it cannot provide the request anyway.
 - [The voice start holds a key for up to 2 s] → The order a user expects (D4); bounded by the
   crate's 2 s.
 - [The task panics during a session] → M3a restarts the task; the session closes with it; the
@@ -422,7 +416,7 @@ implementation.
   code 8; the TV's end; the settle time of 100 ms and of a profile.
 - **The SDK's test client** with a fake TV: the entity and its `audio_cfg`; `ready` only after the
   TV asked; push-to-talk `ready` at once and nothing on the TV for a tap; "finished" after the
-  end and after the TV's end; INVALID_AUDIO for 44100 Hz and stereo without anything on the TV;
+  end and after the TV's end; INVALID_AUDIO for 8000 Hz and stereo without anything on the TV;
   SERVICE_UNAVAILABLE after 3 s without a connection and at once when voice is not granted;
   TIMEOUT after 2 s; a disconnect, a second start and the SDK's time limit end the TV's session.
 - **Device checks** (`tasks.md` V): Chromecast HD, NVIDIA SHIELD, Chromecast with Google TV or
@@ -438,5 +432,3 @@ default or a profile:
 - Whether 2 s is enough for the TV's request on SHIELD at the first press (D-VA-2, #133) once the
   settle time is kept (V.2).
 - Whether any device needs a settle time over 100 ms (V.3), then its profile gets `settle_ms`.
-- Whether the 200-byte chunk suits 8 kHz and 48 kHz on devices; not needed while Remotes send 16
-  kHz.
