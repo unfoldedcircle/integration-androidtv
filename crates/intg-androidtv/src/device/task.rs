@@ -8,19 +8,13 @@
 //! to the machine as a command. It decides nothing itself: connecting, the SDK's view and whether
 //! a step can be sent are the machine's; the order and timing of the steps are the sequencer's.
 //!
-//! Its inputs: the stored TV, the SDK's `wanted` and `woken`, the attempt, the reports, the voice
-//! events and the end of the session, the Google Cast attempt with the snapshots and the end of
-//! its session (design D2 of the change cast-media-info), the identifications and the search, the
-//! commands of the entities, the results of the steps, the replies nobody waits for, the guard of
-//! the open voice session, and the deadlines of the machine and the sequencer. It ends when the
-//! registry closes the stored TV's channel, when the SDK stops the device, or when the SDK cannot
-//! be told the connection any more.
-//!
-//! The task keeps the one open voice session of the connection (design D5 of the change
-//! voice-assistant): a voice start is a step like a key; its [`VoiceLink`] goes to the handler,
-//! and the task ends the TV's session when the link is dropped without being finished, before
-//! another start and before it closes the session on purpose. What the TV does about the session
-//! is reported to the link.
+//! Its inputs: the stored TV, `wanted` and `woken`, the attempt, the reports, voice events and end
+//! of the session, the Google Cast attempt, snapshots and end (design D2 of the change
+//! cast-media-info), the lookups, the commands, the results of the steps, abandoned replies, the
+//! guard of the open voice session, and the deadlines. It ends when the registry closes the stored
+//! TV's channel or the SDK stops. It keeps the open voice session (design D5 of the change
+//! voice-assistant) and ends it when its [`VoiceLink`] is dropped, before another start and before
+//! a close on purpose.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
