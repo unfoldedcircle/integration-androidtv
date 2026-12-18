@@ -677,10 +677,10 @@ mod tests {
     }
 
     #[test]
-    fn app_as_google_with_a_link_needs_a_package() {
-        let refused = app_args("https://www.youtube.com", &["--as-google"]).expect_err("refused");
+    fn app_full_with_a_link_needs_a_package() {
+        let refused = app_args("https://www.youtube.com", &["--full"]).expect_err("refused");
         assert!(refused.contains("needs --package"), "{refused}");
-        let plan = app_args("com.example.app", &["--as-google"]).expect("parses");
+        let plan = app_args("com.example.app", &["--full"]).expect("parses");
         assert_eq!(plan.launch.package.as_deref(), Some("com.example.app"));
         assert!(plan.launch.redirect_to_play_store && plan.launch.start_playback && plan.dpad_up);
     }

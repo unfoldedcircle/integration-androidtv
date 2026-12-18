@@ -513,7 +513,7 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
   on devices what they do before the driver uses them: `--package <pkg>`, `--play-store` (needs
   `--package`, a clap error otherwise), `--start-playback`, `--dpad-up` (a short `DPAD_UP` press
   right before the link; the settle time applies to the first message as before), and
-  `--as-google` for all of them as Google's own client sends them (the package is `<app>` itself
+  `--full` for all of them (the package is `<app>` itself
   when it is a package identifier; a link needs `--package`, refused otherwise). It prints the
   app before, every field of the request (`not sent` for one left out), then the app the TV
   reports and every change for `--wait <s>` (5 by default, 0 to 600) with the seconds since the
@@ -703,8 +703,8 @@ four fields in the maintainers' analysis of Android TV Remote Service 7.1: `app_
 else `INVALID_ARGUMENT`), `package_name` (2: open the link in this app; ignored when it is not
 installed), `redirect_to_play_store` (3: when that app is not installed, open its Play Store page
 instead; otherwise nothing happens) and `start_playback` (4: passed to the app as
-`android.intent.extra.START_PLAYBACK`). Google's own client always sends all four, both flags
-true, and presses `KEYCODE_DPAD_UP` right before the link. The crate sent only `app_link` (D9).
+`android.intent.extra.START_PLAYBACK`). A client may send all four, both flags true, after a
+`KEYCODE_DPAD_UP` press right before the link. The crate sent only `app_link` (D9).
 
 - **Additive:** `AppLaunch { link, package, redirect_to_play_store, start_playback }`, a plain
   struct with `AppLaunch::new(link)`, and `Request::LaunchAppWith(AppLaunch)` with

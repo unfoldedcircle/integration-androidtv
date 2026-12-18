@@ -374,8 +374,7 @@ set them, to find out what they do on a TV:
 - `--start-playback`: ask the app to start playing what the link names.
 - `--dpad-up`: send a short `DPAD_UP` press right before the link, for example to wake the TV or
   dismiss the screensaver.
-- `--as-google`: all of the above, as Google's own remote app sends it: the package is the app
-  itself when you give a package identifier (a link needs `--package`), both flags set, the
+- `--full`: all of the above: the package is the app itself when you give a package identifier (a link needs `--package`), both flags set, the
   `DPAD_UP` press first.
 - `--wait <s>`: how long to print the app the TV reports, 5 s by default, 0 to end at once.
 
@@ -385,7 +384,7 @@ atv-probe app 192.168.1.20 "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
 atv-probe app 192.168.1.20 "https://www.youtube.com/watch?v=aqz-KE-bpKQ" \
     --package com.google.android.youtube.tv --start-playback
 # an app by its identifier, as Google's remote app opens it
-atv-probe app 192.168.1.20 com.netflix.ninja --as-google
+atv-probe app 192.168.1.20 com.netflix.ninja --full
 # an app that is not installed: its Play Store page?
 atv-probe app 192.168.1.20 org.videolan.vlc --package org.videolan.vlc --play-store
 ```

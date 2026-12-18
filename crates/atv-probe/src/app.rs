@@ -37,13 +37,14 @@ pub(crate) struct Options {
     /// `android.intent.extra.START_PLAYBACK`).
     #[arg(long)]
     pub(crate) start_playback: bool,
-    /// Send a short DPAD_UP press right before the link, as Google's own client does.
+    /// Send a short DPAD_UP press right before the link, for example to wake the TV or dismiss
+    /// the screensaver.
     #[arg(long)]
     pub(crate) dpad_up: bool,
-    /// Send as Google's own client does: `--package` (the app itself when APP is a package
-    /// identifier; a link needs `--package`), `--play-store`, `--start-playback` and `--dpad-up`.
+    /// Every field set: `--package` (the app itself when APP is a package identifier; a link
+    /// needs `--package`), `--play-store`, `--start-playback` and `--dpad-up`.
     #[arg(long)]
-    pub(crate) as_google: bool,
+    pub(crate) full: bool,
     /// After sending, print the app the TV reports, and every change, for this many seconds (0
     /// to 600).
     #[arg(
@@ -71,7 +72,7 @@ impl Plan {
     ///
     /// # Errors
     ///
-    /// [`Error::Input`] for `--as-google` with a link and without `--package`.
+    /// [`Error::Input`] for `--full` with a link and without `--package`.
     pub(crate) fn new(app: &str, options: &Options) -> Result<Self, Error> {
         let mut plan = Self {
             launch: AppLaunch {
@@ -83,11 +84,11 @@ impl Plan {
             dpad_up: options.dpad_up,
             wait: Duration::from_secs(options.wait),
         };
-        if options.as_google {
+        if options.full {
             if plan.launch.package.is_none() {
                 if is_link(app) {
                     return Err(Error::Input(format!(
-                        "--as-google with the link {app:?} needs --package: the app to open it in"
+                        "--full with the link {app:?} needs --package: the app to open it in"
                     )));
                 }
                 plan.launch.package = Some(app.to_owned());
@@ -224,7 +225,7 @@ mod tests {
             play_store: false,
             start_playback: false,
             dpad_up: false,
-            as_google: false,
+            full: false,
             wait: 0,
         }
     }
@@ -264,11 +265,11 @@ mod tests {
     }
 
     #[test]
-    fn as_google_takes_the_package_identifier_as_the_package() {
+    fn full_takes_the_package_identifier_as_the_package() {
         let plan = Plan::new(
             YOUTUBE,
             &Options {
-                as_google: true,
+                full: true,
                 ..options()
             },
         )
@@ -288,11 +289,11 @@ mod tests {
     }
 
     #[test]
-    fn as_google_with_a_link_needs_a_package() {
+    fn full_with_a_link_needs_a_package() {
         let refused = Plan::new(
             VIDEO,
             &Options {
-                as_google: true,
+                full: true,
                 ..options()
             },
         )
@@ -301,7 +302,7 @@ mod tests {
         let plan = Plan::new(
             VIDEO,
             &Options {
-                as_google: true,
+                full: true,
                 package: Some(YOUTUBE.into()),
                 ..options()
             },
@@ -374,13 +375,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn as_google_sends_the_d_pad_up_then_the_full_request_and_prints_the_app() {
+    async fn full_sends_the_d_pad_up_then_the_full_request_and_prints_the_app() {
         let tv = SimulatedTv::start(TvConfig::default()).await;
         tv.set_app("com.google.android.apps.tv.launcherx");
         let plan = Plan::new(
             YOUTUBE,
             &Options {
-                as_google: true,
+                full: true,
                 wait: 2,
                 ..options()
             },
