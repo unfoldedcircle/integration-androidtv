@@ -5,6 +5,7 @@
 | **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-16                                                                          |
+| **Amended**    | 2026-12-18: items 4 to 6, after the maintainers' analysis of remote service 7.1 and the device results of a Chromecast HD (change `protocol-crate`, design D5, D6) |
 | **Deciders**   | integration-androidtv maintainers                                                   |
 | **Related**    | ADR 0002 (item 2), ADR 0003, ADR 0004; [migration plan](../specs/rust-migration/PLAN.md) Q7, spike S1, change M2; baseline `androidtv-remote-protocol`, dispositions D-RP-1 to D-RP-8 |
 
@@ -60,18 +61,24 @@ production-ready and testable without I/O.
 4. **The protocol definitions are taken over, not written.**
    - `polo.proto` is from the Android Open Source Project; `remotemessage.proto` came to
      `androidtvremote2` 0.3.3 (Apache-2.0) via `louis49/androidtv-remote`.
-   - Both are kept unchanged, with their origin in a NOTICE.
+   - `polo.proto` is kept unchanged. `remotemessage.proto` is changed only where the
+     maintainers' analysis of Android TV Remote Service 7.1 corrects it (the audio format of
+     "voice begin", field 31, the error code, the TV's voice codecs); each change is listed in the
+     NOTICE next to the origin of both files.
    - The Rust types are generated with `prost-build` 0.14 through `protox` and committed. `prost`
      0.14 is the protobuf crate of the SDK's model crate `uc_api`, so the tree has one protobuf
      stack.
-5. **`androidtvremote2` is the reference.** Its tests are ported to the crate in M2, next to the
-   tests against the simulated TV. A behaviour of a real TV that deviates is recorded with the
-   device it was seen on.
+5. **`androidtvremote2` is the reference,** next to the maintainers' analysis of remote service
+   7.1. Its tests are ported to the crate in M2, next to the tests against the simulated TV.
+   Where the analysis or a real TV shows otherwise, the crate follows them; the difference is
+   listed in `PARENT.md` (ADR 0008), and a behaviour of a real TV with the device it was seen on.
 6. **Bounds are stated in the crate:**
    - frames of at most 256 KiB (the largest real message is a voice chunk of about 20 KiB);
    - 10 seconds per pairing step and for connecting;
    - 16 seconds without traffic before a session counts as lost;
-   - voice chunks of at most 20,480 bytes.
+   - voice chunks of at most 20,480 bytes (200 bytes of raw audio by default);
+   - a settle time after "remote start" before the session is ready, 200 ms by default and
+     chosen by the caller: a Chromecast HD ignores a key sent at once.
 
    The crate returns typed errors that tell a rejected identity from a failed connection, and
    never logs a code, a secret or a key.

@@ -17,10 +17,12 @@ use androidtv_remote::proto::polo::{
 use androidtv_remote::proto::remote::{
     RemoteAppInfo, RemoteConfigure, RemoteDeviceInfo, RemoteImeKeyInject, RemoteMessage,
     RemotePingRequest, RemoteSetActive, RemoteSetVolumeLevel, RemoteStart, RemoteVoiceBegin,
+    RemoteVoicePayload,
 };
-use androidtv_remote::session::{Features, Options, Session, Volume};
+use androidtv_remote::session::{Features, Options, Session, VoiceConfig, VoiceStart, Volume};
 use androidtv_remote::{DeviceCertificate, Error, ErrorKind, Identity};
 use fake_tv::{FakeTv, TV_FEATURES, Wire};
+use prost::Message;
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
 
@@ -131,6 +133,7 @@ fn configure(features: i32) -> RemoteMessage {
                 app_version: "9.9".to_owned(),
                 ..Default::default()
             }),
+            ..Default::default()
         }),
         ..Default::default()
     }
@@ -807,8 +810,12 @@ async fn a_tv_that_stops_reading_ends_the_session_after_the_write_limit() {
     let tv = FakeTv::start_with_small_buffers().await;
     let identity = test_identity();
     let (mut wire, session) = voice_session(&tv, &identity).await;
-    // Open a voice session, then stop reading.
-    let start = session.start_voice(Duration::from_secs(2));
+    // Open a voice session, then stop reading. In the legacy mode, whose messages of 20 KB fill
+    // the socket buffers within moments; 200-byte messages take longer than the pause below.
+    let start = session.start_voice_with(VoiceStart {
+        config: VoiceConfig::Legacy,
+        ..VoiceStart::default()
+    });
     let serve = async {
         wire.next().await.expect("search key").expect("valid");
         wire.send(RemoteMessage {
@@ -876,14 +883,13 @@ async fn voice_round_trip_through_the_facade() {
         assert_eq!(id.expect("starts"), session_id);
         if session_id == 1 {
             session
-                .send_voice(1, bytes::Bytes::from(vec![b'a'; 8192]))
+                .send_voice(1, bytes::Bytes::from(vec![b'a'; 400]))
                 .await
                 .expect("audio");
-            let payload = wire.next().await.expect("payload").expect("valid");
-            assert_eq!(
-                payload.remote_voice_payload.map(|p| p.samples.len()),
-                Some(8192)
-            );
+            for _ in 0..2 {
+                let payload = wire.next().await.expect("payload").expect("valid");
+                assert_eq!(payload.remote_voice_payload, Some(vec![b'a'; 200]));
+            }
             session.end_voice(1).await.expect("ends");
             let end = wire.next().await.expect("voice end").expect("valid");
             assert_eq!(end.remote_voice_end.map(|e| e.session_id), Some(1));
@@ -1049,6 +1055,44 @@ async fn a_key_sent_through_a_clone_arrives_while_the_owner_waits_for_the_end() 
             .await
             .expect("the session ends after the TV closed it");
     assert_eq!(reason.kind(), ErrorKind::Lost, "{reason:?}");
+}
+
+#[tokio::test]
+async fn close_lets_the_tv_read_the_last_key_and_ends_the_connection_cleanly() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (mut wire, session) = plain_session(&tv, &identity).await;
+    session
+        .key("HOME".parse::<KeyCode>().expect("key"), Direction::Short)
+        .await
+        .expect("sent");
+    let tv_side = async {
+        // Something the client has not read when it closes.
+        wire.send(RemoteMessage {
+            remote_set_volume_level: Some(RemoteSetVolumeLevel {
+                volume_level: 3,
+                volume_max: 10,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("send");
+        let key = wire
+            .next()
+            .await
+            .expect("message")
+            .expect("valid")
+            .remote_key_inject
+            .expect("key press");
+        assert_eq!(key.key_code, 3);
+        // The TLS close message: the end of the stream, not an error.
+        assert!(wire.next().await.is_none(), "a clean end");
+        drop(wire);
+    };
+    tokio::time::timeout(TIMEOUT, async { tokio::join!(session.close(), tv_side) })
+        .await
+        .expect("the session closes");
 }
 
 #[tokio::test]
@@ -1232,56 +1276,112 @@ async fn the_log_holds_no_code_no_secret_no_key_and_no_audio() {
     );
 }
 
-/// The voice transport as `atv-probe voice` uses it: the search key, "voice begin", the payloads
-/// in the sizes of the spec scenario "50000 bytes", and "voice end", in that order.
+/// Plays the TV's side of a voice start: takes the search key, asks for session `id` and returns
+/// the client's "voice begin".
+async fn serve_voice_start(wire: &mut Wire<RemoteMessage>, id: i32) -> RemoteVoiceBegin {
+    let search = wire.next().await.expect("search key").expect("valid");
+    assert_eq!(
+        search.remote_key_inject.map(|k| k.key_code),
+        Some(KeyCode::from(androidtv_remote::proto::remote::RemoteKeyCode::KeycodeSearch).value())
+    );
+    wire.send(RemoteMessage {
+        remote_voice_begin: Some(RemoteVoiceBegin {
+            session_id: id,
+            package_name: vec!["com.google.android.katniss".to_owned()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .await
+    .expect("send");
+    let answer = wire.next().await.expect("voice begin").expect("valid");
+    answer.remote_voice_begin.expect("voice begin")
+}
+
+/// Reads "voice payload" messages up to "voice end" for `id`; returns their bodies.
+async fn payloads_until_the_end(wire: &mut Wire<RemoteMessage>, id: i32) -> Vec<Vec<u8>> {
+    let mut bodies = Vec::new();
+    loop {
+        let msg = wire.next().await.expect("message").expect("valid");
+        if let Some(body) = msg.remote_voice_payload {
+            bodies.push(body);
+        } else {
+            assert_eq!(
+                msg.remote_voice_end.map(|e| e.session_id),
+                Some(id),
+                "voice end follows the audio"
+            );
+            return bodies;
+        }
+    }
+}
+
+/// The voice transport as `atv-probe voice` uses it by default: the search key, "voice begin"
+/// with 16 kHz, mono and 16-bit, the raw audio in chunks of 200 bytes, and "voice end", in that
+/// order.
 #[tokio::test]
 async fn a_voice_search_reaches_the_tv_in_order_and_in_pieces() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
     let (mut wire, session) = voice_session(&tv, &identity).await;
     let start = session.start_voice(Duration::from_secs(1));
-    let serve = async {
-        let search = wire.next().await.expect("search key").expect("valid");
-        assert_eq!(
-            search.remote_key_inject.map(|k| k.key_code),
-            Some(
-                KeyCode::from(androidtv_remote::proto::remote::RemoteKeyCode::KeycodeSearch)
-                    .value()
-            )
-        );
-        wire.send(RemoteMessage {
-            remote_voice_begin: Some(RemoteVoiceBegin {
-                session_id: 5,
-                ..Default::default()
-            }),
-            ..Default::default()
-        })
-        .await
-        .expect("send");
-        let answer = wire.next().await.expect("voice begin").expect("valid");
-        assert_eq!(answer.remote_voice_begin.map(|b| b.session_id), Some(5));
-    };
-    let (id, ()) = tokio::join!(start, serve);
+    let (id, begin) = tokio::join!(start, serve_voice_start(&mut wire, 5));
     let id = id.expect("starts");
+    assert_eq!(
+        (
+            begin.session_id,
+            begin.sample_rate,
+            begin.channel_config,
+            begin.audio_format
+        ),
+        (5, 16_000, 16, 2)
+    );
+    let audio: Vec<u8> = (0..50_001u32).map(|i| (i % 251) as u8).collect();
+    session
+        .send_voice(id, bytes::Bytes::from(audio.clone()))
+        .await
+        .expect("audio");
+    session.end_voice(id).await.expect("ends");
+    let bodies = payloads_until_the_end(&mut wire, 5).await;
+    assert_eq!(bodies.len(), 250);
+    assert!(bodies.iter().all(|b| b.len() == 200));
+    // The last byte would be half a sample: it is not sent.
+    assert_eq!(bodies.concat(), audio[..50_000]);
+}
+
+/// The same in the legacy mode: no audio configuration, and the payloads in the sizes of the
+/// former spec scenario "50000 bytes", wrapped with the session identifier.
+#[tokio::test]
+async fn a_legacy_voice_search_is_sent_as_androidtvremote2_sends_it() {
+    let tv = FakeTv::start().await;
+    let identity = test_identity();
+    let (mut wire, session) = voice_session(&tv, &identity).await;
+    let start = session.start_voice_with(VoiceStart {
+        config: VoiceConfig::Legacy,
+        ..VoiceStart::default()
+    });
+    let (id, begin) = tokio::join!(start, serve_voice_start(&mut wire, 5));
+    let id = id.expect("starts");
+    assert_eq!(
+        begin,
+        RemoteVoiceBegin {
+            session_id: 5,
+            ..Default::default()
+        }
+    );
     session
         .send_voice(id, bytes::Bytes::from(vec![0x11; 50_000]))
         .await
         .expect("audio");
     session.end_voice(id).await.expect("ends");
-    let mut sizes = Vec::new();
-    loop {
-        let msg = wire.next().await.expect("message").expect("valid");
-        if let Some(payload) = msg.remote_voice_payload {
+    let sizes: Vec<usize> = payloads_until_the_end(&mut wire, 5)
+        .await
+        .iter()
+        .map(|body| {
+            let payload = RemoteVoicePayload::decode(body.as_slice()).expect("a wrapper");
             assert_eq!(payload.session_id, 5);
-            sizes.push(payload.samples.len());
-        } else {
-            assert_eq!(
-                msg.remote_voice_end.map(|e| e.session_id),
-                Some(5),
-                "voice end follows the audio"
-            );
-            break;
-        }
-    }
+            payload.samples.len()
+        })
+        .collect();
     assert_eq!(sizes, vec![20_480, 20_480, 9_040]);
 }

@@ -39,22 +39,35 @@ pub struct RemoteVoiceEnd {
     #[prost(int32, tag = "1")]
     pub session_id: i32,
 }
+/// Not a message the TV knows: androidtvremote2 sends it in field 31, and the TV plays all of its
+/// bytes, the header included, as audio. Kept to reproduce androidtvremote2 for comparison.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoteVoicePayload {
     #[prost(int32, tag = "1")]
     pub session_id: i32,
-    /// Audio configuration in RemoteVoiceBegin is unknown.
     /// Default audio sample payload is a sequence of 16-bit PCM, 8 kHz, mono samples, split into 20 KB messages.
     #[prost(bytes = "vec", tag = "2")]
     pub samples: ::prost::alloc::vec::Vec<u8>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoteVoiceBegin {
+    /// From the TV: the session it asks for. From the client: that session, or a negative one of
+    /// its own for push-to-talk.
     #[prost(int32, tag = "1")]
     pub session_id: i32,
-    /// Package name is sent from the Android device as a response to sending KEYCODE_SEARCH and not required when sending audio.
-    #[prost(string, tag = "2")]
-    pub package_name: ::prost::alloc::string::String,
+    /// From the TV only: the packages of the app that records.
+    #[prost(string, repeated, tag = "2")]
+    pub package_name: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// From the client only: the audio configuration. Unset means 8000 Hz, mono, 16-bit.
+    /// 48000 must be a multiple of the rate, 16000 for push-to-talk. Never 44100 or 32000.
+    #[prost(int32, tag = "10")]
+    pub sample_rate: i32,
+    /// Android's AudioFormat.CHANNEL_IN_MONO (16); any other value is rejected.
+    #[prost(int32, tag = "11")]
+    pub channel_config: i32,
+    /// Android's AudioFormat.ENCODING_PCM_16BIT (2); any other value is rejected.
+    #[prost(int32, tag = "12")]
+    pub audio_format: i32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoteTextFieldStatus {
@@ -174,11 +187,14 @@ pub struct RemoteConfigure {
     pub code1: i32,
     #[prost(message, optional, tag = "2")]
     pub device_info: ::core::option::Option<RemoteDeviceInfo>,
+    /// From the TV only: the codecs it accepts besides PCM.
+    #[prost(enumeration = "RemoteVoiceCodec", repeated, tag = "3")]
+    pub supported_voice_codecs: ::prost::alloc::vec::Vec<i32>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RemoteError {
-    #[prost(bool, tag = "1")]
-    pub value: bool,
+    #[prost(enumeration = "RemoteErrorCode", tag = "1")]
+    pub code: i32,
     #[prost(message, optional, boxed, tag = "2")]
     pub message: ::core::option::Option<::prost::alloc::boxed::Box<RemoteMessage>>,
 }
@@ -204,8 +220,10 @@ pub struct RemoteMessage {
     pub remote_ime_show_request: ::core::option::Option<RemoteImeShowRequest>,
     #[prost(message, optional, tag = "30")]
     pub remote_voice_begin: ::core::option::Option<RemoteVoiceBegin>,
-    #[prost(message, optional, tag = "31")]
-    pub remote_voice_payload: ::core::option::Option<RemoteVoicePayload>,
+    /// From the client: raw audio, 16-bit little-endian PCM, mono. From the TV: an encoded
+    /// RemoteVoiceEnd, the TV stopped listening.
+    #[prost(bytes = "vec", optional, tag = "31")]
+    pub remote_voice_payload: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
     #[prost(message, optional, tag = "32")]
     pub remote_voice_end: ::core::option::Option<RemoteVoiceEnd>,
     #[prost(message, optional, tag = "40")]
@@ -226,6 +244,32 @@ pub struct RemoteMessage {
     pub remote_app_link_launch_request: ::core::option::Option<
         RemoteAppLinkLaunchRequest,
     >,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum RemoteVoiceCodec {
+    None = 0,
+    Lc3 = 1,
+}
+impl RemoteVoiceCodec {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::None => "NONE",
+            Self::Lc3 => "LC3",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "NONE" => Some(Self::None),
+            "LC3" => Some(Self::Lc3),
+            _ => None,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -1632,6 +1676,55 @@ impl RemoteDirection {
             "START_LONG" => Some(Self::StartLong),
             "END_LONG" => Some(Self::EndLong),
             "SHORT" => Some(Self::Short),
+            _ => None,
+        }
+    }
+}
+/// The TV closes the connection after every error except VOICE_SESSION_REJECTED.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum RemoteErrorCode {
+    Unspecified = 0,
+    AlreadyConfigured = 1,
+    NotReady = 2,
+    FeatureNotAvailable = 3,
+    FeatureNotRequested = 4,
+    UnknownClientMessage = 5,
+    GenericFailure = 6,
+    InvalidArgument = 7,
+    /// A push-to-talk session could not be started. The name is a guess.
+    VoiceSessionRejected = 8,
+}
+impl RemoteErrorCode {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "UNSPECIFIED",
+            Self::AlreadyConfigured => "ALREADY_CONFIGURED",
+            Self::NotReady => "NOT_READY",
+            Self::FeatureNotAvailable => "FEATURE_NOT_AVAILABLE",
+            Self::FeatureNotRequested => "FEATURE_NOT_REQUESTED",
+            Self::UnknownClientMessage => "UNKNOWN_CLIENT_MESSAGE",
+            Self::GenericFailure => "GENERIC_FAILURE",
+            Self::InvalidArgument => "INVALID_ARGUMENT",
+            Self::VoiceSessionRejected => "VOICE_SESSION_REJECTED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "UNSPECIFIED" => Some(Self::Unspecified),
+            "ALREADY_CONFIGURED" => Some(Self::AlreadyConfigured),
+            "NOT_READY" => Some(Self::NotReady),
+            "FEATURE_NOT_AVAILABLE" => Some(Self::FeatureNotAvailable),
+            "FEATURE_NOT_REQUESTED" => Some(Self::FeatureNotRequested),
+            "UNKNOWN_CLIENT_MESSAGE" => Some(Self::UnknownClientMessage),
+            "GENERIC_FAILURE" => Some(Self::GenericFailure),
+            "INVALID_ARGUMENT" => Some(Self::InvalidArgument),
+            "VOICE_SESSION_REJECTED" => Some(Self::VoiceSessionRejected),
             _ => None,
         }
     }

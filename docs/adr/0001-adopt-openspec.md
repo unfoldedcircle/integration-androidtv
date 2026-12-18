@@ -5,6 +5,7 @@
 | **Status**     | Accepted                                                                           |
 | **Supersedes** | — (none; replaces the `docs/specs/NNN` convention, which was not an ADR)           |
 | **Date**       | 2026-12-15                                                                         |
+| **Amended**    | 2026-12-18: item 6, ADRs are amended in place until the first stable release        |
 | **Deciders**   | integration-androidtv maintainers                                                  |
 | **Related**    | [docs/workflow.md](../workflow.md), [openspec/README.md](../../openspec/README.md) |
 
@@ -39,8 +40,10 @@ Adopt **OpenSpec** with the **`spec-driven-with-adr`** schema, set up as in inte
    Every command names it and a workflow checks that.
 5. **Project conventions are in `openspec/config.yaml`**, which the CLI injects into every
    artifact.
-6. **Durable decisions are ADRs** at `docs/adr/NNNN-kebab-title.md`, immutable once accepted. A
-   decision is revisited by a new ADR whose `Supersedes` field names the old one.
+6. **Durable decisions are ADRs** at `docs/adr/NNNN-kebab-title.md`. Until the first stable
+   release of the rewrite, an accepted ADR is amended in place, with an `Amended` row in its
+   header. After that release ADRs are immutable: a decision is revisited by a new ADR whose
+   `Supersedes` field names the old one.
 7. **`docs/specs/` is frozen.** Spec 001 stays as history; its invariants and failure modes are
    carried into the living `connection-lifecycle` spec. No new numbered specs are added.
 

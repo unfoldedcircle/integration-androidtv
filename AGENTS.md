@@ -34,7 +34,8 @@ The driver is being rewritten from Python to Rust
 
 - Dependencies with a license that is incompatible with shipping on the Remote (GPL and similar).
 - Forked libraries in the tree.
-- Edit an accepted ADR; supersede it with a new one instead.
+- Edit an accepted ADR after the first stable release of the rewrite; from then on supersede it
+  with a new one. Until that release an ADR is amended in place (docs/adr/README.md).
 - Session links or session IDs of a coding agent in commit messages, pull requests or comments.
   This is a public repository.
 - Secrets in logs: pairing PINs, private keys, certificates, values of setup fields.
@@ -54,7 +55,8 @@ Non-trivial work is planned as an **OpenSpec change** under
   coding around them.
 - **Do not archive a change in its implementation pull request.** Archiving happens after the
   merge: it merges the requirements into the living specs under `openspec/specs/`.
-- **Durable decisions** become new, immutable ADRs in [docs/adr/](docs/adr/README.md). Anything
+- **Durable decisions** become ADRs in [docs/adr/](docs/adr/README.md): amended in place until the
+  first stable release of the rewrite, immutable after it. Anything
   narrower belongs in the change's `design.md`.
 - **Authoring needs Node 22.20+** and the pinned CLI (`npx @fission-ai/openspec@2.3.0`). The
   OpenSpec skills for a coding agent are installed per developer

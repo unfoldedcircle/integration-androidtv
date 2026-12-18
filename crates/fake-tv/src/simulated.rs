@@ -13,10 +13,12 @@ use androidtv_remote::proto::polo::{
     ConfigurationAck, Options as PoloOptions, OuterMessage, PairingRequestAck, SecretAck,
 };
 use androidtv_remote::proto::remote::{
-    RemoteAppInfo, RemoteConfigure, RemoteDeviceInfo, RemoteImeKeyInject, RemoteMessage,
-    RemotePingRequest, RemoteSetActive, RemoteSetVolumeLevel, RemoteStart,
+    RemoteAppInfo, RemoteConfigure, RemoteDeviceInfo, RemoteError, RemoteErrorCode,
+    RemoteImeKeyInject, RemoteMessage, RemotePingRequest, RemoteSetActive, RemoteSetVolumeLevel,
+    RemoteStart, RemoteVoiceBegin, RemoteVoiceEnd,
 };
 use androidtv_remote::session::Volume;
+use prost::Message;
 use rustls::pki_types::CertificateDer;
 use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream};
@@ -58,11 +60,27 @@ pub struct TvConfig {
     pub is_on: bool,
     /// Whether the TV also offers Google Cast, on a port of its own ([`SimulatedTv::cast`]).
     pub cast: bool,
+    /// Voice codecs the TV lists besides PCM, as numbers of `RemoteVoiceCodec` (1 is LC3).
+    pub voice_codecs: Vec<i32>,
+    /// Key codes after which the TV asks for a voice session, while the client has voice
+    /// active.
+    pub voice_keys: Vec<i32>,
+    /// Whether a push-to-talk session starts. If not, the TV answers error 8 and keeps the
+    /// connection, as when its assistant cannot be started.
+    pub push_to_talk_starts: bool,
 }
+
+/// The package a [`SimulatedTv`] names as the app that records after a voice key.
+pub const ASSISTANT_PACKAGE: &str = "com.google.android.katniss";
+
+/// The package a [`SimulatedTv`] names for a voice session nobody asked for
+/// ([`SimulatedTv::request_voice`]).
+pub const RECORDER_PACKAGE: &str = "com.example.recorder";
 
 impl Default for TvConfig {
     /// A TV named [`DEFAULT_NAME`] with [`DEFAULT_MAC`], made by "Acme", every feature, on,
-    /// without Google Cast.
+    /// without Google Cast, without voice codecs besides PCM, asking for a voice session after
+    /// the search, assist and voice-assist keys, and starting push-to-talk.
     fn default() -> Self {
         Self {
             name: DEFAULT_NAME.to_owned(),
@@ -73,6 +91,10 @@ impl Default for TvConfig {
             features: TV_FEATURES,
             is_on: true,
             cast: false,
+            voice_codecs: Vec::new(),
+            // KEYCODE_SEARCH, KEYCODE_ASSIST, KEYCODE_VOICE_ASSIST.
+            voice_keys: vec![84, 219, 231],
+            push_to_talk_starts: true,
         }
     }
 }
@@ -84,6 +106,20 @@ pub struct KeyPress {
     pub key_code: i32,
     /// The direction of the protocol: short, start of a long press, end of a long press.
     pub direction: i32,
+}
+
+/// A "voice begin" of the client the TV accepted, as it was sent: 0 means not set (8000 Hz,
+/// mono, 16-bit by default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VoiceBegin {
+    /// The session: positive for one the TV asked for, negative for push-to-talk.
+    pub session_id: i32,
+    /// The sample rate.
+    pub sample_rate: i32,
+    /// The channel configuration (16 is mono).
+    pub channel_config: i32,
+    /// The audio format (2 is 16-bit PCM).
+    pub audio_format: i32,
 }
 
 /// What happened at the TV since it started.
@@ -107,6 +143,20 @@ pub struct Record {
     pub pairing_open: usize,
     /// Pairings that ended with the right secret: the client's certificate is paired.
     pub paired: usize,
+    /// Voice sessions the TV asked for, in order.
+    pub voice_requests: Vec<i32>,
+    /// The client's "voice begin" messages the TV accepted, in order.
+    pub voice_begins: Vec<VoiceBegin>,
+    /// The audio of the accepted voice sessions, as received: the bytes of field 31.
+    pub voice_audio: Vec<u8>,
+    /// The size of each "voice payload" message of an accepted session.
+    pub voice_chunks: Vec<usize>,
+    /// Sessions the client ended or declined with "voice end", in order.
+    pub voice_ends: Vec<i32>,
+    /// Sessions the TV ended itself with field 31, in order.
+    pub voice_ended_by_tv: Vec<i32>,
+    /// Error codes the TV sent, in order.
+    pub errors: Vec<i32>,
 }
 
 /// What the pairing port does with a pairing request.
@@ -148,6 +198,12 @@ struct Reported {
 struct Shared {
     config: TvConfig,
     close_after: Mutex<Option<Duration>>,
+    /// The TV ends a voice session this long after it began.
+    end_voice_after: Mutex<Option<Duration>>,
+    /// Every change ends the open voice sessions from the TV's side.
+    end_voice: watch::Sender<u64>,
+    /// Every change makes the TV ask each session for a voice session nobody started.
+    request_voice: watch::Sender<u64>,
     reported: watch::Sender<Reported>,
     /// Every change closes the sessions that are open.
     close: watch::Sender<u64>,
@@ -212,6 +268,9 @@ impl SimulatedTv {
             })
             .0,
             close_after: Mutex::new(None),
+            end_voice_after: Mutex::new(None),
+            end_voice: watch::channel(0).0,
+            request_voice: watch::channel(0).0,
             close: watch::channel(0).0,
             record,
             pairing: Mutex::new(Pairing {
@@ -338,6 +397,27 @@ impl SimulatedTv {
             .close_after
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = after;
+    }
+
+    /// The TV ends every voice session `after` it began, with field 31, as a TV that stopped
+    /// listening; `None` leaves them to the client.
+    pub fn end_voice_after(&self, after: Option<Duration>) {
+        *self
+            .shared
+            .end_voice_after
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = after;
+    }
+
+    /// The TV ends the voice sessions open now, with field 31.
+    pub fn end_voice(&self) {
+        self.shared.end_voice.send_modify(|n| *n += 1);
+    }
+
+    /// The TV asks every open session for a voice session nobody started, as when an app on the
+    /// TV begins recording.
+    pub fn request_voice(&self) {
+        self.shared.request_voice.send_modify(|n| *n += 1);
     }
 
     /// Closes the sessions open now, and the connections still starting, with a TLS close.
@@ -512,13 +592,16 @@ async fn serve_remote(
 ) {
     let mut wire = Wire::<RemoteMessage>::new(stream);
     let mut reported = shared.reported.subscribe();
+    let mut end_voice = shared.end_voice.subscribe();
+    let mut request_voice = shared.request_voice.subscribe();
     let started = tokio::select! {
         started = start_session(&mut wire, &shared, &mut reported) => started,
         _ = close.changed() => None,
     };
-    let Some((mut last, _open)) = started else {
+    let Some((mut last, _open, active)) = started else {
         return close_wire(wire).await;
     };
+    let mut voice = VoiceTv::new(active, &shared.config, shared.record.clone());
     let close_after = *shared
         .close_after
         .lock()
@@ -528,11 +611,22 @@ async fn serve_remote(
     let mut ping_value = 0;
 
     loop {
-        tokio::select! {
+        let end_voice_after = *shared
+            .end_voice_after
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let end_voice_at = voice.end_at(end_voice_after);
+        let reactions = tokio::select! {
             message = wire.next() => match message {
                 None | Some(Err(_)) => break,
-                Some(Ok(message)) => record(&shared, message),
+                Some(Ok(message)) => {
+                    record(&shared, &message);
+                    voice.on_message(message)
+                }
             },
+            _ = end_voice.changed() => voice.end(),
+            () = sleep_until(end_voice_at) => voice.end(),
+            _ = request_voice.changed() => voice.request(RECORDER_PACKAGE),
             changed = reported.changed() => {
                 if changed.is_err() {
                     break;
@@ -543,6 +637,7 @@ async fn serve_remote(
                 if sent.is_err() {
                     break;
                 }
+                Vec::new()
             },
             _ = close.changed() => break,
             () = sleep_until(close_at) => break,
@@ -552,25 +647,213 @@ async fn serve_remote(
                     remote_ping_request: Some(RemotePingRequest { val1: ping_value, val2: 0 }),
                     ..Default::default()
                 };
-                if wire.send(ping).await.is_err() {
-                    break;
-                }
+                vec![Reaction::Send(Box::new(ping))]
             },
+        };
+        for reaction in reactions {
+            let sent = match reaction {
+                Reaction::Send(message) => wire.send(*message).await,
+                Reaction::Close => break,
+            };
+            if sent.is_err() {
+                break;
+            }
+        }
+        if voice.closing {
+            break;
         }
     }
     close_wire(wire).await;
 }
 
+/// What the TV does in answer to a message.
+enum Reaction {
+    /// Sends a message.
+    Send(Box<RemoteMessage>),
+    /// Closes the connection, after the messages before.
+    Close,
+}
+
+/// The voice side of one session, as remote service 7.1 handles it after the maintainers'
+/// analysis (2026-12-17).
+struct VoiceTv {
+    /// The features the client activated.
+    active: i32,
+    /// The keys after which the TV asks for a session.
+    voice_keys: Vec<i32>,
+    /// Whether push-to-talk starts.
+    push_to_talk_starts: bool,
+    record: watch::Sender<Record>,
+    /// The last session identifier the TV gave out; they count up from 1.
+    last_id: i32,
+    /// The session the TV asked for and the client has not begun.
+    requested: Option<i32>,
+    /// The session the client began, and when.
+    current: Option<(i32, Instant)>,
+    /// The TV closes the connection after the reactions.
+    closing: bool,
+}
+
+/// Voice sessions.
+const VOICE: i32 = 1 << 3;
+/// Push-to-talk.
+const PTT_ASSISTANT: i32 = 1 << 4;
+/// Android's `AudioFormat.CHANNEL_IN_MONO`.
+const CHANNEL_IN_MONO: i32 = 16;
+/// Android's `AudioFormat.ENCODING_PCM_16BIT`.
+const ENCODING_PCM_16BIT: i32 = 2;
+
+impl VoiceTv {
+    fn new(active: i32, config: &TvConfig, record: watch::Sender<Record>) -> Self {
+        Self {
+            active,
+            voice_keys: config.voice_keys.clone(),
+            push_to_talk_starts: config.push_to_talk_starts,
+            record,
+            last_id: 0,
+            requested: None,
+            current: None,
+            closing: false,
+        }
+    }
+
+    /// When the TV ends the current session by itself, `after` it began.
+    fn end_at(&self, after: Option<Duration>) -> Option<Instant> {
+        self.current
+            .and_then(|(_, began)| after.map(|after| began + after))
+    }
+
+    fn on_message(&mut self, message: RemoteMessage) -> Vec<Reaction> {
+        if let Some(key) = &message.remote_key_inject {
+            if self.active & VOICE != 0 && self.voice_keys.contains(&key.key_code) {
+                return self.request(ASSISTANT_PACKAGE);
+            }
+        } else if let Some(begin) = &message.remote_voice_begin {
+            let begin = begin.clone();
+            return self.on_begin(begin, message);
+        } else if let Some(audio) = &message.remote_voice_payload {
+            // Audio without an accepted configuration is dropped.
+            if self.current.is_some() {
+                self.record.send_modify(|r| {
+                    r.voice_chunks.push(audio.len());
+                    r.voice_audio.extend_from_slice(audio);
+                });
+            }
+        } else if let Some(end) = message.remote_voice_end {
+            let id = end.session_id;
+            if id == 0 {
+                return self.error(RemoteErrorCode::InvalidArgument, message);
+            }
+            self.record.send_modify(|r| r.voice_ends.push(id));
+            if self.current.is_some_and(|(current, _)| current == id) {
+                self.current = None;
+            }
+            if self.requested == Some(id) {
+                self.requested = None;
+            }
+        }
+        Vec::new()
+    }
+
+    fn on_begin(&mut self, begin: RemoteVoiceBegin, message: RemoteMessage) -> Vec<Reaction> {
+        let id = begin.session_id;
+        let valid = self.active & VOICE != 0
+            && id != 0
+            && matches!(begin.channel_config, 0 | CHANNEL_IN_MONO)
+            && matches!(begin.audio_format, 0 | ENCODING_PCM_16BIT)
+            && (id > 0 || self.active & PTT_ASSISTANT != 0);
+        if !valid {
+            return self.error(RemoteErrorCode::InvalidArgument, message);
+        }
+        if id < 0 {
+            let rate = if begin.sample_rate == 0 {
+                8_000
+            } else {
+                begin.sample_rate
+            };
+            if !self.push_to_talk_starts || rate <= 0 || 16_000 % rate != 0 {
+                return self.error(RemoteErrorCode::VoiceSessionRejected, message);
+            }
+        } else if self.requested == Some(id) {
+            self.requested = None;
+        } else {
+            // Not the session the TV asked for: it answers with field 31 for that id.
+            return vec![Reaction::Send(Box::new(voice_end_from_tv(id)))];
+        }
+        self.current = Some((id, Instant::now()));
+        self.record.send_modify(|r| {
+            r.voice_begins.push(VoiceBegin {
+                session_id: id,
+                sample_rate: begin.sample_rate,
+                channel_config: begin.channel_config,
+                audio_format: begin.audio_format,
+            });
+        });
+        Vec::new()
+    }
+
+    /// Asks the client for a new voice session, for the recording app `package`.
+    fn request(&mut self, package: &str) -> Vec<Reaction> {
+        self.last_id += 1;
+        let id = self.last_id;
+        self.requested = Some(id);
+        self.record.send_modify(|r| r.voice_requests.push(id));
+        vec![Reaction::Send(Box::new(RemoteMessage {
+            remote_voice_begin: Some(RemoteVoiceBegin {
+                session_id: id,
+                package_name: vec![package.to_owned()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }))]
+    }
+
+    /// Ends the current session from the TV's side.
+    fn end(&mut self) -> Vec<Reaction> {
+        let Some((id, _)) = self.current.take() else {
+            return Vec::new();
+        };
+        self.record.send_modify(|r| r.voice_ended_by_tv.push(id));
+        vec![Reaction::Send(Box::new(voice_end_from_tv(id)))]
+    }
+
+    /// Reports `code` about `message`; every code but 8 closes the connection.
+    fn error(&mut self, code: RemoteErrorCode, message: RemoteMessage) -> Vec<Reaction> {
+        self.record.send_modify(|r| r.errors.push(code as i32));
+        let error = RemoteMessage {
+            remote_error: Some(Box::new(RemoteError {
+                code: code as i32,
+                message: Some(Box::new(message)),
+            })),
+            ..Default::default()
+        };
+        if code == RemoteErrorCode::VoiceSessionRejected {
+            vec![Reaction::Send(Box::new(error))]
+        } else {
+            self.closing = true;
+            vec![Reaction::Send(Box::new(error)), Reaction::Close]
+        }
+    }
+}
+
+/// The TV's field 31: it stopped listening to session `id`.
+fn voice_end_from_tv(id: i32) -> RemoteMessage {
+    RemoteMessage {
+        remote_voice_payload: Some(RemoteVoiceEnd { session_id: id }.encode_to_vec()),
+        ..Default::default()
+    }
+}
+
 /// Starts a session as a TV does: "configure" with the device information, "set active" with the
 /// features, each answered by the client, then "remote start" with the power state, the app and
 /// the volume. The session counts as started, and open, before "remote start" is sent, so the
-/// record shows it once the client is ready. Returns what was reported and the session's count,
-/// `None` if the client went away.
+/// record shows it once the client is ready. Returns what was reported, the session's count and
+/// the features the client activated, `None` if the client went away.
 async fn start_session(
     wire: &mut Wire<RemoteMessage>,
     shared: &Arc<Shared>,
     reported: &mut watch::Receiver<Reported>,
-) -> Option<(Reported, Open)> {
+) -> Option<(Reported, Open, i32)> {
     let config = &shared.config;
     let configure = RemoteMessage {
         remote_configure: Some(RemoteConfigure {
@@ -581,6 +864,7 @@ async fn start_session(
                 app_version: config.software_version.clone(),
                 ..Default::default()
             }),
+            supported_voice_codecs: config.voice_codecs.clone(),
         }),
         ..Default::default()
     };
@@ -593,7 +877,10 @@ async fn start_session(
         ..Default::default()
     };
     wire.send(set_active).await.ok()?;
-    wait_for_message(wire, |m| m.remote_set_active.is_some()).await?;
+    let active = wait_for_message(wire, |m| m.remote_set_active.is_some())
+        .await?
+        .remote_set_active
+        .map_or(0, |a| a.active);
 
     let now = reported.borrow_and_update().clone();
     let start = RemoteMessage {
@@ -608,7 +895,7 @@ async fn start_session(
         volume: None,
     };
     send_changes(wire, &nothing, &now).await.ok()?;
-    Some((now, open))
+    Some((now, open, active))
 }
 
 /// Reads until a message for which `wanted` holds; `None` if the client closed the connection or
@@ -670,8 +957,8 @@ async fn send_changes(
     Ok(())
 }
 
-/// Records a key press or an app link; everything else is taken without an answer.
-fn record(shared: &Shared, message: RemoteMessage) {
+/// Records a key press or an app link.
+fn record(shared: &Shared, message: &RemoteMessage) {
     if let Some(key) = message.remote_key_inject {
         shared.record.send_modify(|r| {
             r.keys.push(KeyPress {
@@ -680,10 +967,10 @@ fn record(shared: &Shared, message: RemoteMessage) {
             });
         });
     }
-    if let Some(link) = message.remote_app_link_launch_request {
+    if let Some(link) = &message.remote_app_link_launch_request {
         shared
             .record
-            .send_modify(|r| r.app_links.push(link.app_link));
+            .send_modify(|r| r.app_links.push(link.app_link.clone()));
     }
 }
 
@@ -870,5 +1157,112 @@ async fn sleep_until(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A TV side whose client activated `active`, and its record.
+    fn voice_tv(active: i32, config: &TvConfig) -> (VoiceTv, watch::Receiver<Record>) {
+        let (record, seen) = watch::channel(Record::default());
+        (VoiceTv::new(active, config, record), seen)
+    }
+
+    fn begin(session_id: i32, channel_config: i32, audio_format: i32) -> RemoteMessage {
+        RemoteMessage {
+            remote_voice_begin: Some(RemoteVoiceBegin {
+                session_id,
+                sample_rate: 16_000,
+                channel_config,
+                audio_format,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn search() -> RemoteMessage {
+        RemoteMessage {
+            remote_key_inject: Some(androidtv_remote::proto::remote::RemoteKeyInject {
+                key_code: 84,
+                direction: 3,
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// The error code of the reactions and whether the TV closes the connection.
+    fn error_of(reactions: &[Reaction]) -> Option<(i32, bool)> {
+        let code = reactions.iter().find_map(|r| match r {
+            Reaction::Send(msg) => msg.remote_error.as_ref().map(|e| e.code),
+            Reaction::Close => None,
+        })?;
+        Some((code, reactions.iter().any(|r| matches!(r, Reaction::Close))))
+    }
+
+    #[test]
+    fn an_invalid_channel_configuration_or_audio_format_is_an_invalid_argument_and_closes() {
+        let config = TvConfig::default();
+        for (channel, format) in [(12, 2), (16, 1), (1, 16)] {
+            let (mut tv, seen) = voice_tv(TV_FEATURES, &config);
+            tv.on_message(search());
+            let reactions = tv.on_message(begin(1, channel, format));
+            assert_eq!(error_of(&reactions), Some((7, true)), "{channel} {format}");
+            assert!(tv.closing);
+            assert!(seen.borrow().voice_begins.is_empty());
+        }
+        // Not set (0) is the default, mono and 16-bit.
+        let (mut tv, seen) = voice_tv(TV_FEATURES, &config);
+        tv.on_message(search());
+        assert!(tv.on_message(begin(1, 0, 0)).is_empty());
+        assert_eq!(seen.borrow().voice_begins.len(), 1);
+    }
+
+    #[test]
+    fn session_0_and_voice_without_the_feature_are_invalid_arguments() {
+        let config = TvConfig::default();
+        let (mut tv, _) = voice_tv(TV_FEATURES, &config);
+        assert_eq!(error_of(&tv.on_message(begin(0, 16, 2))), Some((7, true)));
+        let (mut tv, _) = voice_tv(TV_FEATURES & !VOICE, &config);
+        assert!(
+            tv.on_message(search()).is_empty(),
+            "no request without voice"
+        );
+        assert_eq!(error_of(&tv.on_message(begin(1, 16, 2))), Some((7, true)));
+    }
+
+    #[test]
+    fn a_begin_for_another_session_is_answered_with_its_end() {
+        let config = TvConfig::default();
+        let (mut tv, _) = voice_tv(TV_FEATURES, &config);
+        tv.on_message(search());
+        let reactions = tv.on_message(begin(5, 16, 2));
+        let [Reaction::Send(end)] = &reactions[..] else {
+            panic!("one message");
+        };
+        let body = end.remote_voice_payload.as_deref().expect("field 31");
+        assert_eq!(RemoteVoiceEnd::decode(body).map(|e| e.session_id), Ok(5));
+        assert!(!tv.closing);
+    }
+
+    #[test]
+    fn push_to_talk_starts_or_is_rejected_with_code_8_and_the_connection_stays() {
+        let config = TvConfig::default();
+        let (mut tv, seen) = voice_tv(TV_FEATURES, &config);
+        assert!(tv.on_message(begin(-1, 16, 2)).is_empty());
+        assert_eq!(seen.borrow().voice_begins[0].session_id, -1);
+        let refusing = TvConfig {
+            push_to_talk_starts: false,
+            ..TvConfig::default()
+        };
+        let (mut tv, seen) = voice_tv(TV_FEATURES, &refusing);
+        assert_eq!(error_of(&tv.on_message(begin(-1, 16, 2))), Some((8, false)));
+        assert!(!tv.closing);
+        assert_eq!(seen.borrow().errors, [8]);
+        // Without the feature it is an invalid argument.
+        let (mut tv, _) = voice_tv(TV_FEATURES & !PTT_ASSISTANT, &config);
+        assert_eq!(error_of(&tv.on_message(begin(-1, 16, 2))), Some((7, true)));
     }
 }

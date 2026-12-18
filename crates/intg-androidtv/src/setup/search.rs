@@ -204,7 +204,9 @@ impl PairingNetwork for SetupNetwork {
             let options = Options {
                 ime: false,
                 voice: true,
+                ptt: false,
                 timeout: CONNECT_TIMEOUT,
+                ..Options::default()
             };
             let session = Session::connect(&address, port, &identity.identity, options).await?;
             let info = session.info();

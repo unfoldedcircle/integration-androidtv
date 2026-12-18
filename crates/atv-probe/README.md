@@ -56,6 +56,22 @@ Add `-v` to see protocol details.
 prints how the TV refuses it, for example `TLS alert CertificateUnknown`. The driver treats such an
 alert as "pairing needed", so this line is especially useful in a report.
 
+### The first key after connecting
+
+The TV says "remote start" when the connection is set up, but a Chromecast HD ignores a key that
+arrives right then: keys sent 0 or 7 ms after it were lost, keys sent 50 ms or more after it
+arrived. So `connect`, `key`, `app` and `voice` wait 200 ms after "remote start" before the first
+message. `--settle <ms>` (0 to 5000) changes that wait:
+
+```shell
+atv-probe key 192.168.1.20 DPAD_RIGHT --settle 0      # as soon as the TV says "remote start"
+atv-probe key 192.168.1.20 DPAD_RIGHT --settle 50
+atv-probe key 192.168.1.20 DPAD_RIGHT --settle 1000
+```
+
+Please report the smallest value at which the key works every time (try each value three times),
+and whether 200 ms is not enough on your device: the driver waits the same 200 ms.
+
 ### Holding a key
 
 `key --hold <ms>` holds the key as one native long press of the protocol: it sends the start of
@@ -86,17 +102,84 @@ the make, model and Android version of the TV:
 
 ### A spoken search
 
-`voice` sends the audio of a WAV file to the TV as a voice search, the way the Remote's microphone
-does, and prints how long the TV took to begin the voice session. The file must be PCM, 16-bit,
-8 kHz, mono; another format is refused with a hint. To record or convert one:
+`voice` sends the audio of a WAV file to the TV as a voice search, the way a microphone would, and
+reports for each attempt what was sent and how the TV reacted. It is meant to find out what makes
+voice reliable on a device.
+
+By default it follows the maintainers' analysis of the TV's Android TV Remote Service 7.1
+(December 2026, not yet tested on a TV): the search key; when
+the TV asks for a voice session, "voice begin" with 16 kHz, mono and 16-bit set explicitly; then
+the raw audio in chunks of 200 bytes (6.25 ms), one chunk per 6.25 ms; then "voice end". The TV
+may end the session itself when it stops listening; the probe then stops sending.
+
+`--legacy` sends as androidtvremote2 and the Python driver do, for comparison: no audio format in
+"voice begin" (the TV assumes 8 kHz), the whole file at once, wrapped in messages of 8 to 20 KB.
+
+The file must be PCM with 16-bit samples, mono or stereo. Stereo is mixed to mono, and a sample
+rate that is an integer factor away from the chosen one is converted (8 or 48 kHz files work for
+16 kHz); 44.1 kHz, 22.05 kHz, 8-bit and compressed files are refused with a hint. To record or
+convert one:
 
 ```shell
-say -o search.wav --data-format=LEI16@8000 "YouTube"                    # macOS, spoken by the computer
-ffmpeg -i recording.m4a -ar 8000 -ac 1 -c:a pcm_s16le search.wav       # from a recording
-sox recording.wav -r 8000 -c 1 -b 16 -e signed-integer search.wav
+say -o search.wav --data-format=LEI16@16000 "YouTube"                   # macOS, spoken by the computer
+ffmpeg -i recording.m4a -ar 16000 -ac 1 -c:a pcm_s16le search.wav      # from a recording
+sox recording.wav -r 16000 -c 1 -b 16 -e signed-integer search.wav
 ```
 
-The TV needs to support voice (not every model does). The audio is not stored or logged.
+The TV needs to offer voice (not every model does). The audio is not stored or logged.
+
+| Option | Default | What it does |
+|---|---|---|
+| `--rate <Hz>` | 16000 | The sample rate the TV is told: 8000, 12000, 16000, 24000 or 48000. 44100 and 32000 are refused: they probably crash the TV's remote service. |
+| `--chunk <bytes>` | 200 | Audio bytes per message, even, 2 to 20480. |
+| `--pace realtime\|fast` | realtime | One chunk per its duration, as a microphone; or all at once. |
+| `--legacy` | | androidtvremote2's way, see above. Not with `--rate`, `--chunk`, `--pace`, `--tail`. |
+| `--voice-key search\|assist\|voice-assist` | search | The key that opens the assistant: `KEYCODE_SEARCH` (84), `KEYCODE_ASSIST` (219) or `KEYCODE_VOICE_ASSIST` (231). (Not `--key`: that is the identity's key file.) |
+| `--ptt` | | Push-to-talk instead of a key: the probe begins a session of its own (a negative id), without a key press. Only if the TV offers it (`push-to-talk offered` in the report; a TV offers it only while Google's assistant is its default). 8000 or 16000 Hz only. |
+| `--home` | | Press HOME and wait 2 s before each attempt, in case a voice search was left open. |
+| `--wait <ms>` | 2000 | How long the TV may take to ask for the session after the key. |
+| `--repeat <n>` | 1 | Attempts on one connection, with a summary at the end. |
+| `--pause <ms>` | 3000 | Pause between attempts. |
+| `--tail <ms>` | 0 | After the file, keep the microphone open: silence in real time for at most this long, or until the TV ends the session. 0 ends the session right after the file. |
+
+The report starts with what the TV offers, including `push-to-talk`, its `voice codecs` and the
+version of its remote service (`remote service`), then for each attempt, with the milliseconds
+since the attempt started:
+
+```text
+voice: 16000 Hz, raw, 200-byte chunks (6.25 ms), in real time; started by KEYCODE_SEARCH (84)
+attempt 1 of 3
+  [     0 ms] KEYCODE_SEARCH (84) sent
+  [   435 ms] voice session 1 began, 435 ms after the key
+  [   435 ms] session 1: the app recording is com.google.android.katniss
+  [  1690 ms] voice end sent, 1255 ms after the begin
+  [  1690 ms] sent about 101 message(s), 20064 bytes, 0.63 s of audio at 16000 Hz
+…
+summary of 3 attempt(s): 2 began, 1 did not; ended by the TV 1, by the client 1, push-to-talk rejected 0
+  begin after the key: 435 ms, -, 512 ms
+```
+
+Other lines say when the TV ended a session (`field 31`), asked for a session nobody started
+(the probe declines it), could not start push-to-talk (error 8), or reported an error by name, for
+example `INVALID_ARGUMENT (7) about voice_begin`.
+
+#### What to try, and what to report
+
+Run these in this order and note for each whether the TV showed and ran the search, and whether
+the spoken words were recognised:
+
+```shell
+atv-probe connect <host>                                        # push-to-talk offered? remote service version?
+atv-probe voice <host> search.wav --repeat 5 --pause 5000       # the new way
+atv-probe voice <host> search.wav --repeat 5 --pause 5000 --legacy   # the old way, to compare
+atv-probe voice <host> search.wav --repeat 5 --pause 5000 --home     # a search left open?
+atv-probe voice <host> search.wav --repeat 3 --tail 8000        # does the TV end the session itself?
+atv-probe voice <host> search.wav --ptt --repeat 3              # only if push-to-talk is offered
+```
+
+If the new way fails where the old one works, try `--rate 8000` (an older remote service may
+ignore the rate) and `--voice-key assist`. Please send the whole output of each run with the
+make, model and Android version of the TV, and what the TV showed.
 
 ### Google Cast
 
@@ -140,7 +223,7 @@ a device prints its own values.
 1. **TLS and the receiver status:** `atv-probe cast <host>`.
 
    ```text
-   atv-probe 0.4.0 — Google Cast report for 192.168.1.20
+   atv-probe 0.5.0 — Google Cast report for 192.168.1.20
    port 8009: TLS handshake ok
      protocol        TLSv1_3
      cipher suite    TLS13_AES_256_GCM_SHA384
@@ -199,7 +282,8 @@ a device prints its own values.
 ## What to report
 
 Please send the output of `tls` and `connect` (and of `cast` for a Google TV or a device with
-Chromecast built-in), with the make and model of the TV and its Android version. If a command fails, its error output is the interesting part.
+Chromecast built-in, and of the `voice` runs above for voice), with the make and model of the TV
+and its Android version. If a command fails, its error output is the interesting part.
 
 ## Optional: testing an identity of the Python driver
 

@@ -156,8 +156,18 @@ The Tokio pairing task reads the connection while the code is shown, so a TV tha
 
 - **Negotiation:** answers the configuration with the requested features that the TV supports
   and the device information of D-RP-4; answers "set active" with the same features; becomes
-  ready at "remote start". Connecting, the handshake and the negotiation share one 10 s
+  ready a settle time after "remote start" (`Options::settle`, by default `START_SETTLE`, 200 ms;
+  zero is ready at "remote start", as the parent is), and reports the power state of "remote
+  start" at once. A later "remote start" does not move it. Connecting, the handshake, the negotiation and the settle time share one 10 s
   deadline (ADR 0005).
+  - **Why the settle time (2026-12-18):** a Chromecast HD (remote service 7.1) ignored a key sent
+    at once or 7 ms after "remote start", also right after its first volume message, and took
+    every key sent 50 ms or more after it. The parent is ready at "remote start" and has the same
+    race; its users rarely send that early. The driver does, when a key press connects the TV, so
+    the core holds the ready report back rather than every caller waiting. 200 ms leaves a margin
+    over the 50 ms seen. It is the caller's setting, because other devices may need more:
+    `atv-probe --settle` measures it, and the driver can offer it per TV (like the long-press
+    duration) or take it from the device profile once a device needs it.
 - **Ready report:** device information, supported and active features, whether key presses and
   app links are missing (the parent logs this as an error; we report it and log a warning).
 - **Reports:** power from "remote start", the foreground app from the input-method message with
@@ -166,28 +176,71 @@ The Tokio pairing task reads the connection while the code is shown, so a TV tha
 - **Pings** are answered with the value of the request.
 - **Idle:** the deadline is 16 s after the last frame received or written; when it passes, the
   session ends as lost.
-- **Ignored:** unknown message types, unknown fields, undecodable bodies; a TV error report is
-  logged (its kind, not its content).
+- **Ignored:** unknown message types, unknown fields, undecodable bodies. A TV error report is
+  logged by its code and the kind of message it names, and reported as an event (D6).
 - **Requests:** a key with a direction; an app link (D9); the voice requests (D6). A request is
   answered once its messages are handed to the layer; the protocol has no acknowledgement.
 
 ### D6 The voice transport in the session core
 
-- **Start:** allowed only when the TV granted voice and no voice session is open or starting;
-  otherwise rejected with `VoiceBusy` or `VoiceNotGranted`, and nothing is sent. Sends
-  `KEYCODE_SEARCH` (short) and waits for "voice begin" until the caller's deadline. On "voice
-  begin" it answers "voice begin" for that session and returns the session identifier. When the
-  deadline passes, the start fails with a timeout and no session is left (parent
-  `test_start_voice_times_out_without_a_response`).
-- **Audio** for the open session is split into "voice payload" messages of at most 20,480 bytes;
-  a piece shorter than 8,192 bytes is filled with zero bytes to 8,192; empty audio sends nothing.
-  Audio for another session identifier is rejected.
-- **End** sends "voice end" for the open session and closes it; a second end does nothing.
-- **"Voice begin" without a start** is ignored (parent `test_unexpected_voice_begin_is_ignored`).
+Revised on 2026-12-18 after the maintainers' analysis of Android TV Remote Service 7.1
+(2026-12-17; nothing of it tested on a TV yet). The first version followed the parent; that way is
+kept as the **legacy mode** for comparison on devices. The changes to `remotemessage.proto` are
+listed in `proto/NOTICE.md`.
+
+- **Start with a key:** allowed only when the TV granted voice and no voice session is open or
+  starting; otherwise rejected with `VoiceBusy` or `VoiceNotGranted`, and nothing is sent. Sends
+  the key (short; `KEYCODE_SEARCH` by default, `KEYCODE_ASSIST` or `KEYCODE_VOICE_ASSIST` on
+  request) and waits until the caller's deadline for the TV to ask for a session ("voice begin"
+  from the TV). It answers with the client's "voice begin" for that session and returns the
+  session identifier. When the deadline passes, the start fails with a timeout and no session is
+  left (parent `test_start_voice_times_out_without_a_response`).
+- **The audio configuration** (`VoiceConfig`): **raw**, the default, sets the sample rate
+  (8000, 12000, 16000, 24000 or 48000 Hz, 16000 by default; 44100 and 32000 are refused because
+  they probably crash the service), mono (`channel_config` 16) and 16-bit (`audio_format` 2) in
+  the client's "voice begin", and sends the audio as raw bytes in field 31, in chunks of a fixed
+  even size (200 bytes, 6.25 ms at 16 kHz, by default; 2 to 20,480), without padding. Audio that
+  does not fill a chunk waits for more; at the end the rest is sent without an odd last byte.
+  **Legacy** sends no audio configuration (the TV assumes 8 kHz) and wraps each piece of audio in
+  a `RemoteVoicePayload` of 8,192 to 20,480 bytes of samples, as the parent does. The TV does not
+  know that wrapper: it plays the header as audio, which turns the speech into noise for odd
+  header lengths.
+- **Pacing** belongs to the caller: the crate sends every whole chunk at once. A microphone (the
+  Remote in M5) delivers in real time anyway; `atv-probe` paces a file itself.
+- **End** by the client sends the pending audio, then "voice end", and closes the session; a
+  second end does nothing.
+- **End by the TV:** field 31 from the TV is a "voice end" (it stopped listening, or did not
+  accept the session). The open session closes, pending audio is dropped, the caller gets the
+  event `EndedByTv`, and later audio for it is refused; no "voice end" is sent in reply.
+- **A session nobody started** (the TV asks while no start waits, for example because an app on
+  the TV records) is declined with "voice end" for it, as the analysis describes; the parent ignored
+  it (`test_unexpected_voice_begin_is_ignored`). A request while a session is open is reported
+  and not answered. A request for session 0 is not answered: the TV rejects 0.
+- **Push-to-talk:** with the feature `PTT_ASSISTANT` (16), asked for only on request and granted
+  only when the TV offers it, the client begins a session of its own with a negative identifier
+  (-1, -2, …) and without a key; the TV does not confirm it. The sample rate must divide 16000.
+  Error code 8 from the TV ends that session (event `Rejected`); the connection stays.
+- **Errors of the TV** are read as the code of `RemoteErrorCode`, not as a bool, logged by name
+  and reported as an event with the kind of message they name. The TV closes the connection after
+  every code but 8.
+- **What the TV offers** is reported with the ready information: the features (named, push-to-talk
+  included), the voice codecs of its configuration (field 3; LC3 is not used: there is no
+  encoder) and its service version (`device_info.app_version`).
 - **The end of the connection** ends the voice session; requests after it fail.
+- **Not sent:** ping requests (the TV answers them with an error and disconnects); features the TV
+  does not offer (the configuration asks for the intersection only).
 
 The time limit for the start is a parameter. Its default, 2 seconds, is the one the
-`voice-assistant` spec states; M5 may change it after the device test of D-VA-2.
+`voice-assistant` spec states; M5 may change it after the device test of D-VA-2. The events go to
+the receivers of `Session::events()` (a broadcast of 64; a receiver that falls behind loses the
+oldest), as they are not state.
+
+**One message type for both directions.** The TV's messages differ from the client's under some
+field numbers. For voice the shared `RemoteMessage` still expresses everything: field 30 is read
+as the TV's request (its `package_name` is repeated) and written as the client's begin (with the
+audio fields), and field 31 is `optional bytes`, written as raw audio and decoded as
+`RemoteVoiceEnd` when it comes from the TV. Splitting the message into a client and a server
+message is left for text input and volume, which need it more (Open Questions).
 
 ### D7 Errors are classified by what the owner of the connection does with them
 
@@ -349,7 +402,7 @@ their names.
 |---|---|---|
 | `test_base.py` | `test_single_message`, `test_multiple_messages_in_one_read`, `test_message_split_in_body`, `test_message_split_inside_length_varint`, `test_complete_message_followed_by_partial_varint`, `test_byte_by_byte_and_arbitrary_splits`, `test_one_byte_at_a_time`, `test_empty_data_is_ignored`, `test_corrupt_length_varint_closes_the_connection`, `test_send_message_writes_length_prefixed_bytes`, `test_round_trip_through_both_sides`; `test_send_message_can_suppress_debug_logging` as the log test of D11 | `test_connection_lost_sets_on_con_lost`, `test_send_message_without_transport_does_not_raise` (asyncio glue); `test_send_message_is_a_noop_when_closing` (deliberate difference: a send after the end is an error) |
 | `test_pairing.py` | all 13: `test_start_pairing_completes_the_handshake`, `test_finish_pairing_sends_the_secret`, `test_finish_pairing_handles_odd_hex_length_modulus_and_even_hex_exponent`, `test_duplicate_acks_do_not_raise`, `test_pairing_code_must_be_six_characters`, `test_pairing_code_must_be_hex`, `test_wrong_pairing_code_is_rejected_locally` (plus: the pairing stays open), `test_pairing_requires_a_connection`, `test_start_pairing_times_out`, `test_connection_lost_while_pairing`, `test_error_status_aborts_pairing`, `test_unhandled_message_aborts_pairing`, `test_undecodable_message_aborts_pairing` | — |
-| `test_remote.py` | negotiation: `test_configure_reports_device_info_and_negotiates_features`, `test_features_are_intersected_with_the_device`, `test_ime_can_be_disabled_by_the_client`, `test_missing_essential_feature_is_logged_as_an_error` (as a report), `test_unknown_feature_bits_do_not_break_negotiation`, `test_set_active_is_answered`; messages: `test_ping_is_answered_with_the_same_value`, `test_remote_start_updates_is_on_and_resolves_the_future`, `test_ime_key_inject_updates_current_app`, `test_volume_level_updates_volume_info`, `test_remote_error_is_logged_as_an_error`, `test_unhandled_message_is_logged_and_ignored`, `test_undecodable_message_does_not_raise`; commands: `test_send_key_command_accepts_ints_and_names`, `test_send_key_command_rejects_unknown_names` (key part), `test_send_launch_app_command`; voice: `test_start_voice_sends_search_then_voice_begin`, `test_start_voice_times_out_without_a_response`, `test_start_voice_requires_a_connection`, `test_start_voice_rejects_a_second_session`, `test_start_voice_rejects_a_concurrent_session`, `test_losing_the_connection_clears_the_voice_session`, `test_end_voice_sends_the_end_message`, `test_voice_chunks_are_split_and_padded`, `test_voice_chunk_payloads_carry_the_session_id`, `test_send_voice_chunk_requires_a_connection`, `test_unexpected_voice_begin_is_ignored`; idle: `test_idle_disconnect_task_is_replaced_on_activity` (as: activity moves the deadline), `test_idle_disconnect_closes_the_connection` | text input: `test_send_text_uses_the_focused_fields_counters`, `test_ime_show_request_updates_the_field_counter`, `test_ime_batch_edit_is_used_when_key_inject_has_no_counters`, `test_send_key_command_dispatches_the_text_prefix`, `test_send_text_builds_the_batch_edit`, `test_send_text_rejects_empty_text` (D-RP-6, deferred); `test_send_key_command_accepts_directions` and the direction part of `…rejects_unknown_names` (our API takes a typed direction); `test_connection_lost_cancels_the_idle_disconnect_task`, `test_close_cancels_the_idle_disconnect_task`, `test_no_new_idle_task_once_the_transport_is_closing` (asyncio task glue; our timer belongs to the task) |
+| `test_remote.py` | negotiation: `test_configure_reports_device_info_and_negotiates_features`, `test_features_are_intersected_with_the_device`, `test_ime_can_be_disabled_by_the_client`, `test_missing_essential_feature_is_logged_as_an_error` (as a report), `test_unknown_feature_bits_do_not_break_negotiation`, `test_set_active_is_answered`; messages: `test_ping_is_answered_with_the_same_value`, `test_remote_start_updates_is_on_and_resolves_the_future`, `test_ime_key_inject_updates_current_app`, `test_volume_level_updates_volume_info`, `test_remote_error_is_logged_as_an_error`, `test_unhandled_message_is_logged_and_ignored`, `test_undecodable_message_does_not_raise`; commands: `test_send_key_command_accepts_ints_and_names`, `test_send_key_command_rejects_unknown_names` (key part), `test_send_launch_app_command`; voice: `test_start_voice_sends_search_then_voice_begin`, `test_start_voice_times_out_without_a_response`, `test_start_voice_requires_a_connection`, `test_start_voice_rejects_a_second_session`, `test_start_voice_rejects_a_concurrent_session`, `test_losing_the_connection_clears_the_voice_session`, `test_end_voice_sends_the_end_message`, `test_voice_chunks_are_split_and_padded` and `test_voice_chunk_payloads_carry_the_session_id` (in the legacy mode since the revision of D6), `test_send_voice_chunk_requires_a_connection`; idle: `test_idle_disconnect_task_is_replaced_on_activity` (as: activity moves the deadline), `test_idle_disconnect_closes_the_connection` | text input: `test_send_text_uses_the_focused_fields_counters`, `test_ime_show_request_updates_the_field_counter`, `test_ime_batch_edit_is_used_when_key_inject_has_no_counters`, `test_send_key_command_dispatches_the_text_prefix`, `test_send_text_builds_the_batch_edit`, `test_send_text_rejects_empty_text` (D-RP-6, deferred); `test_send_key_command_accepts_directions` and the direction part of `…rejects_unknown_names` (our API takes a typed direction); `test_connection_lost_cancels_the_idle_disconnect_task`, `test_close_cancels_the_idle_disconnect_task`, `test_no_new_idle_task_once_the_transport_is_closing` (asyncio task glue; our timer belongs to the task); `test_unexpected_voice_begin_is_ignored` (ported first; since the revision of D6 a session nobody started is declined) |
 | `test_voice_stream.py` | `test_send_chunk_forwards_to_the_protocol`, `test_end_sends_voice_end_once`, `test_send_chunk_after_end_is_refused`, `test_send_chunk_raises_when_the_connection_is_gone` | `test_context_manager_ends_the_session`, `test_context_manager_ends_the_session_on_error` (Python context manager; M5 ends sessions explicitly) |
 | `test_androidtv_remote.py` | `test_send_launch_app_command_prefixes_only_app_ids` (D9), `test_commands_after_disconnect_raise`, `test_start_voice_after_disconnect_raises`, `test_finish_pairing_after_disconnect_raises`, `test_cancelling_async_connect_closes_protocol_and_idle_task`, `test_parse_name_and_mac`, `test_parse_name_and_mac_without_a_common_name`, `test_voice_round_trip_through_the_facade` | facade API: `test_send_key_command_forwards`, `test_send_text_forwards`, `test_start_voice_returns_a_stream`, `test_properties_are_none_before_connecting`, `test_properties_follow_the_protocol`, `test_callbacks_are_notified_until_removed`, `test_removing_an_unknown_callback_raises`, `test_disconnect_closes_the_protocol_and_stops_the_timer`, `test_disconnect_is_idempotent`; reconnecting (D-RP-8): `test_disconnect_cancels_the_reconnect_task`, `test_keep_reconnecting_cancels_previous_reconnect_task`; files (the driver stores identities, M3/M4): `test_generate_cert_if_missing_creates_both_files`, `test_generating_a_new_cert_invalidates_the_cached_context`, `test_missing_certificate_raises_invalid_auth` |
 | `test_certificate_generator.py` | `test_certificate_matches_the_hostname`, `test_key_is_a_usable_rsa_2048_key`, `test_certificate_is_valid_for_about_ten_years`, `test_modulus_hex_has_an_even_number_of_digits` (as: the modulus has 256 bytes), `test_each_call_generates_a_new_key` | `test_generation_does_not_emit_deprecation_warnings` (Python only) |
@@ -370,6 +423,12 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
 | Connecting has a 10 s limit up to "remote start" | ADR 0005 item 6 |
 | A new identity's key is stored as PKCS#8; the parent writes PKCS#1. Both are read | D-RP-2 |
 | No text input | D-RP-6 |
+| Voice by default as the analysis describes: the audio format in "voice begin", raw audio in 200-byte chunks, no padding; the parent's way is the legacy mode | D6, after the maintainers' analysis of service 7.1 |
+| The TV's field 31 ends the voice session; the parent reads it as audio and ignores it | D6 |
+| A voice session nobody started is declined with "voice end"; the parent ignores it | D6 |
+| Push-to-talk, where the TV offers it | D6 |
+| The TV's error is read as a code; the parent reads a bool | D6 |
+| `remotemessage.proto` changed for these (`proto/NOTICE.md`) | D6 |
 
 ### D16 `atv-probe`
 
@@ -377,18 +436,37 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
 - `tls` prints the received alert by name when the TV refuses the unknown identity, so testers'
   reports answer D8.
 - New `voice <host> <file>` (accepted by the maintainers): starts a voice session, sends the
-  audio of a WAV file, ends the session, and prints the time until "voice begin". The file must
-  be PCM, 16-bit, 8 kHz, mono, as the voice entity states; the header is checked without a new
-  dependency, and another format is refused with a message that shows how to convert it. It lets
-  the device checks verify the transport before M5. How it is tested:
-  - **Unit tests** read WAV data the tests generate (a tone): the accepted format, and each
-    refused one (stereo, 16 kHz, 8-bit, compressed, a truncated header).
-  - **Against the simulated TV:** the search key, "voice begin", the payloads of at most
-    20,480 bytes with the last one filled to 8,192, and "voice end", in that order.
+  audio of a WAV file, ends the session, and prints the time until "voice begin". It lets the
+  device checks verify the transport before M5.
+- **Revised for 0.5.0 (2026-12-18)** with the voice rules of D6, to find out on devices what makes
+  voice reliable: by default the new way (16 kHz, raw, 200-byte chunks in real time); `--rate`,
+  `--chunk`, `--pace realtime|fast`, `--legacy` (the parent's way, for an A/B comparison),
+  `--voice-key search|assist|voice-assist` (not `--key`, which is the identity's key file),
+  `--ptt`, `--home` (HOME and 2 s before the key), `--wait`, `--repeat` with `--pause` (attempts
+  on one connection and a summary), `--tail` (silence in real time until the TV ends the session).
+  Per attempt it prints what was sent (rate, chunk, messages, bytes, duration), when the TV began
+  (after the key), whether and when the TV ended the session, the recording app, sessions it
+  declined, and errors by name. `connect` and `voice` print whether the TV offers push-to-talk,
+  its voice codecs and its service version; `connect --ptt` asks for push-to-talk.
+- The file must be PCM with 16-bit samples, mono or stereo; stereo is mixed to mono and a rate an
+  integer factor away from the chosen one is converted (averaging down, linear interpolation up),
+  without a new dependency. Anything else is refused with a message that shows how to convert it.
+- How it is tested:
+  - **Unit tests** on WAV data the tests generate (a tone): the accepted formats, the conversions,
+    each refused format and a truncated header; the options and their refusals; the pacing.
+  - **Against the simulated TV** (`fake-tv`, which simulates voice as D6 describes): attempts in
+    real time, the tail stopped by the TV's end, a rejected push-to-talk, a TV that does not ask,
+    and the legacy mode.
   - **On a device:** a WAV of a spoken search phrase that the tester creates, for example
-    `say -o search.wav --data-format=LEI16@8000 "YouTube"` on macOS or
-    `ffmpeg -i search.m4a -ar 8000 -ac 1 -c:a pcm_s16le search.wav`. No recording is committed.
-- Its version becomes 0.2.0; a release tag is the maintainers' call.
+    `say -o search.wav --data-format=LEI16@16000 "YouTube"` on macOS. No recording is committed.
+- Its version becomes 0.2.0 (0.5.0 with the revision); a release tag is the maintainers' call.
+- `--settle <ms>` (0 to 5000, default 200) on `connect`, `key`, `app` and `voice`: the settle time
+  of D5, to find on a device the smallest one at which the first key arrives.
+- Every command ends its session with `Session::close` (2026-12-18): the TLS close message, then
+  what the TV still sends is read until it closes its side, each within one second. Dropping the
+  session would end the connection with a reset when the TV's last messages are unread. It was
+  added while keys had no effect on a Chromecast HD; the cause was the key sent right at "remote
+  start" (D5), so the close is a clean ending, not that fix.
 
 ### Bounds
 
@@ -406,7 +484,10 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
 | State | one snapshot (`watch`) | Older values are replaced |
 | Voice sessions per connection | 1 | `InvalidRequest` (`VoiceBusy`) |
 | Voice start | caller's limit, default 2 s | Start fails with a timeout, no session left |
-| Voice payload | 20,480 bytes; last piece filled to 8,192 | Split; filled |
+| Settle after "remote start" | caller's choice, default 200 ms | Within the connect limit; the session is ready after it |
+| Voice payload | raw: the chunk size, 200 bytes by default, even, at most 20,480; legacy: 20,480 bytes, last piece filled to 8,192 | Cut; legacy: split and filled |
+| Voice sample rate | 8000, 12000, 16000, 24000 or 48000 Hz; push-to-talk 8000 or 16000 | `InvalidRequest` (`InvalidVoiceConfig`), nothing sent |
+| Events for a receiver | 64 | The oldest are dropped for that receiver |
 | Closing the connection | 1 s for the graceful TLS close | The connection is dropped. Added while implementing: a TV that stopped reading kept the task forever in the graceful close |
 
 ## Risks / Trade-offs
@@ -426,9 +507,14 @@ Failure Mode Analysis (pairing and identities, the TV connection, voice audio):
   spec states.
 - [A corrupt length makes the client buffer] → The length is checked before the body is
   buffered; at most 256 KiB plus one read.
-- [A late "voice begin" after the start timed out leaves the TV in voice search] → Ignored, as
-  the parent does; M5 decides with device test D-VA-2 whether to answer it with "voice end"
-  (Open Questions).
+- [A late "voice begin" after the start timed out leaves the TV in voice search] → Declined with
+  "voice end", as a session nobody started is (D6, revised
+  2026-12-18); the device checks show whether that closes the TV's voice search.
+- [The analysis of service 7.1 is wrong for a device or an older service version] → The legacy
+  mode stays, and `atv-probe voice --legacy` compares both ways on the device; the rate and the
+  chunk size can be changed; the report names the service version.
+- [Raw audio at 48 kHz in 200-byte chunks means 240 messages a second] → Each is a small write;
+  the chunk size is the caller's choice.
 - [Audio reaches the log] → Logs name kinds and sizes only; the log test of D11.
 - [The pairing code or secret reaches the log or an error text] → Same test; `InvalidCode`
   carries a fixed text, never the code.
@@ -466,7 +552,20 @@ removed only when the new core passes the existing tests.
 
 - Which alert each TV sends for an unknown identity (D8, decided as "any alert"): recorded by
   the device checks and `atv-probe` reports; a narrower rule only with that evidence.
-- A late "voice begin" after a timed-out start (FMA above): M5 with the device test of D-VA-2.
+- A late "voice begin" after a timed-out start (FMA above): now declined; the device checks
+  confirm it.
+- Whether the new voice rules (D6, after the analysis of service 7.1) hold on devices, older
+  service versions included: device check 8.7. Whether the TV's request after push-to-talk also
+  comes as a "voice begin" (then the open session leaves it unanswered): the same check.
+- The sample rate for M5: the `voice-assistant` spec states 8 kHz from the Remote and no
+  conversion; the crate takes 8 kHz in either mode, its default is 16 kHz. M5 decides.
+- Whether to split `RemoteMessage` into a client and a server message, as the analysis
+  recommends: not needed for voice (D6); text input and volume will need it.
+- ~~ADR 0005 item 4 says both protocol definitions are "kept unchanged", and item 5 makes
+  androidtvremote2 the reference.~~ **Decided by the maintainers on 2026-12-18:** until the first
+  stable release, ADRs are amended in place (ADR 0001 item 6, `docs/adr/README.md`). ADR 0005 items
+  4 to 6 now allow the listed changes of `remotemessage.proto`, name the analysis as a reference
+  beside the parent, and state the settle time.
 - D-RP-1 stays open: whether any TV needs CBC suites, finite-field DHE, renegotiation or an RSA
   key under 2048 bits.
 
@@ -502,6 +601,14 @@ delta stays as it is.
   whose call sites other tests registered first.
 - **The no-I/O check of the core stops at the `#[cfg(test)]` line**: tests may read the clock.
 
+- **Voice after the analysis of service 7.1 (2026-12-18):** D6 and D16 were revised in place; the
+  spec delta modifies the voice requirements. `remotemessage.proto` is no longer the parent's file
+  unchanged (`proto/NOTICE.md`), and `PARENT.md` lists the differences. The parent tests of the
+  former voice sizes run against the legacy mode; `test_unexpected_voice_begin_is_ignored` is no
+  longer ported, since the behaviour differs on purpose. The test of the write limit uses the
+  legacy mode: its 20 KB messages fill the socket buffers at once, 200-byte messages take longer
+  than the test's pause before it stops the clock.
+
 ## Device results
 
 **Chromecast HD** (Google TV, remote service 7.1.1035172387), 2026-12-17, `atv-probe` 0.3.0:
@@ -511,3 +618,11 @@ delta stays as it is.
 - **8.4 `connect`:** manufacturer Google, model Chromecast HD; supported features ping, key, IME, voice, power, volume, app link and the unknown bit 0x10 (0x27f); granted without `--voice`: ping, key, IME, power, volume, app link. Power off and on with the TV's remote were reported, and the foreground app (`com.google.android.apps.tv.launcherx`, `net.init7.tv`). Volume is reported `0/0` while on and `25/25` around standby: this device reports no volume of its own while it plays (HDMI-CEC); input for M3c's volume handling.
 - **8.5:** `app` with `https://www.youtube.com` launched YouTube. `key` panicked at its start (two arguments named `key`); with the fix of #245 keys work.
 - **8.7 `voice`:** the voice session did not begin, neither within 2 s nor within 5 s ("no answer from the TV … while waiting for the TV to begin voice"), although the device reports voice as supported and grants it. The crate starts a session exactly as the parent does (`KEYCODE_SEARCH`, then waiting for "voice begin", `remote.py` `start_voice`), so the parent most likely fails on this device too. Open: whether the Python driver's voice works on this device, whether the Android TV Remote Service needs the microphone permission on Google TV, and the result on SHIELD; a run with `-v` shows whether the TV answers anything.
+
+**Chromecast HD**, 2026-12-18, `atv-probe` 0.5.0 (a short test of about five attempts):
+
+- **`connect`:** push-to-talk is offered (supported 0x27f, the bit 0x10 is `ptt_assistant`), voice codecs `LC3`, remote service 7.1.1035172387.
+- **8.7 `voice`, default (16 kHz, raw, 200-byte chunks):** the TV asked for a voice session only after the third `KEYCODE_SEARCH` of a connection, then 138 ms after the key (app `com.google.android.katniss`); the first two keys got no request within 2 s. A later single attempt with `--wait 6000` got no request either. The first search key of a connection was sent right at "remote start" and was likely ignored (below); the results are to be repeated with the settle time, with `--legacy`, `--home` and `--voice-key assist`.
+- **8.7 `voice --ptt`:** works reliably (the maintainers' report); 1.3 s of 16 kHz audio sent in session -1.
+- **8.7 `voice` with the settle time (200 ms):** 6 of 6 attempts began on the first `KEYCODE_SEARCH` (the maintainers' report).
+- **`key`:** no key had any effect, without an error, with 0.5.0 and with 0.4.0 alike (a day before 0.4.0 worked), while the driver's keys worked. `atv-probe key` sends its key right at "remote start". With a fresh pairing and a diagnostic client that sends DPAD_RIGHT after a delay: 0 ms and 7 ms (right after the first volume message) were ignored, 50, 100, 200 ms (three tries each), 300 ms and 1 s were taken; closing at once after the key made no difference. Hence the settle time of D5. Every `voice` attempt with a key was the first message after "remote start" too, so those results are to be repeated with the settle time.

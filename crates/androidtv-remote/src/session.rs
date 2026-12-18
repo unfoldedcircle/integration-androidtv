@@ -12,7 +12,8 @@
 //!
 //! [`Session::requests`] gives a cloneable [`Requests`] handle for key presses and app links, so
 //! that one future can wait for the end with [`Session::closed`] while others send requests
-//! (design D10 of the change device-connection).
+//! (design D10 of the change device-connection). Events, such as the TV's end of a voice session,
+//! go to the receivers of [`Session::events`].
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -23,7 +24,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_rustls::client::TlsStream;
@@ -36,9 +37,14 @@ use crate::tls::TlsInfo;
 use crate::{Error, Identity, tls};
 
 pub use crate::core::session::{
-    CONNECT_TIMEOUT, DeviceInfo, Features, IDLE_TIMEOUT, Options, Volume,
+    CONNECT_TIMEOUT, DeviceInfo, Event, Features, IDLE_TIMEOUT, Options, START_SETTLE, TvError,
+    Volume, codec_name,
 };
 pub use crate::core::voice::DEFAULT_START_TIMEOUT as VOICE_START_TIMEOUT;
+pub use crate::core::voice::{RawConfig, VoiceConfig, VoiceEvent, VoiceStart, VoiceTrigger};
+
+/// Events kept for a receiver of [`Session::events`] that falls behind; older ones are dropped.
+const EVENT_QUEUE: usize = 64;
 
 /// How long the TV may take to accept one write before the connection counts as lost.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -71,6 +77,8 @@ pub struct SessionInfo {
     pub supported: Features,
     /// Features in use: the supported ones that were asked for.
     pub active: Features,
+    /// The voice codecs the TV takes besides PCM, as numbers ([`codec_name`] names them).
+    pub voice_codecs: Vec<i32>,
     /// What the TLS handshake negotiated.
     pub tls: TlsInfo,
 }
@@ -81,14 +89,18 @@ struct Command {
     reply: oneshot::Sender<Result<Reply, Error>>,
 }
 
-/// An established session. Dropping it closes the connection.
+/// An established session. Dropping it ends the connection at once; [`Session::close`] closes it
+/// gracefully.
 #[derive(Debug)]
 pub struct Session {
     requests: Requests,
     state: watch::Receiver<State>,
+    events: broadcast::Sender<Event>,
     info: SessionInfo,
     /// The reason the session ended, once it has.
     end: watch::Receiver<Option<Error>>,
+    /// Asks the task to close the connection gracefully; taken by [`Session::close`].
+    stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<()>,
 }
 
@@ -173,8 +185,15 @@ impl Session {
         let (commands, command_rx) = mpsc::channel(COMMAND_QUEUE);
         let (ready_tx, ready_rx) = oneshot::channel();
         let (end_tx, end) = watch::channel(None);
+        let (events, _) = broadcast::channel(EVENT_QUEUE);
+        let (stop, stop_rx) = oneshot::channel();
+        let reports = Reports {
+            state: state_tx,
+            events: events.clone(),
+            ready: Some(ready_tx),
+        };
         let task = tokio::spawn(async move {
-            let reason = run(machine, stream, command_rx, state_tx, ready_tx).await;
+            let reason = run(machine, stream, command_rx, stop_rx, reports).await;
             end_tx.send_replace(Some(reason));
         });
         let Ok(ready) = ready_rx.await else {
@@ -189,13 +208,16 @@ impl Session {
         Ok(Self {
             requests: Requests { commands },
             state,
+            events,
             info: SessionInfo {
                 device: ready.device,
                 supported: ready.supported,
                 active: ready.active,
+                voice_codecs: ready.voice_codecs,
                 tls,
             },
             end,
+            stop: Some(stop),
             task,
         })
     }
@@ -211,6 +233,15 @@ impl Session {
     #[must_use]
     pub fn state(&self) -> watch::Receiver<State> {
         self.state.clone()
+    }
+
+    /// A receiver of what the TV does from now on that is not state: the voice events (the TV
+    /// ended a session, asked for one nobody started, rejected push-to-talk) and its errors.
+    /// Subscribe before the request whose events matter. A receiver that falls more than 64
+    /// events behind loses the oldest.
+    #[must_use]
+    pub fn events(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
     }
 
     /// A cloneable handle to send key presses and app links on this session, while the owner
@@ -239,23 +270,41 @@ impl Session {
         self.requests.launch_app(app).await
     }
 
-    /// Starts a voice session: sends the search key and waits up to `timeout` for the TV to begin
-    /// one. Returns the identifier of the voice session.
+    /// Starts a voice session in the default way (design D6): sends the search key, waits up to
+    /// `timeout` for the TV to ask for a session, and begins it with raw audio at 16 kHz in
+    /// 200-byte chunks. Returns the identifier of the voice session.
     ///
     /// # Errors
     ///
     /// [`Error::VoiceNotGranted`], [`Error::VoiceBusy`], [`Error::RequestTimedOut`] if the TV did
-    /// not begin a voice session in time (none is left open), [`Error::Lost`] if the session has
+    /// not ask for a voice session in time (none is left open), [`Error::Lost`] if the session has
     /// ended.
     pub async fn start_voice(&self, timeout: Duration) -> Result<i32, Error> {
-        match self.request(Request::StartVoice { timeout }).await? {
+        self.start_voice_with(VoiceStart {
+            timeout,
+            ..VoiceStart::default()
+        })
+        .await
+    }
+
+    /// Starts a voice session as `start` says: with a key, waiting up to its timeout for the TV
+    /// to ask for the session, or with push-to-talk, which returns its negative identifier at
+    /// once. A push-to-talk session the TV cannot start ends with [`VoiceEvent::Rejected`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Session::start_voice`], and [`Error::PushToTalkNotGranted`] or
+    /// [`Error::InvalidVoiceConfig`] for push-to-talk at a sample rate that does not divide 16000.
+    pub async fn start_voice_with(&self, start: VoiceStart) -> Result<i32, Error> {
+        match self.request(Request::StartVoice(start)).await? {
             Reply::VoiceStarted(id) => Ok(id),
             Reply::Sent => Err(Error::Protocol("no voice session was begun".into())),
         }
     }
 
-    /// Sends audio of the open voice session: 16-bit, 8 kHz, mono samples. Large audio is split,
-    /// short pieces are filled, as the protocol needs.
+    /// Sends audio of the open voice session: 16-bit, mono samples at the rate of its
+    /// configuration, of any length. Raw audio goes in chunks of the configured size; what does
+    /// not fill a chunk waits for more audio or the end. Legacy audio is split and filled at once.
     ///
     /// # Errors
     ///
@@ -267,7 +316,8 @@ impl Session {
             .map(|_| ())
     }
 
-    /// Ends the open voice session. A second end does nothing.
+    /// Ends the open voice session: sends the audio still waiting (without an odd last byte),
+    /// then "voice end". A second end, or an end after the TV ended the session, does nothing.
     ///
     /// # Errors
     ///
@@ -285,6 +335,19 @@ impl Session {
     /// in a `select!` branch that loses, loses nothing, and every call returns the same reason.
     pub async fn closed(&self) -> Error {
         end_reason(&self.end).await
+    }
+
+    /// Closes the connection gracefully and waits until it is closed: the messages already
+    /// handed over are written, the TV gets the TLS close message and may answer what it still
+    /// has to say before it closes its side. Takes at most twice [`CLOSE_TIMEOUT`].
+    ///
+    /// Dropping the session instead ends the connection at once, with a reset when the TV's last
+    /// messages are still unread.
+    pub async fn close(mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        let _ = tokio::time::timeout(2 * CLOSE_TIMEOUT, end_reason(&self.end)).await;
     }
 
     async fn request(&self, request: Request) -> Result<Reply, Error> {
@@ -314,14 +377,14 @@ async fn run(
     mut machine: SessionMachine,
     mut stream: TlsStream<TcpStream>,
     mut commands: mpsc::Receiver<Command>,
-    state: watch::Sender<State>,
-    ready: oneshot::Sender<crate::core::session::Ready>,
+    mut stop: oneshot::Receiver<()>,
+    mut reports: Reports,
 ) -> Error {
-    let mut ready = Some(ready);
     let mut pending: HashMap<RequestId, oneshot::Sender<Result<Reply, Error>>> = HashMap::new();
     let mut next_id: RequestId = 0;
     let mut decoder = FrameDecoder::new();
     let mut buf = vec![0u8; READ_SIZE];
+    let mut stop_open = true;
     let mut outputs = machine.handle(Input::Tick, Instant::now().into_std());
 
     loop {
@@ -340,10 +403,10 @@ async fn run(
                         // it still has to say comes in the next round.
                         let more = machine
                             .handle(Input::ConnectionEnded(error), Instant::now().into_std());
-                        return finish(more, &mut pending, &state, &mut ready, stream).await;
+                        return finish(more, &mut pending, &mut reports, stream).await;
                     }
                 }
-                Output::Report(report) => apply(report, &state, &mut ready),
+                Output::Report(report) => reports.apply(report),
                 Output::Result(id, result) => {
                     if let Some(reply) = pending.remove(&id) {
                         let _ = reply.send(result);
@@ -386,6 +449,20 @@ async fn run(
                 None => Input::ConnectionEnded(Error::ConnectionClosed),
             },
             () = sleep_until(deadline) => Input::Tick,
+            // Only `Session::close` sends. A dropped sender means the `Session` is gone and the
+            // task is being aborted; the branch is then not polled again.
+            stopped = &mut stop, if stop_open => match stopped {
+                Ok(()) => {
+                    debug!("closing the session");
+                    fail_pending(&mut pending);
+                    close_gracefully(stream, &mut buf).await;
+                    return Error::ConnectionClosed;
+                }
+                Err(_) => {
+                    stop_open = false;
+                    continue;
+                }
+            },
         };
         outputs = machine.handle(input, Instant::now().into_std());
     }
@@ -396,15 +473,14 @@ async fn run(
 async fn finish(
     outputs: Vec<Output>,
     pending: &mut HashMap<RequestId, oneshot::Sender<Result<Reply, Error>>>,
-    state: &watch::Sender<State>,
-    ready: &mut Option<oneshot::Sender<crate::core::session::Ready>>,
+    reports: &mut Reports,
     stream: TlsStream<TcpStream>,
 ) -> Error {
     let mut reason = Error::ConnectionClosed;
     for output in outputs {
         match output {
             Output::Send { .. } => {}
-            Output::Report(report) => apply(report, state, ready),
+            Output::Report(report) => reports.apply(report),
             Output::Result(id, result) => {
                 if let Some(reply) = pending.remove(&id) {
                     let _ = reply.send(result);
@@ -418,33 +494,44 @@ async fn finish(
     reason
 }
 
-/// Applies a report: the ready information once, the state as it changes.
-fn apply(
-    report: Report,
-    state: &watch::Sender<State>,
-    ready: &mut Option<oneshot::Sender<crate::core::session::Ready>>,
-) {
-    match report {
-        Report::Ready(info) => {
-            if let Some(ready) = ready.take() {
-                let _ = ready.send(info);
-            }
-        }
-        Report::Power(is_on) => {
-            state.send_if_modified(|s| std::mem::replace(&mut s.is_on, is_on) != is_on);
-        }
-        Report::CurrentApp(app) => {
-            state.send_if_modified(|s| {
-                if s.current_app == app {
-                    false
-                } else {
-                    s.current_app = app;
-                    true
+/// Where the task puts what the core reports.
+struct Reports {
+    state: watch::Sender<State>,
+    events: broadcast::Sender<Event>,
+    ready: Option<oneshot::Sender<crate::core::session::Ready>>,
+}
+
+impl Reports {
+    /// Applies a report: the ready information once, the state as it changes, events to whoever
+    /// listens.
+    fn apply(&mut self, report: Report) {
+        let state = &self.state;
+        match report {
+            Report::Ready(info) => {
+                if let Some(ready) = self.ready.take() {
+                    let _ = ready.send(info);
                 }
-            });
-        }
-        Report::Volume(volume) => {
-            state.send_if_modified(|s| s.volume.replace(volume) != Some(volume));
+            }
+            Report::Power(is_on) => {
+                state.send_if_modified(|s| std::mem::replace(&mut s.is_on, is_on) != is_on);
+            }
+            Report::CurrentApp(app) => {
+                state.send_if_modified(|s| {
+                    if s.current_app == app {
+                        false
+                    } else {
+                        s.current_app = app;
+                        true
+                    }
+                });
+            }
+            Report::Volume(volume) => {
+                state.send_if_modified(|s| s.volume.replace(volume) != Some(volume));
+            }
+            Report::Event(event) => {
+                // Nobody listening is fine.
+                let _ = self.events.send(event);
+            }
         }
     }
 }
@@ -464,6 +551,26 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// the connection is dropped.
 async fn close(mut stream: TlsStream<TcpStream>) {
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, stream.shutdown()).await;
+}
+
+/// Closes the connection on request of the client: the TLS close message, then whatever the TV
+/// still sends is read and dropped until it closes its side, each within [`CLOSE_TIMEOUT`].
+/// Reading to the end keeps the client's side from resetting the connection over unread data.
+async fn close_gracefully(mut stream: TlsStream<TcpStream>, buf: &mut [u8]) {
+    if tokio::time::timeout(CLOSE_TIMEOUT, stream.shutdown())
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
+        while let Ok(n) = stream.read(buf).await {
+            if n == 0 {
+                break;
+            }
+        }
+    })
+    .await;
 }
 
 /// Sleeps until the deadline, or forever without one.

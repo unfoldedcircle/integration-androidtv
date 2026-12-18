@@ -7742,8 +7742,9 @@ definitions is compiled into the programs that use the crates `androidtv-remote`
 
 ### Android TV Remote Service v2 (`crates/androidtv-remote/proto/`)
 
-Taken unchanged from androidtvremote2 0.3.3 (<https://github.com/tronikos/androidtvremote2>),
-licensed under the Apache License 2.0, whose text is above.
+Taken from androidtvremote2 0.3.3 (<https://github.com/tronikos/androidtvremote2>), licensed
+under the Apache License 2.0, whose text is above. `remotemessage.proto` is changed in this
+repository for voice, the TV's configuration and its errors, as `proto/NOTICE.md` lists.
 
 - `polo.proto`: Copyright 2009 Google Inc. From the Android Open Source Project,
   `platform/external/google-tv-pairing-protocol`, licensed under the Apache License 2.0; with a

@@ -7,9 +7,16 @@ use std::time::Duration;
 
 use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::pairing::Pairing;
-use androidtv_remote::session::{Options, Session, Volume};
+use androidtv_remote::session::{
+    Event, Features, Options, Session, VoiceConfig, VoiceEvent, VoiceStart, VoiceTrigger, Volume,
+};
 use androidtv_remote::{DeviceCertificate, Error, ErrorKind, Identity, tls};
-use fake_tv::{FakeTv, KeyPress, PairingMode, Rejection, SimulatedTv, TvConfig};
+use bytes::Bytes;
+use fake_tv::{
+    ASSISTANT_PACKAGE, FakeTv, KeyPress, PairingMode, RECORDER_PACKAGE, Rejection, SimulatedTv,
+    TvConfig, VoiceBegin,
+};
+use tokio::sync::broadcast;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -420,4 +427,239 @@ async fn a_tv_with_google_cast_answers_on_both_ports_at_one_address() {
     assert_eq!(cast.record().open, 1);
     assert_eq!(tv.record().open, 1);
     drop(session);
+}
+
+// --- Voice, as remote service 7.1 handles it -------------------------------------------------
+
+async fn connect_for_voice(tv: &SimulatedTv, ptt: bool) -> Session {
+    Session::connect(
+        tv.address(),
+        tv.remote_port(),
+        &identity(),
+        Options {
+            timeout: TIMEOUT,
+            voice: true,
+            ptt,
+            ..Options::default()
+        },
+    )
+    .await
+    .expect("connects")
+}
+
+/// The next voice event, skipping errors of the TV.
+async fn next_voice_event(events: &mut broadcast::Receiver<Event>) -> VoiceEvent {
+    loop {
+        let event = tokio::time::timeout(TIMEOUT, events.recv())
+            .await
+            .expect("in time")
+            .expect("open");
+        if let Event::Voice(event) = event {
+            return event;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_voice_search_is_recorded_with_its_configuration_and_its_raw_audio() {
+    let tv = SimulatedTv::start(TvConfig {
+        voice_codecs: vec![1],
+        software_version: "7.1.1035172387".to_owned(),
+        ..TvConfig::default()
+    })
+    .await;
+    let session = connect_for_voice(&tv, false).await;
+    assert_eq!(session.info().voice_codecs, [1]);
+    assert_eq!(session.info().device.software_version, "7.1.1035172387");
+    assert!(session.info().supported.contains(Features::PTT_ASSISTANT));
+    let mut events = session.events();
+    let id = session.start_voice(TIMEOUT).await.expect("begins");
+    assert_eq!(id, 1);
+    assert_eq!(
+        next_voice_event(&mut events).await,
+        VoiceEvent::Began {
+            session: 1,
+            apps: vec![ASSISTANT_PACKAGE.to_owned()]
+        }
+    );
+    let audio: Vec<u8> = (0..1_000u32).map(|i| (i % 7) as u8).collect();
+    session
+        .send_voice(id, Bytes::from(audio.clone()))
+        .await
+        .expect("sent");
+    session.end_voice(id).await.expect("ended");
+    let record = tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.voice_ends == [1]))
+        .await
+        .expect("recorded");
+    assert_eq!(record.voice_requests, [1]);
+    assert_eq!(
+        record.voice_begins,
+        [VoiceBegin {
+            session_id: 1,
+            sample_rate: 16_000,
+            channel_config: 16,
+            audio_format: 2
+        }]
+    );
+    assert_eq!(record.voice_chunks, [200; 5]);
+    assert_eq!(record.voice_audio, audio);
+    assert!(record.errors.is_empty());
+}
+
+#[tokio::test]
+async fn the_assist_key_starts_voice_too_and_legacy_audio_arrives_wrapped() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let session = connect_for_voice(&tv, false).await;
+    let start = VoiceStart {
+        trigger: VoiceTrigger::Key("ASSIST".parse().expect("a key")),
+        config: VoiceConfig::Legacy,
+        timeout: TIMEOUT,
+    };
+    let id = session.start_voice_with(start).await.expect("begins");
+    session
+        .send_voice(id, Bytes::from(vec![1; 100]))
+        .await
+        .expect("sent");
+    session.end_voice(id).await.expect("ended");
+    let record = tokio::time::timeout(TIMEOUT, tv.wait_for(|r| !r.voice_ends.is_empty()))
+        .await
+        .expect("recorded");
+    assert_eq!(record.keys[0].key_code, 219);
+    assert_eq!(record.voice_begins[0].sample_rate, 0, "no configuration");
+    // The TV takes the wrapper's header as audio: 8192 samples and 5 bytes of header.
+    assert_eq!(record.voice_chunks, [8_197]);
+}
+
+#[tokio::test]
+async fn the_tv_ends_a_voice_session_and_the_client_stops_sending() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let session = connect_for_voice(&tv, false).await;
+    let mut events = session.events();
+    let id = session.start_voice(TIMEOUT).await.expect("begins");
+    next_voice_event(&mut events).await;
+    // The TV ends only a session it has seen begin.
+    tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.voice_begins.len() == 1))
+        .await
+        .expect("the TV has the begin");
+    tv.end_voice();
+    assert_eq!(
+        next_voice_event(&mut events).await,
+        VoiceEvent::EndedByTv { session: id }
+    );
+    let refused = session.send_voice(id, Bytes::from(vec![0; 200])).await;
+    assert!(
+        matches!(refused, Err(Error::NoVoiceSession(1))),
+        "{refused:?}"
+    );
+    session.end_voice(id).await.expect("does nothing");
+    // A second search works on the same connection; the TV ends it after a time of its own.
+    tv.end_voice_after(Some(Duration::from_millis(100)));
+    let second = session.start_voice(TIMEOUT).await.expect("begins");
+    assert_eq!(second, 2);
+    assert!(matches!(
+        next_voice_event(&mut events).await,
+        VoiceEvent::Began { session: 2, .. }
+    ));
+    assert_eq!(
+        next_voice_event(&mut events).await,
+        VoiceEvent::EndedByTv { session: 2 }
+    );
+    let record = tv.record();
+    assert_eq!(record.voice_ended_by_tv, [1, 2]);
+    assert!(record.voice_ends.is_empty(), "the client sent no voice end");
+}
+
+#[tokio::test]
+async fn a_voice_session_nobody_started_is_declined() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let session = connect_for_voice(&tv, false).await;
+    let mut events = session.events();
+    tv.request_voice();
+    assert_eq!(
+        next_voice_event(&mut events).await,
+        VoiceEvent::Declined {
+            session: 1,
+            apps: vec![RECORDER_PACKAGE.to_owned()]
+        }
+    );
+    let record = tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.voice_ends == [1]))
+        .await
+        .expect("declined");
+    assert!(record.voice_begins.is_empty());
+}
+
+#[tokio::test]
+async fn push_to_talk_begins_without_a_key_when_the_tv_offers_it() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let session = connect_for_voice(&tv, true).await;
+    assert!(session.info().active.contains(Features::PTT_ASSISTANT));
+    let start = VoiceStart {
+        trigger: VoiceTrigger::PushToTalk,
+        ..VoiceStart::default()
+    };
+    let id = session.start_voice_with(start).await.expect("begins");
+    assert_eq!(id, -1);
+    session
+        .send_voice(id, Bytes::from(vec![3; 400]))
+        .await
+        .expect("sent");
+    session.end_voice(id).await.expect("ended");
+    let record = tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.voice_ends == [-1]))
+        .await
+        .expect("recorded");
+    assert!(record.keys.is_empty(), "no key press");
+    assert_eq!(record.voice_begins[0].session_id, -1);
+    assert_eq!(record.voice_audio, vec![3; 400]);
+}
+
+#[tokio::test]
+async fn a_push_to_talk_the_tv_cannot_start_is_rejected_and_the_connection_stays() {
+    let tv = SimulatedTv::start(TvConfig {
+        push_to_talk_starts: false,
+        ..TvConfig::default()
+    })
+    .await;
+    let session = connect_for_voice(&tv, true).await;
+    let mut events = session.events();
+    let start = VoiceStart {
+        trigger: VoiceTrigger::PushToTalk,
+        ..VoiceStart::default()
+    };
+    let id = session.start_voice_with(start).await.expect("sent");
+    assert_eq!(
+        next_voice_event(&mut events).await,
+        VoiceEvent::Rejected { session: id }
+    );
+    let home = "HOME".parse::<KeyCode>().expect("key");
+    session
+        .key(home, Direction::Short)
+        .await
+        .expect("still open");
+    tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.keys.len() == 1))
+        .await
+        .expect("the key arrives");
+    assert_eq!(tv.record().errors, [8]);
+    // A key start still works.
+    session.start_voice(TIMEOUT).await.expect("begins");
+}
+
+#[tokio::test]
+async fn push_to_talk_is_not_granted_by_a_tv_without_it() {
+    let tv = SimulatedTv::start(TvConfig {
+        features: fake_tv::TV_FEATURES & !(1 << 4),
+        ..TvConfig::default()
+    })
+    .await;
+    let session = connect_for_voice(&tv, true).await;
+    assert!(!session.info().active.contains(Features::PTT_ASSISTANT));
+    let start = VoiceStart {
+        trigger: VoiceTrigger::PushToTalk,
+        ..VoiceStart::default()
+    };
+    let refused = session.start_voice_with(start).await;
+    assert!(
+        matches!(refused, Err(Error::PushToTalkNotGranted)),
+        "{refused:?}"
+    );
+    assert!(tv.record().voice_begins.is_empty());
 }

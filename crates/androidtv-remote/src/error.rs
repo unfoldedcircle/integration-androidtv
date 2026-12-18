@@ -49,6 +49,14 @@ pub enum Error {
     #[error("no open voice session {0}")]
     NoVoiceSession(i32),
 
+    /// The TV did not grant push-to-talk: it does not offer it, or it was not asked for.
+    #[error("the TV did not grant push-to-talk for this connection")]
+    PushToTalkNotGranted,
+
+    /// An audio configuration the TV does not take.
+    #[error("invalid voice configuration: {0}")]
+    InvalidVoiceConfig(String),
+
     /// The TV did not answer a request in time; the session stays open.
     #[error("no answer from the TV within {0:?} while {1}")]
     RequestTimedOut(Duration, &'static str),
@@ -107,7 +115,8 @@ pub enum ErrorKind {
     /// The TV broke the protocol.
     Protocol,
     /// The caller asked for something that cannot be done: an unknown key, a busy or missing
-    /// voice session, an identity that cannot be used.
+    /// voice session, voice or push-to-talk not granted, an audio configuration the TV does not
+    /// take, an identity that cannot be used.
     InvalidRequest,
     /// The TV did not answer a request in time; the session stays open.
     RequestTimedOut,
@@ -130,7 +139,9 @@ impl Error {
             | Self::UnknownKeyCode(_)
             | Self::VoiceBusy
             | Self::VoiceNotGranted
-            | Self::NoVoiceSession(_) => ErrorKind::InvalidRequest,
+            | Self::NoVoiceSession(_)
+            | Self::PushToTalkNotGranted
+            | Self::InvalidVoiceConfig(_) => ErrorKind::InvalidRequest,
             Self::RequestTimedOut(..) => ErrorKind::RequestTimedOut,
         }
     }
@@ -217,6 +228,11 @@ mod tests {
             (Error::VoiceBusy, ErrorKind::InvalidRequest),
             (Error::VoiceNotGranted, ErrorKind::InvalidRequest),
             (Error::NoVoiceSession(3), ErrorKind::InvalidRequest),
+            (Error::PushToTalkNotGranted, ErrorKind::InvalidRequest),
+            (
+                Error::InvalidVoiceConfig("44100 Hz".into()),
+                ErrorKind::InvalidRequest,
+            ),
             (
                 Error::RequestTimedOut(Duration::from_secs(2), "waiting for voice begin"),
                 ErrorKind::RequestTimedOut,
