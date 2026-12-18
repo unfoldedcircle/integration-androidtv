@@ -34,6 +34,7 @@ _Changes in the next release_
 - Preview of the Rust rewrite: a TV whose volume range disappears while it is connected, for example when its sound moves to an AV receiver, keeps showing its last volume: the Integration API has no value for "no volume".
 
 ### Changed
+- Protocol crate of the Rust rewrite: it uses the full message definition of Android TV Remote Service 7.1, from the maintainers' analysis, with separate messages for each direction, instead of the shared message of androidtvremote2. Nothing the TV or the driver sees changes.
 - Preview of the Rust rewrite, compared with the released driver's setup: a first setup or a reset no longer deletes the configured TVs before a new TV is paired, an aborted setup changes nothing; a search that finds nothing says how to make a TV findable and searches again instead of ending the setup; a mistyped code is asked again while the TV keeps showing it; the code field is empty; the address of a TV and the options are in the advanced setup only.
 - Development: SDK updated (its retry policy, the mark of a device that needs the user, the check of a backup before a restore, a backup note that warns about credentials); the preview retries with the SDK's retry policy, with the same timings.
 - Development: plan work with OpenSpec and Architecture Decision Records; add the roadmap for the migration to Rust.

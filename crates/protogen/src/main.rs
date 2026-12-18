@@ -30,7 +30,7 @@ struct Target {
 const TARGETS: &[Target] = &[
     Target {
         krate: "androidtv-remote",
-        protos: &["remotemessage.proto", "polo.proto"],
+        protos: &["remotemessage.proto", "keycodes.proto", "polo.proto"],
         outputs: &[
             ("remote.rs", "remote.rs"),
             ("polo.wire.protobuf.rs", "polo.rs"),

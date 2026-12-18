@@ -14,10 +14,13 @@ use androidtv_remote::proto::polo::outer_message::Status;
 use androidtv_remote::proto::polo::{
     ConfigurationAck, Options as PoloOptions, OuterMessage, PairingRequestAck, SecretAck,
 };
+use androidtv_remote::proto::remote::client_message::MessageType as FromClient;
+use androidtv_remote::proto::remote::server_message::MessageType as ToClient;
 use androidtv_remote::proto::remote::{
-    RemoteAppInfo, RemoteConfigure, RemoteDeviceInfo, RemoteImeKeyInject, RemoteMessage,
-    RemotePingRequest, RemoteSetActive, RemoteSetVolumeLevel, RemoteStart, RemoteVoiceBegin,
-    RemoteVoicePayload,
+    ClientMessage, RemoteAppLinkLaunchRequest, RemoteConfigure, RemoteConfigureDone,
+    RemoteDeviceInfo, RemoteEditorInfo, RemoteImeStartInput, RemoteKeyInject, RemotePingRequest,
+    RemotePingResponse, RemoteServerConfigure, RemoteSetActive, RemoteStart, RemoteVoiceBegin,
+    RemoteVoiceEnd, RemoteVoiceSessionRequest, RemoteVolumeState, ServerMessage,
 };
 use androidtv_remote::session::{Features, Options, Session, VoiceConfig, VoiceStart, Volume};
 use androidtv_remote::{DeviceCertificate, Error, ErrorKind, Identity};
@@ -123,25 +126,87 @@ fn code_for(client: &RsaPublicKey, tv: &RsaPublicKey, nonce: [u8; 2]) -> (String
     )
 }
 
-fn configure(features: i32) -> RemoteMessage {
-    RemoteMessage {
-        remote_configure: Some(RemoteConfigure {
-            code1: features,
-            device_info: Some(RemoteDeviceInfo {
-                model: "Fake TV".to_owned(),
-                vendor: "Acme".to_owned(),
-                app_version: "9.9".to_owned(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-        ..Default::default()
+/// The TV's side of the remote service: the client's messages in, the TV's out.
+type RemoteWire = Wire<ClientMessage, ServerMessage>;
+
+/// A message of the TV.
+fn tv_msg(msg: ToClient) -> ServerMessage {
+    ServerMessage {
+        message_type: Some(msg),
     }
 }
 
+/// The TV's "voice begin": it asks for session `id`.
+fn voice_request(id: i32) -> ServerMessage {
+    tv_msg(ToClient::RemoteVoiceBegin(RemoteVoiceSessionRequest {
+        session_id: Some(id),
+        ..Default::default()
+    }))
+}
+
+/// The TV's volume report.
+fn volume(level: i32, max: i32) -> ServerMessage {
+    tv_msg(ToClient::RemoteSetVolumeLevel(RemoteVolumeState {
+        volume_max: Some(max),
+        volume_level: Some(level),
+        ..Default::default()
+    }))
+}
+
+/// The client's message as the one field that is set, named after it, for the assertions.
+macro_rules! client_fields {
+    ($($name:ident: $variant:ident($ty:ty)),* $(,)?) => {
+        trait ClientFields {
+            $(fn $name(&self) -> Option<$ty>;)*
+        }
+        impl ClientFields for ClientMessage {
+            $(fn $name(&self) -> Option<$ty> {
+                match &self.message_type {
+                    Some(FromClient::$variant(m)) => Some(m.clone()),
+                    _ => None,
+                }
+            })*
+        }
+    };
+}
+
+client_fields! {
+    remote_configure: RemoteConfigure(RemoteConfigure),
+    remote_set_active: RemoteSetActive(RemoteSetActive),
+    remote_ping_response: RemotePingResponse(RemotePingResponse),
+    remote_key_inject: RemoteKeyInject(RemoteKeyInject),
+    remote_voice_begin: RemoteVoiceBegin(RemoteVoiceBegin),
+    remote_voice_payload: RemoteVoicePayload(Vec<u8>),
+    remote_voice_end: RemoteVoiceEnd(RemoteVoiceEnd),
+    remote_app_link_launch_request: RemoteAppLinkLaunchRequest(RemoteAppLinkLaunchRequest),
+}
+
+/// androidtvremote2's `RemoteVoicePayload`, the wrapper of the legacy voice mode. Not a message
+/// of the protocol.
+#[derive(Clone, PartialEq, prost::Message)]
+struct LegacyVoicePayload {
+    #[prost(int32, tag = "1")]
+    session_id: i32,
+    #[prost(bytes = "vec", tag = "2")]
+    samples: Vec<u8>,
+}
+
+fn configure(features: i32) -> ServerMessage {
+    tv_msg(ToClient::RemoteConfigure(RemoteServerConfigure {
+        features: Some(features),
+        device_info: Some(RemoteDeviceInfo {
+            model: Some("Fake TV".to_owned()),
+            vendor: Some("Acme".to_owned()),
+            app_version: Some("9.9".to_owned()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }))
+}
+
 /// Runs the start of a session as a TV does and returns the connection, ready for commands.
-async fn serve_session_start(tv: &FakeTv, features: i32) -> (Wire<RemoteMessage>, i32) {
-    let mut framed = Wire::<RemoteMessage>::new(tv.accept().await);
+async fn serve_session_start(tv: &FakeTv, features: i32) -> (RemoteWire, i32) {
+    let mut framed = RemoteWire::new(tv.accept().await);
 
     framed.send(configure(features)).await.expect("send");
     let answer = framed
@@ -149,18 +214,20 @@ async fn serve_session_start(tv: &FakeTv, features: i32) -> (Wire<RemoteMessage>
         .await
         .expect("message")
         .expect("valid")
-        .remote_configure
+        .remote_configure()
         .expect("configure");
     assert_eq!(
-        answer.device_info.expect("client info").package_name,
-        "atvremote"
+        answer
+            .device_info
+            .as_ref()
+            .expect("client info")
+            .package_name
+            .as_deref(),
+        Some("atvremote")
     );
 
     framed
-        .send(RemoteMessage {
-            remote_set_active: Some(RemoteSetActive { active: features }),
-            ..Default::default()
-        })
+        .send(tv_msg(ToClient::RemoteSetActive(RemoteConfigureDone {})))
         .await
         .expect("send");
     let active = framed
@@ -168,19 +235,19 @@ async fn serve_session_start(tv: &FakeTv, features: i32) -> (Wire<RemoteMessage>
         .await
         .expect("message")
         .expect("valid")
-        .remote_set_active
+        .remote_set_active()
         .expect("set active")
-        .active;
+        .active_features();
     assert_eq!(
-        active, answer.code1,
+        active,
+        answer.features(),
         "the client activates the features it configured"
     );
 
     framed
-        .send(RemoteMessage {
-            remote_start: Some(RemoteStart { started: true }),
-            ..Default::default()
-        })
+        .send(tv_msg(ToClient::RemoteStart(RemoteStart {
+            started: Some(true),
+        })))
         .await
         .expect("send");
     (framed, active)
@@ -356,9 +423,12 @@ async fn keys_and_app_links_reach_the_tv_and_state_comes_back() {
         .await
         .expect("message")
         .expect("valid")
-        .remote_key_inject
+        .remote_key_inject()
         .expect("key press");
-    assert_eq!((key.key_code, key.direction), (3, Direction::Short as i32));
+    assert_eq!(
+        (key.key_code, key.direction),
+        (Some(3), Some(Direction::Short as i32))
+    );
 
     session.launch_app("com.example.app").await.expect("sent");
     let launch = tv_side
@@ -366,37 +436,34 @@ async fn keys_and_app_links_reach_the_tv_and_state_comes_back() {
         .await
         .expect("message")
         .expect("valid")
-        .remote_app_link_launch_request
+        .remote_app_link_launch_request()
         .expect("app link");
-    assert_eq!(launch.app_link, "market://launch?id=com.example.app");
+    assert_eq!(
+        launch.app_link.as_deref(),
+        Some("market://launch?id=com.example.app")
+    );
 
     let mut state = session.state();
     tv_side
-        .send(RemoteMessage {
-            remote_ime_key_inject: Some(RemoteImeKeyInject {
-                app_info: Some(RemoteAppInfo {
-                    app_package: "com.example.app".to_owned(),
-                    ..Default::default()
-                }),
+        .send(tv_msg(ToClient::RemoteImeStartInput(RemoteImeStartInput {
+            editor_info: Some(RemoteEditorInfo {
+                package_name: Some("com.example.app".to_owned()),
                 ..Default::default()
             }),
-            ..Default::default()
-        })
+            extracted_text: None,
+        })))
         .await
         .expect("send");
     state.changed().await.expect("session is alive");
     assert_eq!(state.borrow_and_update().current_app, "com.example.app");
 
     tv_side
-        .send(RemoteMessage {
-            remote_set_volume_level: Some(RemoteSetVolumeLevel {
-                volume_max: 100,
-                volume_level: 30,
-                volume_muted: true,
-                ..Default::default()
-            }),
+        .send(tv_msg(ToClient::RemoteSetVolumeLevel(RemoteVolumeState {
+            volume_max: Some(100),
+            volume_level: Some(30),
+            volume_muted: Some(true),
             ..Default::default()
-        })
+        })))
         .await
         .expect("send");
     state.changed().await.expect("session is alive");
@@ -410,10 +477,9 @@ async fn keys_and_app_links_reach_the_tv_and_state_comes_back() {
     );
 
     tv_side
-        .send(RemoteMessage {
-            remote_start: Some(RemoteStart { started: false }),
-            ..Default::default()
-        })
+        .send(tv_msg(ToClient::RemoteStart(RemoteStart {
+            started: Some(false),
+        })))
         .await
         .expect("send");
     state.changed().await.expect("session is alive");
@@ -439,10 +505,10 @@ async fn pings_are_answered_with_their_value() {
     });
 
     tv_side
-        .send(RemoteMessage {
-            remote_ping_request: Some(RemotePingRequest { val1: 42, val2: 0 }),
-            ..Default::default()
-        })
+        .send(tv_msg(ToClient::RemotePingRequest(RemotePingRequest {
+            id: Some(42),
+            uptime_millis: None,
+        })))
         .await
         .expect("send");
     let pong = tv_side
@@ -450,9 +516,9 @@ async fn pings_are_answered_with_their_value() {
         .await
         .expect("message")
         .expect("valid")
-        .remote_ping_response
+        .remote_ping_response()
         .expect("ping response");
-    assert_eq!(pong.val1, 42);
+    assert_eq!(pong.id, Some(42));
 }
 
 #[tokio::test]
@@ -518,7 +584,7 @@ async fn a_tv_that_never_becomes_ready_times_out() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
     let serve = async {
-        let mut framed = Wire::<RemoteMessage>::new(tv.accept().await);
+        let mut framed = RemoteWire::new(tv.accept().await);
         framed.send(configure(TV_FEATURES)).await.expect("send");
         // Keep the connection open without ever sending `remote_start`.
         while framed.next().await.is_some() {}
@@ -700,7 +766,7 @@ async fn finish_pairing_after_disconnect_raises() {
 // --- The session over the Tokio layer (M2 task 5.2) ---
 
 /// A session with voice asked for, connected to a TV that grants it.
-async fn voice_session(tv: &FakeTv, identity: &Identity) -> (Wire<RemoteMessage>, Session) {
+async fn voice_session(tv: &FakeTv, identity: &Identity) -> (RemoteWire, Session) {
     let ((wire, _), session) = tokio::join!(serve_session_start(tv, TV_FEATURES), async {
         Session::connect(
             "127.0.0.1",
@@ -745,16 +811,7 @@ async fn an_undecodable_message_keeps_the_session() {
     wire.send_raw(&[0x03, 0xff, 0xff, 0xff])
         .await
         .expect("send");
-    wire.send(RemoteMessage {
-        remote_set_volume_level: Some(RemoteSetVolumeLevel {
-            volume_max: 100,
-            volume_level: 42,
-            ..Default::default()
-        }),
-        ..Default::default()
-    })
-    .await
-    .expect("send");
+    wire.send(volume(42, 100)).await.expect("send");
     tokio::time::timeout(TIMEOUT, state.changed())
         .await
         .expect("in time")
@@ -788,7 +845,7 @@ async fn an_error_alert_before_ready_rejects_the_identity_and_carries_the_alert(
 async fn a_clean_close_before_ready_is_a_connection_failure() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
-    let serve = async { Wire::<RemoteMessage>::new(tv.accept().await).close().await };
+    let serve = async { RemoteWire::new(tv.accept().await).close().await };
     let ((), result) = tokio::join!(
         serve,
         Session::connect(
@@ -818,15 +875,7 @@ async fn a_tv_that_stops_reading_ends_the_session_after_the_write_limit() {
     });
     let serve = async {
         wire.next().await.expect("search key").expect("valid");
-        wire.send(RemoteMessage {
-            remote_voice_begin: Some(RemoteVoiceBegin {
-                session_id: 7,
-                ..Default::default()
-            }),
-            ..Default::default()
-        })
-        .await
-        .expect("send");
+        wire.send(voice_request(7)).await.expect("send");
         wire.next().await.expect("voice begin").expect("valid");
     };
     let (id, ()) = tokio::join!(start, serve);
@@ -861,21 +910,13 @@ async fn voice_round_trip_through_the_facade() {
         let serve = async {
             let search = wire.next().await.expect("search key").expect("valid");
             assert!(
-                search.remote_key_inject.is_some(),
+                search.remote_key_inject().is_some(),
                 "the search key opens a voice session"
             );
-            wire.send(RemoteMessage {
-                remote_voice_begin: Some(RemoteVoiceBegin {
-                    session_id,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })
-            .await
-            .expect("send");
+            wire.send(voice_request(session_id)).await.expect("send");
             let answer = wire.next().await.expect("voice begin").expect("valid");
             assert_eq!(
-                answer.remote_voice_begin.map(|b| b.session_id),
+                answer.remote_voice_begin().and_then(|b| b.session_id),
                 Some(session_id)
             );
         };
@@ -888,11 +929,11 @@ async fn voice_round_trip_through_the_facade() {
                 .expect("audio");
             for _ in 0..2 {
                 let payload = wire.next().await.expect("payload").expect("valid");
-                assert_eq!(payload.remote_voice_payload, Some(vec![b'a'; 200]));
+                assert_eq!(payload.remote_voice_payload(), Some(vec![b'a'; 200]));
             }
             session.end_voice(1).await.expect("ends");
             let end = wire.next().await.expect("voice end").expect("valid");
-            assert_eq!(end.remote_voice_end.map(|e| e.session_id), Some(1));
+            assert_eq!(end.remote_voice_end().and_then(|e| e.session_id), Some(1));
         }
     }
 }
@@ -924,15 +965,7 @@ async fn send_chunk_raises_when_the_connection_is_gone() {
     let start = session.start_voice(Duration::from_secs(1));
     let serve = async {
         wire.next().await.expect("search key").expect("valid");
-        wire.send(RemoteMessage {
-            remote_voice_begin: Some(RemoteVoiceBegin {
-                session_id: 3,
-                ..Default::default()
-            }),
-            ..Default::default()
-        })
-        .await
-        .expect("send");
+        wire.send(voice_request(3)).await.expect("send");
         wire.next().await.expect("voice begin").expect("valid");
     };
     let (id, ()) = tokio::join!(start, serve);
@@ -974,7 +1007,7 @@ async fn cancelling_async_connect_closes_protocol_and_idle_task() {
     let tv = FakeTv::start().await;
     let identity = test_identity();
     let serve = async {
-        let mut wire = Wire::<RemoteMessage>::new(tv.accept().await);
+        let mut wire = RemoteWire::new(tv.accept().await);
         wire.send(configure(TV_FEATURES)).await.expect("send");
         // The client gives up before "remote start": its side of the connection closes.
         tokio::time::timeout(TIMEOUT, async { while wire.next().await.is_some() {} })
@@ -1000,7 +1033,7 @@ async fn cancelling_async_connect_closes_protocol_and_idle_task() {
 // --- The request handle (M3a task 1.1, design D10 of the change device-connection) ---
 
 /// A session to a TV that granted every feature, without voice.
-async fn plain_session(tv: &FakeTv, identity: &Identity) -> (Wire<RemoteMessage>, Session) {
+async fn plain_session(tv: &FakeTv, identity: &Identity) -> (RemoteWire, Session) {
     let ((wire, _), session) = tokio::join!(serve_session_start(tv, TV_FEATURES), async {
         Session::connect(
             "127.0.0.1",
@@ -1036,17 +1069,23 @@ async fn a_key_sent_through_a_clone_arrives_while_the_owner_waits_for_the_end() 
             .await
             .expect("message")
             .expect("valid")
-            .remote_key_inject
+            .remote_key_inject()
             .expect("key press");
-        assert_eq!((key.key_code, key.direction), (3, Direction::Short as i32));
+        assert_eq!(
+            (key.key_code, key.direction),
+            (Some(3), Some(Direction::Short as i32))
+        );
         let launch = wire
             .next()
             .await
             .expect("message")
             .expect("valid")
-            .remote_app_link_launch_request
+            .remote_app_link_launch_request()
             .expect("app link");
-        assert_eq!(launch.app_link, "market://launch?id=com.example.app");
+        assert_eq!(
+            launch.app_link.as_deref(),
+            Some("market://launch?id=com.example.app")
+        );
         // Then the TV closes the connection, which ends the wait.
         drop(wire);
     };
@@ -1068,24 +1107,15 @@ async fn close_lets_the_tv_read_the_last_key_and_ends_the_connection_cleanly() {
         .expect("sent");
     let tv_side = async {
         // Something the client has not read when it closes.
-        wire.send(RemoteMessage {
-            remote_set_volume_level: Some(RemoteSetVolumeLevel {
-                volume_level: 3,
-                volume_max: 10,
-                ..Default::default()
-            }),
-            ..Default::default()
-        })
-        .await
-        .expect("send");
+        wire.send(volume(3, 10)).await.expect("send");
         let key = wire
             .next()
             .await
             .expect("message")
             .expect("valid")
-            .remote_key_inject
+            .remote_key_inject()
             .expect("key press");
-        assert_eq!(key.key_code, 3);
+        assert_eq!(key.key_code, Some(3));
         // The TLS close message: the end of the stream, not an error.
         assert!(wire.next().await.is_none(), "a clean end");
         drop(wire);
@@ -1222,15 +1252,7 @@ async fn the_log_holds_no_code_no_secret_no_key_and_no_audio() {
     let start = session.start_voice(Duration::from_secs(1));
     let serve = async {
         wire.next().await.expect("search key").expect("valid");
-        wire.send(RemoteMessage {
-            remote_voice_begin: Some(RemoteVoiceBegin {
-                session_id: 9,
-                ..Default::default()
-            }),
-            ..Default::default()
-        })
-        .await
-        .expect("send");
+        wire.send(voice_request(9)).await.expect("send");
         wire.next().await.expect("voice begin").expect("valid");
     };
     let (id, ()) = tokio::join!(start, serve);
@@ -1278,36 +1300,34 @@ async fn the_log_holds_no_code_no_secret_no_key_and_no_audio() {
 
 /// Plays the TV's side of a voice start: takes the search key, asks for session `id` and returns
 /// the client's "voice begin".
-async fn serve_voice_start(wire: &mut Wire<RemoteMessage>, id: i32) -> RemoteVoiceBegin {
+async fn serve_voice_start(wire: &mut RemoteWire, id: i32) -> RemoteVoiceBegin {
     let search = wire.next().await.expect("search key").expect("valid");
     assert_eq!(
-        search.remote_key_inject.map(|k| k.key_code),
+        search.remote_key_inject().and_then(|k| k.key_code),
         Some(KeyCode::from(androidtv_remote::proto::remote::RemoteKeyCode::KeycodeSearch).value())
     );
-    wire.send(RemoteMessage {
-        remote_voice_begin: Some(RemoteVoiceBegin {
-            session_id: id,
+    wire.send(tv_msg(ToClient::RemoteVoiceBegin(
+        RemoteVoiceSessionRequest {
+            session_id: Some(id),
             package_name: vec!["com.google.android.katniss".to_owned()],
-            ..Default::default()
-        }),
-        ..Default::default()
-    })
+        },
+    )))
     .await
     .expect("send");
     let answer = wire.next().await.expect("voice begin").expect("valid");
-    answer.remote_voice_begin.expect("voice begin")
+    answer.remote_voice_begin().expect("voice begin")
 }
 
 /// Reads "voice payload" messages up to "voice end" for `id`; returns their bodies.
-async fn payloads_until_the_end(wire: &mut Wire<RemoteMessage>, id: i32) -> Vec<Vec<u8>> {
+async fn payloads_until_the_end(wire: &mut RemoteWire, id: i32) -> Vec<Vec<u8>> {
     let mut bodies = Vec::new();
     loop {
         let msg = wire.next().await.expect("message").expect("valid");
-        if let Some(body) = msg.remote_voice_payload {
+        if let Some(body) = msg.remote_voice_payload() {
             bodies.push(body);
         } else {
             assert_eq!(
-                msg.remote_voice_end.map(|e| e.session_id),
+                msg.remote_voice_end().and_then(|e| e.session_id),
                 Some(id),
                 "voice end follows the audio"
             );
@@ -1334,7 +1354,7 @@ async fn a_voice_search_reaches_the_tv_in_order_and_in_pieces() {
             begin.channel_config,
             begin.audio_format
         ),
-        (5, 16_000, 16, 2)
+        (Some(5), Some(16_000), Some(16), Some(2))
     );
     let audio: Vec<u8> = (0..50_001u32).map(|i| (i % 251) as u8).collect();
     session
@@ -1365,7 +1385,7 @@ async fn a_legacy_voice_search_is_sent_as_androidtvremote2_sends_it() {
     assert_eq!(
         begin,
         RemoteVoiceBegin {
-            session_id: 5,
+            session_id: Some(5),
             ..Default::default()
         }
     );
@@ -1378,7 +1398,7 @@ async fn a_legacy_voice_search_is_sent_as_androidtvremote2_sends_it() {
         .await
         .iter()
         .map(|body| {
-            let payload = RemoteVoicePayload::decode(body.as_slice()).expect("a wrapper");
+            let payload = LegacyVoicePayload::decode(body.as_slice()).expect("a wrapper");
             assert_eq!(payload.session_id, 5);
             payload.samples.len()
         })

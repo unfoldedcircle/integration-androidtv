@@ -185,8 +185,7 @@ The Tokio pairing task reads the connection while the code is shown, so a TV tha
 
 Revised on 2026-12-18 after the maintainers' analysis of Android TV Remote Service 7.1
 (2026-12-17; nothing of it tested on a TV yet). The first version followed the parent; that way is
-kept as the **legacy mode** for comparison on devices. The changes to `remotemessage.proto` are
-listed in `proto/NOTICE.md`.
+kept as the **legacy mode** for comparison on devices. The message definition is D17's.
 
 - **Start with a key:** allowed only when the TV granted voice and no voice session is open or
   starting; otherwise rejected with `VoiceBusy` or `VoiceNotGranted`, and nothing is sent. Sends
@@ -202,8 +201,8 @@ listed in `proto/NOTICE.md`.
   even size (200 bytes, 6.25 ms at 16 kHz, by default; 2 to 20,480), without padding. Audio that
   does not fill a chunk waits for more; at the end the rest is sent without an odd last byte.
   **Legacy** sends no audio configuration (the TV assumes 8 kHz) and wraps each piece of audio in
-  a `RemoteVoicePayload` of 8,192 to 20,480 bytes of samples, as the parent does. The TV does not
-  know that wrapper: it plays the header as audio, which turns the speech into noise for odd
+  the parent's `RemoteVoicePayload` of 8,192 to 20,480 bytes of samples, as the parent does; the
+  crate declares that wrapper itself (D17). The TV does not know it: it plays the header as audio, which turns the speech into noise for odd
   header lengths.
 - **Pacing** belongs to the caller: the crate sends every whole chunk at once. A microphone (the
   Remote in M5) delivers in real time anyway; `atv-probe` paces a file itself.
@@ -235,12 +234,11 @@ The time limit for the start is a parameter. Its default, 2 seconds, is the one 
 the receivers of `Session::events()` (a broadcast of 64; a receiver that falls behind loses the
 oldest), as they are not state.
 
-**One message type for both directions.** The TV's messages differ from the client's under some
-field numbers. For voice the shared `RemoteMessage` still expresses everything: field 30 is read
-as the TV's request (its `package_name` is repeated) and written as the client's begin (with the
-audio fields), and field 31 is `optional bytes`, written as raw audio and decoded as
-`RemoteVoiceEnd` when it comes from the TV. Splitting the message into a client and a server
-message is left for text input and volume, which need it more (Open Questions).
+**Messages of each direction** (D17, which replaced the shared `RemoteMessage` of this first
+revision): the TV's request is `ServerMessage.remote_voice_begin` (`RemoteVoiceSessionRequest`),
+the client's begin `ClientMessage.remote_voice_begin` (`RemoteVoiceBegin` with the audio fields);
+the client's audio is `ClientMessage.remote_voice_payload` (raw bytes), the TV's end
+`ServerMessage.remote_voice_end` (field 31).
 
 ### D7 Errors are classified by what the owner of the connection does with them
 
@@ -428,7 +426,7 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
 | A voice session nobody started is declined with "voice end"; the parent ignores it | D6 |
 | Push-to-talk, where the TV offers it | D6 |
 | The TV's error is read as a code; the parent reads a bool | D6 |
-| `remotemessage.proto` changed for these (`proto/NOTICE.md`) | D6 |
+| `remotemessage.proto` is the maintainers' full definition of service 7.1, with a message type for each direction (`proto/NOTICE.md`) | D17 |
 
 ### D16 `atv-probe`
 
@@ -467,6 +465,38 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
   session would end the connection with a reset when the TV's last messages are unread. It was
   added while keys had no effect on a Chromecast HD; the cause was the key sent right at "remote
   start" (D5), so the close is a clean ending, not that fix.
+
+### D17 The full definition of service 7.1; separate client and TV messages
+
+Decided by the maintainers on 2026-12-18. `remotemessage.proto` is replaced by the maintainers'
+definition of the remote channel of Android TV Remote Service 7.1 (from their analysis of
+2026-12-17), no longer the parent's file with changes:
+
+- **Every message of service 7.1,** proto2 (presence, closed enums, the defaults of
+  `RemoteSetActive` and `RemoteVoiceBegin`). Comments say what a field means and what the TV
+  rejects; `[?]` marks what is not confirmed. Names follow the parent where the meaning is the
+  same, and the field numbers of the messages the parent knows are the same. Package `remote`, so
+  the generated module stays `proto::remote`.
+- **One envelope for each direction:** the client encodes only `ClientMessage` and decodes only
+  `ServerMessage`; the simulated TV does the opposite (its `Wire` has a type for each direction).
+  The TV's messages differ from the client's under ten numbers (1, 2, 20, 21, 22, 30, 31, 50, 60,
+  70). This removes the special case of field 31 in the session core: the TV's end decodes as a
+  `RemoteVoiceEnd`; a field 31 that is not one makes the whole message undecodable, which is
+  ignored as before.
+- **The current app** comes from the TV's field 20 as `remote_ime_start_input` with
+  `editor_info.package_name` (the same bytes the parent reads as `app_info.app_package`).
+- **The key code names** (`RemoteKeyCode`, the parent's enum with the AOSP comments) move to their
+  own file `keycodes.proto` in the same package: `RemoteKeyInject.key_code` is a plain `int32`
+  in the definition, and `KeyCode` keeps parsing and printing names with the enum.
+- **The legacy voice mode** keeps sending the parent's `RemoteVoicePayload` wrapper byte for byte:
+  a crate-private `LegacyVoicePayload` in `core/voice.rs`, not part of the definition, without
+  audio in its `Debug` output (D11).
+- Behaviour is unchanged. The configuration and "set active" carry their feature mask always,
+  also 0, where proto3 left a 0 out (the TV read the default -1 for "set active" then).
+
+Alternative rejected: **one shared envelope, as the parent has.** It needs workarounds where the
+directions differ (field 31 as bytes decoded by hand in the session core) and reads the TV's
+messages 20 to 22 wrongly; text input and volume would add more.
 
 ### Bounds
 
@@ -559,8 +589,9 @@ removed only when the new core passes the existing tests.
   comes as a "voice begin" (then the open session leaves it unanswered): the same check.
 - The sample rate for M5: the `voice-assistant` spec states 8 kHz from the Remote and no
   conversion; the crate takes 8 kHz in either mode, its default is 16 kHz. M5 decides.
-- Whether to split `RemoteMessage` into a client and a server message, as the analysis
-  recommends: not needed for voice (D6); text input and volume will need it.
+- ~~Whether to split `RemoteMessage` into a client and a server message, as the analysis
+  recommends.~~ **Decided by the maintainers on 2026-12-18:** split, with the full definition of
+  service 7.1 (D17).
 - ~~ADR 0005 item 4 says both protocol definitions are "kept unchanged", and item 5 makes
   androidtvremote2 the reference.~~ **Decided by the maintainers on 2026-12-18:** until the first
   stable release, ADRs are amended in place (ADR 0001 item 6, `docs/adr/README.md`). ADR 0005 items
@@ -608,6 +639,13 @@ delta stays as it is.
   longer ported, since the behaviour differs on purpose. The test of the write limit uses the
   legacy mode: its 20 KB messages fill the socket buffers at once, 200-byte messages take longer
   than the test's pause before it stops the clock.
+- **The full definition of service 7.1 (2026-12-18):** D17. The tests are adapted to the new
+  types only. The parent's `test_unhandled_message_is_logged_and_ignored` now uses a message of
+  the TV the client does not follow (keyboard shown), since the parent's example, an app link
+  from the TV, is no message of the TV. A test of the TV's field 31 that is not a "voice end"
+  sends the raw bytes. The client's "voice begin" can no longer carry package names, so that
+  assertion went. The spec delta names the new message types and `keycodes.proto` in the
+  requirements on messages and keys; their behaviour is the same.
 
 ## Device results
 

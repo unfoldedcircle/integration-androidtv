@@ -5,7 +5,7 @@
 | **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-16                                                                          |
-| **Amended**    | 2026-12-18: items 4 to 6, after the maintainers' analysis of remote service 7.1 and the device results of a Chromecast HD (change `protocol-crate`, design D5, D6); 2026-12-18: item 6, the settle time is 100 ms by default (change `voice-assistant`, design D11) |
+| **Amended**    | 2026-12-18: items 4 to 6, after the maintainers' analysis of remote service 7.1 and the device results of a Chromecast HD (change `protocol-crate`, design D5, D6); 2026-12-18: item 6, the settle time is 100 ms by default (change `voice-assistant`, design D11); 2026-12-18: item 4, the full definition of service 7.1 with separate client and TV messages (change `protocol-crate`, design D17) |
 | **Deciders**   | integration-androidtv maintainers                                                   |
 | **Related**    | ADR 0002 (item 2), ADR 0003, ADR 0004; [migration plan](../specs/rust-migration/PLAN.md) Q7, spike S1, change M2; baseline `androidtv-remote-protocol`, dispositions D-RP-1 to D-RP-8 |
 
@@ -58,13 +58,15 @@ production-ready and testable without I/O.
    thin Tokio layer owns the TLS stream and the timers, and only executes. The spike's session
    task is split this way in M2; the spike code is brought up to this ADR and the specs, not
    assumed to meet them.
-4. **The protocol definitions are taken over, not written.**
-   - `polo.proto` is from the Android Open Source Project; `remotemessage.proto` came to
-     `androidtvremote2` 0.3.3 (Apache-2.0) via `louis49/androidtv-remote`.
-   - `polo.proto` is kept unchanged. `remotemessage.proto` is changed only where the
-     maintainers' analysis of Android TV Remote Service 7.1 corrects it (the audio format of
-     "voice begin", field 31, the error code, the TV's voice codecs); each change is listed in the
-     NOTICE next to the origin of both files.
+4. **The protocol definitions: pairing taken over, the remote channel from the analysis.**
+   - `polo.proto` is from the Android Open Source Project, taken over unchanged from
+     `androidtvremote2` 0.3.3 (Apache-2.0), as are the key code names (`keycodes.proto`).
+   - `remotemessage.proto` is the maintainers' full definition of the remote channel of Android
+     TV Remote Service 7.1, from their analysis. Each direction has its own envelope: the client
+     sends `ClientMessage` and reads `ServerMessage`. Names follow `androidtvremote2` where the
+     meaning is the same, and the field numbers of the messages it knows are the same; `[?]`
+     marks what is not confirmed. The NOTICE lists the origin of the files and what the parent's
+     definition has wrong.
    - The Rust types are generated with `prost-build` 0.14 through `protox` and committed. `prost`
      0.14 is the protobuf crate of the SDK's model crate `uc_api`, so the tree has one protobuf
      stack.
@@ -92,8 +94,10 @@ production-ready and testable without I/O.
   no input method, `ring` hard-wired, unpublished or single-maintainer.
 - **The protocol inside the driver crate.** Rejected: `atv-probe` needs it without the SDK, and
   its tests should not need the SDK either.
-- **Rewriting the protocol definitions.** Rejected: there is no specification to write them
-  from; the community definitions are what every known client uses.
+- **The community definition of `androidtvremote2`, changed where needed.** The first choice,
+  replaced on 2026-12-18: its one envelope for both directions needs workarounds (field 31 is
+  audio one way and "voice end" the other), and it misreads several of the TV's messages. The
+  maintainers' analysis gives the whole definition of service 7.1.
 
 ## Consequences
 
@@ -110,4 +114,5 @@ production-ready and testable without I/O.
   more work than keeping the spike.
 - A reverse-engineered protocol: TVs may behave in ways neither `androidtvremote2` nor we know.
   `atv-probe` reports and the device checks find them.
-- The definitions are taken over with their uncertain parts, such as fields named `unknown1`.
+- The definition of the remote channel is our own to maintain, with its unconfirmed parts marked
+  `[?]`; a sync of the parent compares definitions instead of taking them over.

@@ -12,13 +12,14 @@ use androidtv_remote::proto::polo::outer_message::Status;
 use androidtv_remote::proto::polo::{
     ConfigurationAck, Options as PoloOptions, OuterMessage, PairingRequestAck, SecretAck,
 };
+use androidtv_remote::proto::remote::client_message::MessageType as FromClient;
+use androidtv_remote::proto::remote::server_message::MessageType as ToClient;
 use androidtv_remote::proto::remote::{
-    RemoteAppInfo, RemoteConfigure, RemoteDeviceInfo, RemoteError, RemoteErrorCode,
-    RemoteImeKeyInject, RemoteMessage, RemotePingRequest, RemoteSetActive, RemoteSetVolumeLevel,
-    RemoteStart, RemoteVoiceBegin, RemoteVoiceEnd,
+    ClientMessage, RemoteConfigureDone, RemoteDeviceInfo, RemoteEditorInfo, RemoteError,
+    RemoteErrorCode, RemoteImeStartInput, RemotePingRequest, RemoteServerConfigure, RemoteStart,
+    RemoteVoiceBegin, RemoteVoiceEnd, RemoteVoiceSessionRequest, RemoteVolumeState, ServerMessage,
 };
 use androidtv_remote::session::Volume;
-use prost::Message;
 use rustls::pki_types::CertificateDer;
 use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream};
@@ -590,7 +591,7 @@ async fn serve_remote(
     stream: TlsStream<TcpStream>,
     mut close: watch::Receiver<u64>,
 ) {
-    let mut wire = Wire::<RemoteMessage>::new(stream);
+    let mut wire = RemoteWire::new(stream);
     let mut reported = shared.reported.subscribe();
     let mut end_voice = shared.end_voice.subscribe();
     let mut request_voice = shared.request_voice.subscribe();
@@ -643,10 +644,10 @@ async fn serve_remote(
             () = sleep_until(close_at) => break,
             _ = ping.tick() => {
                 ping_value += 1;
-                let ping = RemoteMessage {
-                    remote_ping_request: Some(RemotePingRequest { val1: ping_value, val2: 0 }),
-                    ..Default::default()
-                };
+                let ping = to_client(ToClient::RemotePingRequest(RemotePingRequest {
+                    id: Some(ping_value),
+                    uptime_millis: None,
+                }));
                 vec![Reaction::Send(Box::new(ping))]
             },
         };
@@ -669,7 +670,7 @@ async fn serve_remote(
 /// What the TV does in answer to a message.
 enum Reaction {
     /// Sends a message.
-    Send(Box<RemoteMessage>),
+    Send(Box<ServerMessage>),
     /// Closes the connection, after the messages before.
     Close,
 }
@@ -723,54 +724,57 @@ impl VoiceTv {
             .and_then(|(_, began)| after.map(|after| began + after))
     }
 
-    fn on_message(&mut self, message: RemoteMessage) -> Vec<Reaction> {
-        if let Some(key) = &message.remote_key_inject {
-            if self.active & VOICE != 0 && self.voice_keys.contains(&key.key_code) {
-                return self.request(ASSISTANT_PACKAGE);
+    fn on_message(&mut self, message: ClientMessage) -> Vec<Reaction> {
+        match &message.message_type {
+            Some(FromClient::RemoteKeyInject(key)) => {
+                if self.active & VOICE != 0 && self.voice_keys.contains(&key.key_code()) {
+                    return self.request(ASSISTANT_PACKAGE);
+                }
             }
-        } else if let Some(begin) = &message.remote_voice_begin {
-            let begin = begin.clone();
-            return self.on_begin(begin, message);
-        } else if let Some(audio) = &message.remote_voice_payload {
-            // Audio without an accepted configuration is dropped.
-            if self.current.is_some() {
-                self.record.send_modify(|r| {
-                    r.voice_chunks.push(audio.len());
-                    r.voice_audio.extend_from_slice(audio);
-                });
+            Some(FromClient::RemoteVoiceBegin(begin)) => {
+                let begin = *begin;
+                return self.on_begin(begin, message);
             }
-        } else if let Some(end) = message.remote_voice_end {
-            let id = end.session_id;
-            if id == 0 {
-                return self.error(RemoteErrorCode::InvalidArgument, message);
+            Some(FromClient::RemoteVoicePayload(audio)) => {
+                // Audio without an accepted configuration is dropped.
+                if self.current.is_some() {
+                    self.record.send_modify(|r| {
+                        r.voice_chunks.push(audio.len());
+                        r.voice_audio.extend_from_slice(audio);
+                    });
+                }
             }
-            self.record.send_modify(|r| r.voice_ends.push(id));
-            if self.current.is_some_and(|(current, _)| current == id) {
-                self.current = None;
+            Some(FromClient::RemoteVoiceEnd(end)) => {
+                let id = end.session_id();
+                if id == 0 {
+                    return self.error(RemoteErrorCode::InvalidArgument, message);
+                }
+                self.record.send_modify(|r| r.voice_ends.push(id));
+                if self.current.is_some_and(|(current, _)| current == id) {
+                    self.current = None;
+                }
+                if self.requested == Some(id) {
+                    self.requested = None;
+                }
             }
-            if self.requested == Some(id) {
-                self.requested = None;
-            }
+            _ => {}
         }
         Vec::new()
     }
 
-    fn on_begin(&mut self, begin: RemoteVoiceBegin, message: RemoteMessage) -> Vec<Reaction> {
-        let id = begin.session_id;
+    fn on_begin(&mut self, begin: RemoteVoiceBegin, message: ClientMessage) -> Vec<Reaction> {
+        let id = begin.session_id();
+        // Unset values are the defaults: 8000 Hz, mono, 16-bit.
         let valid = self.active & VOICE != 0
             && id != 0
-            && matches!(begin.channel_config, 0 | CHANNEL_IN_MONO)
-            && matches!(begin.audio_format, 0 | ENCODING_PCM_16BIT)
+            && begin.channel_config() == CHANNEL_IN_MONO
+            && begin.audio_format() == ENCODING_PCM_16BIT
             && (id > 0 || self.active & PTT_ASSISTANT != 0);
         if !valid {
             return self.error(RemoteErrorCode::InvalidArgument, message);
         }
         if id < 0 {
-            let rate = if begin.sample_rate == 0 {
-                8_000
-            } else {
-                begin.sample_rate
-            };
+            let rate = begin.sample_rate();
             if !self.push_to_talk_starts || rate <= 0 || 16_000 % rate != 0 {
                 return self.error(RemoteErrorCode::VoiceSessionRejected, message);
             }
@@ -784,9 +788,9 @@ impl VoiceTv {
         self.record.send_modify(|r| {
             r.voice_begins.push(VoiceBegin {
                 session_id: id,
-                sample_rate: begin.sample_rate,
-                channel_config: begin.channel_config,
-                audio_format: begin.audio_format,
+                sample_rate: begin.sample_rate.unwrap_or_default(),
+                channel_config: begin.channel_config.unwrap_or_default(),
+                audio_format: begin.audio_format.unwrap_or_default(),
             });
         });
         Vec::new()
@@ -798,14 +802,12 @@ impl VoiceTv {
         let id = self.last_id;
         self.requested = Some(id);
         self.record.send_modify(|r| r.voice_requests.push(id));
-        vec![Reaction::Send(Box::new(RemoteMessage {
-            remote_voice_begin: Some(RemoteVoiceBegin {
-                session_id: id,
+        vec![Reaction::Send(Box::new(to_client(
+            ToClient::RemoteVoiceBegin(RemoteVoiceSessionRequest {
+                session_id: Some(id),
                 package_name: vec![package.to_owned()],
-                ..Default::default()
             }),
-            ..Default::default()
-        }))]
+        )))]
     }
 
     /// Ends the current session from the TV's side.
@@ -818,15 +820,12 @@ impl VoiceTv {
     }
 
     /// Reports `code` about `message`; every code but 8 closes the connection.
-    fn error(&mut self, code: RemoteErrorCode, message: RemoteMessage) -> Vec<Reaction> {
+    fn error(&mut self, code: RemoteErrorCode, message: ClientMessage) -> Vec<Reaction> {
         self.record.send_modify(|r| r.errors.push(code as i32));
-        let error = RemoteMessage {
-            remote_error: Some(Box::new(RemoteError {
-                code: code as i32,
-                message: Some(Box::new(message)),
-            })),
-            ..Default::default()
-        };
+        let error = to_client(ToClient::RemoteError(RemoteError {
+            code: Some(code.into()),
+            message: Some(message),
+        }));
         if code == RemoteErrorCode::VoiceSessionRejected {
             vec![Reaction::Send(Box::new(error))]
         } else {
@@ -837,11 +836,25 @@ impl VoiceTv {
 }
 
 /// The TV's field 31: it stopped listening to session `id`.
-fn voice_end_from_tv(id: i32) -> RemoteMessage {
-    RemoteMessage {
-        remote_voice_payload: Some(RemoteVoiceEnd { session_id: id }.encode_to_vec()),
-        ..Default::default()
+fn voice_end_from_tv(id: i32) -> ServerMessage {
+    to_client(ToClient::RemoteVoiceEnd(RemoteVoiceEnd {
+        session_id: Some(id),
+    }))
+}
+
+/// The TV's side of the remote service: the client's messages in, the TV's out.
+type RemoteWire = Wire<ClientMessage, ServerMessage>;
+
+/// A message of the TV.
+fn to_client(msg: ToClient) -> ServerMessage {
+    ServerMessage {
+        message_type: Some(msg),
     }
+}
+
+/// Whether the client's message is a `variant`.
+fn is_client(message: &ClientMessage, variant: fn(&FromClient) -> bool) -> bool {
+    message.message_type.as_ref().is_some_and(variant)
 }
 
 /// Starts a session as a TV does: "configure" with the device information, "set active" with the
@@ -850,43 +863,42 @@ fn voice_end_from_tv(id: i32) -> RemoteMessage {
 /// record shows it once the client is ready. Returns what was reported, the session's count and
 /// the features the client activated, `None` if the client went away.
 async fn start_session(
-    wire: &mut Wire<RemoteMessage>,
+    wire: &mut RemoteWire,
     shared: &Arc<Shared>,
     reported: &mut watch::Receiver<Reported>,
 ) -> Option<(Reported, Open, i32)> {
     let config = &shared.config;
-    let configure = RemoteMessage {
-        remote_configure: Some(RemoteConfigure {
-            code1: config.features,
-            device_info: Some(RemoteDeviceInfo {
-                model: config.model.clone(),
-                vendor: config.manufacturer.clone(),
-                app_version: config.software_version.clone(),
-                ..Default::default()
-            }),
-            supported_voice_codecs: config.voice_codecs.clone(),
+    let configure = to_client(ToClient::RemoteConfigure(RemoteServerConfigure {
+        features: Some(config.features),
+        device_info: Some(RemoteDeviceInfo {
+            model: Some(config.model.clone()),
+            vendor: Some(config.manufacturer.clone()),
+            app_version: Some(config.software_version.clone()),
+            ..Default::default()
         }),
-        ..Default::default()
-    };
+        supported_voice_codecs: config.voice_codecs.clone(),
+    }));
     wire.send(configure).await.ok()?;
-    wait_for_message(wire, |m| m.remote_configure.is_some()).await?;
-    let set_active = RemoteMessage {
-        remote_set_active: Some(RemoteSetActive {
-            active: config.features,
-        }),
-        ..Default::default()
-    };
+    wait_for_message(wire, |m| {
+        is_client(m, |m| matches!(m, FromClient::RemoteConfigure(_)))
+    })
+    .await?;
+    let set_active = to_client(ToClient::RemoteSetActive(RemoteConfigureDone {}));
     wire.send(set_active).await.ok()?;
-    let active = wait_for_message(wire, |m| m.remote_set_active.is_some())
-        .await?
-        .remote_set_active
-        .map_or(0, |a| a.active);
+    let active = match wait_for_message(wire, |m| {
+        is_client(m, |m| matches!(m, FromClient::RemoteSetActive(_)))
+    })
+    .await?
+    .message_type
+    {
+        Some(FromClient::RemoteSetActive(active)) => active.active_features(),
+        _ => 0,
+    };
 
     let now = reported.borrow_and_update().clone();
-    let start = RemoteMessage {
-        remote_start: Some(RemoteStart { started: now.is_on }),
-        ..Default::default()
-    };
+    let start = to_client(ToClient::RemoteStart(RemoteStart {
+        started: Some(now.is_on),
+    }));
     let open = Open::new(shared);
     wire.send(start).await.ok()?;
     let nothing = Reported {
@@ -901,9 +913,9 @@ async fn start_session(
 /// Reads until a message for which `wanted` holds; `None` if the client closed the connection or
 /// sent something that is not a message.
 async fn wait_for_message(
-    wire: &mut Wire<RemoteMessage>,
-    wanted: impl Fn(&RemoteMessage) -> bool,
-) -> Option<RemoteMessage> {
+    wire: &mut RemoteWire,
+    wanted: impl Fn(&ClientMessage) -> bool,
+) -> Option<ClientMessage> {
     loop {
         let message = wire.next().await?.ok()?;
         if wanted(&message) {
@@ -914,15 +926,14 @@ async fn wait_for_message(
 
 /// Sends what changed between `last` and `now`.
 async fn send_changes(
-    wire: &mut Wire<RemoteMessage>,
+    wire: &mut RemoteWire,
     last: &Reported,
     now: &Reported,
 ) -> Result<(), std::io::Error> {
     if now.is_on != last.is_on {
-        wire.send(RemoteMessage {
-            remote_start: Some(RemoteStart { started: now.is_on }),
-            ..Default::default()
-        })
+        wire.send(to_client(ToClient::RemoteStart(RemoteStart {
+            started: Some(now.is_on),
+        })))
         .await?;
     }
     if let Some(app) = now
@@ -930,47 +941,49 @@ async fn send_changes(
         .as_ref()
         .filter(|app| now.app != last.app && !app.is_empty())
     {
-        wire.send(RemoteMessage {
-            remote_ime_key_inject: Some(RemoteImeKeyInject {
-                app_info: Some(RemoteAppInfo {
-                    app_package: app.clone(),
+        // No input field in focus: only the package is set.
+        wire.send(to_client(ToClient::RemoteImeStartInput(
+            RemoteImeStartInput {
+                editor_info: Some(RemoteEditorInfo {
+                    package_name: Some(app.clone()),
                     ..Default::default()
                 }),
-                ..Default::default()
-            }),
-            ..Default::default()
-        })
+                extracted_text: None,
+            },
+        )))
         .await?;
     }
     if let Some(volume) = now.volume.filter(|_| now.volume != last.volume) {
-        wire.send(RemoteMessage {
-            remote_set_volume_level: Some(RemoteSetVolumeLevel {
-                volume_max: volume.max,
-                volume_level: volume.level,
-                volume_muted: volume.muted,
+        wire.send(to_client(ToClient::RemoteSetVolumeLevel(
+            RemoteVolumeState {
+                volume_max: Some(i32::try_from(volume.max).unwrap_or(i32::MAX)),
+                volume_level: Some(i32::try_from(volume.level).unwrap_or(i32::MAX)),
+                volume_muted: Some(volume.muted),
                 ..Default::default()
-            }),
-            ..Default::default()
-        })
+            },
+        )))
         .await?;
     }
     Ok(())
 }
 
 /// Records a key press or an app link.
-fn record(shared: &Shared, message: &RemoteMessage) {
-    if let Some(key) = message.remote_key_inject {
-        shared.record.send_modify(|r| {
-            r.keys.push(KeyPress {
-                key_code: key.key_code,
-                direction: key.direction,
+fn record(shared: &Shared, message: &ClientMessage) {
+    match &message.message_type {
+        Some(FromClient::RemoteKeyInject(key)) => {
+            shared.record.send_modify(|r| {
+                r.keys.push(KeyPress {
+                    key_code: key.key_code.unwrap_or_default(),
+                    direction: key.direction.unwrap_or_default(),
+                });
             });
-        });
-    }
-    if let Some(link) = &message.remote_app_link_launch_request {
-        shared
-            .record
-            .send_modify(|r| r.app_links.push(link.app_link.clone()));
+        }
+        Some(FromClient::RemoteAppLinkLaunchRequest(link)) => {
+            shared
+                .record
+                .send_modify(|r| r.app_links.push(link.app_link.clone().unwrap_or_default()));
+        }
+        _ => {}
     }
 }
 
@@ -1148,7 +1161,7 @@ fn code_and_secret(client: &RsaPublicKey, tv: &RsaPublicKey, nonce: [u8; 2]) -> 
 }
 
 /// Closes a connection with a TLS close, or drops it if the client does not take it in time.
-async fn close_wire<M: prost::Message + Default>(wire: Wire<M>) {
+async fn close_wire<In: prost::Message + Default, Out: prost::Message>(wire: Wire<In, Out>) {
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, wire.close()).await;
 }
 
@@ -1170,33 +1183,41 @@ mod tests {
         (VoiceTv::new(active, config, record), seen)
     }
 
-    fn begin(session_id: i32, channel_config: i32, audio_format: i32) -> RemoteMessage {
-        RemoteMessage {
-            remote_voice_begin: Some(RemoteVoiceBegin {
-                session_id,
-                sample_rate: 16_000,
+    /// A "voice begin" at 16 kHz; `None` leaves a value unset.
+    fn begin(
+        session_id: i32,
+        channel_config: Option<i32>,
+        audio_format: Option<i32>,
+    ) -> ClientMessage {
+        ClientMessage {
+            message_type: Some(FromClient::RemoteVoiceBegin(RemoteVoiceBegin {
+                session_id: Some(session_id),
+                sample_rate: Some(16_000),
                 channel_config,
                 audio_format,
-                ..Default::default()
-            }),
-            ..Default::default()
+                codec: None,
+            })),
         }
     }
 
-    fn search() -> RemoteMessage {
-        RemoteMessage {
-            remote_key_inject: Some(androidtv_remote::proto::remote::RemoteKeyInject {
-                key_code: 84,
-                direction: 3,
-            }),
-            ..Default::default()
+    fn search() -> ClientMessage {
+        ClientMessage {
+            message_type: Some(FromClient::RemoteKeyInject(
+                androidtv_remote::proto::remote::RemoteKeyInject {
+                    key_code: Some(84),
+                    direction: Some(3),
+                },
+            )),
         }
     }
 
     /// The error code of the reactions and whether the TV closes the connection.
     fn error_of(reactions: &[Reaction]) -> Option<(i32, bool)> {
         let code = reactions.iter().find_map(|r| match r {
-            Reaction::Send(msg) => msg.remote_error.as_ref().map(|e| e.code),
+            Reaction::Send(msg) => match &msg.message_type {
+                Some(ToClient::RemoteError(e)) => e.code,
+                _ => None,
+            },
             Reaction::Close => None,
         })?;
         Some((code, reactions.iter().any(|r| matches!(r, Reaction::Close))))
@@ -1208,15 +1229,15 @@ mod tests {
         for (channel, format) in [(12, 2), (16, 1), (1, 16)] {
             let (mut tv, seen) = voice_tv(TV_FEATURES, &config);
             tv.on_message(search());
-            let reactions = tv.on_message(begin(1, channel, format));
+            let reactions = tv.on_message(begin(1, Some(channel), Some(format)));
             assert_eq!(error_of(&reactions), Some((7, true)), "{channel} {format}");
             assert!(tv.closing);
             assert!(seen.borrow().voice_begins.is_empty());
         }
-        // Not set (0) is the default, mono and 16-bit.
+        // Not set is the default, mono and 16-bit.
         let (mut tv, seen) = voice_tv(TV_FEATURES, &config);
         tv.on_message(search());
-        assert!(tv.on_message(begin(1, 0, 0)).is_empty());
+        assert!(tv.on_message(begin(1, None, None)).is_empty());
         assert_eq!(seen.borrow().voice_begins.len(), 1);
     }
 
@@ -1224,13 +1245,19 @@ mod tests {
     fn session_0_and_voice_without_the_feature_are_invalid_arguments() {
         let config = TvConfig::default();
         let (mut tv, _) = voice_tv(TV_FEATURES, &config);
-        assert_eq!(error_of(&tv.on_message(begin(0, 16, 2))), Some((7, true)));
+        assert_eq!(
+            error_of(&tv.on_message(begin(0, Some(16), Some(2)))),
+            Some((7, true))
+        );
         let (mut tv, _) = voice_tv(TV_FEATURES & !VOICE, &config);
         assert!(
             tv.on_message(search()).is_empty(),
             "no request without voice"
         );
-        assert_eq!(error_of(&tv.on_message(begin(1, 16, 2))), Some((7, true)));
+        assert_eq!(
+            error_of(&tv.on_message(begin(1, Some(16), Some(2)))),
+            Some((7, true))
+        );
     }
 
     #[test]
@@ -1238,12 +1265,14 @@ mod tests {
         let config = TvConfig::default();
         let (mut tv, _) = voice_tv(TV_FEATURES, &config);
         tv.on_message(search());
-        let reactions = tv.on_message(begin(5, 16, 2));
+        let reactions = tv.on_message(begin(5, Some(16), Some(2)));
         let [Reaction::Send(end)] = &reactions[..] else {
             panic!("one message");
         };
-        let body = end.remote_voice_payload.as_deref().expect("field 31");
-        assert_eq!(RemoteVoiceEnd::decode(body).map(|e| e.session_id), Ok(5));
+        let Some(ToClient::RemoteVoiceEnd(end)) = &end.message_type else {
+            panic!("field 31");
+        };
+        assert_eq!(end.session_id, Some(5));
         assert!(!tv.closing);
     }
 
@@ -1251,18 +1280,24 @@ mod tests {
     fn push_to_talk_starts_or_is_rejected_with_code_8_and_the_connection_stays() {
         let config = TvConfig::default();
         let (mut tv, seen) = voice_tv(TV_FEATURES, &config);
-        assert!(tv.on_message(begin(-1, 16, 2)).is_empty());
+        assert!(tv.on_message(begin(-1, Some(16), Some(2))).is_empty());
         assert_eq!(seen.borrow().voice_begins[0].session_id, -1);
         let refusing = TvConfig {
             push_to_talk_starts: false,
             ..TvConfig::default()
         };
         let (mut tv, seen) = voice_tv(TV_FEATURES, &refusing);
-        assert_eq!(error_of(&tv.on_message(begin(-1, 16, 2))), Some((8, false)));
+        assert_eq!(
+            error_of(&tv.on_message(begin(-1, Some(16), Some(2)))),
+            Some((8, false))
+        );
         assert!(!tv.closing);
         assert_eq!(seen.borrow().errors, [8]);
         // Without the feature it is an invalid argument.
         let (mut tv, _) = voice_tv(TV_FEATURES & !PTT_ASSISTANT, &config);
-        assert_eq!(error_of(&tv.on_message(begin(-1, 16, 2))), Some((7, true)));
+        assert_eq!(
+            error_of(&tv.on_message(begin(-1, Some(16), Some(2)))),
+            Some((7, true))
+        );
     }
 }

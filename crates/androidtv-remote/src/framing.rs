@@ -101,12 +101,17 @@ fn length_prefix(buf: &[u8]) -> Result<Option<(usize, usize)>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proto::remote::{RemoteMessage, RemotePingRequest};
+    use crate::proto::remote::server_message::MessageType;
+    use crate::proto::remote::{
+        RemoteEditorInfo, RemoteImeStartInput, RemotePingRequest, ServerMessage,
+    };
 
-    fn ping(val1: i32) -> RemoteMessage {
-        RemoteMessage {
-            remote_ping_request: Some(RemotePingRequest { val1, val2: 0 }),
-            ..Default::default()
+    fn ping(id: i32) -> ServerMessage {
+        ServerMessage {
+            message_type: Some(MessageType::RemotePingRequest(RemotePingRequest {
+                id: Some(id),
+                uptime_millis: None,
+            })),
         }
     }
 
@@ -114,15 +119,14 @@ mod tests {
 
     /// A message body large enough to need a length varint of more than one byte.
     fn big(size: usize) -> Bytes {
-        let msg = RemoteMessage {
-            remote_ime_key_inject: Some(crate::proto::remote::RemoteImeKeyInject {
-                app_info: Some(crate::proto::remote::RemoteAppInfo {
-                    app_package: "a".repeat(size),
+        let msg = ServerMessage {
+            message_type: Some(MessageType::RemoteImeStartInput(RemoteImeStartInput {
+                editor_info: Some(RemoteEditorInfo {
+                    package_name: Some("a".repeat(size)),
                     ..Default::default()
                 }),
-                ..Default::default()
-            }),
-            ..Default::default()
+                extracted_text: None,
+            })),
         };
         Bytes::from(msg.encode_to_vec())
     }
@@ -248,7 +252,7 @@ mod tests {
         let frames = feed(&mut FrameDecoder::new(), &written);
         assert_eq!(frames.len(), 1);
         assert_eq!(
-            RemoteMessage::decode(frames[0].clone()).expect("decodes"),
+            ServerMessage::decode(frames[0].clone()).expect("decodes"),
             msg
         );
     }
@@ -258,9 +262,9 @@ mod tests {
     fn round_trip_through_both_sides() {
         let messages = vec![ping(1), ping(2), ping(300_000)];
         let written: Vec<u8> = messages.iter().flat_map(|m| encode(m).to_vec()).collect();
-        let decoded: Vec<RemoteMessage> = feed(&mut FrameDecoder::new(), &written)
+        let decoded: Vec<ServerMessage> = feed(&mut FrameDecoder::new(), &written)
             .into_iter()
-            .map(|f| RemoteMessage::decode(f).expect("decodes"))
+            .map(|f| ServerMessage::decode(f).expect("decodes"))
             .collect();
         assert_eq!(decoded, messages);
     }

@@ -7742,16 +7742,18 @@ definitions is compiled into the programs that use the crates `androidtv-remote`
 
 ### Android TV Remote Service v2 (`crates/androidtv-remote/proto/`)
 
-Taken from androidtvremote2 0.3.3 (<https://github.com/tronikos/androidtvremote2>), licensed
-under the Apache License 2.0, whose text is above. `remotemessage.proto` is changed in this
-repository for voice, the TV's configuration and its errors, as `proto/NOTICE.md` lists.
+`polo.proto` and `keycodes.proto` are taken from androidtvremote2 0.3.3
+(<https://github.com/tronikos/androidtvremote2>), licensed under the Apache License 2.0, whose
+text is above. `remotemessage.proto` is the maintainers' definition of the remote channel of
+Android TV Remote Service 7.1; its names follow androidtvremote2 where the meaning is the same, as
+`proto/NOTICE.md` lists.
 
 - `polo.proto`: Copyright 2009 Google Inc. From the Android Open Source Project,
   `platform/external/google-tv-pairing-protocol`, licensed under the Apache License 2.0; with a
   change to `OuterMessage` based on louis49/androidtv-remote.
-- `remotemessage.proto`: from louis49/androidtv-remote
-  (<https://github.com/louis49/androidtv-remote>), with additions by androidtvremote2. Licensed
-  under the MIT licence:
+- `keycodes.proto`, and the names in `remotemessage.proto` that androidtvremote2 has: from
+  louis49/androidtv-remote (<https://github.com/louis49/androidtv-remote>), with additions by
+  androidtvremote2. Licensed under the MIT licence:
 
 ```
 MIT License
