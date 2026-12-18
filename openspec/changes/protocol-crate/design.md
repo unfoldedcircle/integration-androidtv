@@ -888,3 +888,8 @@ on-screen keyboard before. Other apps and fields are not tested yet.
 
 `atv-probe` built from the pairing definition of D20, 2026-12-18 (task 13.3, the maintainers'
 report): `pair` pairs a TV, and `connect` connects with the new pairing.
+
+`atv-probe app` with the request's other fields (D21), 2026-12-18 (task 14.5, the maintainers'
+report): the device check passed. A package identifier alone, sent as
+`market://launch?id=<package>`, opens the app's Play Store page on the tested device; the
+driver's built-in apps open by the links the apps handle.
