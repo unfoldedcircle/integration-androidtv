@@ -179,7 +179,8 @@ The Tokio pairing task reads the connection while the code is shown, so a TV tha
   session ends as lost.
 - **Ignored:** unknown message types, unknown fields, undecodable bodies. A TV error report is
   logged by its code and the kind of message it names, and reported as an event (D6).
-- **Requests:** a key with a direction; an app link (D9); the voice requests (D6); the volume
+- **Requests:** a key with a direction; an app link (D9), also with the request's other fields
+  (D21); the voice requests (D6); the volume
   requests (D18); the text requests (D19). A request is
   answered once its messages are handed to the layer; the protocol has no acknowledgement.
 
@@ -429,6 +430,7 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
 | Push-to-talk, where the TV offers it | D6 |
 | The TV's error is read as a code; the parent reads a bool | D6 |
 | `remotemessage.proto` is the maintainers' full definition of service 7.1, with a message type for each direction (`proto/NOTICE.md`) | D17 |
+| An app link with the request's other fields on request (package, Play Store redirect, start of playback); the parent sends only the link | D21 |
 
 ### D16 `atv-probe`
 
@@ -507,6 +509,16 @@ The existing 29 unit and 10 simulated-TV tests stay, moved to the new API.
   focused field, sets the text, prints what the TV confirms within 3 s, and with `--submit` runs
   the field's action and prints what the TV reports within 3 s; without a field it says to open
   a search field on the TV first. Both run against the simulated TV in tests.
+- **`app <host> <app>` (0.7.0, 2026-12-18)** with the request's other fields (D21), to find out
+  on devices what they do before the driver uses them: `--package <pkg>`, `--play-store` (needs
+  `--package`, a clap error otherwise), `--start-playback`, `--dpad-up` (a short `DPAD_UP` press
+  right before the link; the settle time applies to the first message as before), and
+  `--full` for all of them (the package is `<app>` itself
+  when it is a package identifier; a link needs `--package`, refused otherwise). It prints the
+  app before, every field of the request (`not sent` for one left out), then the app the TV
+  reports and every change for `--wait <s>` (5 by default, 0 to 600) with the seconds since the
+  link. Tested with the parsing tests and runs against the simulated TV, which records the
+  request with every field (`Record::app_launches`) and whose app the test changes.
 - Every command ends its session with `Session::close` (2026-12-18): the TLS close message, then
   what the TV still sends is read until it closes its side, each within one second. Dropping the
   session would end the connection with a reset when the TV's last messages are unread. It was
@@ -684,6 +696,40 @@ of the pairing channel of service 7.1 (from their analysis of 2026-12-18), with 
   (Apache-2.0): its copyright stays in the file, `proto/NOTICE.md` and the licence notice.
 - A test pins the bytes of the client's pairing request, options, configuration and secret.
 
+### D21 App links with the request's other fields
+
+Added on 2026-12-18. The TV's "app link launch request" (client field 90, needs `APP_LINK`) has
+four fields in the maintainers' analysis of Android TV Remote Service 7.1: `app_link` (1, required,
+else `INVALID_ARGUMENT`), `package_name` (2: open the link in this app; ignored when it is not
+installed), `redirect_to_play_store` (3: when that app is not installed, open its Play Store page
+instead; otherwise nothing happens) and `start_playback` (4: passed to the app as
+`android.intent.extra.START_PLAYBACK`). A client may send all four, both flags true, after a
+`KEYCODE_DPAD_UP` press right before the link. The crate sent only `app_link` (D9).
+
+- **Additive:** `AppLaunch { link, package, redirect_to_play_store, start_playback }`, a plain
+  struct with `AppLaunch::new(link)`, and `Request::LaunchAppWith(AppLaunch)` with
+  `Session::launch_app_with` and `Requests::launch_app_with`, through the request queue as
+  `LaunchApp`. `launch_app(&str)` and `Request::LaunchApp` are unchanged, byte for byte (a test
+  compares the frames), and the driver keeps using them.
+- **The link** follows D9 (`app_link()`): a package identifier becomes
+  `market://launch?id=<package>`, a link with a scheme is sent unchanged.
+- **Only what is asked for is sent:** a package of `None` and a flag of `false` are left out of the
+  message, not sent as empty or false, so a launch without them is the plain request. The core
+  does not refuse `redirect_to_play_store` without a package (the TV decides, it means nothing
+  then); `atv-probe` does.
+- **The D-pad press is not part of the request:** the caller sends it as a key before the link,
+  in the same queue, so it reaches the TV first. Whether it helps (to wake the TV or dismiss a
+  screensaver) is a question for the device check, as is what each field does.
+- **The driver is not changed:** whether it sends the package, the playback flag or the D-pad
+  press for an app button is a later change, after device check 14.5.
+- `fake-tv` records every request with its four fields as sent (`AppLaunchRequest`, `None` for a
+  field left out); the simulated TV opens nothing.
+
+Alternatives rejected: **a builder**, for three optional fields a struct with `Default` reads as
+well; **changing `launch_app` to send Google's fields**, which would change what every TV gets for
+an app button before a device showed that it helps; **sending the flags as false**, which differs
+from the plain request for no gain.
+
 ## Risks / Trade-offs
 
 Failure Mode Analysis (pairing and identities, the TV connection, voice audio):
@@ -842,3 +888,8 @@ on-screen keyboard before. Other apps and fields are not tested yet.
 
 `atv-probe` built from the pairing definition of D20, 2026-12-18 (task 13.3, the maintainers'
 report): `pair` pairs a TV, and `connect` connects with the new pairing.
+
+`atv-probe app` with the request's other fields (D21), 2026-12-18 (task 14.5, the maintainers'
+report): the device check passed. A package identifier alone, sent as
+`market://launch?id=<package>`, opens the app's Play Store page on the tested device; the
+driver's built-in apps open by the links the apps handle.

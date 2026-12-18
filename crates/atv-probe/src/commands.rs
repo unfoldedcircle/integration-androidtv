@@ -402,15 +402,19 @@ pub(crate) async fn text(
 
 pub(crate) async fn app(
     host: &str,
-    app: &str,
+    plan: &crate::app::Plan,
     settle: Duration,
     identity: &IdentityFiles,
 ) -> Result<(), Error> {
+    println!(
+        "atv-probe {} — app launch on {host}",
+        env!("CARGO_PKG_VERSION")
+    );
     let session = open(host, identity, Options::default(), settle).await?;
-    session.launch_app(app).await?;
-    println!("sent the request to launch {app}");
+    print_session(session.info());
+    let result = crate::app::run(&session, plan, std::io::stdout()).await;
     session.close().await;
-    Ok(())
+    result
 }
 
 #[cfg(test)]

@@ -44,8 +44,8 @@ pub use cast::{CastApp, CastMedia, CastMetadata, CastRecord, CastVolume, Simulat
 pub use certificate::{DEFAULT_MAC, DEFAULT_NAME, Rejection, TvCertificate};
 pub use scripted::FakeTv;
 pub use simulated::{
-    ASSISTANT_PACKAGE, KeyPress, PING_INTERVAL, PairingMode, RECORDER_PACKAGE, Record, SimulatedTv,
-    TvConfig, VoiceBegin, VolumeRequest,
+    ASSISTANT_PACKAGE, AppLaunchRequest, KeyPress, PING_INTERVAL, PairingMode, RECORDER_PACKAGE,
+    Record, SimulatedTv, TvConfig, VoiceBegin, VolumeRequest,
 };
 pub use text::{BatchEdit, TextEdit};
 pub use wire::Wire;

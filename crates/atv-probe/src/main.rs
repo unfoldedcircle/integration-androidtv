@@ -6,6 +6,7 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+mod app;
 mod cast;
 mod commands;
 mod files;
@@ -217,12 +218,14 @@ enum Command {
         #[command(flatten)]
         identity: IdentityFiles,
     },
-    /// Launch an app on a paired TV.
+    /// Launch an app on a paired TV, print exactly what was sent, then the app the TV reports.
     App {
         /// Address or host name of the TV.
         host: String,
         /// App identifier (com.netflix.ninja) or link (https://…, market://…).
         app: String,
+        #[command(flatten)]
+        launch: app::Options,
         #[command(flatten)]
         settle: Settle,
         #[command(flatten)]
@@ -453,9 +456,13 @@ async fn main() -> ExitCode {
         Command::App {
             host,
             app,
+            launch,
             settle,
             identity,
-        } => commands::app(&host, &app, settle.duration(), &identity).await,
+        } => match app::Plan::new(&app, &launch) {
+            Ok(plan) => commands::app(&host, &plan, settle.duration(), &identity).await,
+            Err(error) => Err(error),
+        },
         Command::Keys {
             host,
             ime_mode,
@@ -616,6 +623,76 @@ mod tests {
             }
             args.extend(["--settle", "750"]);
             assert!(Cli::try_parse_from(args).is_ok(), "{command}");
+        }
+    }
+
+    fn app_args(app: &str, args: &[&str]) -> Result<app::Plan, String> {
+        let mut all = vec!["atv-probe", "app", "192.0.2.1", app];
+        all.extend_from_slice(args);
+        let Command::App { app, launch, .. } = Cli::try_parse_from(all)
+            .map_err(|e| e.kind().to_string())?
+            .command
+        else {
+            panic!("not the app command");
+        };
+        app::Plan::new(&app, &launch).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn app_takes_the_fields_of_the_request_and_waits_5_s_by_default() {
+        let plan = app_args("https://www.youtube.com/watch?v=abc", &[]).expect("parses");
+        assert_eq!(
+            plan.launch,
+            androidtv_remote::session::AppLaunch::new("https://www.youtube.com/watch?v=abc")
+        );
+        assert_eq!((plan.dpad_up, plan.wait), (false, Duration::from_secs(5)));
+        let plan = app_args(
+            "https://www.youtube.com/watch?v=abc",
+            &[
+                "--package",
+                "com.google.android.youtube.tv",
+                "--play-store",
+                "--start-playback",
+                "--dpad-up",
+                "--wait",
+                "0",
+            ],
+        )
+        .expect("parses");
+        assert_eq!(
+            plan.launch.package.as_deref(),
+            Some("com.google.android.youtube.tv")
+        );
+        assert!(plan.launch.redirect_to_play_store && plan.launch.start_playback && plan.dpad_up);
+        assert_eq!(plan.wait, Duration::ZERO);
+    }
+
+    #[test]
+    fn app_play_store_needs_a_package() {
+        let refused = app_args("com.example.app", &["--play-store"]).expect_err("refused");
+        assert_eq!(
+            refused,
+            clap::error::ErrorKind::MissingRequiredArgument.to_string()
+        );
+    }
+
+    #[test]
+    fn app_full_with_a_link_needs_a_package() {
+        let refused = app_args("https://www.youtube.com", &["--full"]).expect_err("refused");
+        assert!(refused.contains("needs --package"), "{refused}");
+        let plan = app_args("com.example.app", &["--full"]).expect("parses");
+        assert_eq!(plan.launch.package.as_deref(), Some("com.example.app"));
+        assert!(plan.launch.redirect_to_play_store && plan.launch.start_playback && plan.dpad_up);
+    }
+
+    #[test]
+    fn app_waits_up_to_600_s() {
+        assert!(app_args("com.example.app", &["--wait", "600"]).is_ok());
+        for bad in ["601", "-1", "1.5"] {
+            assert!(
+                app_args("com.example.app", &["--wait", bad]).is_err(),
+                "{bad}"
+            );
         }
     }
 
