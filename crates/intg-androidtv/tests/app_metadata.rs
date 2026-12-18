@@ -25,7 +25,7 @@ use intg_androidtv::profiles::Profiles;
 use intg_androidtv::store::{Tv, TvStore};
 use serde_json::{Value, json};
 use support::devices::{Driver, SILENCE, identity, pass};
-use support::http::{Answer, FakeHttp, PNG};
+use support::http::{Answer, FakeHttp, Gate, PNG};
 use support::{CapturedLog, TestDir, eventually};
 use ucr_integration::artwork::ArtworkStore;
 use ucr_integration_testing::RemoteSimulator;
@@ -262,9 +262,10 @@ async fn a_failed_lookup_is_asked_again_only_after_fifteen_minutes() {
 #[tokio::test]
 async fn a_request_beyond_the_queue_is_dropped_and_one_package_is_asked_once() {
     let looking = Looking::start().await;
+    let gate = Gate::new();
     looking.http.answer(
         &details("a.running"),
-        Answer::Slow(Duration::from_millis(500), Box::new(Answer::Status(404))),
+        Answer::Held(gate.clone(), Box::new(Answer::Status(404))),
     );
     looking.lookups().ask("a.running");
     eventually("the first lookup runs", || {
@@ -274,6 +275,7 @@ async fn a_request_beyond_the_queue_is_dropped_and_one_package_is_asked_once() {
     for n in 0..17 {
         looking.lookups().ask(&format!("a.queued{n}"));
     }
+    gate.open();
     eventually("the queue is worked off", || {
         looking.http.requests().len() == 17
     })
@@ -592,14 +594,13 @@ async fn with_the_option_an_unknown_app_shows_its_package_and_then_its_name_and_
     let http = FakeHttp::start().await;
     let icon = format!("{}/icons/{APP}", http.url());
     let page = Answer::page(store_page("Example App", &icon));
-    http.answer(
-        &details(APP),
-        Answer::Slow(Duration::from_millis(500), Box::new(page)),
-    );
+    let gate = Gate::new();
+    http.answer(&details(APP), Answer::Held(gate.clone(), Box::new(page)));
     http.answer(&format!("/icons/{APP}"), Answer::png(PNG));
     let mut running = Running::start(true, APP, &http.url()).await;
     let first = running.attributes_where(|a| a["source"] == APP).await;
     assert_eq!(first["media_title"], APP, "at once, with the package");
+    gate.open();
     let found = running
         .attributes_where(|a| a["source"] == "Example App")
         .await;
@@ -613,16 +614,15 @@ async fn a_name_found_after_a_switch_to_another_app_is_not_shown_for_it() {
     let http = FakeHttp::start().await;
     let icon = format!("{}/icons/{APP}", http.url());
     let page = Answer::page(store_page("First App", &icon));
-    http.answer(
-        &details(APP),
-        Answer::Slow(Duration::from_millis(800), Box::new(page)),
-    );
+    let gate = Gate::new();
+    http.answer(&details(APP), Answer::Held(gate.clone(), Box::new(page)));
     http.answer(&format!("/icons/{APP}"), Answer::png(PNG));
     let mut running = Running::start(true, APP, &http.url()).await;
     running.attributes_where(|a| a["source"] == APP).await;
     eventually("the lookup runs", || !http.requests().is_empty()).await;
     running.tv.set_app(OTHER);
     running.attributes_where(|a| a["source"] == OTHER).await;
+    gate.open();
     let lookups = running.service.lookups();
     entry(&lookups, APP).await;
     entry(&lookups, OTHER).await;

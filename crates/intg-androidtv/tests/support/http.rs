@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 /// A PNG of 1 × 1 pixel: an icon or a media image that differs from the Android TV image.
@@ -38,6 +39,8 @@ pub enum Answer {
     Redirect(String),
     /// The answer after a while.
     Slow(Duration, Box<Answer>),
+    /// The answer once the test opened the gate: for a test that must see what happens before.
+    Held(Gate, Box<Answer>),
     /// 200 with a body that never ends.
     Endless,
     /// Nothing, ever.
@@ -80,6 +83,25 @@ impl Answer {
             }
             other => other,
         }
+    }
+}
+
+/// A gate that holds an answer until the test opens it; it stays open.
+#[derive(Debug, Clone)]
+pub struct Gate(Arc<watch::Sender<bool>>);
+
+impl Gate {
+    pub fn new() -> Self {
+        Self(Arc::new(watch::channel(false).0))
+    }
+
+    /// Lets every held answer through, now and later.
+    pub fn open(&self) {
+        self.0.send_replace(true);
+    }
+
+    async fn passed(&self) {
+        let _ = self.0.subscribe().wait_for(|open| *open).await;
     }
 }
 
@@ -225,10 +247,19 @@ async fn serve(mut stream: TcpStream, shared: Arc<Mutex<Shared>>) {
 }
 
 async fn respond(stream: &mut TcpStream, mut answer: Answer) {
-    while let Answer::Slow(delay, later) = answer {
-        tokio::time::sleep(delay).await;
-        answer = *later;
-    }
+    let answer = loop {
+        answer = match answer {
+            Answer::Slow(delay, later) => {
+                tokio::time::sleep(delay).await;
+                *later
+            }
+            Answer::Held(gate, later) => {
+                gate.passed().await;
+                *later
+            }
+            now => break now,
+        };
+    };
     let head = |status: u16, headers: &str| {
         format!("HTTP/1.1 {status} X\r\nConnection: close\r\n{headers}\r\n").into_bytes()
     };
@@ -270,7 +301,7 @@ async fn respond(stream: &mut TcpStream, mut answer: Answer) {
             std::future::pending::<()>().await;
             return;
         }
-        Answer::Slow(..) => return,
+        Answer::Slow(..) | Answer::Held(..) => return,
     };
     let _ = stream.write_all(&bytes).await;
     let _ = stream.shutdown().await;
