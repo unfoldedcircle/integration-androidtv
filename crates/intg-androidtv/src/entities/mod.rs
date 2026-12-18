@@ -16,6 +16,7 @@ pub mod present;
 pub mod remote;
 pub mod resolve;
 pub mod state;
+pub mod voice;
 
 use std::sync::Arc;
 
