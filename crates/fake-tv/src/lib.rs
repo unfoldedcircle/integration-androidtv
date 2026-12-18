@@ -15,8 +15,9 @@
 //!   crate's tests use it.
 //! - [`SimulatedTv`]: a TV that serves by itself, for tests of what uses the protocol crate. Its
 //!   remote service accepts sessions, rejects the client's identity with a chosen alert, closes
-//!   sessions now or after a time, reports power, app and volume, and records the keys and app
-//!   links it receives. It plays voice as remote service 7.1 does: it asks for a session after a
+//!   sessions now or after a time, reports power, app and volume with its output device, applies
+//!   volume requests for that device, and records the keys, app links and volume requests it
+//!   receives. It plays voice as remote service 7.1 does: it asks for a session after a
 //!   voice key, records the client's audio configuration and audio, ends a session on request,
 //!   starts or rejects push-to-talk, and rejects an invalid audio configuration with an error. Its pairing port presents the same certificate, with a chosen name and
 //!   MAC, and records whether a pairing was started. In a [`PairingMode`] it pairs: it shows a
@@ -41,7 +42,7 @@ pub use certificate::{DEFAULT_MAC, DEFAULT_NAME, Rejection, TvCertificate};
 pub use scripted::FakeTv;
 pub use simulated::{
     ASSISTANT_PACKAGE, KeyPress, PING_INTERVAL, PairingMode, RECORDER_PACKAGE, Record, SimulatedTv,
-    TvConfig, VoiceBegin,
+    TvConfig, VoiceBegin, VolumeRequest,
 };
 pub use wire::Wire;
 

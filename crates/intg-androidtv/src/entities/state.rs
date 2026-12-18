@@ -189,12 +189,12 @@ impl PlayerState {
         if let Some(app) = &report.app {
             self.app = Some(app.clone()).filter(|app| !app.is_empty());
         }
-        if let Some(volume) = report.volume {
-            self.volume = Some(volume);
+        if let Some(volume) = &report.volume {
             if let Some(percent) = percent(volume) {
                 self.remote_volume = Some(percent);
             }
             self.remote_muted = Some(volume.muted);
+            self.volume = Some(volume.clone());
         }
         let kind = self.app.as_deref().map(|app| apps.kind(app));
         self.app_state = match (self.power, kind) {
@@ -354,7 +354,7 @@ impl PlayerState {
 }
 
 /// The level in percent of the range, rounded, at most 100; `None` for a range of 0.
-fn percent(volume: Volume) -> Option<u8> {
+fn percent(volume: &Volume) -> Option<u8> {
     if volume.max == 0 {
         return None;
     }
@@ -387,7 +387,12 @@ mod tests {
 
     fn volume(level: u32, max: u32, muted: bool) -> Report {
         Report {
-            volume: Some(Volume { level, max, muted }),
+            volume: Some(Volume {
+                level,
+                max,
+                muted,
+                ..Volume::default()
+            }),
             ..Report::default()
         }
     }

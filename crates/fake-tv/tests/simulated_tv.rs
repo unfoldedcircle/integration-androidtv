@@ -9,12 +9,13 @@ use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::pairing::Pairing;
 use androidtv_remote::session::{
     Event, Features, Options, Session, VoiceConfig, VoiceEvent, VoiceStart, VoiceTrigger, Volume,
+    VolumeAdjustment, VolumeControl,
 };
 use androidtv_remote::{DeviceCertificate, Error, ErrorKind, Identity, tls};
 use bytes::Bytes;
 use fake_tv::{
     ASSISTANT_PACKAGE, FakeTv, KeyPress, PairingMode, RECORDER_PACKAGE, Rejection, SimulatedTv,
-    TvConfig, VoiceBegin,
+    TvConfig, VoiceBegin, VolumeRequest,
 };
 use tokio::sync::broadcast;
 
@@ -105,12 +106,16 @@ async fn power_app_and_volume_are_reported_to_the_session() {
         level: 7,
         max: 100,
         muted: true,
+        ..speakers()
     };
-    tv.set_volume(volume);
-    tokio::time::timeout(TIMEOUT, state.wait_for(|s| s.volume == Some(volume)))
-        .await
-        .expect("in time")
-        .expect("open");
+    tv.set_volume(volume.clone());
+    tokio::time::timeout(
+        TIMEOUT,
+        state.wait_for(|s| s.volume.as_ref() == Some(&volume)),
+    )
+    .await
+    .expect("in time")
+    .expect("open");
 
     tv.set_power(false);
     tokio::time::timeout(TIMEOUT, state.wait_for(|s| !s.is_on))
@@ -662,4 +667,189 @@ async fn push_to_talk_is_not_granted_by_a_tv_without_it() {
         "{refused:?}"
     );
     assert!(tv.record().voice_begins.is_empty());
+}
+
+// --- Volume -------------------------------------------------------------------------------
+
+/// The TV's own speakers at 10 of 0 to 15, variable.
+fn speakers() -> Volume {
+    Volume {
+        level: 10,
+        max: 15,
+        muted: false,
+        min: 0,
+        control: VolumeControl::Variable,
+        device_id: Some(4),
+        device_type: 2,
+        device_name: "Speaker".to_owned(),
+    }
+}
+
+/// Waits until the session's volume satisfies `wanted` and returns it.
+async fn volume_where(session: &Session, wanted: impl Fn(&Volume) -> bool) -> Volume {
+    let mut state = session.state();
+    let state = tokio::time::timeout(
+        TIMEOUT,
+        state.wait_for(|s| s.volume.as_ref().is_some_and(&wanted)),
+    )
+    .await
+    .expect("in time")
+    .expect("open");
+    state.volume.clone().expect("a volume")
+}
+
+#[tokio::test]
+async fn the_full_volume_state_is_reported_when_the_session_starts() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    tv.set_volume(speakers());
+    let session = connect(&tv, &identity()).await.expect("connects");
+    let volume = volume_where(&session, |_| true).await;
+    assert_eq!(volume, speakers());
+}
+
+#[tokio::test]
+async fn a_volume_level_and_mute_set_by_the_client_are_applied_and_reported() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    tv.set_volume(speakers());
+    let session = connect(&tv, &identity()).await.expect("connects");
+    volume_where(&session, |_| true).await;
+
+    session.set_volume(Some(3), None).await.expect("sent");
+    let volume = volume_where(&session, |v| v.level == 3).await;
+    assert!(!volume.muted);
+    session.set_volume(None, Some(true)).await.expect("sent");
+    let volume = volume_where(&session, |v| v.muted).await;
+    assert_eq!(volume.level, 3);
+    session
+        .set_volume(Some(12), Some(false))
+        .await
+        .expect("sent");
+    volume_where(&session, |v| v.level == 12 && !v.muted).await;
+
+    assert_eq!(
+        tv.record().volume_requests,
+        [
+            VolumeRequest::Set {
+                device_id: Some(4),
+                level: Some(3),
+                muted: None
+            },
+            VolumeRequest::Set {
+                device_id: Some(4),
+                level: None,
+                muted: Some(true)
+            },
+            VolumeRequest::Set {
+                device_id: Some(4),
+                level: Some(12),
+                muted: Some(false)
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn volume_steps_and_mute_toggles_are_applied_and_reported() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    tv.set_volume(speakers());
+    let session = connect(&tv, &identity()).await.expect("connects");
+    volume_where(&session, |_| true).await;
+    // Through a handle, as the driver's device task sends.
+    let requests = session.requests();
+
+    requests
+        .adjust_volume(VolumeAdjustment::Raise)
+        .await
+        .expect("sent");
+    volume_where(&session, |v| v.level == 11).await;
+    for _ in 0..2 {
+        requests
+            .adjust_volume(VolumeAdjustment::Lower)
+            .await
+            .expect("sent");
+    }
+    volume_where(&session, |v| v.level == 9).await;
+    requests
+        .adjust_volume(VolumeAdjustment::ToggleMute)
+        .await
+        .expect("sent");
+    let volume = volume_where(&session, |v| v.muted).await;
+    assert_eq!(volume.level, 9);
+    let adjustments: Vec<i32> = tv
+        .record()
+        .volume_requests
+        .iter()
+        .map(|r| match r {
+            VolumeRequest::Adjust {
+                device_id: Some(4),
+                adjustment,
+            } => *adjustment,
+            other => panic!("not an adjustment of device 4: {other:?}"),
+        })
+        .collect();
+    assert_eq!(adjustments, [0, 1, 1, 2]);
+}
+
+#[tokio::test]
+async fn after_the_output_device_changed_requests_name_the_new_one() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    tv.set_volume(speakers());
+    let session = connect(&tv, &identity()).await.expect("connects");
+    volume_where(&session, |_| true).await;
+    let receiver = Volume {
+        level: 20,
+        max: 100,
+        device_id: Some(9),
+        device_type: 10,
+        device_name: "AV receiver".to_owned(),
+        ..speakers()
+    };
+    tv.set_volume(receiver);
+    volume_where(&session, |v| v.device_id == Some(9)).await;
+
+    session.set_volume(Some(30), None).await.expect("sent");
+    volume_where(&session, |v| v.level == 30).await;
+    assert_eq!(
+        tv.record().volume_requests,
+        [VolumeRequest::Set {
+            device_id: Some(9),
+            level: Some(30),
+            muted: None
+        }]
+    );
+}
+
+#[tokio::test]
+async fn volume_requests_before_the_tv_reported_its_volume_are_refused() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let session = connect(&tv, &identity()).await.expect("connects");
+    let refused = session.adjust_volume(VolumeAdjustment::Raise).await;
+    assert!(matches!(refused, Err(Error::NoVolumeState)), "{refused:?}");
+    assert_eq!(
+        refused.expect_err("refused").kind(),
+        ErrorKind::InvalidRequest
+    );
+    // The session stays usable.
+    tv.set_volume(speakers());
+    volume_where(&session, |_| true).await;
+    session.set_volume(Some(1), None).await.expect("sent");
+    volume_where(&session, |v| v.level == 1).await;
+}
+
+#[tokio::test]
+async fn a_tv_without_the_volume_feature_gets_no_volume_request() {
+    let tv = SimulatedTv::start(TvConfig {
+        features: fake_tv::TV_FEATURES & !(1 << 6),
+        ..TvConfig::default()
+    })
+    .await;
+    tv.set_volume(speakers());
+    let session = connect(&tv, &identity()).await.expect("connects");
+    assert!(!session.info().active.contains(Features::VOLUME));
+    let refused = session.set_volume(Some(3), None).await;
+    assert!(
+        matches!(refused, Err(Error::VolumeNotGranted)),
+        "{refused:?}"
+    );
+    assert!(tv.record().volume_requests.is_empty());
 }

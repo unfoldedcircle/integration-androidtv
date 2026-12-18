@@ -892,6 +892,7 @@ mod tests {
                 level,
                 max,
                 muted: false,
+                ..androidtv_remote::session::Volume::default()
             }),
             ..Report::default()
         };

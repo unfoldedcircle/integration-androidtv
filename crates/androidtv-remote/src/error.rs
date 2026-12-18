@@ -57,6 +57,19 @@ pub enum Error {
     #[error("invalid voice configuration: {0}")]
     InvalidVoiceConfig(String),
 
+    /// The TV did not grant volume when the session was negotiated.
+    #[error("the TV did not grant volume for this connection")]
+    VolumeNotGranted,
+
+    /// The TV has not reported its volume yet. A volume request names the output device of that
+    /// report; the TV ignores one for another device.
+    #[error("the TV has not reported its volume and output device yet")]
+    NoVolumeState,
+
+    /// A volume request that cannot be sent: nothing to set, or a level beyond the protocol.
+    #[error("invalid volume request: {0}")]
+    InvalidVolumeRequest(&'static str),
+
     /// The TV did not answer a request in time; the session stays open.
     #[error("no answer from the TV within {0:?} while {1}")]
     RequestTimedOut(Duration, &'static str),
@@ -115,8 +128,9 @@ pub enum ErrorKind {
     /// The TV broke the protocol.
     Protocol,
     /// The caller asked for something that cannot be done: an unknown key, a busy or missing
-    /// voice session, voice or push-to-talk not granted, an audio configuration the TV does not
-    /// take, an identity that cannot be used.
+    /// voice session, voice, push-to-talk or volume not granted, an audio configuration the TV
+    /// does not take, a volume request before the TV reported its volume or with nothing to set,
+    /// an identity that cannot be used.
     InvalidRequest,
     /// The TV did not answer a request in time; the session stays open.
     RequestTimedOut,
@@ -141,7 +155,10 @@ impl Error {
             | Self::VoiceNotGranted
             | Self::NoVoiceSession(_)
             | Self::PushToTalkNotGranted
-            | Self::InvalidVoiceConfig(_) => ErrorKind::InvalidRequest,
+            | Self::InvalidVoiceConfig(_)
+            | Self::VolumeNotGranted
+            | Self::NoVolumeState
+            | Self::InvalidVolumeRequest(_) => ErrorKind::InvalidRequest,
             Self::RequestTimedOut(..) => ErrorKind::RequestTimedOut,
         }
     }
@@ -231,6 +248,12 @@ mod tests {
             (Error::PushToTalkNotGranted, ErrorKind::InvalidRequest),
             (
                 Error::InvalidVoiceConfig("44100 Hz".into()),
+                ErrorKind::InvalidRequest,
+            ),
+            (Error::VolumeNotGranted, ErrorKind::InvalidRequest),
+            (Error::NoVolumeState, ErrorKind::InvalidRequest),
+            (
+                Error::InvalidVolumeRequest("nothing to set"),
                 ErrorKind::InvalidRequest,
             ),
             (

@@ -313,6 +313,7 @@ async fn the_state_follows_the_tv() {
         level: 10,
         max: 25,
         muted: true,
+        ..Volume::default()
     });
     let volume = wait_attributes(&mut remote, &id, |a| a["volume"] == 40).await;
     assert_eq!(volume["muted"], true);

@@ -472,7 +472,8 @@ async fn keys_and_app_links_reach_the_tv_and_state_comes_back() {
         Some(Volume {
             level: 30,
             max: 100,
-            muted: true
+            muted: true,
+            ..Volume::default()
         })
     );
 
@@ -816,7 +817,7 @@ async fn an_undecodable_message_keeps_the_session() {
         .await
         .expect("in time")
         .expect("open");
-    assert_eq!(state.borrow().volume.map(|v| v.level), Some(42));
+    assert_eq!(state.borrow().volume.as_ref().map(|v| v.level), Some(42));
 }
 
 #[tokio::test]

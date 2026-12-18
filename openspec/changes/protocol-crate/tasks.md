@@ -117,6 +117,18 @@ message type for each direction (design D17, ADR 0005 item 4).
 - [x] 11.3 Records: `proto/NOTICE.md` (origin, what the parent's definition has wrong), `PARENT.md`, the licence notice of `about.hbs` and `THIRD-PARTY-LICENSES.md`, ADR 0005 item 4 amended in place, design D17, the spec delta of the message and key code requirements, `CHANGELOG.md`; verify `openspec validate --changes --strict`, `python3 tools/parent-version.py` and the licence check.
 - [x] 11.4 Device check: `atv-probe` from this change against a TV, `connect`, `key DPAD_RIGHT`, `app`, `voice`, `voice --ptt` and `voice --legacy`, with the same results as 0.5.0. Done on the Chromecast HD, 2026-12-18 (design, "Device results").
 
+## 12. Volume (2026-12-18)
+
+The full definition of service 7.1 (D17) knows the TV's volume state and the client's volume
+requests (design D18). `atv-probe volume` checks on devices what a TV takes before the driver
+uses them.
+
+- [x] 12.1 Report the full volume state (`Volume`: level, maximum, mute as before; output device id, type and name, the volume control, the minimum) and add the requests "set volume level" (level and/or mute) and "adjust volume level" (raise, lower, toggle mute) to the core, `Session` and `Requests`, naming the output device of the last report and refused without a report or without the volume feature (design D18); the driver adapts to the extended struct only; verify with the core's table tests, the extended property test (a volume request is sent only after a report and names its device) and `cargo test --locked`.
+- [x] 12.2 Simulate it in `fake-tv`: the full volume state, set and adjust applied for the current output device and reported to every session, a request for another device ignored, every request recorded; verify with its unit tests and the crate's tests against the simulated TV.
+- [x] 12.3 `atv-probe` 0.7.0 with `volume <host>` (design D16): the full state and its changes, `--set`, `--mute`, `--adjust` with `--times`, the wait for the TV's report, `--watch`; README section "Volume" and `CHANGELOG.md`; verify with unit tests and runs against the simulated TV.
+- [x] 12.4 Records: design D5, D16, D18, the spec delta's volume requirements, `PARENT.md`; verify `openspec validate --changes --strict` and `python3 tools/parent-version.py`.
+- [ ] 12.5 Device check (maintainers): `atv-probe volume <host>` on the Chromecast HD, and on a TV or streamer whose sound goes through a CEC receiver if one is available: the reported device, type, name, control, minimum and maximum with the TV's speakers, HDMI ARC and the CEC receiver; then `--set` within and outside the range, `--mute on` and `--mute off`, `--adjust up --times 3`, `--adjust down`, `--adjust mute`, and `--watch 30` while using the TV's own remote. Note per action whether the TV (or the receiver) changed and what it reported (input for the driver's native volume).
+
 ## Workflow follow-up
 
 - Merge the implementation pull request after review and the device checks.

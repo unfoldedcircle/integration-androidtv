@@ -42,6 +42,7 @@ atv-probe key 192.168.1.20 HOME    # send a key press
 atv-probe key 192.168.1.20 DPAD_CENTER --long          # a long press of 0.8 s
 atv-probe key 192.168.1.20 VOLUME_DOWN --hold 3000     # a long press of 3 s; see below
 atv-probe app 192.168.1.20 com.google.android.youtube.tv
+atv-probe volume 192.168.1.20      # the volume and the output device the TV reports; see below
 atv-probe voice 192.168.1.20 search.wav   # a spoken search; see below
 atv-probe cast 192.168.1.20        # the Google Cast receiver; needs no pairing; see below
 ```
@@ -60,7 +61,7 @@ alert as "pairing needed", so this line is especially useful in a report.
 
 The TV says "remote start" when the connection is set up, but a Chromecast HD ignores a key that
 arrives right then: keys sent 0 or 7 ms after it were lost, keys sent 50 ms or more after it
-arrived. So `connect`, `key`, `app` and `voice` wait 100 ms after "remote start" before the first
+arrived. So `connect`, `key`, `app`, `voice` and `volume` wait 100 ms after "remote start" before the first
 message. `--settle <ms>` (0 to 5000) changes that wait:
 
 ```shell
@@ -183,6 +184,56 @@ If the new way fails where the old one works, try `--rate 8000` (an older remote
 ignore the rate) and `--voice-key assist`. Please send the whole output of each run with the
 make, model and Android version of the TV, and what the TV showed.
 
+### Volume
+
+`volume` shows the volume the TV reports through the remote protocol, with the output device it
+plays on, and sends the volume requests of the protocol: a level, mute, or a step. It is meant to
+find out what a TV takes before the driver uses these requests, in particular when the sound goes
+to an AV receiver or a soundbar.
+
+```shell
+atv-probe volume 192.168.1.20                       # what the TV reports, then end
+atv-probe volume 192.168.1.20 --watch 60            # and every change for 60 s
+atv-probe volume 192.168.1.20 --set 10              # level 10, in the TV's units
+atv-probe volume 192.168.1.20 --mute on             # or --mute off; --set 10 --mute off sends both at once
+atv-probe volume 192.168.1.20 --adjust up --times 3 # three steps up, 0.3 s apart
+atv-probe volume 192.168.1.20 --adjust down
+atv-probe volume 192.168.1.20 --adjust mute         # toggles mute
+```
+
+It prints the volume line once at the start, after each request, and on each change, with the
+seconds since the start:
+
+```text
+[   0.0 s] volume 20 (range 0 to 50), muted no, control variable; output device 7, type 10 (HDMI ARC), name "AV receiver"
+[   0.0 s] sent set volume: level 35, muted yes
+[   0.0 s] volume 35 (range 0 to 50), muted yes, control variable; output device 7, type 10 (HDMI ARC), name "AV receiver"
+```
+
+- **level, range:** the level and the minimum and maximum, in the TV's own units (not percent).
+- **control:** `variable` (a level can be set), `incremental` (up and down only; the levels are
+  not set and show as 0), `none` (the volume cannot be changed, also printed when the TV does not
+  say), or `unknown (<n>)`.
+- **output device:** its id, its type as Android numbers it (2 built-in speaker, 9 HDMI, 10 HDMI
+  ARC, 29 HDMI eARC, …) and its name. Each request names this device; the TV ignores a request
+  for another one. Without a volume report the probe sends nothing and says why.
+
+After each request the probe waits up to 3 s for the TV's next volume report and prints it; when
+none comes it prints `no change reported within 3 s: the TV may ignore it`. A level outside the
+reported range, or a level for a control that is not `variable`, is noted and sent anyway: what the
+TV does with it is the question. Mind the loudness of a level you set.
+
+#### What to report
+
+With the make, model and Android version of the TV, for each sound output you can try (the TV's
+speakers, a soundbar or receiver over HDMI ARC or eARC, an AV receiver controlled through CEC):
+
+1. the volume line of `atv-probe volume <host>`;
+2. `--set` with a level in the range and one outside it, `--mute on`, `--mute off`,
+   `--adjust up --times 3`, `--adjust down` and `--adjust mute`: whether the TV (or the receiver)
+   changed, and the line the probe printed after each;
+3. `--watch 30` while changing the volume with the TV's own remote: which lines appear.
+
 ### Google Cast
 
 `cast` connects to the Google Cast receiver of the device (port 8009) the way the driver does:
@@ -225,7 +276,7 @@ a device prints its own values.
 1. **TLS and the receiver status:** `atv-probe cast <host>`.
 
    ```text
-   atv-probe 0.6.0 — Google Cast report for 192.168.1.20
+   atv-probe 0.7.0 — Google Cast report for 192.168.1.20
    port 8009: TLS handshake ok
      protocol        TLSv1_3
      cipher suite    TLS13_AES_256_GCM_SHA384
@@ -284,7 +335,8 @@ a device prints its own values.
 ## What to report
 
 Please send the output of `tls` and `connect` (and of `cast` for a Google TV or a device with
-Chromecast built-in, and of the `voice` runs above for voice), with the make and model of the TV
+Chromecast built-in, of the `voice` runs above for voice, and of the `volume` runs above for the
+volume), with the make and model of the TV
 and its Android version. If a command fails, its error output is the interesting part.
 
 ## Optional: testing an identity of the Python driver

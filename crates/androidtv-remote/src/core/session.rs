@@ -17,12 +17,14 @@ use crate::Error;
 use crate::framing::encode;
 use crate::keycode::{Direction, KeyCode};
 use crate::proto::remote::client_message::MessageType as ToTv;
+use crate::proto::remote::remote_adjust_volume_level::Adjustment;
 use crate::proto::remote::remote_device_info::Os;
+use crate::proto::remote::remote_volume_state::VolumeControl as RemoteVolumeControl;
 use crate::proto::remote::server_message::MessageType as FromTv;
 use crate::proto::remote::{
-    ClientMessage, RemoteAppLinkLaunchRequest, RemoteConfigure, RemoteDeviceInfo, RemoteErrorCode,
-    RemoteKeyInject, RemotePingResponse, RemoteSetActive, RemoteVoiceCodec, RemoteVoiceEnd,
-    ServerMessage,
+    ClientMessage, RemoteAdjustVolumeLevel, RemoteAppLinkLaunchRequest, RemoteConfigure,
+    RemoteDeviceInfo, RemoteErrorCode, RemoteKeyInject, RemotePingResponse, RemoteSetActive,
+    RemoteSetVolumeLevel, RemoteVoiceCodec, RemoteVoiceEnd, RemoteVolumeState, ServerMessage,
 };
 
 /// The connection is closed when nothing was received from or sent to the TV for this long.
@@ -229,15 +231,87 @@ pub struct DeviceInfo {
     pub software_version: String,
 }
 
-/// Volume as the TV reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Volume as the TV reports it: the state of the audio output device the TV plays on. A field the
+/// TV leaves out has the default of the definition (0, `false`, empty, [`VolumeControl::None`]);
+/// only the device id keeps whether it was there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Volume {
-    /// Current level, between 0 and `max`.
+    /// Current level, between 0 and `max`. Not set (0) with [`VolumeControl::Incremental`].
     pub level: u32,
-    /// Highest level.
+    /// Highest level. Not set (0) with [`VolumeControl::Incremental`].
     pub max: u32,
     /// Whether the TV is muted.
     pub muted: bool,
+    /// Lowest level. Not set (0) with [`VolumeControl::Incremental`].
+    pub min: u32,
+    /// How the volume of the output device can be changed.
+    pub control: VolumeControl,
+    /// The output device, Android's `AudioDeviceInfo.getId()`. The TV ignores a volume request
+    /// that names another device; [`Request::SetVolume`] and [`Request::AdjustVolume`] name this
+    /// one. `None` when the TV did not report it.
+    pub device_id: Option<i32>,
+    /// The kind of output device, Android's `AudioDeviceInfo.getType()`: for example 2 the
+    /// built-in speaker, 9 HDMI, 10 HDMI ARC; 0 is unknown.
+    pub device_type: i32,
+    /// The name of the output device.
+    pub device_name: String,
+}
+
+/// How the volume of the TV's output device can be changed (`RemoteVolumeState.volume_control`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VolumeControl {
+    /// It cannot be changed. Also when the TV does not report the control.
+    #[default]
+    None,
+    /// Up and down only: the levels are not set.
+    Incremental,
+    /// Up and down, or set to a level between the minimum and the maximum.
+    Variable,
+    /// A value the definition does not know, as the TV sent it.
+    Other(i32),
+}
+
+impl From<i32> for VolumeControl {
+    fn from(value: i32) -> Self {
+        match RemoteVolumeControl::try_from(value) {
+            Ok(RemoteVolumeControl::None) => Self::None,
+            Ok(RemoteVolumeControl::Incremental) => Self::Incremental,
+            Ok(RemoteVolumeControl::Variable) => Self::Variable,
+            Err(_) => Self::Other(value),
+        }
+    }
+}
+
+impl fmt::Display for VolumeControl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => f.write_str("none"),
+            Self::Incremental => f.write_str("incremental"),
+            Self::Variable => f.write_str("variable"),
+            Self::Other(value) => write!(f, "unknown ({value})"),
+        }
+    }
+}
+
+/// A step of the volume (`RemoteAdjustVolumeLevel.adjustment`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumeAdjustment {
+    /// One step up.
+    Raise,
+    /// One step down.
+    Lower,
+    /// Mutes, or unmutes when muted.
+    ToggleMute,
+}
+
+impl From<VolumeAdjustment> for Adjustment {
+    fn from(adjustment: VolumeAdjustment) -> Self {
+        match adjustment {
+            VolumeAdjustment::Raise => Self::Raise,
+            VolumeAdjustment::Lower => Self::Lower,
+            VolumeAdjustment::ToggleMute => Self::ToggleMute,
+        }
+    }
 }
 
 /// What is known when the TV sent "remote start" for the first time: the session is ready.
@@ -314,7 +388,7 @@ pub enum Report {
     /// Package name of the app in the foreground, from the input-method message; empty when the
     /// message carries no app.
     CurrentApp(String),
-    /// Volume, from "set volume level".
+    /// Volume and the output device, from the TV's "set volume level" (`RemoteVolumeState`).
     Volume(Volume),
     /// Something the TV did that is not state.
     Event(Event),
@@ -352,6 +426,19 @@ pub enum Request {
         /// The identifier returned by the start.
         session: i32,
     },
+    /// Sets the volume level, the mute state or both, in the TV's units (its
+    /// [`Volume::min`] to [`Volume::max`]); what is `None` stays. Sent for the output device of the
+    /// last [`Volume`] the TV reported, so it needs one, and the volume feature granted. The level
+    /// is not checked against the range: the TV decides.
+    SetVolume {
+        /// The level.
+        level: Option<u32>,
+        /// Whether muted.
+        muted: Option<bool>,
+    },
+    /// One step of the volume, or mute toggled, for the output device of the last [`Volume`] the
+    /// TV reported; needs one, and the volume feature granted.
+    AdjustVolume(VolumeAdjustment),
 }
 
 /// Never prints audio (design D11).
@@ -374,6 +461,14 @@ impl fmt::Debug for Request {
                 .debug_struct("EndVoice")
                 .field("session", session)
                 .finish(),
+            Self::SetVolume { level, muted } => f
+                .debug_struct("SetVolume")
+                .field("level", level)
+                .field("muted", muted)
+                .finish(),
+            Self::AdjustVolume(adjustment) => {
+                f.debug_tuple("AdjustVolume").field(adjustment).finish()
+            }
         }
     }
 }
@@ -517,6 +612,8 @@ pub struct SessionMachine {
     voice: Voice,
     /// The identifier of the next push-to-talk session: -1, -2, …
     next_push_to_talk: i32,
+    /// The last volume the TV reported; volume requests name its output device.
+    volume: Option<Volume>,
 }
 
 impl SessionMachine {
@@ -534,6 +631,7 @@ impl SessionMachine {
             last_activity: now,
             voice: Voice::default(),
             next_push_to_talk: -1,
+            volume: None,
         }
     }
 
@@ -611,6 +709,12 @@ impl SessionMachine {
     #[must_use]
     pub fn voice_session(&self) -> Option<i32> {
         self.voice.open()
+    }
+
+    /// The last volume the TV reported, if it reported one.
+    #[must_use]
+    pub fn volume(&self) -> Option<&Volume> {
+        self.volume.as_ref()
     }
 
     fn expire(&mut self, now: Instant, out: &mut Vec<Output>) {
@@ -765,12 +869,10 @@ impl SessionMachine {
                     .unwrap_or_default();
                 out.push(Output::Report(Report::CurrentApp(app)));
             }
-            FromTv::RemoteSetVolumeLevel(volume) => {
-                out.push(Output::Report(Report::Volume(Volume {
-                    level: u32::try_from(volume.volume_level()).unwrap_or_default(),
-                    max: u32::try_from(volume.volume_max()).unwrap_or_default(),
-                    muted: volume.volume_muted(),
-                })));
+            FromTv::RemoteSetVolumeLevel(state) => {
+                let volume = volume(state);
+                self.volume = Some(volume.clone());
+                out.push(Output::Report(Report::Volume(volume)));
             }
             FromTv::RemoteStart(start) => self.on_remote_start(start.started(), now, out),
             FromTv::RemotePingRequest(ping) => {
@@ -983,8 +1085,57 @@ impl SessionMachine {
                 }
                 Ok(Reply::Sent)
             }
+            Request::SetVolume { level, muted } => self.set_volume(level, muted, now, out),
+            Request::AdjustVolume(adjustment) => self.volume_device().map(|device_id| {
+                let msg = ToTv::RemoteAdjustVolumeLevel(RemoteAdjustVolumeLevel {
+                    device_id,
+                    adjustment: Some(Adjustment::from(adjustment).into()),
+                });
+                self.send("adjust_volume_level", msg, now, out);
+                Reply::Sent
+            }),
         };
         out.push(Output::Result(id, result));
+    }
+
+    /// The output device a volume request names: the one of the last volume the TV reported,
+    /// unchanged, also when the TV left it out (design D18).
+    fn volume_device(&self) -> Result<Option<i32>, Error> {
+        if !self.active().contains(Features::VOLUME) {
+            return Err(Error::VolumeNotGranted);
+        }
+        self.volume
+            .as_ref()
+            .map(|volume| volume.device_id)
+            .ok_or(Error::NoVolumeState)
+    }
+
+    fn set_volume(
+        &mut self,
+        level: Option<u32>,
+        muted: Option<bool>,
+        now: Instant,
+        out: &mut Vec<Output>,
+    ) -> Result<Reply, Error> {
+        if level.is_none() && muted.is_none() {
+            return Err(Error::InvalidVolumeRequest(
+                "neither a level nor mute is given",
+            ));
+        }
+        let volume_level = level
+            .map(|level| {
+                i32::try_from(level)
+                    .map_err(|_| Error::InvalidVolumeRequest("the level is beyond the protocol"))
+            })
+            .transpose()?;
+        let device_id = self.volume_device()?;
+        let msg = ToTv::RemoteSetVolumeLevel(RemoteSetVolumeLevel {
+            device_id,
+            volume_level,
+            volume_muted: muted,
+        });
+        self.send("set_volume_level", msg, now, out);
+        Ok(Reply::Sent)
     }
 
     fn send_key(
@@ -999,6 +1150,23 @@ impl SessionMachine {
             direction: Some(direction.into()),
         });
         self.send("key_inject", msg, now, out);
+    }
+}
+
+/// The volume of the TV's report. A level outside the range of `u32` counts as 0.
+fn volume(state: RemoteVolumeState) -> Volume {
+    let level = |value: i32| u32::try_from(value).unwrap_or_default();
+    Volume {
+        level: level(state.volume_level()),
+        max: level(state.volume_max()),
+        muted: state.volume_muted(),
+        min: level(state.volume_min()),
+        control: state
+            .volume_control
+            .map_or(VolumeControl::None, VolumeControl::from),
+        device_id: state.device_id,
+        device_type: state.device_type(),
+        device_name: state.device_name.unwrap_or_default(),
     }
 }
 
@@ -1164,6 +1332,8 @@ mod tests {
         remote_voice_payload: RemoteVoicePayload(Vec<u8>),
         remote_voice_end: RemoteVoiceEnd(RemoteVoiceEnd),
         remote_app_link_launch_request: RemoteAppLinkLaunchRequest(RemoteAppLinkLaunchRequest),
+        remote_set_volume_level: RemoteSetVolumeLevel(RemoteSetVolumeLevel),
+        remote_adjust_volume_level: RemoteAdjustVolumeLevel(RemoteAdjustVolumeLevel),
     }
 
     /// A message of the TV.
@@ -1855,8 +2025,272 @@ mod tests {
                 level: 12,
                 max: 100,
                 muted: true,
+                ..Volume::default()
             })]
         );
+    }
+
+    // --- 12: volume ------------------------------------------------------------------------
+
+    /// The TV's full volume state: a CEC receiver at level 12 of 0 to 100.
+    fn volume_state(device_id: Option<i32>) -> RemoteVolumeState {
+        RemoteVolumeState {
+            device_id,
+            device_type: Some(10),
+            device_name: Some("AV receiver".into()),
+            volume_control: Some(RemoteVolumeControl::Variable.into()),
+            volume_min: Some(0),
+            volume_max: Some(100),
+            volume_level: Some(12),
+            volume_muted: Some(false),
+        }
+    }
+
+    fn volume_msg(state: RemoteVolumeState) -> ServerMessage {
+        tv(FromTv::RemoteSetVolumeLevel(state))
+    }
+
+    #[test]
+    fn the_volume_report_carries_the_output_device_and_the_control() {
+        let now = t0();
+        let mut m = SessionMachine::new(Options::default(), now);
+        let out = m.handle(frame(&volume_msg(volume_state(Some(23)))), now);
+        let expected = Volume {
+            level: 12,
+            max: 100,
+            muted: false,
+            min: 0,
+            control: VolumeControl::Variable,
+            device_id: Some(23),
+            device_type: 10,
+            device_name: "AV receiver".into(),
+        };
+        assert_eq!(reports(&out), [Report::Volume(expected.clone())]);
+        assert_eq!(m.volume(), Some(&expected));
+    }
+
+    #[test]
+    fn volume_fields_the_tv_leaves_out_have_the_defaults_of_the_definition() {
+        let cases = [
+            (None, VolumeControl::None),
+            (Some(0), VolumeControl::None),
+            (Some(1), VolumeControl::Incremental),
+            (Some(2), VolumeControl::Variable),
+            (Some(7), VolumeControl::Other(7)),
+            (Some(-1), VolumeControl::Other(-1)),
+        ];
+        for (control, expected) in cases {
+            let now = t0();
+            let mut m = SessionMachine::new(Options::default(), now);
+            let state = RemoteVolumeState {
+                volume_control: control,
+                ..Default::default()
+            };
+            let out = m.handle(frame(&volume_msg(state)), now);
+            assert_eq!(
+                reports(&out),
+                [Report::Volume(Volume {
+                    control: expected,
+                    ..Volume::default()
+                })],
+                "{control:?}"
+            );
+        }
+        assert_eq!(VolumeControl::Incremental.to_string(), "incremental");
+        assert_eq!(VolumeControl::Other(7).to_string(), "unknown (7)");
+    }
+
+    #[test]
+    fn a_negative_level_counts_as_zero() {
+        let now = t0();
+        let mut m = SessionMachine::new(Options::default(), now);
+        let state = RemoteVolumeState {
+            volume_min: Some(-5),
+            volume_level: Some(-1),
+            volume_max: Some(10),
+            ..Default::default()
+        };
+        let out = m.handle(frame(&volume_msg(state)), now);
+        let [Report::Volume(volume)] = &reports(&out)[..] else {
+            panic!("one volume report");
+        };
+        assert_eq!((volume.min, volume.level, volume.max), (0, 0, 10));
+    }
+
+    #[test]
+    fn volume_requests_name_the_output_device_of_the_last_report() {
+        let set = |level, muted| Request::SetVolume { level, muted };
+        let cases = [
+            (
+                set(Some(30), None),
+                Some(RemoteSetVolumeLevel {
+                    device_id: Some(23),
+                    volume_level: Some(30),
+                    volume_muted: None,
+                }),
+                None,
+            ),
+            (
+                set(None, Some(true)),
+                Some(RemoteSetVolumeLevel {
+                    device_id: Some(23),
+                    volume_level: None,
+                    volume_muted: Some(true),
+                }),
+                None,
+            ),
+            (
+                set(Some(0), Some(false)),
+                Some(RemoteSetVolumeLevel {
+                    device_id: Some(23),
+                    volume_level: Some(0),
+                    volume_muted: Some(false),
+                }),
+                None,
+            ),
+            (
+                Request::AdjustVolume(VolumeAdjustment::Raise),
+                None,
+                Some(Adjustment::Raise),
+            ),
+            (
+                Request::AdjustVolume(VolumeAdjustment::Lower),
+                None,
+                Some(Adjustment::Lower),
+            ),
+            (
+                Request::AdjustVolume(VolumeAdjustment::ToggleMute),
+                None,
+                Some(Adjustment::ToggleMute),
+            ),
+        ];
+        for (request, set, adjust) in cases {
+            let now = t0();
+            let mut m = ready(now);
+            m.handle(frame(&volume_msg(volume_state(Some(7)))), now);
+            // The device of the last report counts.
+            m.handle(frame(&volume_msg(volume_state(Some(23)))), now);
+            let out = self::request(&mut m, 5, request.clone(), now);
+            let msgs = sent(&out);
+            assert_eq!(msgs.len(), 1, "{request:?}");
+            assert_eq!(msgs[0].remote_set_volume_level(), set, "{request:?}");
+            let adjusted = msgs[0].remote_adjust_volume_level();
+            assert_eq!(
+                adjusted.as_ref().map(RemoteAdjustVolumeLevel::adjustment),
+                adjust,
+                "{request:?}"
+            );
+            if let Some(adjusted) = adjusted {
+                assert_eq!(adjusted.device_id, Some(23));
+                // Set explicitly, also RAISE, the default of the definition.
+                assert!(adjusted.adjustment.is_some());
+            }
+            assert!(matches!(results(out).as_slice(), [(5, Ok(Reply::Sent))]));
+        }
+    }
+
+    #[test]
+    fn a_volume_state_without_a_device_is_answered_without_one() {
+        let now = t0();
+        let mut m = ready(now);
+        m.handle(frame(&volume_msg(volume_state(None))), now);
+        let out = request(
+            &mut m,
+            1,
+            Request::AdjustVolume(VolumeAdjustment::Lower),
+            now,
+        );
+        let adjusted = sent(&out)[0]
+            .remote_adjust_volume_level()
+            .expect("an adjustment");
+        assert_eq!(adjusted.device_id, None);
+    }
+
+    #[test]
+    fn volume_requests_that_cannot_be_sent_are_refused_and_send_nothing() {
+        let without_volume = |now| {
+            let mut m = configured(Options::default(), (ALL & !Features::VOLUME).0, now);
+            m.handle(frame(&set_active_msg()), now);
+            m.handle(frame(&start_msg(true)), now);
+            settle(&mut m, now);
+            m.handle(frame(&volume_msg(volume_state(Some(23)))), now);
+            m
+        };
+        let reported = |now| {
+            let mut m = ready(now);
+            m.handle(frame(&volume_msg(volume_state(Some(23)))), now);
+            m
+        };
+        let set = |level, muted| Request::SetVolume { level, muted };
+        let adjust = Request::AdjustVolume(VolumeAdjustment::Raise);
+        type Machine = fn(Instant) -> SessionMachine;
+        type Expected = fn(&Error) -> bool;
+        let cases: [(Machine, Request, Expected); 7] = [
+            (ready, adjust.clone(), |e| matches!(e, Error::NoVolumeState)),
+            (ready, set(Some(3), None), |e| {
+                matches!(e, Error::NoVolumeState)
+            }),
+            (without_volume, adjust.clone(), |e| {
+                matches!(e, Error::VolumeNotGranted)
+            }),
+            (without_volume, set(None, Some(true)), |e| {
+                matches!(e, Error::VolumeNotGranted)
+            }),
+            (reported, set(None, None), |e| {
+                matches!(e, Error::InvalidVolumeRequest(_))
+            }),
+            (reported, set(Some(u32::MAX), None), |e| {
+                matches!(e, Error::InvalidVolumeRequest(_))
+            }),
+            (without_volume, set(None, None), |e| {
+                matches!(e, Error::InvalidVolumeRequest(_))
+            }),
+        ];
+        for (machine, request, expected) in cases {
+            let now = t0();
+            let mut m = machine(now);
+            let out = self::request(&mut m, 9, request.clone(), now);
+            assert!(sent(&out).is_empty(), "{request:?}");
+            let error = only_error(out, 9);
+            assert!(expected(&error), "{request:?}: {error:?}");
+            assert_eq!(error.kind(), ErrorKind::InvalidRequest);
+        }
+    }
+
+    #[test]
+    fn volume_requests_are_logged_by_their_kind() {
+        let now = t0();
+        let mut m = ready(now);
+        m.handle(frame(&volume_msg(volume_state(Some(23)))), now);
+        let out = request(
+            &mut m,
+            1,
+            Request::SetVolume {
+                level: Some(30),
+                muted: None,
+            },
+            now,
+        );
+        assert!(matches!(
+            &out[0],
+            Output::Send {
+                kind: "set_volume_level",
+                ..
+            }
+        ));
+        let out = request(
+            &mut m,
+            2,
+            Request::AdjustVolume(VolumeAdjustment::ToggleMute),
+            now,
+        );
+        assert!(matches!(
+            &out[0],
+            Output::Send {
+                kind: "adjust_volume_level",
+                ..
+            }
+        ));
     }
 
     /// Ported from androidtvremote2 0.3.3, tests/test_remote.py::test_remote_error_is_logged_as_an_error
@@ -2644,14 +3078,23 @@ mod tests {
                     id: Some(id),
                     uptime_millis: None,
                 }))),
-                1 => (any::<i32>(), any::<i32>(), any::<bool>()).prop_map(|(level, max, muted)| {
-                    tv(FromTv::RemoteSetVolumeLevel(RemoteVolumeState {
-                        volume_level: Some(level),
-                        volume_max: Some(max),
-                        volume_muted: Some(muted),
-                        ..Default::default()
-                    }))
-                }),
+                2 => (
+                    any::<i32>(),
+                    any::<i32>(),
+                    any::<bool>(),
+                    proptest::option::of(0..3i32),
+                    proptest::option::of(-1..4i32),
+                )
+                    .prop_map(|(level, max, muted, device_id, control)| {
+                        tv(FromTv::RemoteSetVolumeLevel(RemoteVolumeState {
+                            device_id,
+                            volume_control: control,
+                            volume_level: Some(level),
+                            volume_max: Some(max),
+                            volume_muted: Some(muted),
+                            ..Default::default()
+                        }))
+                    }),
             ]
         }
 
@@ -2691,6 +3134,14 @@ mod tests {
                     audio: Bytes::from(vec![1u8; len]),
                 }),
                 1 => (-2..4i32).prop_map(|session| Request::EndVoice { session }),
+                1 => (proptest::option::of(any::<u32>()), proptest::option::of(any::<bool>()))
+                    .prop_map(|(level, muted)| Request::SetVolume { level, muted }),
+                1 => prop_oneof![
+                    Just(VolumeAdjustment::Raise),
+                    Just(VolumeAdjustment::Lower),
+                    Just(VolumeAdjustment::ToggleMute),
+                ]
+                .prop_map(Request::AdjustVolume),
             ]
         }
 
@@ -2712,7 +3163,8 @@ mod tests {
             /// session; every raw payload is even and at most its chunk, every legacy payload has
             /// 8192 to 20480 bytes of samples for the open session; "voice end" is sent for the
             /// open session or to decline a request; nothing is sent for a session after the TV
-            /// ended it; no deadline is later than 16 s after the last activity.
+            /// ended it; no deadline is later than 16 s after the last activity; a volume request is
+            /// sent only after a volume report and names the output device of the last one.
             #[test]
             fn the_session_machine_keeps_its_bounds(
                 voice in proptest::bool::weighted(0.8),
@@ -2734,6 +3186,8 @@ mod tests {
                 let mut last_activity = now;
                 let mut open: Option<(i32, VoiceConfig)> = None;
                 let mut starts: HashMap<RequestId, VoiceConfig> = HashMap::new();
+                // The device of the last volume report, once there was one.
+                let mut volume_device: Option<Option<i32>> = None;
                 for (id, step) in (0u64..).zip(steps) {
                     let input = match step {
                         Step::Frame(bytes) => {
@@ -2776,6 +3230,9 @@ mod tests {
                                 prop_assert_eq!(open, None, "a second voice session");
                                 open = Some((*session, starts[request]));
                             }
+                            Output::Report(Report::Volume(volume)) => {
+                                volume_device = Some(volume.device_id);
+                            }
                             _ => {}
                         }
                     }
@@ -2801,6 +3258,14 @@ mod tests {
                                         }
                                         None => prop_assert!(false, "audio without a session"),
                                     }
+                                }
+                                if let Some(set) = msg.remote_set_volume_level() {
+                                    prop_assert_eq!(Some(set.device_id), volume_device);
+                                    prop_assert!(set.volume_level.is_some() || set.volume_muted.is_some());
+                                }
+                                if let Some(adjust) = msg.remote_adjust_volume_level() {
+                                    prop_assert_eq!(Some(adjust.device_id), volume_device);
+                                    prop_assert!(adjust.adjustment.is_some());
                                 }
                                 if let Some(end) = msg.remote_voice_end()
                                     && !declined.contains(&end.session_id())
