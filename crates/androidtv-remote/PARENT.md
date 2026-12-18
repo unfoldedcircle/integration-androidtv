@@ -18,10 +18,9 @@ The machine-readable record is `[package.metadata.parent]` in [`Cargo.toml`](Car
 
 ## What was taken over
 
-- **The pairing definition** `proto/polo.proto`, unchanged, and the **key code names** of
-  `proto/keycodes.proto` (the parent's `RemoteKeyCode`); their origin is in
-  [`proto/NOTICE.md`](proto/NOTICE.md). `proto/remotemessage.proto` is no longer the parent's:
-  see the deliberate differences.
+- **The key code names** of `proto/keycodes.proto` (the parent's `RemoteKeyCode`); their origin
+  is in [`proto/NOTICE.md`](proto/NOTICE.md). `proto/remotemessage.proto` and
+  `proto/polo.proto` are no longer the parent's: see the deliberate differences.
 - **The names and field numbers** of the remote messages the parent knows, where the meaning is
   the same.
 - **The pairing secret:** SHA-256 over the client's modulus and exponent, the TV's modulus and
@@ -161,6 +160,7 @@ is in [`openspec/`](../../openspec/) and [`docs/adr/`](../../docs/adr/).
 | Difference | Decided by |
 |---|---|
 | No reconnect loop; the crate reports the end and its reason. | D-RP-8, ADR 0003, ADR 0005 |
+| `proto/polo.proto` is the maintainers' definition of the pairing channel: the payload is a `oneof`, the protocol version an `int32` without a default, `Status` has `STATUS_UNKNOWN` and the default `STATUS_OK`, and comments say what the TV accepts. The bytes are the parent's. | Design D20 of `protocol-crate`, ADR 0005 |
 | Only a TLS alert of the TV before "remote start" means a rejected identity; the parent treats every `ssl.SSLError` as `InvalidAuth`. | D-RP-5, D-CL-7 (and design D8 of `protocol-crate`) |
 | Frames of at most 256 KiB, a length prefix of at most 5 bytes; the parent has no limit. | D-RP-3 |
 | No secret and no audio in the log; the parent logs every sent message, the pairing secret included. | D-RP-7 |

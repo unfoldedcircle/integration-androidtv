@@ -666,6 +666,24 @@ change loop on every key; **inserting at the cursor**, which depends on where th
 | Events for a receiver | 64 | The oldest are dropped for that receiver |
 | Closing the connection | 1 s for the graceful TLS close | The connection is dropped. Added while implementing: a TV that stopped reading kept the task forever in the graceful close |
 
+### D20 The pairing definition of service 7.1
+
+Decided by the maintainers on 2026-12-18. `polo.proto` is replaced by the maintainers' definition
+of the pairing channel of service 7.1 (from their analysis of 2026-12-18), with the same bytes:
+
+- **The payload is a `oneof`,** as the envelopes of `remotemessage.proto`: a message carries
+  exactly one step. The core matches the payload; a message of the client's side from the TV
+  (pairing request, configuration, secret) is no answer, as before.
+- **`protocol_version` is an `int32` without a default;** the client sends 2 (the TV accepts 2
+  to 9), as before. `Status` gains `STATUS_UNKNOWN` (0) and the default `STATUS_OK`.
+- **Comments** say what the TV accepts: hexadecimal with 6 symbols and the input role only, the
+  secret and the local check of its first byte, one pairing at a time, the wait after failed
+  attempts, the error statuses ending the session. Package `polo.wire.protobuf`, so the module
+  stays `proto::polo`; the Java options are gone.
+- The message names and structure stay those of the Android Open Source Project's `polo.proto`
+  (Apache-2.0): its copyright stays in the file, `proto/NOTICE.md` and the licence notice.
+- A test pins the bytes of the client's pairing request, options, configuration and secret.
+
 ## Risks / Trade-offs
 
 Failure Mode Analysis (pairing and identities, the TV connection, voice audio):

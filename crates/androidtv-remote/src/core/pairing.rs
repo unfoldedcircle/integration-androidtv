@@ -29,7 +29,7 @@ use crate::Error;
 use crate::device_cert::RsaPublicKey;
 use crate::framing;
 use crate::proto::polo::options::{Encoding, RoleType, encoding::EncodingType};
-use crate::proto::polo::outer_message::Status;
+use crate::proto::polo::outer_message::{Payload, Status};
 use crate::proto::polo::{Configuration, Options, OuterMessage, PairingRequest, Secret};
 
 /// How long the TV may take to answer one pairing message. Every step is answered by the TV
@@ -40,7 +40,7 @@ pub const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 pub const SERVICE_NAME: &str = "atvremote";
 
 /// Protocol version every pairing message carries.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: i32 = 2;
 
 /// Length of the code the TV shows.
 const CODE_LEN: usize = 6;
@@ -160,10 +160,10 @@ impl Machine {
         let request = send(
             "pairing request",
             OuterMessage {
-                pairing_request: Some(PairingRequest {
+                payload: Some(Payload::PairingRequest(PairingRequest {
                     service_name: SERVICE_NAME.to_owned(),
                     client_name: Some(client_name.to_owned()),
-                }),
+                })),
                 ..message()
             },
         );
@@ -279,9 +279,9 @@ impl Machine {
                 send(
                     "secret",
                     OuterMessage {
-                        secret: Some(Secret {
+                        payload: Some(Payload::Secret(Secret {
                             secret: secret.to_vec(),
-                        }),
+                        })),
                         ..message()
                     },
                 ),
@@ -318,18 +318,14 @@ impl Machine {
     }
 }
 
-/// Which answer of the TV a message is, in the order the parent library checks them.
+/// Which answer of the TV a message is; `None` for a message the TV does not send.
 fn answer(msg: &OuterMessage) -> Option<Answer> {
-    if msg.pairing_request_ack.is_some() {
-        Some(Answer::RequestAck)
-    } else if msg.options.is_some() {
-        Some(Answer::Options)
-    } else if msg.configuration_ack.is_some() {
-        Some(Answer::ConfigurationAck)
-    } else if msg.secret_ack.is_some() {
-        Some(Answer::SecretAck)
-    } else {
-        None
+    match msg.payload.as_ref()? {
+        Payload::PairingRequestAck(_) => Some(Answer::RequestAck),
+        Payload::Options(_) => Some(Answer::Options),
+        Payload::ConfigurationAck(_) => Some(Answer::ConfigurationAck),
+        Payload::SecretAck(_) => Some(Answer::SecretAck),
+        Payload::PairingRequest(_) | Payload::Configuration(_) | Payload::Secret(_) => None,
     }
 }
 
@@ -354,11 +350,11 @@ fn options() -> Output {
     send(
         "options",
         OuterMessage {
-            options: Some(Options {
+            payload: Some(Payload::Options(Options {
                 input_encodings: vec![hexadecimal()],
                 output_encodings: Vec::new(),
                 preferred_role: Some(RoleType::Input as i32),
-            }),
+            })),
             ..message()
         },
     )
@@ -368,10 +364,10 @@ fn configuration() -> Output {
     send(
         "configuration",
         OuterMessage {
-            configuration: Some(Configuration {
+            payload: Some(Payload::Configuration(Configuration {
                 encoding: hexadecimal(),
                 client_role: RoleType::Input as i32,
-            }),
+            })),
             ..message()
         },
     )
@@ -449,6 +445,44 @@ mod tests {
     use crate::framing::FrameDecoder;
     use crate::proto::polo::{ConfigurationAck, PairingRequestAck, SecretAck};
 
+    /// The client's messages of the pairing, by the payload the test expects.
+    trait Sent {
+        fn pairing_request(self) -> PairingRequest;
+        fn options(self) -> Options;
+        fn configuration(self) -> Configuration;
+        fn secret(self) -> Secret;
+    }
+
+    impl Sent for OuterMessage {
+        fn pairing_request(self) -> PairingRequest {
+            match self.payload {
+                Some(Payload::PairingRequest(request)) => request,
+                other => panic!("a pairing request, not {other:?}"),
+            }
+        }
+
+        fn options(self) -> Options {
+            match self.payload {
+                Some(Payload::Options(options)) => options,
+                other => panic!("options, not {other:?}"),
+            }
+        }
+
+        fn configuration(self) -> Configuration {
+            match self.payload {
+                Some(Payload::Configuration(configuration)) => configuration,
+                other => panic!("a configuration, not {other:?}"),
+            }
+        }
+
+        fn secret(self) -> Secret {
+            match self.payload {
+                Some(Payload::Secret(secret)) => secret,
+                other => panic!("a secret, not {other:?}"),
+            }
+        }
+    }
+
     /// The instant the tests count from. Tests may read the clock; the code of the core may not.
     fn t0() -> Instant {
         Instant::now()
@@ -510,36 +544,36 @@ mod tests {
 
     fn request_ack() -> Input {
         tv(OuterMessage {
-            pairing_request_ack: Some(PairingRequestAck {
+            payload: Some(Payload::PairingRequestAck(PairingRequestAck {
                 server_name: Some("Living room".to_owned()),
-            }),
+            })),
             ..message()
         })
     }
 
     fn tv_options() -> Input {
         tv(OuterMessage {
-            options: Some(Options {
+            payload: Some(Payload::Options(Options {
                 input_encodings: vec![hexadecimal()],
                 output_encodings: Vec::new(),
                 preferred_role: Some(RoleType::Input as i32),
-            }),
+            })),
             ..message()
         })
     }
 
     fn configuration_ack() -> Input {
         tv(OuterMessage {
-            configuration_ack: Some(ConfigurationAck {}),
+            payload: Some(Payload::ConfigurationAck(ConfigurationAck {})),
             ..message()
         })
     }
 
     fn secret_ack() -> Input {
         tv(OuterMessage {
-            secret_ack: Some(SecretAck {
+            payload: Some(Payload::SecretAck(SecretAck {
                 secret: vec![0; 32],
-            }),
+            })),
             ..message()
         })
     }
@@ -880,7 +914,7 @@ mod tests {
                 let outputs = machine.handle(
                     tv(OuterMessage {
                         status,
-                        secret_ack: Some(SecretAck { secret: Vec::new() }),
+                        payload: Some(Payload::SecretAck(SecretAck { secret: Vec::new() })),
                         ..message()
                     }),
                     t0,
@@ -1010,6 +1044,51 @@ mod tests {
 
     // Ported tests (task 3.2).
 
+    /// The bytes of the client's messages, length prefix included, are those of the protocol:
+    /// the definition's `oneof` and the signed protocol version change no byte.
+    #[test]
+    fn the_client_messages_have_the_bytes_of_the_protocol() {
+        let t0 = t0();
+        let (mut machine, mut outputs) = Machine::new("My Remote", client_key(), tv_key(), t0);
+        for input in [request_ack(), tv_options()] {
+            outputs.extend(machine.handle(input, t0));
+        }
+        let bytes: Vec<Vec<u8>> = outputs
+            .iter()
+            .filter_map(|o| match o {
+                Output::Send { bytes, .. } => Some(bytes.to_vec()),
+                _ => None,
+            })
+            .collect();
+        let pairing_request: &[u8] = &[
+            0x1d, 0x08, 0x02, 0x10, 0xc8, 0x01, 0x52, 0x16, 0x0a, 0x09, b'a', b't', b'v', b'r',
+            b'e', b'm', b'o', b't', b'e', 0x12, 0x09, b'M', b'y', b' ', b'R', b'e', b'm', b'o',
+            b't', b'e',
+        ];
+        let options: &[u8] = &[
+            0x10, 0x08, 0x02, 0x10, 0xc8, 0x01, 0xa2, 0x01, 0x08, 0x0a, 0x04, 0x08, 0x03, 0x10,
+            0x06, 0x18, 0x01,
+        ];
+        let configuration: &[u8] = &[
+            0x10, 0x08, 0x02, 0x10, 0xc8, 0x01, 0xf2, 0x01, 0x08, 0x0a, 0x04, 0x08, 0x03, 0x10,
+            0x06, 0x10, 0x01,
+        ];
+        assert_eq!(bytes, [pairing_request, options, configuration]);
+
+        let (code, secret) = code_for(&client_key(), &tv_key(), [0xAB, 0xCD]);
+        let outputs = machine.handle(configuration_ack(), t0);
+        assert!(matches!(outputs.as_slice(), [Output::CodeShown]));
+        let outputs = machine.handle(Input::Code(code), t0);
+        let [Output::Send { bytes, .. }] = outputs.as_slice() else {
+            panic!("one message: {outputs:?}");
+        };
+        let mut expected = vec![
+            0x2a, 0x08, 0x02, 0x10, 0xc8, 0x01, 0xc2, 0x02, 0x22, 0x0a, 0x20,
+        ];
+        expected.extend_from_slice(&secret);
+        assert_eq!(bytes.to_vec(), expected);
+    }
+
     /// Ported from androidtvremote2 0.3.3, tests/test_pairing.py::test_start_pairing_completes_the_handshake
     #[test]
     fn start_pairing_completes_the_handshake() {
@@ -1019,13 +1098,13 @@ mod tests {
         assert_eq!(machine.deadline(), None);
 
         let [request, options, configuration] = sent(&outputs).try_into().expect("three messages");
-        let request_body = request.pairing_request.expect("pairing request");
-        assert_eq!(request_body.client_name.as_deref(), Some("pytest"));
-        assert_eq!(request_body.service_name, "atvremote");
         assert_eq!(request.protocol_version, 2);
         assert_eq!(request.status, Status::Ok as i32);
+        let request_body = request.pairing_request();
+        assert_eq!(request_body.client_name.as_deref(), Some("pytest"));
+        assert_eq!(request_body.service_name, "atvremote");
 
-        let options = options.options.expect("options");
+        let options = options.options();
         assert_eq!(options.preferred_role, Some(RoleType::Input as i32));
         assert_eq!(
             options.input_encodings[0].r#type,
@@ -1033,7 +1112,7 @@ mod tests {
         );
         assert_eq!(options.input_encodings[0].symbol_length, 6);
 
-        let configuration = configuration.configuration.expect("configuration");
+        let configuration = configuration.configuration();
         assert_eq!(configuration.client_role, RoleType::Input as i32);
         assert_eq!(
             configuration.encoding.r#type,
@@ -1051,7 +1130,7 @@ mod tests {
 
         let outputs = machine.handle(Input::Code(code.clone()), t0);
         let [secret] = sent(&outputs).try_into().expect("one message");
-        let secret = secret.secret.expect("secret").secret;
+        let secret = secret.secret().secret;
         assert_eq!(secret.len(), 32);
         assert_eq!(secret[0], u8::from_str_radix(&code[..2], 16).expect("hex"));
         assert_eq!(secret, expected);
@@ -1082,7 +1161,7 @@ mod tests {
         let [secret] = sent(&machine.handle(Input::Code(code), t0))
             .try_into()
             .expect("one message");
-        assert_eq!(secret.secret.expect("secret").secret, digest.to_vec());
+        assert_eq!(secret.secret().secret, digest.to_vec());
     }
 
     /// Ported from androidtvremote2 0.3.3, tests/test_pairing.py::test_duplicate_acks_do_not_raise
@@ -1203,10 +1282,10 @@ mod tests {
         let (mut machine, _) = start(t0);
         let outputs = machine.handle(
             tv(OuterMessage {
-                pairing_request: Some(PairingRequest {
+                payload: Some(Payload::PairingRequest(PairingRequest {
                     service_name: "atvremote".to_owned(),
                     client_name: None,
-                }),
+                })),
                 ..message()
             }),
             t0,
@@ -1329,7 +1408,7 @@ mod tests {
                 ),
                 Event::PairingRequest => (
                     tv(OuterMessage {
-                        pairing_request: Some(PairingRequest::default()),
+                        payload: Some(Payload::PairingRequest(PairingRequest::default())),
                         ..message()
                     }),
                     false,
