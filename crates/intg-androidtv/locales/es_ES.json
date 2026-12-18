@@ -8,7 +8,8 @@
     "pair_again": "emparejar de nuevo: el televisor ha rechazado el emparejamiento"
   },
   "entity": {
-    "remote": "Mando de {name}"
+    "remote": "Mando de {name}",
+    "voice": "Comando de voz de {name}"
   },
   "error": {
     "cancelled": "El emparejamiento se ha cancelado en el televisor.",
@@ -58,7 +59,7 @@
     "long_press_range": "La duración de una pulsación larga es un número entero de 500 a 3000.",
     "preview": "Las opciones marcadas como «Vista previa» son nuevas y pueden cambiar en una versión posterior.",
     "title": "Opciones del televisor",
-    "voice": "Vista previa: comandos de voz de Google",
+    "voice": "Comandos de voz de Google",
     "volume_step": "Paso de volumen en porcentaje (solo volumen de Google Cast)",
     "volume_step_range": "El paso de volumen es un número entero de 1 a 50."
   },

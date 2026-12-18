@@ -8,7 +8,8 @@
     "pair_again": "emparelhar novamente: o televisor recusou o emparelhamento"
   },
   "entity": {
-    "remote": "Comando {name}"
+    "remote": "Comando {name}",
+    "voice": "Comando de voz {name}"
   },
   "error": {
     "cancelled": "O emparelhamento foi cancelado no televisor.",
@@ -58,7 +59,7 @@
     "long_press_range": "A duração de um toque longo é um número inteiro de 500 a 3000.",
     "preview": "As opções marcadas com «Pré-visualização» são novas e podem mudar numa versão posterior.",
     "title": "Opções do televisor",
-    "voice": "Pré-visualização: comandos de voz do Google",
+    "voice": "Comandos de voz do Google",
     "volume_step": "Passo do volume em percentagem (apenas volume do Google Cast)",
     "volume_step_range": "O passo do volume é um número inteiro de 1 a 50."
   },

@@ -221,6 +221,8 @@ async fn a_backup_of_an_earlier_version_takes_the_defaults() {
     assert!(!tv.options().cast_volume && !tv.options().voice && !tv.options().internet_metadata);
     assert_eq!(tv.options().volume_step(), 10);
     assert!(!tv.needs_pairing());
+    // Not known until the first connection (design D17 of the change voice-assistant).
+    assert!(!tv.supports_push_to_talk());
     assert_eq!(tv.identity(), Some(&identity));
     tv.identity()
         .expect("an identity")
@@ -396,4 +398,32 @@ async fn the_long_press_duration_is_kept_through_a_backup_and_a_restore() {
     for tv in store.all() {
         assert_eq!(tv.options().long_press_ms(), 800, "{}", tv.id());
     }
+}
+
+/// The push-to-talk support of a TV is kept through a backup and a restore (design D17 of the
+/// change voice-assistant).
+#[tokio::test]
+async fn the_push_to_talk_support_is_kept_through_a_backup_and_a_restore() {
+    let dir = TestDir::new();
+    let (store, mut remote) = driver(&dir).await;
+    let mut tvs = two_tvs();
+    tvs[0].set_supports_push_to_talk(true);
+    store.devices().replace(tvs).await.expect("stored");
+    let backup = take_backup(&mut remote).await;
+    let parsed: Value = serde_json::from_str(&backup).expect("JSON");
+    assert_eq!(parsed[0]["supports_push_to_talk"], true);
+    store.devices().clear().await.expect("cleared");
+    restore(&mut remote, &backup).await.expect("restored");
+    assert!(
+        store
+            .get("AABBCCDDEEFF")
+            .expect("restored")
+            .supports_push_to_talk()
+    );
+    assert!(
+        !store
+            .get("0A1B2C3D4E07")
+            .expect("restored")
+            .supports_push_to_talk()
+    );
 }

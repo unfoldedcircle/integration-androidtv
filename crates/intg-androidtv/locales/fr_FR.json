@@ -8,7 +8,8 @@
     "pair_again": "à appairer de nouveau : le téléviseur a refusé l'appairage"
   },
   "entity": {
-    "remote": "Télécommande {name}"
+    "remote": "Télécommande {name}",
+    "voice": "Commande vocale {name}"
   },
   "error": {
     "cancelled": "L'appairage a été annulé sur le téléviseur.",
@@ -58,7 +59,7 @@
     "long_press_range": "La durée d'un appui long est un nombre entier de 500 à 3000.",
     "preview": "Les options marquées « Aperçu » sont nouvelles et peuvent changer dans une version ultérieure.",
     "title": "Options du téléviseur",
-    "voice": "Aperçu : commandes vocales Google",
+    "voice": "Commandes vocales Google",
     "volume_step": "Pas du volume en pourcentage (volume par Google Cast uniquement)",
     "volume_step_range": "Le pas du volume est un nombre entier de 1 à 50."
   },

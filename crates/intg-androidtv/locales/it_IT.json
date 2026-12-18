@@ -8,7 +8,8 @@
     "pair_again": "da associare di nuovo: il televisore ha rifiutato l'associazione"
   },
   "entity": {
-    "remote": "Telecomando {name}"
+    "remote": "Telecomando {name}",
+    "voice": "Comando vocale {name}"
   },
   "error": {
     "cancelled": "L'associazione è stata annullata sul televisore.",
@@ -58,7 +59,7 @@
     "long_press_range": "La durata della pressione prolungata è un numero intero da 500 a 3000.",
     "preview": "Le opzioni contrassegnate come «Anteprima» sono nuove e potrebbero cambiare in una versione successiva.",
     "title": "Opzioni del televisore",
-    "voice": "Anteprima: comandi vocali Google",
+    "voice": "Comandi vocali Google",
     "volume_step": "Passo del volume in percentuale (solo volume tramite Google Cast)",
     "volume_step_range": "Il passo del volume è un numero intero da 1 a 50."
   },

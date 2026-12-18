@@ -8,7 +8,8 @@
     "pair_again": "pair again: the TV rejected the pairing"
   },
   "entity": {
-    "remote": "{name} Remote"
+    "remote": "{name} Remote",
+    "voice": "{name} Voice Command"
   },
   "error": {
     "cancelled": "The pairing was cancelled on the TV.",
@@ -58,7 +59,7 @@
     "long_press_range": "The long-press duration is a whole number from 500 to 3000.",
     "preview": "Options marked Preview are new and may change in a later version.",
     "title": "TV options",
-    "voice": "Preview: Google voice commands",
+    "voice": "Google voice commands",
     "volume_step": "Volume step in percent (Google Cast volume only)",
     "volume_step_range": "The volume step is a whole number from 1 to 50."
   },

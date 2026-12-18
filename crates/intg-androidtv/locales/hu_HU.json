@@ -8,7 +8,8 @@
     "pair_again": "párosítsd újra: a tévé elutasította a párosítást"
   },
   "entity": {
-    "remote": "{name} távirányító"
+    "remote": "{name} távirányító",
+    "voice": "{name} hangparancs"
   },
   "error": {
     "cancelled": "A párosítást megszakították a tévén.",
@@ -58,7 +59,7 @@
     "long_press_range": "A hosszú gombnyomás időtartama 500 és 3000 közötti egész szám.",
     "preview": "Az „Előzetes” jelölésű beállítások újak, és egy későbbi verzióban megváltozhatnak.",
     "title": "A tévé beállításai",
-    "voice": "Előzetes: Google hangparancsok",
+    "voice": "Google hangparancsok",
     "volume_step": "Hangerőlépés százalékban (csak a Google Cast hangerejéhez)",
     "volume_step_range": "A hangerőlépés 1 és 50 közötti egész szám."
   },

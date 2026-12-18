@@ -8,7 +8,8 @@
     "pair_again": "parkoppla igen: tv:n avvisade parkopplingen"
   },
   "entity": {
-    "remote": "{name} fjärrkontroll"
+    "remote": "{name} fjärrkontroll",
+    "voice": "{name} röstkommando"
   },
   "error": {
     "cancelled": "Parkopplingen avbröts på tv:n.",
@@ -58,7 +59,7 @@
     "long_press_range": "Varaktigheten för ett långt tryck är ett heltal från 500 till 3000.",
     "preview": "Alternativ markerade med ”Förhandsversion” är nya och kan ändras i en senare version.",
     "title": "Tv-alternativ",
-    "voice": "Förhandsversion: Google-röstkommandon",
+    "voice": "Google-röstkommandon",
     "volume_step": "Volymsteg i procent (endast volym via Google Cast)",
     "volume_step_range": "Volymsteget är ett heltal från 1 till 50."
   },

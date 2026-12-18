@@ -314,6 +314,15 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
             "long_press"
         ]
     );
+    // Voice is no longer a preview (task 7.1 of the change voice-assistant).
+    let voice = settings.field("voice").expect("the voice field");
+    let label = &voice["label"];
+    assert_eq!(label["en"], "Google voice commands", "{voice}");
+    assert_eq!(label["de_DE"], "Google-Sprachbefehle", "{voice}");
+    for (language, word) in [("en", "Preview"), ("de_DE", "Vorschau")] {
+        let text = label[language].as_str().expect("a text");
+        assert!(!text.contains(word), "{text}");
+    }
     // Out of range: the page again with the message.
     setup
         .answer(json!({ "cast_volume": "true", "volume_step": "70", "voice": "true" }))

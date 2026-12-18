@@ -23,6 +23,7 @@ use super::plan::{plan_for, select_source};
 use super::present::{ANDROID_TV, Picture, Presented, present};
 use super::resolve::resolve;
 use super::state::PlayerState;
+use super::voice::Granted;
 use crate::apps::{Apps, Kind};
 use crate::device::commands::{Command, DeviceCommands, Run, Step};
 use crate::device::machine::{Report, TvInfo};
@@ -170,6 +171,9 @@ pub struct MediaPlayerView {
     /// The configuration of the entities: whether "Google Cast volume" applies, read at each
     /// report and snapshot (design D9 of the change cast-media-info).
     pub(crate) config: watch::Receiver<Arc<EntityConfig>>,
+    /// What the ready connection granted, for the voice sessions (design D6 of the change
+    /// voice-assistant); `None` without one.
+    pub(crate) granted: watch::Sender<Option<Granted>>,
 }
 
 impl MediaPlayerView {
@@ -189,7 +193,13 @@ impl MediaPlayerView {
 }
 
 impl TvView for MediaPlayerView {
-    fn connected(&mut self, _: &TvInfo) {}
+    fn connected(&mut self, info: &TvInfo) {
+        self.granted.send_replace(Some(Granted {
+            voice: info.voice,
+            push_to_talk: info.push_to_talk,
+            rejected: false,
+        }));
+    }
 
     fn report(&mut self, report: &Report) {
         self.follow_options();
@@ -199,9 +209,13 @@ impl TvView for MediaPlayerView {
     }
 
     // The last known state stays (`connection-lifecycle`); the SDK shows the device's link.
-    fn ended(&mut self) {}
+    fn ended(&mut self) {
+        self.granted.send_replace(None);
+    }
 
-    fn released(&mut self) {}
+    fn released(&mut self) {
+        self.granted.send_replace(None);
+    }
 
     fn cast(&mut self, state: &CastState) {
         self.follow_options();
@@ -220,6 +234,16 @@ impl TvView for MediaPlayerView {
         self.state.cast_lost(&self.apps);
         debug!(tv = %self.id, state = ?self.state.state, "Google Cast is cleared");
         self.published.send_replace(self.state.clone());
+    }
+
+    fn push_to_talk_rejected(&mut self) {
+        self.granted.send_if_modified(|granted| match granted {
+            Some(granted) if !granted.rejected => {
+                granted.rejected = true;
+                true
+            }
+            _ => false,
+        });
     }
 }
 
@@ -799,14 +823,26 @@ mod tests {
             Profile::built_in_default(),
             Options::default(),
         )));
+        let (granted, connection) = watch::channel(None);
         let mut view = MediaPlayerView {
             id: "tv".to_owned(),
             state: initial,
             published,
             apps,
             config,
+            granted,
         };
-        view.connected(&TvInfo::default());
+        view.connected(&TvInfo {
+            voice: true,
+            push_to_talk: true,
+            ..TvInfo::default()
+        });
+        let ready = Granted {
+            voice: true,
+            push_to_talk: true,
+            rejected: false,
+        };
+        assert_eq!(*connection.borrow(), Some(ready));
         view.report(&Report {
             power: Some(true),
             app: Some("com.netflix.ninja".to_owned()),
@@ -815,8 +851,20 @@ mod tests {
         assert!(snapshot.has_changed().expect("open"));
         let state = snapshot.borrow_and_update().clone();
         assert_eq!(state.source.as_deref(), Some("Netflix"));
+        // A rejected push-to-talk is kept for the connection (design D2 of the change
+        // voice-assistant), and forgotten with it.
+        view.push_to_talk_rejected();
+        let rejected = Granted {
+            rejected: true,
+            ..ready
+        };
+        assert_eq!(*connection.borrow(), Some(rejected));
         view.ended();
+        assert_eq!(*connection.borrow(), None);
+        view.connected(&TvInfo::default());
+        assert_eq!(*connection.borrow(), Some(Granted::default()));
         view.released();
+        assert_eq!(*connection.borrow(), None);
         assert!(!snapshot.has_changed().expect("open"));
     }
 
@@ -837,6 +885,7 @@ mod tests {
             published,
             apps,
             config,
+            granted: watch::channel(None).0,
         };
         let volume = |level, max| Report {
             volume: Some(androidtv_remote::session::Volume {

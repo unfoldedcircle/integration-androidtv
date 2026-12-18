@@ -1065,15 +1065,16 @@ impl<N: Network, V: TvView> Runner<N, V> {
             VoiceEvent::Rejected { session } => {
                 warn!(
                     tv = %self.id,
-                    "the TV rejected push-to-talk: voice sessions on this connection use the search key"
+                    "the TV rejected push-to-talk: voice sessions on this connection use the \
+                     search key; the voice profile \"Voice search\" avoids it for this TV"
                 );
                 // The view remembers it for the connection (design D2 of the change
                 // voice-assistant).
                 self.view.push_to_talk_rejected();
                 (session, VoiceEnd::Rejected)
             }
-            VoiceEvent::Began { session, .. } => {
-                debug!(tv = %self.id, session, "the TV asked for the voice session");
+            VoiceEvent::Began { session, apps } => {
+                info!(tv = %self.id, session, ?apps, "the TV asked for the voice session");
                 return;
             }
             VoiceEvent::Declined { session, apps } => {
@@ -1343,6 +1344,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 tokio::time::timeout(STORE_LIMIT, self.store.complete_device_info(id, info)).await
             }
             Store::PushToTalk(supports) => {
+                info!(tv = %id, supports, "the push-to-talk support of the TV changed");
                 let write = self.store.set_push_to_talk(id, supports);
                 tokio::time::timeout(STORE_LIMIT, write).await
             }

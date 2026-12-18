@@ -8,7 +8,8 @@
     "pair_again": "par igen: tv'et afviste parringen"
   },
   "entity": {
-    "remote": "{name} fjernbetjening"
+    "remote": "{name} fjernbetjening",
+    "voice": "{name} stemmekommando"
   },
   "error": {
     "cancelled": "Parringen blev annulleret på tv'et.",
@@ -58,7 +59,7 @@
     "long_press_range": "Varigheden af et langt tryk er et helt tal fra 500 til 3000.",
     "preview": "Indstillinger markeret med »Forhåndsversion« er nye og kan ændre sig i en senere version.",
     "title": "Indstillinger for tv'et",
-    "voice": "Forhåndsversion: Google-stemmekommandoer",
+    "voice": "Google-stemmekommandoer",
     "volume_step": "Lydstyrketrin i procent (kun lydstyrke via Google Cast)",
     "volume_step_range": "Lydstyrketrinnet er et helt tal fra 1 til 50."
   },

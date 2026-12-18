@@ -8,7 +8,8 @@
     "pair_again": "par på nytt: TV-en avviste paringen"
   },
   "entity": {
-    "remote": "{name} fjernkontroll"
+    "remote": "{name} fjernkontroll",
+    "voice": "{name} talekommando"
   },
   "error": {
     "cancelled": "Paringen ble avbrutt på TV-en.",
@@ -58,7 +59,7 @@
     "long_press_range": "Varigheten for et langt trykk er et heltall fra 500 til 3000.",
     "preview": "Innstillinger merket «Forhåndsversjon» er nye og kan endres i en senere versjon.",
     "title": "TV-innstillinger",
-    "voice": "Forhåndsversjon: Google-talekommandoer",
+    "voice": "Google-talekommandoer",
     "volume_step": "Volumtrinn i prosent (bare volum via Google Cast)",
     "volume_step_range": "Volumtrinnet er et heltall fra 1 til 50."
   },

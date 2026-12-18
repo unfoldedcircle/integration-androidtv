@@ -8,7 +8,8 @@
     "pair_again": "muodosta pariliitos uudelleen: televisio hylkäsi pariliitoksen"
   },
   "entity": {
-    "remote": "{name} kaukosäädin"
+    "remote": "{name} kaukosäädin",
+    "voice": "{name} äänikomento"
   },
   "error": {
     "cancelled": "Pariliitos peruttiin televisiossa.",
@@ -58,7 +59,7 @@
     "long_press_range": "Pitkän painalluksen kesto on kokonaisluku väliltä 500–3000.",
     "preview": "Merkinnällä ”Esiversio” merkityt asetukset ovat uusia, ja ne voivat muuttua myöhemmässä versiossa.",
     "title": "Television asetukset",
-    "voice": "Esiversio: Googlen äänikomennot",
+    "voice": "Googlen äänikomennot",
     "volume_step": "Äänenvoimakkuuden askel prosentteina (vain Google Castin äänenvoimakkuus)",
     "volume_step_range": "Äänenvoimakkuuden askel on kokonaisluku väliltä 1–50."
   },
