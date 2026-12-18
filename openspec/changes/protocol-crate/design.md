@@ -724,3 +724,6 @@ delta stays as it is.
 **Chromecast HD**, 2026-12-18, `atv-probe` from the full message definition of service 7.1 (task
 11.4, the maintainers' report): `connect`, `key DPAD_RIGHT`, `app`, `voice`, `voice --ptt` and
 `voice --legacy` all work, with the same results as 0.5.0.
+
+`atv-probe` 0.7.0 `keys` in a macOS terminal, 2026-12-18 (task 12.7, the maintainers' report): the
+key input works, and the terminal works normally after the exit.
