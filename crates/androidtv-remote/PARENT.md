@@ -124,12 +124,12 @@ test of each row by its doc comment.
 | `tests/test_base.py::test_connection_lost_sets_on_con_lost` | asyncio glue. |
 | `tests/test_base.py::test_send_message_without_transport_does_not_raise` | asyncio glue. |
 | `tests/test_base.py::test_send_message_is_a_noop_when_closing` | Deliberate difference: a send after the end is an error. |
-| `tests/test_remote.py::test_send_text_uses_the_focused_fields_counters` | Text input (D-RP-6, deferred). |
-| `tests/test_remote.py::test_ime_show_request_updates_the_field_counter` | Text input (D-RP-6, deferred). |
-| `tests/test_remote.py::test_ime_batch_edit_is_used_when_key_inject_has_no_counters` | Text input (D-RP-6, deferred). |
-| `tests/test_remote.py::test_send_key_command_dispatches_the_text_prefix` | Text input (D-RP-6, deferred). |
-| `tests/test_remote.py::test_send_text_builds_the_batch_edit` | Text input (D-RP-6, deferred). |
-| `tests/test_remote.py::test_send_text_rejects_empty_text` | Text input (D-RP-6, deferred). |
+| `tests/test_remote.py::test_send_text_uses_the_focused_fields_counters` | Text input works differently here (design D19 of `protocol-crate`): the ids come from "start input" and "text changed", not from the parent's counters of misread messages. Own tests in `core/session.rs` (section 13). |
+| `tests/test_remote.py::test_ime_show_request_updates_the_field_counter` | The TV's field 21 is the keyboard's visibility, not a batch edit with counters (design D19). |
+| `tests/test_remote.py::test_ime_batch_edit_is_used_when_key_inject_has_no_counters` | The parent's counters of misread messages (design D19). |
+| `tests/test_remote.py::test_send_key_command_dispatches_the_text_prefix` | No `text:` key prefix: text is its own request (design D19); the driver does not use text input (D-RP-6). |
+| `tests/test_remote.py::test_send_text_builds_the_batch_edit` | A different batch edit: the whole text is replaced for the field's editor and the newest text id (design D19). |
+| `tests/test_remote.py::test_send_text_rejects_empty_text` | An empty text is a valid "set text": it clears the field (design D19). |
 | `tests/test_remote.py::test_unexpected_voice_begin_is_ignored` | Deliberate difference: a session nobody started is declined (`a_voice_session_nobody_started_is_declined`). |
 | `tests/test_remote.py::test_send_key_command_accepts_directions` | Our API takes a typed direction. The same holds for the direction part of `test_send_key_command_rejects_unknown_names`. |
 | `tests/test_remote.py::test_connection_lost_cancels_the_idle_disconnect_task` | asyncio task glue; our timer belongs to the task. |
@@ -169,7 +169,7 @@ is in [`openspec/`](../../openspec/) and [`docs/adr/`](../../docs/adr/).
 | A write the TV does not take within 10 s ends the connection. | Design D10 of `protocol-crate` |
 | Connecting has a 10 s limit up to "remote start". | ADR 0005 item 6 |
 | A new identity's key is stored as PKCS#8; the parent writes PKCS#1. Both are read. | D-RP-2 |
-| No text input. | D-RP-6 |
+| Text input after the maintainers' analysis of Android TV Remote Service 7.1: the focused field (editor id and input type not 0), its text with ids and the keyboard are reported; "set text" replaces the whole text for the field's editor and the newest text id in UTF-16 units; the field's action, or `KEYCODE_ENTER` without one; blind typing for the editor 0; the TV's placeholder package is not reported as an app. The parent sends one batch edit with counters read from messages it misreads (fields 20 and 21) and takes every package as the app. The driver does not use text input (D-RP-6). | Design D19 of `protocol-crate` |
 | Loading an identity refuses a key that does not belong to the certificate; the parent only finds out in the TLS handshake, where it looks like a TV that refuses the identity. | Review of #216 |
 | Voice by default as the analysis describes it: the audio format in "voice begin" (16 kHz by default), raw audio in field 31 in chunks of 200 bytes, no padding. The parent's way (no format, wrapped payloads of 8 to 20 KB) is kept as the legacy mode. | Design D6 of `protocol-crate`, after the maintainers' analysis of Android TV Remote Service 7.1 (2026-12-17) |
 | Field 31 from the TV ends the voice session; the parent reads it as a payload and ignores it, so its session stays open until `end_voice()`. | Design D6 |

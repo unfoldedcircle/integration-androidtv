@@ -3,6 +3,7 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -17,11 +18,12 @@ use androidtv_remote::proto::remote::remote_adjust_volume_level::Adjustment;
 use androidtv_remote::proto::remote::remote_volume_state::VolumeControl as RemoteVolumeControl;
 use androidtv_remote::proto::remote::server_message::MessageType as ToClient;
 use androidtv_remote::proto::remote::{
-    ClientMessage, RemoteConfigureDone, RemoteDeviceInfo, RemoteEditorInfo, RemoteError,
-    RemoteErrorCode, RemoteImeStartInput, RemotePingRequest, RemoteServerConfigure, RemoteStart,
-    RemoteVoiceBegin, RemoteVoiceEnd, RemoteVoiceSessionRequest, RemoteVolumeState, ServerMessage,
+    ClientMessage, RemoteConfigureDone, RemoteDeviceInfo, RemoteEditorInfo, RemoteEmpty,
+    RemoteError, RemoteErrorCode, RemoteImeShowRequest, RemoteImeStartInput, RemoteImeTextChanged,
+    RemoteKeyCode, RemotePingRequest, RemoteServerConfigure, RemoteStart, RemoteVoiceBegin,
+    RemoteVoiceEnd, RemoteVoiceSessionRequest, RemoteVolumeState, ServerMessage,
 };
-use androidtv_remote::session::{Volume, VolumeControl};
+use androidtv_remote::session::{TextField, Volume, VolumeControl};
 use rustls::pki_types::CertificateDer;
 use sha2::{Digest, Sha256};
 use tokio::net::{TcpListener, TcpStream};
@@ -32,6 +34,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
 use crate::cast::SimulatedCast;
+use crate::text::{BatchEdit, Field};
 use crate::{DEFAULT_MAC, DEFAULT_NAME, Rejection, TV_FEATURES, TvCertificate, Wire};
 
 /// How often the TV pings an open session, as a real TV does. The client answers; its idle limit
@@ -162,6 +165,17 @@ pub struct Record {
     pub errors: Vec<i32>,
     /// The client's volume requests, in order: also those the TV ignored.
     pub volume_requests: Vec<VolumeRequest>,
+    /// The client's "batch edit" messages, in order: also those the TV ignored.
+    pub batch_edits: Vec<BatchEdit>,
+    /// The editor actions of the applied batch edits, in order.
+    pub editor_actions: Vec<i32>,
+    /// The key codes of the client's "input-method key" messages, in order.
+    pub ime_keys: Vec<i32>,
+    /// The client's requests to show (`true`) or hide the keyboard, in order.
+    pub keyboard_requests: Vec<bool>,
+    /// What the clients typed blind (batch edits for the editor 0, input-method `DEL`) while no
+    /// field had the focus.
+    pub typed_blind: String,
 }
 
 /// A volume request of the client, as it was sent: `None` is a field left out.
@@ -229,6 +243,26 @@ struct Reported {
     is_on: bool,
     app: Option<String>,
     volume: Option<Volume>,
+    /// The text field that has the focus.
+    field: Option<Field>,
+    /// Counts the changes of the focus: each is sent as "start input".
+    focus_changes: u64,
+    /// Whether the keyboard is shown.
+    keyboard: bool,
+}
+
+impl Reported {
+    /// Nothing reported yet, with the power state `is_on`.
+    fn nothing(is_on: bool) -> Self {
+        Self {
+            is_on,
+            app: None,
+            volume: None,
+            field: None,
+            focus_changes: 0,
+            keyboard: false,
+        }
+    }
 }
 
 /// What the ports and their connections share with the [`SimulatedTv`].
@@ -241,7 +275,11 @@ struct Shared {
     end_voice: watch::Sender<u64>,
     /// Every change makes the TV ask each session for a voice session nobody started.
     request_voice: watch::Sender<u64>,
+    /// Every change is a key from elsewhere: sessions that typed blind are told.
+    external_key: watch::Sender<u64>,
     reported: watch::Sender<Reported>,
+    /// The number of the next session, for "text changed" marked as a session's own edit.
+    next_session: AtomicU64,
     /// Every change closes the sessions that are open.
     close: watch::Sender<u64>,
     record: watch::Sender<Record>,
@@ -298,16 +336,13 @@ impl SimulatedTv {
         let paired = Arc::new(Mutex::new(Vec::new()));
         let (record, _) = watch::channel(Record::default());
         let shared = Arc::new(Shared {
-            reported: watch::channel(Reported {
-                is_on: config.is_on,
-                app: None,
-                volume: None,
-            })
-            .0,
+            reported: watch::channel(Reported::nothing(config.is_on)).0,
+            next_session: AtomicU64::new(1),
             close_after: Mutex::new(None),
             end_voice_after: Mutex::new(None),
             end_voice: watch::channel(0).0,
             request_voice: watch::channel(0).0,
+            external_key: watch::channel(0).0,
             close: watch::channel(0).0,
             record,
             pairing: Mutex::new(Pairing {
@@ -483,6 +518,79 @@ impl SimulatedTv {
             .send_modify(|r| r.volume = Some(volume));
     }
 
+    /// Gives `field` the focus and shows the keyboard, and reports both to the open sessions:
+    /// "start input" with the field and its text (empty with id 1 when `field.text` is `None`),
+    /// then the keyboard. The field's package is the app in the foreground when it has none.
+    ///
+    /// With the input-method feature active, a session's "batch edit" with edits for this
+    /// field's editor with the latest text id (or any id after its own edit) is applied: the text
+    /// changes, gets a new id and is reported as "text changed", marked as predicted to that
+    /// session only; an edit for another editor, with a stale id or without edits is recorded and
+    /// dropped. A batch for the editor 0 is typed blind as key events: per "replace text" `end -
+    /// start` deletions, then the text, into the focused field (reported as not predicted) or,
+    /// without one, into [`Record::typed_blind`]; such a session gets the "external key event"
+    /// after [`SimulatedTv::key_from_elsewhere`]. An "input-method key" types a letter (lower
+    /// case), a digit or the space at the end and `DEL` deletes, reported as not predicted. A
+    /// request to show or hide the keyboard is applied and reported.
+    pub fn focus_field(&self, field: TextField) {
+        self.shared.reported.send_modify(|r| {
+            let mut field = Field::new(field);
+            if field.info.package.is_empty() {
+                field.info.package = r.app.clone().unwrap_or_default();
+            }
+            r.field = Some(field);
+            r.focus_changes += 1;
+            r.keyboard = true;
+        });
+    }
+
+    /// No field has the focus any more, and the keyboard is hidden: reported as "start input"
+    /// with the app only, then the keyboard.
+    pub fn clear_focus(&self) {
+        self.shared.reported.send_modify(|r| {
+            r.field = None;
+            r.focus_changes += 1;
+            r.keyboard = false;
+        });
+    }
+
+    /// Sets the text of the focused field as if typed on the TV, and reports it as "text
+    /// changed", not predicted. Without a focused field nothing happens.
+    pub fn set_field_text(&self, text: &str) {
+        self.shared
+            .reported
+            .send_if_modified(|r| match &mut r.field {
+                Some(field) => {
+                    field.set_text(text);
+                    true
+                }
+                None => false,
+            });
+    }
+
+    /// A key arrives from elsewhere, for example the TV's own remote: every session that typed
+    /// blind gets the "external key event".
+    pub fn key_from_elsewhere(&self) {
+        self.shared.external_key.send_modify(|n| *n += 1);
+    }
+
+    /// The text of the focused field; `None` without one.
+    #[must_use]
+    pub fn field_text(&self) -> Option<String> {
+        self.shared
+            .reported
+            .borrow()
+            .field
+            .as_ref()
+            .map(|field| field.text.clone())
+    }
+
+    /// Whether the keyboard is shown.
+    #[must_use]
+    pub fn keyboard_shown(&self) -> bool {
+        self.shared.reported.borrow().keyboard
+    }
+
     /// What the pairing port does with the next pairing request.
     pub fn set_pairing(&self, mode: PairingMode) {
         self.pairing().mode = mode;
@@ -633,11 +741,12 @@ async fn serve_remote(
     let mut reported = shared.reported.subscribe();
     let mut end_voice = shared.end_voice.subscribe();
     let mut request_voice = shared.request_voice.subscribe();
+    let mut external_key = shared.external_key.subscribe();
     let started = tokio::select! {
         started = start_session(&mut wire, &shared, &mut reported) => started,
         _ = close.changed() => None,
     };
-    let Some((mut last, _open, active)) = started else {
+    let Some((mut last, _open, active, session)) = started else {
         return close_wire(wire).await;
     };
     let mut voice = VoiceTv::new(active, &shared.config, shared.record.clone());
@@ -648,6 +757,8 @@ async fn serve_remote(
     let close_at = close_after.map(|after| Instant::now() + after);
     let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     let mut ping_value = 0;
+    // Whether the client typed for no known field.
+    let mut typed_blind = false;
 
     loop {
         let end_voice_after = *shared
@@ -661,18 +772,23 @@ async fn serve_remote(
                 Some(Ok(message)) => {
                     record(&shared, &message);
                     change_volume(&shared, active, &message);
+                    typed_blind |= edit_text(&shared, session, active, &message);
                     voice.on_message(message)
                 }
             },
             _ = end_voice.changed() => voice.end(),
             () = sleep_until(end_voice_at) => voice.end(),
             _ = request_voice.changed() => voice.request(RECORDER_PACKAGE),
+            _ = external_key.changed() => {
+                let event = to_client(ToClient::RemoteImeExternalKeyEvent(RemoteEmpty {}));
+                if typed_blind { vec![Reaction::Send(Box::new(event))] } else { Vec::new() }
+            },
             changed = reported.changed() => {
                 if changed.is_err() {
                     break;
                 }
                 let now = reported.borrow_and_update().clone();
-                let sent = send_changes(&mut wire, &last, &now).await;
+                let sent = send_changes(&mut wire, &last, &now, session).await;
                 last = now;
                 if sent.is_err() {
                     break;
@@ -900,14 +1016,15 @@ fn is_client(message: &ClientMessage, variant: fn(&FromClient) -> bool) -> bool 
 
 /// Starts a session as a TV does: "configure" with the device information, "set active" with the
 /// features, each answered by the client, then "remote start" with the power state, the app and
-/// the volume. The session counts as started, and open, before "remote start" is sent, so the
-/// record shows it once the client is ready. Returns what was reported, the session's count and
-/// the features the client activated, `None` if the client went away.
+/// the volume, the text field and the keyboard. The session counts as started, and open, before
+/// "remote start" is sent, so the record shows it once the client is ready. Returns what was
+/// reported, the session's count, the features the client activated and the session's number,
+/// `None` if the client went away.
 async fn start_session(
     wire: &mut RemoteWire,
     shared: &Arc<Shared>,
     reported: &mut watch::Receiver<Reported>,
-) -> Option<(Reported, Open, i32)> {
+) -> Option<(Reported, Open, i32, u64)> {
     let config = &shared.config;
     let configure = to_client(ToClient::RemoteConfigure(RemoteServerConfigure {
         features: Some(config.features),
@@ -941,14 +1058,11 @@ async fn start_session(
         started: Some(now.is_on),
     }));
     let open = Open::new(shared);
+    let session = shared.next_session.fetch_add(1, Ordering::Relaxed);
     wire.send(start).await.ok()?;
-    let nothing = Reported {
-        is_on: now.is_on,
-        app: None,
-        volume: None,
-    };
-    send_changes(wire, &nothing, &now).await.ok()?;
-    Some((now, open, active))
+    let nothing = Reported::nothing(now.is_on);
+    send_changes(wire, &nothing, &now, session).await.ok()?;
+    Some((now, open, active, session))
 }
 
 /// Reads until a message for which `wanted` holds; `None` if the client closed the connection or
@@ -965,11 +1079,12 @@ async fn wait_for_message(
     }
 }
 
-/// Sends what changed between `last` and `now`.
+/// Sends what changed between `last` and `now` to session `session`.
 async fn send_changes(
     wire: &mut RemoteWire,
     last: &Reported,
     now: &Reported,
+    session: u64,
 ) -> Result<(), std::io::Error> {
     if now.is_on != last.is_on {
         wire.send(to_client(ToClient::RemoteStart(RemoteStart {
@@ -990,6 +1105,45 @@ async fn send_changes(
                     ..Default::default()
                 }),
                 extracted_text: None,
+            },
+        )))
+        .await?;
+    }
+    if now.focus_changes != last.focus_changes {
+        // Without a focused field only the package is set.
+        let (editor_info, extracted_text) = match &now.field {
+            Some(field) => (field.editor_info(), Some(field.extracted_text())),
+            None => (
+                RemoteEditorInfo {
+                    package_name: now.app.clone(),
+                    ..Default::default()
+                },
+                None,
+            ),
+        };
+        wire.send(to_client(ToClient::RemoteImeStartInput(
+            RemoteImeStartInput {
+                editor_info: Some(editor_info),
+                extracted_text,
+            },
+        )))
+        .await?;
+    } else if let (Some(field), Some(before)) = (&now.field, &last.field)
+        && field.text_id != before.text_id
+    {
+        wire.send(to_client(ToClient::RemoteImeTextChanged(
+            RemoteImeTextChanged {
+                is_predicted: Some(field.edited_by == Some(session)),
+                extracted_text: Some(field.extracted_text()),
+            },
+        )))
+        .await?;
+    }
+    if now.keyboard != last.keyboard {
+        wire.send(to_client(ToClient::RemoteImeVisibility(
+            RemoteImeShowRequest {
+                show: Some(now.keyboard),
+                flags: None,
             },
         )))
         .await?;
@@ -1101,6 +1255,89 @@ fn apply_volume(volume: &mut Volume, request: VolumeRequest) -> bool {
         },
     }
     *volume != before
+}
+
+/// Input method.
+const IME: i32 = 1 << 2;
+
+/// Records the client's text messages and applies them as a TV does
+/// ([`SimulatedTv::focus_field`]), only with the input-method feature active. A change is
+/// reported to every open session. Returns whether the client typed blind.
+fn edit_text(shared: &Shared, session: u64, active: i32, message: &ClientMessage) -> bool {
+    let granted = active & IME != 0;
+    match &message.message_type {
+        Some(FromClient::RemoteImeBatchEdit(batch)) if granted && batch.editor_info_id() == 0 => {
+            // For no known field: typed as key events, into the field if one has the focus.
+            let mut into_field = false;
+            shared.reported.send_if_modified(|reported| {
+                reported.field.as_mut().is_some_and(|field| {
+                    into_field = true;
+                    field.type_blind(batch)
+                })
+            });
+            let record = BatchEdit {
+                applied: !batch.edits.is_empty(),
+                ..BatchEdit::of(batch)
+            };
+            shared.record.send_modify(|r| {
+                if !into_field {
+                    crate::text::type_blind(&mut r.typed_blind, batch);
+                }
+                r.batch_edits.push(record);
+            });
+            return true;
+        }
+        Some(FromClient::RemoteImeBatchEdit(batch)) => {
+            let mut applied = None;
+            shared.reported.send_if_modified(|reported| {
+                let field = reported.field.as_mut().filter(|_| granted);
+                let Some(field) = field else {
+                    return false;
+                };
+                let before = field.text_id;
+                applied = Some(field.apply(session, batch));
+                field.text_id != before
+            });
+            let (record, actions) = applied.unwrap_or_else(|| (BatchEdit::of(batch), Vec::new()));
+            shared.record.send_modify(|r| {
+                r.batch_edits.push(record);
+                r.editor_actions.extend(actions);
+            });
+        }
+        Some(FromClient::RemoteImeKeyInject(key)) => {
+            let key_code = key.key_code();
+            let mut into_field = false;
+            shared.reported.send_if_modified(|reported| {
+                reported
+                    .field
+                    .as_mut()
+                    .filter(|_| granted)
+                    .is_some_and(|field| {
+                        into_field = true;
+                        field.type_key(key_code)
+                    })
+            });
+            shared.record.send_modify(|r| {
+                r.ime_keys.push(key_code);
+                if granted && !into_field && key_code == RemoteKeyCode::KeycodeDel as i32 {
+                    r.typed_blind.pop();
+                }
+            });
+        }
+        Some(FromClient::RemoteImeShowRequest(show)) => {
+            let show = show.show();
+            shared
+                .record
+                .send_modify(|r| r.keyboard_requests.push(show));
+            if granted {
+                shared.reported.send_if_modified(|reported| {
+                    std::mem::replace(&mut reported.keyboard, show) != show
+                });
+            }
+        }
+        _ => {}
+    }
+    false
 }
 
 /// Records a key press or an app link.

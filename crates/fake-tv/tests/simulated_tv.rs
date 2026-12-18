@@ -7,15 +7,16 @@ use std::time::Duration;
 
 use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::pairing::Pairing;
+use androidtv_remote::proto::remote::RemoteKeyCode;
 use androidtv_remote::session::{
-    Event, Features, Options, Session, VoiceConfig, VoiceEvent, VoiceStart, VoiceTrigger, Volume,
-    VolumeAdjustment, VolumeControl,
+    Event, Features, FieldText, Options, Session, TextField, TextInput, VoiceConfig, VoiceEvent,
+    VoiceStart, VoiceTrigger, Volume, VolumeAdjustment, VolumeControl,
 };
 use androidtv_remote::{DeviceCertificate, Error, ErrorKind, Identity, tls};
 use bytes::Bytes;
 use fake_tv::{
-    ASSISTANT_PACKAGE, FakeTv, KeyPress, PairingMode, RECORDER_PACKAGE, Rejection, SimulatedTv,
-    TvConfig, VoiceBegin, VolumeRequest,
+    ASSISTANT_PACKAGE, BatchEdit, FakeTv, KeyPress, PairingMode, RECORDER_PACKAGE, Rejection,
+    SimulatedTv, TextEdit, TvConfig, VoiceBegin, VolumeRequest,
 };
 use tokio::sync::broadcast;
 
@@ -852,4 +853,249 @@ async fn a_tv_without_the_volume_feature_gets_no_volume_request() {
         "{refused:?}"
     );
     assert!(tv.record().volume_requests.is_empty());
+}
+
+// --- Text input ---------------------------------------------------------------------------
+
+/// A search field with the action search (3) and the text `text` with id 5.
+fn search_field(text: &str) -> TextField {
+    TextField {
+        editor_id: 7,
+        input_type: 0x1,
+        ime_options: 3,
+        hint: "Search".to_owned(),
+        text: Some(FieldText {
+            id: 5,
+            text: text.to_owned(),
+            ..FieldText::default()
+        }),
+        ..TextField::default()
+    }
+}
+
+/// Waits until what the session knows about text input satisfies `wanted` and returns it.
+async fn text_where(session: &Session, wanted: impl Fn(&TextInput) -> bool) -> TextInput {
+    let mut text = session.text_input();
+    let text = tokio::time::timeout(TIMEOUT, text.wait_for(wanted))
+        .await
+        .expect("in time")
+        .expect("open");
+    text.clone()
+}
+
+/// The text of the focused field the session knows.
+fn field_text(input: &TextInput) -> Option<&FieldText> {
+    input.field.as_ref().and_then(|field| field.text.as_ref())
+}
+
+#[tokio::test]
+async fn a_focused_field_is_reported_with_its_text_and_the_keyboard() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    tv.set_app("com.example.app");
+    let session = connect(&tv, &identity()).await.expect("connects");
+    tv.focus_field(search_field("ab"));
+    let input = text_where(&session, |t| t.field.is_some() && t.keyboard).await;
+    let field = input.field.expect("a field");
+    assert_eq!(
+        (field.editor_id, field.hint.as_str(), field.action()),
+        (7, "Search", Some(3))
+    );
+    // The field belongs to the app in the foreground, which stays reported.
+    assert_eq!(field.package, "com.example.app");
+    let text = field.text.expect("a text");
+    assert_eq!(
+        (text.id, text.text.as_str(), text.selection_end),
+        (5, "ab", 2)
+    );
+    assert_eq!(session.state().borrow().current_app, "com.example.app");
+
+    tv.clear_focus();
+    text_where(&session, |t| t.field.is_none() && !t.keyboard).await;
+    assert_eq!(session.state().borrow().current_app, "com.example.app");
+}
+
+#[tokio::test]
+async fn set_text_is_applied_and_reported_as_the_client_s_edit_in_utf16_positions() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let session = connect(&tv, &identity()).await.expect("connects");
+    let other = connect(&tv, &identity()).await.expect("connects");
+    tv.focus_field(search_field(""));
+    text_where(&session, |t| t.field.is_some()).await;
+
+    session.set_text("héllo 😀").await.expect("sent");
+    let input = text_where(&session, |t| {
+        field_text(t).is_some_and(|text| text.text == "héllo 😀")
+    })
+    .await;
+    let text = field_text(&input).expect("a text");
+    // The cursor after the emoji, which counts 2.
+    assert_eq!((text.id, text.predicted, text.selection_end), (6, true, 8));
+    // Another client sees the change as not its own.
+    let seen = text_where(&other, |t| field_text(t).is_some_and(|t| t.id == 6)).await;
+    assert!(!field_text(&seen).expect("a text").predicted);
+
+    session.set_text("x").await.expect("sent");
+    text_where(&session, |t| field_text(t).is_some_and(|t| t.text == "x")).await;
+    assert_eq!(tv.field_text().as_deref(), Some("x"));
+    let edits: Vec<BatchEdit> = tv.record().batch_edits;
+    assert_eq!(
+        edits,
+        [
+            BatchEdit {
+                editor_id: 7,
+                text_id: 5,
+                edits: vec![TextEdit::Replace {
+                    start: 0,
+                    end: 0,
+                    text: "héllo 😀".to_owned()
+                }],
+                applied: true
+            },
+            BatchEdit {
+                editor_id: 7,
+                text_id: 6,
+                edits: vec![TextEdit::Replace {
+                    start: 0,
+                    end: 8,
+                    text: "x".to_owned()
+                }],
+                applied: true
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_text_typed_on_the_tv_is_the_text_the_next_edit_replaces() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let session = connect(&tv, &identity()).await.expect("connects");
+    tv.focus_field(search_field("ab"));
+    text_where(&session, |t| t.field.is_some()).await;
+    tv.set_field_text("abcd");
+    let input = text_where(&session, |t| {
+        field_text(t).is_some_and(|t| t.text == "abcd")
+    })
+    .await;
+    assert!(!field_text(&input).expect("a text").predicted);
+    session.set_text("z").await.expect("sent");
+    text_where(&session, |t| field_text(t).is_some_and(|t| t.text == "z")).await;
+    let record = tv.record();
+    assert_eq!(
+        record
+            .batch_edits
+            .last()
+            .map(|b| (b.text_id, b.edits.clone())),
+        Some((
+            6,
+            vec![TextEdit::Replace {
+                start: 0,
+                end: 4,
+                text: "z".to_owned()
+            }]
+        ))
+    );
+}
+
+#[tokio::test]
+async fn the_editor_action_input_method_keys_and_the_keyboard_reach_the_tv() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let session = connect(&tv, &identity()).await.expect("connects");
+    tv.focus_field(search_field(""));
+    text_where(&session, |t| t.field.is_some() && t.keyboard).await;
+
+    for key in [RemoteKeyCode::KeycodeH, RemoteKeyCode::KeycodeI] {
+        session.ime_key(KeyCode::from(key)).await.expect("sent");
+    }
+    let input = text_where(&session, |t| field_text(t).is_some_and(|t| t.text == "hi")).await;
+    assert!(!field_text(&input).expect("a text").predicted);
+    session.editor_action().await.expect("sent");
+    session.show_keyboard(false).await.expect("sent");
+    text_where(&session, |t| !t.keyboard).await;
+    let record = tokio::time::timeout(TIMEOUT, tv.wait_for(|r| !r.editor_actions.is_empty()))
+        .await
+        .expect("in time");
+    assert_eq!(record.editor_actions, [3]);
+    assert_eq!(
+        record.ime_keys,
+        [
+            RemoteKeyCode::KeycodeH as i32,
+            RemoteKeyCode::KeycodeI as i32
+        ]
+    );
+    assert_eq!(record.keyboard_requests, [false]);
+    assert!(!tv.keyboard_shown());
+}
+
+#[tokio::test]
+async fn text_requests_without_a_field_or_without_text_input_are_refused() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let session = connect(&tv, &identity()).await.expect("connects");
+    let refused = session.set_text("abc").await;
+    assert!(matches!(refused, Err(Error::NoTextField)), "{refused:?}");
+    let refused = session.editor_action().await;
+    assert!(matches!(refused, Err(Error::NoTextField)), "{refused:?}");
+
+    let without_ime = Session::connect(
+        tv.address(),
+        tv.remote_port(),
+        &identity(),
+        Options {
+            ime: false,
+            timeout: TIMEOUT,
+            ..Options::default()
+        },
+    )
+    .await
+    .expect("connects");
+    tv.focus_field(search_field(""));
+    text_where(&session, |t| t.field.is_some()).await;
+    let refused = without_ime.set_text("abc").await;
+    assert!(matches!(refused, Err(Error::ImeNotGranted)), "{refused:?}");
+    assert_eq!(
+        refused.expect_err("refused").kind(),
+        ErrorKind::InvalidRequest
+    );
+    assert!(tv.record().batch_edits.is_empty());
+}
+
+#[tokio::test]
+async fn text_typed_blind_is_typed_and_a_key_from_elsewhere_is_told() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let session = connect(&tv, &identity()).await.expect("connects");
+    let other = connect(&tv, &identity()).await.expect("connects");
+    let mut events = session.events();
+    let mut other_events = other.events();
+    // No field is known: the TV types the text as key events.
+    session.type_text("ab").await.expect("sent");
+    session.type_text("c").await.expect("sent");
+    session
+        .ime_key(KeyCode::from(RemoteKeyCode::KeycodeDel))
+        .await
+        .expect("sent");
+    let record = tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.ime_keys.len() == 1))
+        .await
+        .expect("in time");
+    assert_eq!(record.typed_blind, "ab");
+    assert!(
+        record
+            .batch_edits
+            .iter()
+            .all(|b| b.editor_id == 0 && b.applied)
+    );
+
+    tv.key_from_elsewhere();
+    let event = tokio::time::timeout(TIMEOUT, events.recv())
+        .await
+        .expect("in time")
+        .expect("an event");
+    assert_eq!(event, Event::ExternalKey);
+    // Only a client that typed blind is told.
+    other
+        .key(KeyCode::from(RemoteKeyCode::KeycodeHome), Direction::Short)
+        .await
+        .expect("sent");
+    tokio::time::timeout(TIMEOUT, tv.wait_for(|r| r.keys.len() == 1))
+        .await
+        .expect("in time");
+    assert!(other_events.try_recv().is_err());
 }

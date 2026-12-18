@@ -9,8 +9,9 @@
 //! - **Pairing** (port 6467): the TV shows a six-character code, and the client proves that it
 //!   knows the code together with both certificates. Afterwards the TV trusts the identity.
 //!   See [`pairing`].
-//! - **Remote** (port 6466): key presses, app links and voice go to the TV; power state,
-//!   foreground app and volume come back. See [`session`].
+//! - **Remote** (port 6466): key presses, app links, voice, volume and text requests go to the
+//!   TV; power state, foreground app, volume and the focused text field come back. See
+//!   [`session`].
 //!
 //! Messages are protobuf, each prefixed with its length as a varint ([`framing`]).
 //!

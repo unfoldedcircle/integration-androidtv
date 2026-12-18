@@ -346,6 +346,7 @@ pub(crate) async fn volume(
 
 pub(crate) async fn keys(
     host: &str,
+    mode: crate::keys::ImeMode,
     settle: Duration,
     identity: &IdentityFiles,
 ) -> Result<(), Error> {
@@ -357,15 +358,44 @@ pub(crate) async fn keys(
     let session = open(host, identity, options, settle).await?;
     print_session(session.info());
     println!("{}", crate::keys::LEGEND);
+    println!("{}", mode.line());
     let result = match crate::keys::Terminal::start() {
         Ok((terminal, input)) => {
-            let result = crate::keys::run(&session, input, &mut std::io::stdout()).await;
+            let result = crate::keys::run(&session, input, &mut std::io::stdout(), mode).await;
             // Restores the terminal before anything else is printed.
             drop(terminal);
             result
         }
         Err(error) => Err(error),
     };
+    session.close().await;
+    result
+}
+
+pub(crate) async fn text(
+    host: &str,
+    plan: &crate::text::Plan,
+    settle: Duration,
+    identity: &IdentityFiles,
+) -> Result<(), Error> {
+    println!(
+        "atv-probe {} — text input for {host}",
+        env!("CARGO_PKG_VERSION")
+    );
+    let options = Options {
+        timeout: CONNECT_TIMEOUT,
+        ..Options::default()
+    };
+    let session = open(host, identity, options, settle).await?;
+    print_session(session.info());
+    if !session.info().active.contains(Features::IME) {
+        session.close().await;
+        return Err(Error::Input(
+            "the TV did not grant text input (IME) for this connection".to_owned(),
+        ));
+    }
+    println!("waiting up to {} s for a text field …", plan.wait.as_secs());
+    let result = crate::text::run(&session, plan, std::io::stdout()).await;
     session.close().await;
     result
 }

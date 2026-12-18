@@ -44,6 +44,7 @@ atv-probe key 192.168.1.20 VOLUME_DOWN --hold 3000     # a long press of 3 s; se
 atv-probe app 192.168.1.20 com.google.android.youtube.tv
 atv-probe volume 192.168.1.20      # the volume and the output device the TV reports; see below
 atv-probe keys 192.168.1.20        # send what you type as key presses until Ctrl+C; see below
+atv-probe text 192.168.1.20 "big buck bunny" --submit   # type into the focused text field; see below
 atv-probe voice 192.168.1.20 search.wav   # a spoken search; see below
 atv-probe cast 192.168.1.20        # the Google Cast receiver; needs no pairing; see below
 ```
@@ -238,6 +239,73 @@ command runs and is restored when it ends, also after an error or a lost connect
   and the end of a long press of `SHIFT_LEFT`) is not tested on a TV yet; please report whether a
   search field gets upper-case letters and `!`.
 - Other combinations with Ctrl or Alt are not mapped. `q` is the letter Q, not the end.
+- In a text field of the TV, characters go through the TV's input method instead: see
+  [Text input](#text-input). `--ime-mode off` keeps the table above everywhere.
+
+### Text input
+
+In a text field the TV's on-screen keyboard takes the key presses: the D-pad moves over the
+keyboard, letters do nothing. Text has to go through the TV's input method, which `keys` and
+`text` do.
+
+**What the TV reports**, printed by `keys` and `text`:
+
+```text
+← text field: hint "Search", input type 0x1 (text), enter action 3 (search), text "", app com.google.android.youtube.tv
+← keyboard shown
+→ set text "c"
+← text "c" (this client's edit)
+← text "cat" (changed on the TV)
+← no text field
+← a key came from elsewhere: the text on the TV may have changed
+```
+
+- **text field:** the field that has the focus: its hint and label, its input type (text,
+  number, password, …), the action of its enter key (go, search, send, next, done, previous, a
+  custom one, or `no enter action`), its text and its app. A password is printed as dots.
+- **text:** the field's text as the TV confirms it: `this client's edit` is the TV's echo of
+  what the probe set, `changed on the TV` is typed elsewhere.
+- **keyboard shown / hidden**, and `no text field` when the focus left the field.
+
+**`keys` and its modes.** `--ime-mode` chooses how characters reach the TV's text input;
+**Ctrl+T** switches to the next mode while the command runs and prints it. Arrows, Esc and the
+function keys stay key presses in every mode, so the D-pad still moves.
+
+| Mode | In a focused field | Keyboard shown, no field known | Otherwise |
+|---|---|---|---|
+| `text` (default) | The probe keeps the field's text (starting from the TV's) and sets the whole text after each key; Backspace deletes, Enter runs the field's action | Typed blind | Key presses |
+| `type` | Typed blind; Enter runs the field's action | Typed blind | Typed blind |
+| `key` | Each character as an input-method key (no Shift: upper case is not mapped); Backspace `DEL`, Enter `ENTER` | The same | Key presses |
+| `off` | Key presses | Key presses | Key presses |
+
+"Typed blind" sends the text for no known field, which the TV types as key events; Backspace is
+the input-method key `DEL`. It is meant for a keyboard that shows without the TV reporting its
+field. A field without an enter action gets the `ENTER` key instead of an action.
+
+```shell
+atv-probe keys 192.168.1.20                     # text mode
+atv-probe keys 192.168.1.20 --ime-mode key      # compare: input-method keys
+atv-probe text 192.168.1.20 "big buck bunny" --submit
+```
+
+**`text <host> <TEXT>`** waits for a focused text field (10 s, `--wait <s>`), sets its text and
+prints what the TV confirms within 3 s; `--submit` then runs the field's action (for example the
+search) and prints what the TV reports. Without a field it ends with `open a search field on the
+TV first`.
+
+#### What to report
+
+With the make, model and Android version of the TV, for each field you try (the search of
+YouTube or another app, the TV's own search, a login or password field):
+
+1. the `← text field:` line the probe printed (it shows no password);
+2. per mode (`text`, `type`, `key`): whether the text appeared in the field, and whether the TV
+   confirmed it (`this client's edit`);
+3. upper case, `é`, `ü` and an emoji: did they arrive as typed?
+4. Backspace, and Enter: which action ran (did the search start?);
+5. typing fast: does the text stay right?
+6. when the keyboard shows but no `text field` line appears: does `text` mode type blind, and does
+   a key of the TV's own remote print `a key came from elsewhere`?
 
 ### Volume
 
@@ -390,8 +458,8 @@ a device prints its own values.
 ## What to report
 
 Please send the output of `tls` and `connect` (and of `cast` for a Google TV or a device with
-Chromecast built-in, of the `voice` runs above for voice, and of the `volume` runs above for the
-volume), with the make and model of the TV
+Chromecast built-in, of the `voice` runs above for voice, of the `volume` runs above for the
+volume, and of the text input runs above), with the make and model of the TV
 and its Android version. If a command fails, its error output is the interesting part.
 
 ## Optional: testing an identity of the Python driver

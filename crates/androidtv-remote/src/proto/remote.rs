@@ -88,7 +88,8 @@ pub mod server_message {
         RemoteImeTextChanged(super::RemoteImeTextChanged),
         #[prost(message, tag = "23")]
         RemoteImeSelectionChanged(super::RemoteImeSelection),
-        /// Sent to clients that typed with key events when a key arrives from elsewhere.
+        /// Sent to a client that typed for no known field (RemoteImeBatchEdit.editor_info_id 0)
+        /// when a key arrives from elsewhere: the text on the TV may have changed.
         #[prost(message, tag = "24")]
         RemoteImeExternalKeyEvent(super::RemoteEmpty),
         #[prost(message, tag = "29")]
@@ -260,13 +261,18 @@ pub struct RemoteMotionInject {
     #[prost(float, optional, tag = "8")]
     pub axis_hat_y: ::core::option::Option<f32>,
 }
-/// Sends a key down + up through the input method, not through the input device.
+/// Sends a key down + up through the input method, not through the input device. Also the way to
+/// delete (KEYCODE_DEL, 67) after typing for no known field.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoteImeKeyInject {
     #[prost(int32, optional, tag = "1")]
     pub key_code: ::core::option::Option<i32>,
 }
-/// An input field got or lost the focus. Without focus only editor_info.package_name is set.
+/// Sent when a text field gets or loses the focus, and when another app gets the input focus.
+/// A text field the user can type in: editor_info.id set (not 0) and editor_info.input_type not 0.
+/// Without a field only editor_info.package_name is set. The package
+/// com.google.android.tv.remote.service is a placeholder (the TV's own keyboard app reports,
+/// usually followed by RemoteImeVisibility show = false), not an app the user opened.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RemoteImeStartInput {
     #[prost(message, optional, tag = "1")]
@@ -277,17 +283,24 @@ pub struct RemoteImeStartInput {
 /// android.view.inputmethod.EditorInfo
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RemoteEditorInfo {
-    /// use as RemoteImeBatchEdit.editor_info_id
+    /// New for every focused field; unset or 0 = no text field. Use as
+    /// RemoteImeBatchEdit.editor_info_id.
     #[prost(int32, optional, tag = "1")]
     pub id: ::core::option::Option<i32>,
+    /// android.text.InputType; 0 = no text field
     #[prost(int32, optional, tag = "2")]
     pub input_type: ::core::option::Option<i32>,
+    /// EditorInfo.imeOptions: & 0xFF the action of the enter key (2 go, 3 search, 4 send, 5 next,
+    /// 6 done, 7 previous); 0x40000000 IME_FLAG_NO_ENTER_ACTION.
     #[prost(int32, optional, tag = "3")]
     pub ime_options: ::core::option::Option<i32>,
     #[prost(string, optional, tag = "4")]
     pub private_ime_options: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(string, optional, tag = "5")]
     pub action_label: ::core::option::Option<::prost::alloc::string::String>,
+    /// The enter key's action: action_id if not 0, else ime_options & 0xFF. If that is 0 or 1, or
+    /// ime_options has 0x40000000, the field has no action: send KEYCODE_ENTER (66) with
+    /// RemoteKeyInject instead of an editor action.
     #[prost(int32, optional, tag = "6")]
     pub action_id: ::core::option::Option<i32>,
     #[prost(int32, optional, tag = "7", default = "-1")]
@@ -320,12 +333,14 @@ pub struct RemoteLocale {
     #[prost(string, optional, tag = "3")]
     pub variant: ::core::option::Option<::prost::alloc::string::String>,
 }
-/// android.view.inputmethod.ExtractedText
+/// android.view.inputmethod.ExtractedText. The text of a password field is not reliable.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoteExtractedText {
-    /// use as RemoteImeBatchEdit.extracted_text_id
+    /// New for every version of the text (every field 20 and 22 from the TV); a counter without
+    /// meaning, not consecutive. Use the latest as RemoteImeBatchEdit.extracted_text_id.
     #[prost(int32, optional, tag = "1")]
     pub id: ::core::option::Option<i32>,
+    /// always the complete text
     #[prost(string, optional, tag = "2")]
     pub text: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(int32, optional, tag = "3")]
@@ -337,13 +352,18 @@ pub struct RemoteExtractedText {
     #[prost(string, optional, tag = "6")]
     pub hint: ::core::option::Option<::prost::alloc::string::String>,
 }
+/// Dropped without an answer if edits is empty, editor_info_id is not the focused field's id, or
+/// extracted_text_id is not the latest text id. The text id is not checked while this client made
+/// the last change, so several batches in a row need not wait for field 22; it is checked again
+/// once someone else changed the text. Simple rule: send the two newest ids received.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RemoteImeBatchEdit {
-    /// 0 = no known input field: replace edits are typed as key events instead.
-    /// Otherwise it must match the current RemoteEditorInfo.id or the edit is ignored.
+    /// Unset or 0 = no known text field: not checked against the ids; for every replace_text the
+    /// TV sends (end - start) KEYCODE_DEL presses, then types the text as key events;
+    /// set_selection and editor_action are ignored. The fallback when no field is known: one
+    /// replace_text with only text set; delete with RemoteImeKeyInject KEYCODE_DEL.
     #[prost(int32, optional, tag = "1")]
     pub editor_info_id: ::core::option::Option<i32>,
-    /// Must match the latest RemoteExtractedText.id, unless this client made the last edit.
     #[prost(int32, optional, tag = "2")]
     pub extracted_text_id: ::core::option::Option<i32>,
     #[prost(message, repeated, tag = "3")]
@@ -366,6 +386,7 @@ pub mod remote_ime_edit {
         EditorAction(super::RemoteImeEditorAction),
     }
 }
+/// Positions in UTF-16 code units, as all positions of text input.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoteImeSelection {
     /// numbering starts at 2
@@ -374,8 +395,11 @@ pub struct RemoteImeSelection {
     #[prost(int32, optional, tag = "3")]
     pub end: ::core::option::Option<i32>,
 }
-/// Replaces the characters [start, end) and puts the cursor after the new text.
-/// To replace the whole field: start = 0, end = length of the old text.
+/// On the TV setComposingRegion(start, end), then commitText(text, 1): replaces the UTF-16 code
+/// units [start, end) and puts the cursor after the new text. Replacing the whole text (start =
+/// 0, end = length of the old text) is the robust way. With start == end the text goes to the
+/// cursor, not to start: put a set_selection first in the same batch to insert elsewhere. After
+/// a successful edit the TV sends RemoteImeTextChanged with is_predicted = true.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoteImeReplaceText {
     #[prost(int32, optional, tag = "1")]
@@ -402,7 +426,7 @@ pub struct RemoteImeShowRequest {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoteImeTextChanged {
-    /// true = result of this client's own edit
+    /// true = echo of this client's own edit
     #[prost(bool, optional, tag = "1")]
     pub is_predicted: ::core::option::Option<bool>,
     #[prost(message, optional, tag = "2")]
@@ -410,7 +434,7 @@ pub struct RemoteImeTextChanged {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RemoteImeCompletions {
-    /// 0 = no completions
+    /// 0 = the suggestions are gone
     #[prost(int32, optional, tag = "1")]
     pub id: ::core::option::Option<i32>,
     #[prost(message, repeated, tag = "2")]

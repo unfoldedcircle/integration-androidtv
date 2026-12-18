@@ -317,6 +317,7 @@ fn describe_event(event: &Event) -> String {
             }
             text
         }
+        Event::ExternalKey => "a key came from elsewhere (text input)".to_owned(),
     }
 }
 
