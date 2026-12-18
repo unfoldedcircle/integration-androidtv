@@ -664,3 +664,7 @@ delta stays as it is.
 - **8.7 `voice --ptt`:** works reliably (the maintainers' report); 1.3 s of 16 kHz audio sent in session -1.
 - **8.7 `voice` with the settle time (200 ms):** 6 of 6 attempts began on the first `KEYCODE_SEARCH` (the maintainers' report).
 - **`key`:** no key had any effect, without an error, with 0.5.0 and with 0.4.0 alike (a day before 0.4.0 worked), while the driver's keys worked. `atv-probe key` sends its key right at "remote start". With a fresh pairing and a diagnostic client that sends DPAD_RIGHT after a delay: 0 ms and 7 ms (right after the first volume message) were ignored, 50, 100, 200 ms (three tries each), 300 ms and 1 s were taken; closing at once after the key made no difference. Hence the settle time of D5. Every `voice` attempt with a key was the first message after "remote start" too, so those results are to be repeated with the settle time.
+
+**Chromecast HD**, 2026-12-18, `atv-probe` from the full message definition of service 7.1 (task
+11.4, the maintainers' report): `connect`, `key DPAD_RIGHT`, `app`, `voice`, `voice --ptt` and
+`voice --legacy` all work, with the same results as 0.5.0.
