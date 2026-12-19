@@ -1154,7 +1154,25 @@ impl Driver {
 
 /// A Remote that subscribes to the entities of the TVs and reads what the driver sent then.
 pub async fn remote(driver: &Driver, ids: &[&str]) -> TestRemote {
-    let mut remote = TestRemote::connect(driver.addr).await.expect("connect");
+    subscribed(
+        TestRemote::connect(driver.addr).await.expect("connect"),
+        ids,
+    )
+    .await
+}
+
+/// As [`remote`], with a test client that waits `timeout` for an answer: longer than the 2 s of
+/// its default, for a command that the SDK holds while its device connects.
+pub async fn patient_remote(driver: &Driver, ids: &[&str], timeout: Duration) -> TestRemote {
+    let remote = TestRemote::builder(driver.addr)
+        .timeout(timeout)
+        .connect()
+        .await
+        .expect("connect");
+    subscribed(remote, ids).await
+}
+
+async fn subscribed(mut remote: TestRemote, ids: &[&str]) -> TestRemote {
     // Read before the subscription, so that the states come as events after it.
     remote
         .request("get_entity_states", None)

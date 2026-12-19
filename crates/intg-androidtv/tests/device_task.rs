@@ -24,12 +24,12 @@ use intg_androidtv::device::network::{Network, TvNetwork};
 use intg_androidtv::device::registry::{Devices, STOP_LIMIT};
 use intg_androidtv::device::task::DeviceTask;
 use intg_androidtv::device::view::DeviceHooks;
-use intg_androidtv::profiles::Profiles;
+use intg_androidtv::profiles::{self, Profiles};
 use intg_androidtv::store::{Tv, TvStore};
 use support::TestDir;
 use support::devices::{
     Answer, CastAnswer, CastReply, Driver, ScriptedNetwork, TestHooks, add_entities, current,
-    identity, other_identity, pass, push, remote, states, tv,
+    identity, other_identity, pass, patient_remote, push, remote, states, tv,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -306,7 +306,8 @@ async fn standby_during_an_attempt_stops_the_attempts() {
     let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
     let mut remote = tvs.remote(&[TV]).await;
     net.attempts(1).await;
-    // A command while the TV connects is answered at once.
+    // A command while the TV connects is answered when the SDK's wait for the connection has run
+    // out (`IntegrationBuilder::connect_wait`, 1.5 s).
     assert_eq!(push(&mut remote, TV).await, 503);
 
     remote
@@ -565,6 +566,107 @@ async fn the_simulated_tv_that_rejects_the_identity_is_marked() {
     assert_eq!(record.pairing_requests, 0, "{record:?}");
     assert_eq!(push(&mut remote, &id).await, 409);
     assert_eq!(current(&mut remote, &id).await, "UNAVAILABLE");
+    tvs.driver.stop().await;
+}
+
+// A key press that wakes the Remote (#108, `connection-lifecycle` "A key press that wakes the
+// Remote reaches the TV"): the SDK holds the command while the TV connects, at most its
+// `connect_wait` of 1.5 s, which the driver keeps (design D1 of the change sdk-update-2).
+
+/// The SDK's wait for a connection, its default.
+const CONNECT_WAIT: Duration = Duration::from_millis(1500);
+
+/// A test client that waits longer for an answer than the SDK holds a command.
+async fn patient(tvs: &Tvs, ids: &[&str]) -> TestRemote {
+    patient_remote(&tvs.driver, ids, Duration::from_secs(10)).await
+}
+
+/// The TV is ready 800 ms after the TV's "remote start": the key press that woke the Remote
+/// reaches it once it is connected, and is answered "ok".
+#[tokio::test]
+async fn a_key_press_that_wakes_the_remote_reaches_the_tv_once_it_is_connected() {
+    let tv = SimulatedTv::start(TvConfig::default()).await;
+    let id = tv.device_id();
+    let profile = br#"{"manufacturer": "Acme", "settle_ms": 800}"#;
+    let profile = profiles::parse("acme.json", profile).expect("a profile");
+    let mut record = simulated(&tv);
+    record.set_manufacturer("Acme");
+    let (remote_port, pairing) = (tv.remote_port(), tv.pairing_port());
+    let tvs = Tvs::start_profiled(
+        vec![record],
+        |driver| TvNetwork::new(driver.handle.discovery()).with_ports(remote_port, pairing),
+        Profiles::new(vec![profile.profile]),
+    )
+    .await;
+    let mut remote = patient(&tvs, &[&id]).await;
+    let wait = Duration::from_secs(5);
+    tvs.wait_connected(&id, 1).await;
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    tokio::time::timeout(wait, tv.wait_for(|r| r.open == 0))
+        .await
+        .expect("closed in standby");
+
+    let started = std::time::Instant::now();
+    assert_eq!(push(&mut remote, &id).await, 200);
+    assert!(started.elapsed() >= Duration::from_millis(800));
+    let record = tokio::time::timeout(wait, tv.wait_for(|r| r.keys.len() == 1))
+        .await
+        .expect("the key arrives");
+    assert_eq!(record.sessions, 2, "{record:?}");
+    tvs.driver.stop().await;
+}
+
+/// A TV that does not answer after the wake: the key press is answered "service unavailable"
+/// when the SDK's wait has run out, and nothing is sent later.
+#[tokio::test]
+async fn a_key_press_that_wakes_the_remote_is_unavailable_after_the_wait_for_a_tv_that_hangs() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Accept);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let mut remote = patient(&tvs, &[TV]).await;
+    net.wait_for(|r| r.open == 1).await;
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    net.wait_for(|r| r.open == 0).await;
+
+    net.answer(A, Answer::Hang);
+    let started = std::time::Instant::now();
+    assert_eq!(push(&mut remote, TV).await, 503);
+    let waited = started.elapsed();
+    assert!(
+        waited >= CONNECT_WAIT - Duration::from_millis(100) && waited < Duration::from_secs(4),
+        "{waited:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(net.record().keys.is_empty());
+    tvs.driver.stop().await;
+}
+
+/// A TV that refuses the connection after the wake: the failed attempt ends the SDK's wait, and
+/// the key press is answered "service unavailable" before the wait has run out.
+#[tokio::test]
+async fn a_key_press_that_wakes_the_remote_is_unavailable_when_the_attempt_fails() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Accept);
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let mut remote = patient(&tvs, &[TV]).await;
+    net.wait_for(|r| r.open == 1).await;
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    net.wait_for(|r| r.open == 0).await;
+
+    net.answer(A, Answer::Refuse);
+    let started = std::time::Instant::now();
+    assert_eq!(push(&mut remote, TV).await, 503);
+    assert!(started.elapsed() < CONNECT_WAIT, "{:?}", started.elapsed());
+    assert!(net.record().keys.is_empty());
     tvs.driver.stop().await;
 }
 
