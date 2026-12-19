@@ -5,6 +5,7 @@
 | **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-16                                                                          |
+| **Amended**    | 2026-12-19: the SDK's test client is named `TestRemote` (change `sdk-update-2`)      |
 | **Deciders**   | integration-androidtv maintainers                                                   |
 | **Related**    | ADR 0002; [migration plan](../specs/rust-migration/PLAN.md) Q3, Q3c, Q3d, spike S2; baseline `connection-lifecycle`, disposition D-CL-16; SDK ADR 0010 and its `connection-supervisor` and `device-lifecycle` specs (`b4295f0`); `ucr-ws-client` (`5d44b6b`) |
 
@@ -107,7 +108,7 @@ The SDK offers two levels:
   never two attempts at once, never an attempt sooner than 50 ms, every connected balanced by a
   disconnected.
 - The Tokio task stays small and is tested against the simulated TV and the SDK's
-  `RemoteSimulator` with paused time.
+  `TestRemote` with paused time.
 
 **Negative / costs**
 
@@ -123,7 +124,7 @@ The SDK offers two levels:
 
 A skeleton on the `rust` branch:
 - the machine with unit and property tests;
-- the Tokio task against the simulated TV and the SDK's `RemoteSimulator` with paused time,
+- the Tokio task against the simulated TV and the SDK's `TestRemote` with paused time,
   covering connect, loss and immediate reconnect, standby during an attempt, rejected identity,
   and a late event of an old generation;
 - one run on a Remote by a maintainer.
