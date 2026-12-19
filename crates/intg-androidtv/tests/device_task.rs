@@ -1,4 +1,4 @@
-//! The task of a TV with the SDK's test client `RemoteSimulator` (design D10, D15 of the change
+//! The task of a TV with the SDK's test client `TestRemote` (design D10, D15 of the change
 //! device-connection): against a network scripted in memory, with the clock paused only around
 //! the waits, and against the simulated TV over TLS.
 //!
@@ -33,7 +33,7 @@ use support::devices::{
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
-use ucr_integration_testing::RemoteSimulator;
+use ucr_integration_testing::TestRemote;
 
 const A: &str = "192.0.2.1";
 const B: &str = "192.0.2.2";
@@ -112,7 +112,7 @@ impl Tvs {
         }
     }
 
-    async fn remote(&self, ids: &[&str]) -> RemoteSimulator {
+    async fn remote(&self, ids: &[&str]) -> TestRemote {
         remote(&self.driver, ids).await
     }
 
@@ -598,7 +598,7 @@ const START_FF: &str = "key 90 START_LONG";
 const END_FF: &str = "key 90 END_LONG";
 
 /// A connected TV of the scripted network, used by a Remote.
-async fn connected(net: &ScriptedNetwork) -> (Tvs, RemoteSimulator) {
+async fn connected(net: &ScriptedNetwork) -> (Tvs, TestRemote) {
     net.answer(A, Answer::Accept);
     let tvs = Tvs::start(vec![tv(TV, A)], net).await;
     let remote = tvs.remote(&[TV]).await;
@@ -904,7 +904,7 @@ async fn connected_cast(
     net: &ScriptedNetwork,
     cast: CastAnswer,
     state: CastState,
-) -> (Tvs, RemoteSimulator) {
+) -> (Tvs, TestRemote) {
     net.answer(A, Answer::Accept);
     net.google_cast().answer(cast);
     net.google_cast().start_with(state);
@@ -1464,7 +1464,7 @@ mod voice_start {
     }
 
     /// A connected TV with voice, used by a Remote.
-    async fn connected_voice(net: &ScriptedNetwork) -> (Tvs, RemoteSimulator) {
+    async fn connected_voice(net: &ScriptedNetwork) -> (Tvs, TestRemote) {
         net.answer(A, Answer::Accept);
         net.offer_push_to_talk(true);
         let tvs = Tvs::start(vec![voice_tv()], net).await;

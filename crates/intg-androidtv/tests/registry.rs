@@ -1,4 +1,4 @@
-//! The registry of the device tasks with the SDK's test client `RemoteSimulator` and a store in a directory
+//! The registry of the device tasks with the SDK's test client `TestRemote` and a store in a directory
 //! of its own (design D12 of the change device-connection), and the driver as a program.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
@@ -16,7 +16,7 @@ use support::TestDir;
 use support::devices::{
     Answer, Driver, SOON, ScriptedNetwork, TestHooks, current, identity, pass, push, remote, tv,
 };
-use ucr_integration_testing::RemoteSimulator;
+use ucr_integration_testing::TestRemote;
 
 const A: &str = "192.0.2.1";
 const B: &str = "192.0.2.2";
@@ -67,7 +67,7 @@ impl Running {
 }
 
 /// The ids of the entities a Remote can configure.
-async fn available(remote: &mut RemoteSimulator) -> Vec<String> {
+async fn available(remote: &mut TestRemote) -> Vec<String> {
     let response = remote
         .request("get_available_entities", None)
         .await
@@ -83,7 +83,7 @@ async fn available(remote: &mut RemoteSimulator) -> Vec<String> {
 }
 
 /// Waits until the Remote can configure these entities.
-async fn wait_available(remote: &mut RemoteSimulator, expected: &[String]) {
+async fn wait_available(remote: &mut TestRemote, expected: &[String]) {
     for _ in 0..100 {
         if available(remote).await == expected {
             return;
@@ -108,7 +108,7 @@ async fn a_stored_tv_and_a_tv_added_later_get_a_device_and_a_task() {
     net.answer(A, Answer::Accept);
     net.answer(B, Answer::Accept);
     let running = Running::scripted(vec![tv(TV, A)], &net).await;
-    let mut first = RemoteSimulator::connect(running.driver.addr)
+    let mut first = TestRemote::connect(running.driver.addr)
         .await
         .expect("connect");
     wait_available(&mut first, &entities(&[TV])).await;
@@ -260,7 +260,7 @@ async fn the_driver_starts_and_stops_with_two_stored_tvs_and_no_network() {
     let address = ([127, 0, 0, 1], port).into();
     let mut remote = None;
     for _ in 0..200 {
-        if let Ok(connected) = RemoteSimulator::connect(address).await {
+        if let Ok(connected) = TestRemote::connect(address).await {
             remote = Some(connected);
             break;
         }

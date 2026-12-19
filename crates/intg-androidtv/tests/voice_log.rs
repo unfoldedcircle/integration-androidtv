@@ -20,7 +20,7 @@ use intg_androidtv::store::{Tv, TvStore};
 use serde_json::{Value, json};
 use support::devices::{Driver, identity};
 use support::{CapturedLog, TestDir};
-use ucr_integration_testing::RemoteSimulator;
+use ucr_integration_testing::TestRemote;
 
 /// Audio whose bytes no other log text has: a pattern of 0xA7, 0x3D, 0xE9.
 fn audio(len: usize) -> Vec<u8> {
@@ -31,7 +31,7 @@ fn audio(len: usize) -> Vec<u8> {
         .collect()
 }
 
-async fn start(remote: &mut RemoteSimulator, voice: &str, session: u32, profile: &str) {
+async fn start(remote: &mut TestRemote, voice: &str, session: u32, profile: &str) {
     let data = json!({
         "entity_type": "voice_assistant",
         "entity_id": voice,
@@ -45,7 +45,7 @@ async fn start(remote: &mut RemoteSimulator, voice: &str, session: u32, profile:
     assert_eq!(response["code"], 200, "{response}");
 }
 
-async fn event(remote: &mut RemoteSimulator) -> Value {
+async fn event(remote: &mut TestRemote) -> Value {
     let event = remote
         .expect_event("assistant_event")
         .await
@@ -78,7 +78,7 @@ async fn no_line_holds_audio_and_a_rejected_push_to_talk_is_a_warning_naming_the
     let network =
         TvNetwork::new(driver.handle.discovery()).with_ports(tv.remote_port(), tv.pairing_port());
     let devices = Devices::start(driver.handle.clone(), store.clone(), hooks, network);
-    let mut remote = RemoteSimulator::builder(driver.addr)
+    let mut remote = TestRemote::builder(driver.addr)
         .timeout(Duration::from_secs(10))
         .connect()
         .await

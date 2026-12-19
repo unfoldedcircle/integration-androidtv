@@ -1,4 +1,4 @@
-//! The remote entity of a TV with the SDK's test client `RemoteSimulator` and the simulated TV over TLS
+//! The remote entity of a TV with the SDK's test client `TestRemote` and the simulated TV over TLS
 //! (`remote-entity`; tasks 6.5 of the change remote-entity): the entity a Remote gets, its
 //! commands with their results and what reaches the TV, held buttons, and its state.
 //!
@@ -21,7 +21,7 @@ use intg_androidtv::store::{Tv, TvStore};
 use serde_json::{Value, json};
 use support::TestDir;
 use support::devices::{Driver, SILENCE, identity};
-use ucr_integration_testing::RemoteSimulator;
+use ucr_integration_testing::TestRemote;
 
 /// How long a test waits for something that happens soon.
 const SOON: Duration = Duration::from_secs(5);
@@ -85,8 +85,8 @@ impl Running {
         format!("remote.{}", self.id)
     }
 
-    async fn remote(&self) -> RemoteSimulator {
-        RemoteSimulator::connect(self.driver.addr)
+    async fn remote(&self) -> TestRemote {
+        TestRemote::connect(self.driver.addr)
             .await
             .expect("connect")
     }
@@ -98,7 +98,7 @@ impl Running {
 }
 
 /// The entity `id` in the available entities, once it is there.
-async fn available(remote: &mut RemoteSimulator, id: &str) -> Value {
+async fn available(remote: &mut TestRemote, id: &str) -> Value {
     for _ in 0..100 {
         let response = remote
             .request("get_available_entities", None)
@@ -119,7 +119,7 @@ async fn available(remote: &mut RemoteSimulator, id: &str) -> Value {
 }
 
 /// The state of an entity now; `null` when the Remote does not subscribe to it.
-async fn state(remote: &mut RemoteSimulator, id: &str) -> Value {
+async fn state(remote: &mut TestRemote, id: &str) -> Value {
     let response = remote
         .request("get_entity_states", None)
         .await
@@ -134,7 +134,7 @@ async fn state(remote: &mut RemoteSimulator, id: &str) -> Value {
 }
 
 /// Waits until the state of an entity is `expected`.
-async fn wait_state(remote: &mut RemoteSimulator, id: &str, expected: &str) {
+async fn wait_state(remote: &mut TestRemote, id: &str, expected: &str) {
     for _ in 0..250 {
         if state(remote, id).await == expected {
             return;
@@ -144,7 +144,7 @@ async fn wait_state(remote: &mut RemoteSimulator, id: &str, expected: &str) {
     panic!("{id}: {}", state(remote, id).await);
 }
 
-async fn subscribe(remote: &mut RemoteSimulator, ids: &[&str]) {
+async fn subscribe(remote: &mut TestRemote, ids: &[&str]) {
     let response = remote
         .request("subscribe_events", Some(json!({ "entity_ids": ids })))
         .await
@@ -162,7 +162,7 @@ fn message(kind: &str, id: &str, cmd: &str, params: Option<Value>) -> Value {
 }
 
 /// Sends a command to the remote entity; the status of the response.
-async fn command(remote: &mut RemoteSimulator, id: &str, cmd: &str, params: Option<Value>) -> i64 {
+async fn command(remote: &mut TestRemote, id: &str, cmd: &str, params: Option<Value>) -> i64 {
     let data = message("remote", id, cmd, params);
     let response = remote
         .request("entity_command", Some(data))
@@ -216,7 +216,7 @@ async fn arrivals(tv: &SimulatedTv, until: Duration) -> Vec<((i32, i32), Instant
 }
 
 /// The simulated TV, its driver, and a Remote that uses the remote entity, connected.
-async fn shield() -> (SimulatedTv, Running, RemoteSimulator) {
+async fn shield() -> (SimulatedTv, Running, TestRemote) {
     let tv = SimulatedTv::start(TvConfig {
         manufacturer: "NVIDIA".to_owned(),
         model: "SHIELD Android TV".to_owned(),

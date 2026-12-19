@@ -27,7 +27,7 @@ use tokio::sync::oneshot;
 use ucr_integration::Integration;
 use ucr_integration::logging::LogHandle;
 use ucr_integration::setup::{DeviceSetup, SetupErrorKind, SetupScript};
-use ucr_integration_testing::{RemoteSimulator, SetupPage, SetupResult, SetupSession, SetupStep};
+use ucr_integration_testing::{SetupPage, SetupResult, SetupSession, SetupStep, TestRemote};
 
 const A: &str = "192.0.2.1";
 const B: &str = "192.0.2.2";
@@ -141,8 +141,8 @@ impl Running {
         }
     }
 
-    async fn remote(&self) -> RemoteSimulator {
-        RemoteSimulator::connect(self.addr).await.expect("connect")
+    async fn remote(&self) -> TestRemote {
+        TestRemote::connect(self.addr).await.expect("connect")
     }
 
     fn get(&self, id: &str) -> Tv {

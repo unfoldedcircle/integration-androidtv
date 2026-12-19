@@ -436,7 +436,7 @@ impl DeviceHooks for MediaPlayers {
 mod tests {
     use serde_json::{Value, json};
     use ucr_integration::Integration;
-    use ucr_integration_testing::RemoteSimulator;
+    use ucr_integration_testing::TestRemote;
 
     use super::*;
     use crate::device::commands;
@@ -452,7 +452,7 @@ mod tests {
     }
 
     /// The media player of `id` as a Remote gets it.
-    async fn available(remote: &mut RemoteSimulator, id: &str) -> Value {
+    async fn available(remote: &mut TestRemote, id: &str) -> Value {
         let response = remote
             .request("get_available_entities", None)
             .await
@@ -486,7 +486,7 @@ mod tests {
         tv.set_name("Living room");
         let (commands, _queues) = commands::channel();
         let mut entities = hooks.added(&device, &tv, commands).await;
-        let mut remote = RemoteSimulator::connect(addr).await.expect("connect");
+        let mut remote = TestRemote::connect(addr).await.expect("connect");
         let before = available(&mut remote, "0A1B2C3D4E01").await;
         assert_eq!(before["entity_type"], "media_player");
         assert_eq!(entities.config().borrow().profile.name(), "default.json");

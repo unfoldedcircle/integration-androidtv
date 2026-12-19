@@ -18,7 +18,7 @@ use support::setup::{Routed, pooled, tv_setup};
 use support::{CapturedLog, TestDir};
 use ucr_integration::Integration;
 use ucr_integration::logging::Level;
-use ucr_integration_testing::{RemoteSimulator, SetupResult, SetupSession, SetupStep};
+use ucr_integration_testing::{SetupResult, SetupSession, SetupStep, TestRemote};
 
 const A: &str = "192.0.2.1";
 const LIVING: &str = "0A1B2C3D4E01";
@@ -70,7 +70,7 @@ async fn the_codes_the_identity_and_the_client_identifier_appear_in_no_log_line(
     let addr = integration.local_addr();
     let run = tokio::spawn(integration.run_until(std::future::pending::<()>()));
 
-    let mut remote = RemoteSimulator::connect(addr).await.expect("connect");
+    let mut remote = TestRemote::connect(addr).await.expect("connect");
     let mut setup = remote.start_setup(true, json!({})).await.expect("started");
     assert_eq!(next_page(&mut setup).await, "Configuration mode");
     setup
