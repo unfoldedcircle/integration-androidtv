@@ -32,10 +32,15 @@
 //!
 //! Both present a certificate as an NVIDIA SHIELD does ([`TvCertificate`]) and accept every
 //! client certificate unless told to reject it with one of the alerts of [`Rejection`].
+//!
+//! [`shield::SimulatedShield`] is a SHIELD's own remote service (crate `shield-remote`): it reads
+//! each received TLS record as one message as the SHIELD does, pairs and issues identities,
+//! answers host information, the app list and launches, and pushes app reports.
 
 mod cast;
 mod certificate;
 mod scripted;
+pub mod shield;
 mod simulated;
 mod text;
 mod wire;
@@ -43,6 +48,7 @@ mod wire;
 pub use cast::{CastApp, CastMedia, CastMetadata, CastRecord, CastVolume, SimulatedCast};
 pub use certificate::{DEFAULT_MAC, DEFAULT_NAME, Rejection, TvCertificate};
 pub use scripted::FakeTv;
+pub use shield::{ShieldConfig, SimulatedShield};
 pub use simulated::{
     ASSISTANT_PACKAGE, AppLaunchRequest, KeyPress, PING_INTERVAL, PairingMode, RECORDER_PACKAGE,
     Record, SimulatedTv, TvConfig, VoiceBegin, VolumeRequest,
