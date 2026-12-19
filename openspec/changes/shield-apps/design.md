@@ -301,7 +301,7 @@ D6) and so reuses its client identifier.
   configured TV is a SHIELD** (its stored manufacturer is `NVIDIA`): `TvSetup` holds the
   `DeviceStore` (`src/setup/mod.rs:41-48`), and the SDK reads `menu_actions()` each time it builds
   the menu, together with the configured devices (`setup/devices/runner.rs:237-258`; the trait's
-documentation does not promise it, which the SDK issue text below asks to add), so the driver
+documentation does not promise it, which unfoldedcircle/integration-rust-sdk#194 asks to add), so the driver
   returns the action only when `devices.all()` holds a SHIELD (`config/devices.rs:197`, no I/O).
   The SDK's device page of an own action lists every configured TV (`runner.rs:319-330`; only
   `configure` is filtered, by `settings_form`): with a SHIELD and another TV configured, the other
@@ -429,17 +429,14 @@ address (it carries the SHIELD's port only, but is not needed).
 - **An own action for some of the devices.** The device page of an own action lists every
   configured device; only the library's `configure` is filtered (`runner.rs:319-330`). The driver
   answers a TV that is not a SHIELD with `error.not_shield` (D8), which is correct but offers a
-  choice that cannot succeed. Proposed SDK issue, for the maintainers to file if they want it; this
-  change does not wait for it:
-
-  > **DeviceSetup: an own action for some of the configured devices.** `MenuAction::for_device`
-  > offers every configured device on the device page; only `configure` is limited to the devices
-  > with a settings form. Proposal: `DeviceSetup::action_applies(&self, action: &str, device:
-  > &Self::Device) -> bool` (default `true`, without I/O, like `attention`), used to list the
-  > devices of an own action and to leave the action out of the menu when no device applies. Also
-  > document that `menu_actions` is read each time the menu is shown, so a driver may make its
-  > list depend on the configured devices. Use case: "Pair the apps of a SHIELD" in
-  > integration-androidtv, which applies only to NVIDIA SHIELDs.
+  choice that cannot succeed. The maintainers filed unfoldedcircle/integration-rust-sdk#194 on
+  2026-12-19, "DeviceSetup: an own menu action for some of the configured devices": a
+  `DeviceSetup::action_applies(&self, action: &str, device: &Self::Device) -> bool` (default
+  `true`, without I/O, like `attention`) that lists only the devices an own action applies to and
+  leaves the action out of the menu when none applies, and documentation that `menu_actions` is
+  read each time the menu is shown. This change does not wait for it; once the SDK pin has it, the
+  driver answers `action_applies` for `pair_shield` with "is a SHIELD", and `error.not_shield`
+  stays as the answer for a choice that should not have been offered.
 
 - Nothing else: the setup's conversation, the menu action, the attention mark, `fetch` and the
   bytes source exist at `a27ce7a`.
@@ -579,7 +576,7 @@ wake, files in the data directory, the setup):
   picture chain is shown meanwhile (D6).
 - [The menu offers "Pair the apps of a SHIELD" for a TV that is not one] → Offered only with a
   SHIELD configured; the device page still lists every TV, and another TV ends with
-  `error.not_shield` (D8; the proposed SDK issue in "What the SDK does not provide").
+  `error.not_shield` (D8; unfoldedcircle/integration-rust-sdk#194 in "What the SDK does not provide").
 - [A damaged `apps.json`] → Ignored with a `warn`, read again from the SHIELD (D4).
 - [The second pairing fails in the setup] → The user continues without it; the TV is stored (D7).
 - [A pairing of a second Remote or of the probe replaces this one] → A client identifier per TV
@@ -619,5 +616,6 @@ Verification:
 ## Open Questions
 
 None. The questions of the first version of this plan were answered by the maintainers on #274
-(decisions 5 to 8). The SDK issue text for an own action limited to some devices ("What the SDK
-does not provide") is a proposal the maintainers may file; nothing in this change waits for it.
+(decisions 5 to 8). The SDK issue for an own action limited to some devices was filed as
+unfoldedcircle/integration-rust-sdk#194 ("What the SDK does not provide"); nothing in this change
+waits for it.
