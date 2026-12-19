@@ -1,6 +1,7 @@
 //! The pairing conversation of the setup (design D5, D6 and D8 of the change setup-flow): the
-//! start of a pairing, the code the TV shows, the reading of the TV after it, the TV that is
-//! stored, and "pair again".
+//! start of a pairing, the code the TV shows, the reading of the TV after it, the pairing of a
+//! SHIELD's apps after it (design D7 of the change shield-apps), the TV that is stored, and "pair
+//! again", which leaves the SHIELD pairing as it is.
 //!
 //! The code is never logged; the log names the TV by its name and identifier and the step.
 //! Dropping a call drops the pairing, which closes its connection.
@@ -62,7 +63,8 @@ pub mod field {
 pub const PAIR_AGAIN: &str = "pair_again";
 
 /// Pairs the TV the user chose (D5, D6) and returns it as it is stored: from its stored record
-/// when its identifier is configured, else new with the name of its certificate.
+/// when its identifier is configured, else new with the name of its certificate. A TV that
+/// reports NVIDIA is then paired for its SHIELD apps (design D7 of the change shield-apps).
 pub(crate) async fn pair<N: PairingNetwork>(
     setup: &TvSetup<N>,
     ui: &mut SetupUi,
@@ -108,7 +110,11 @@ pub(crate) async fn pair<N: PairingNetwork>(
         tv.set_name(found.name());
         tv
     });
-    Ok(paired(setup, tv, found.address(), found.identity(), read))
+    let tv = paired(setup, tv, found.address(), found.identity(), read);
+    setup
+        .shield(found.client_name())
+        .after_pairing(ui, tv)
+        .await
 }
 
 /// Pairs a configured TV again (D8): a new identity, the pairing at the stored address if the

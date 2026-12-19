@@ -1,6 +1,6 @@
 //! Helpers of the tests of the setup: a network that routes documentation addresses to simulated
-//! TVs on the loopback interface, identities generated once per test program, and an mDNS
-//! provider with a fixed list for the SDK's discovery.
+//! TVs and SHIELDs on the loopback interface, identities generated once per test program, and an
+//! mDNS provider with a fixed list for the SDK's discovery.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -17,9 +17,10 @@ use androidtv_remote::pairing::Pairing;
 use androidtv_remote::session::{Options, Requests, Session};
 use androidtv_remote::{DeviceCertificate, Error, Identity};
 use fake_tv::SimulatedTv;
+use fake_tv::shield::SimulatedShield;
 
 use super::devices::FakeCast;
-use intg_androidtv::device::network::{Connection, Network, NoShield, TvNetwork};
+use intg_androidtv::device::network::{Connection, Network, ShieldConnector, TvNetwork};
 use intg_androidtv::setup::search::{Announced, DeviceRead, PairingNetwork, SetupNetwork};
 use intg_androidtv::setup::{TvSetup, texts};
 use intg_androidtv::store::TvStore;
@@ -63,9 +64,20 @@ enum Route {
     Hang,
 }
 
+/// What an address of the [`Routed`] network is for the app service of a SHIELD.
+#[derive(Debug, Clone, Copy)]
+enum ShieldRoute {
+    /// A simulated SHIELD on its port.
+    Port(u16),
+    /// Takes the connection and never answers.
+    Hang,
+}
+
 #[derive(Debug, Default)]
 struct Inner {
     routes: Mutex<HashMap<String, Route>>,
+    shields: Mutex<HashMap<String, ShieldRoute>>,
+    shield_attempts: Mutex<Vec<String>>,
     announced: Mutex<Vec<Announced>>,
     identities: AtomicUsize,
     fail_reading: AtomicBool,
@@ -94,6 +106,52 @@ impl Routed {
     /// At `address` a TV takes the connection and never answers.
     pub fn hang(&self, address: &str) {
         self.routes().insert(address.to_owned(), Route::Hang);
+    }
+
+    /// The app service of a SHIELD at `address` is the simulated SHIELD; without a route it is
+    /// refused.
+    pub fn route_shield(&self, address: &str, shield: &SimulatedShield) {
+        self.shields()
+            .insert(address.to_owned(), ShieldRoute::Port(shield.port()));
+    }
+
+    /// At `address` the app service of a SHIELD takes the connection and never answers.
+    pub fn hang_shield(&self, address: &str) {
+        self.shields().insert(address.to_owned(), ShieldRoute::Hang);
+    }
+
+    /// The addresses of the setup's and the device tasks' attempts to reach a SHIELD's app
+    /// service so far.
+    pub fn shield_attempts(&self) -> Vec<String> {
+        self.0
+            .shield_attempts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn shields(&self) -> std::sync::MutexGuard<'_, HashMap<String, ShieldRoute>> {
+        self.0
+            .shields
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where the app service of a SHIELD at `address` leads: its port, `None` to hang, or a
+    /// refusal. Recorded as an attempt.
+    fn shield_at(&self, address: &str) -> Result<Option<u16>, shield_remote::Error> {
+        self.0
+            .shield_attempts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(address.to_owned());
+        match self.shields().get(address).copied() {
+            Some(ShieldRoute::Port(port)) => Ok(Some(port)),
+            Some(ShieldRoute::Hang) => Ok(None),
+            None => Err(shield_remote::Error::Io(Arc::new(std::io::Error::from(
+                std::io::ErrorKind::ConnectionRefused,
+            )))),
+        }
     }
 
     /// The search finds a TV with this instance name at `address`.
@@ -225,6 +283,26 @@ impl PairingNetwork for Routed {
         let n = self.0.identities.fetch_add(1, Ordering::SeqCst);
         async move { Ok(pooled(n)) }
     }
+
+    fn connect_shield(
+        &self,
+        address: String,
+        client_name: String,
+    ) -> impl Future<Output = Result<shield_remote::Client, shield_remote::Error>> + Send + 'static
+    {
+        let at = self.shield_at(&address);
+        async move {
+            match at? {
+                Some(port) => {
+                    SetupNetwork::new()
+                        .with_shield_port(port)
+                        .connect_shield(LOOPBACK.to_owned(), client_name)
+                        .await
+                }
+                None => std::future::pending().await,
+            }
+        }
+    }
 }
 
 /// The setup of the driver on the routed network, with the TVs of `store`.
@@ -269,13 +347,14 @@ impl MdnsProvider for FixedMdns {
 }
 
 /// The routed network for the device tasks: the TVs the setup stored at a documentation address
-/// are connected at their simulated TV.
-/// Its Google Cast refuses every attempt.
+/// are connected at their simulated TV, and their SHIELD's app service at the simulated SHIELD of
+/// the address. Its Google Cast refuses every attempt.
 #[derive(Debug, Clone)]
 pub struct RoutedDevices {
     routed: Routed,
     discovery: Discovery,
     cast: FakeCast,
+    shield: RoutedShield,
 }
 
 impl Routed {
@@ -285,6 +364,32 @@ impl Routed {
             routed: self.clone(),
             discovery,
             cast: FakeCast::default(),
+            shield: RoutedShield(self.clone()),
+        }
+    }
+}
+
+/// The SHIELD connector of [`RoutedDevices`]: the routes of [`Routed::route_shield`].
+#[derive(Debug, Clone)]
+pub struct RoutedShield(Routed);
+
+impl ShieldConnector for RoutedShield {
+    fn connect(
+        &self,
+        address: String,
+        identity: Arc<shield_remote::Identity>,
+    ) -> impl Future<Output = Result<shield_remote::Client, shield_remote::Error>> + Send + 'static
+    {
+        let at = self.0.shield_at(&address);
+        async move {
+            match at? {
+                Some(port) => {
+                    let options =
+                        shield_remote::Options::new(CLIENT_NAME).with_identity((*identity).clone());
+                    shield_remote::Client::connect(LOOPBACK, port, options).await
+                }
+                None => std::future::pending().await,
+            }
         }
     }
 }
@@ -305,14 +410,14 @@ impl Network for RoutedDevices {
     type Requests = Requests;
     type Session = Session;
     type Cast = FakeCast;
-    type Shield = NoShield;
+    type Shield = RoutedShield;
 
     fn cast(&self) -> &FakeCast {
         &self.cast
     }
 
-    fn shield(&self) -> &NoShield {
-        &NoShield
+    fn shield(&self) -> &RoutedShield {
+        &self.shield
     }
 
     fn connect(

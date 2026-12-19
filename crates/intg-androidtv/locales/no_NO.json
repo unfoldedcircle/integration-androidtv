@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "ikke paret",
-    "pair_again": "par på nytt: TV-en avviste paringen"
+    "pair_again": "par på nytt: TV-en avviste paringen",
+    "shield_pair_again": "par appene på SHIELD på nytt: SHIELD kjenner ikke lenger paringen"
   },
   "entity": {
     "remote": "{name} fjernkontroll",
@@ -15,13 +16,15 @@
     "cancelled": "Paringen ble avbrutt på TV-en.",
     "client_name": "Navnet på Remote kan ikke vises på TV-en. Sett UC_CLIENT_NAME til et navn med vanlige latinske bokstaver.",
     "not_found": "TV-en ble ikke funnet. Sørg for at den er slått på og i samme nettverk som Remote.",
+    "not_shield": "{name} er ikke en NVIDIA SHIELD som tilbyr de installerte appene sine.",
     "other_tv": "En annen TV svarte på denne adressen. Søk på nytt.",
     "refused": "TV-en avviste paringen.",
     "timeout": "TV-en svarte ikke. Sørg for at den er slått på, og at ingen gammel paringsdialog er åpen på den.",
     "unreachable": "Får ikke kontakt med TV-en. Sørg for at den er slått på og i samme nettverk som Remote."
   },
   "menu": {
-    "pair_again": "Par en TV på nytt"
+    "pair_again": "Par en TV på nytt",
+    "pair_shield": "Par appene på en SHIELD"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Varighet for langt trykk i millisekunder",
     "long_press_range": "Varigheten for et langt trykk er et heltall fra 500 til 3000.",
     "preview": "Innstillinger merket «Forhåndsversjon» er nye og kan endres i en senere versjon.",
+    "shield_apps": "Installerte apper på SHIELD (fjern merket for å fjerne paringen)",
+    "store_fallback": "Åpne en app via Play Butikk når apptjenesten på SHIELD ikke er tilkoblet (Play Butikk kan vise appens side først)",
     "title": "TV-innstillinger",
     "voice": "Google-talekommandoer",
     "volume_step": "Volumtrinn i prosent (bare volum via Google Cast)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Slå på TV-en og sørg for at den er i samme nettverk som Remote. Bare TV-er med Android TV Remote Service blir funnet. Velg Neste for å søke på nytt."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "Koden er utløpt: {name} viser en ny.",
+      "label": "Kode",
+      "note": "Skriv inn koden som vises på {name}, for de installerte appene.",
+      "replaced": "En annen enhet ba om en kode: {name} viser en ny.",
+      "title": "SHIELD-kode",
+      "wrong": "Det var ikke koden: {name} viser en ny."
+    },
+    "connecting": {
+      "message": "Ber {name} om en kode for de installerte appene.",
+      "title": "Kobler til SHIELD"
+    },
+    "failed": {
+      "message": "De installerte appene på {name} kunne ikke settes opp: {reason} Fortsett for å bruke TV-en med den innebygde applisten. Du kan pare appene senere med «Par appene på en SHIELD».",
+      "title": "Installerte apper er ikke tilgjengelige"
+    },
+    "offer": {
+      "label": "Bruk de installerte appene på SHIELD",
+      "note": "Denne NVIDIA SHIELD kan vise de installerte appene sine og starte dem direkte. For dette viser den en kode til på TV-en.",
+      "title": "Installerte apper på SHIELD"
+    },
+    "reading": {
+      "message": "Henter de installerte appene på {name}.",
+      "title": "Henter appene"
+    },
+    "reason": {
+      "no_apps": "SHIELD tilbyr ikke appene sine.",
+      "refused": "SHIELD avviste paringen.",
+      "too_many": "For mange feil koder.",
+      "unreachable": "SHIELD svarte ikke."
     }
   }
 }

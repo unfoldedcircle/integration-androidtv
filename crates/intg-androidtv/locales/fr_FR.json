@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "non appairé",
-    "pair_again": "à appairer de nouveau : le téléviseur a refusé l'appairage"
+    "pair_again": "à appairer de nouveau : le téléviseur a refusé l'appairage",
+    "shield_pair_again": "applications du SHIELD à appairer de nouveau : le SHIELD ne connaît plus l'appairage"
   },
   "entity": {
     "remote": "Télécommande {name}",
@@ -15,13 +16,15 @@
     "cancelled": "L'appairage a été annulé sur le téléviseur.",
     "client_name": "Le nom de la Remote ne peut pas être affiché sur le téléviseur. Définissez UC_CLIENT_NAME avec un nom en lettres latines simples.",
     "not_found": "Le téléviseur est introuvable. Assurez-vous qu'il est allumé et sur le même réseau que la Remote.",
+    "not_shield": "{name} n'est pas un NVIDIA SHIELD qui propose ses applications installées.",
     "other_tv": "Un autre téléviseur a répondu à cette adresse. Lancez une nouvelle recherche.",
     "refused": "Le téléviseur a refusé l'appairage.",
     "timeout": "Le téléviseur n'a pas répondu. Assurez-vous qu'il est allumé et qu'aucune ancienne demande d'appairage n'y est ouverte.",
     "unreachable": "Le téléviseur est injoignable. Assurez-vous qu'il est allumé et sur le même réseau que la Remote."
   },
   "menu": {
-    "pair_again": "Appairer de nouveau un téléviseur"
+    "pair_again": "Appairer de nouveau un téléviseur",
+    "pair_shield": "Appairer les applications d'un SHIELD"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Durée d'un appui long en millisecondes",
     "long_press_range": "La durée d'un appui long est un nombre entier de 500 à 3000.",
     "preview": "Les options marquées « Aperçu » sont nouvelles et peuvent changer dans une version ultérieure.",
+    "shield_apps": "Applications installées du SHIELD (décocher pour supprimer l'appairage)",
+    "store_fallback": "Ouvrir une application par le Play Store quand le service d'applications du SHIELD n'est pas connecté (le Play Store peut d'abord afficher la page de l'application)",
     "title": "Options du téléviseur",
     "voice": "Commandes vocales Google",
     "volume_step": "Pas du volume en pourcentage (volume par Google Cast uniquement)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Allumez le téléviseur et vérifiez qu'il est sur le même réseau que la Remote. Seuls les téléviseurs dotés d'Android TV Remote Service sont trouvés. Sélectionnez Suivant pour rechercher à nouveau."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "Le code a expiré : {name} en affiche un nouveau.",
+      "label": "Code",
+      "note": "Saisissez le code affiché sur {name} pour ses applications installées.",
+      "replaced": "Un autre appareil a demandé un code : {name} en affiche un nouveau.",
+      "title": "Code du SHIELD",
+      "wrong": "Ce n'était pas le code : {name} en affiche un nouveau."
+    },
+    "connecting": {
+      "message": "Demande à {name} d'un code pour ses applications installées.",
+      "title": "Connexion au SHIELD"
+    },
+    "failed": {
+      "message": "Les applications installées de {name} n'ont pas pu être configurées : {reason} Continuez pour utiliser le téléviseur avec la liste d'applications intégrée. Vous pourrez appairer les applications plus tard avec « Appairer les applications d'un SHIELD ».",
+      "title": "Applications installées non disponibles"
+    },
+    "offer": {
+      "label": "Utiliser les applications installées du SHIELD",
+      "note": "Ce NVIDIA SHIELD peut lister ses applications installées et les lancer directement. Pour cela, il affiche un second code sur le téléviseur.",
+      "title": "Applications installées du SHIELD"
+    },
+    "reading": {
+      "message": "Lecture des applications installées de {name}.",
+      "title": "Lecture des applications"
+    },
+    "reason": {
+      "no_apps": "Le SHIELD ne propose pas ses applications.",
+      "refused": "Le SHIELD a refusé l'appairage.",
+      "too_many": "Trop de codes erronés.",
+      "unreachable": "Le SHIELD n'a pas répondu."
     }
   }
 }

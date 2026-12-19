@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "niet gekoppeld",
-    "pair_again": "opnieuw koppelen: de tv heeft de koppeling geweigerd"
+    "pair_again": "opnieuw koppelen: de tv heeft de koppeling geweigerd",
+    "shield_pair_again": "apps van de SHIELD opnieuw koppelen: de SHIELD kent de koppeling niet meer"
   },
   "entity": {
     "remote": "{name} afstandsbediening",
@@ -15,13 +16,15 @@
     "cancelled": "De koppeling is op de tv geannuleerd.",
     "client_name": "De naam van de Remote kan niet op de tv worden getoond. Stel UC_CLIENT_NAME in op een naam met gewone Latijnse letters.",
     "not_found": "De tv is niet gevonden. Zorg dat hij aanstaat en in hetzelfde netwerk zit als de Remote.",
+    "not_shield": "{name} is geen NVIDIA SHIELD die zijn geïnstalleerde apps aanbiedt.",
     "other_tv": "Op dit adres heeft een andere tv geantwoord. Zoek opnieuw.",
     "refused": "De tv heeft de koppeling geweigerd.",
     "timeout": "De tv heeft niet geantwoord. Zorg dat hij aanstaat en dat er geen oud koppelvenster op openstaat.",
     "unreachable": "De tv is niet bereikbaar. Zorg dat hij aanstaat en in hetzelfde netwerk zit als de Remote."
   },
   "menu": {
-    "pair_again": "Een tv opnieuw koppelen"
+    "pair_again": "Een tv opnieuw koppelen",
+    "pair_shield": "De apps van een SHIELD koppelen"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Duur van lang indrukken in milliseconden",
     "long_press_range": "De duur van lang indrukken is een geheel getal van 500 tot 3000.",
     "preview": "Opties met ‘Preview’ zijn nieuw en kunnen in een latere versie veranderen.",
+    "shield_apps": "Geïnstalleerde apps van de SHIELD (uitvinken om de koppeling te verwijderen)",
+    "store_fallback": "Een app via de Play Store openen als de appdienst van de SHIELD niet verbonden is (de Play Store kan eerst de pagina van de app tonen)",
     "title": "Tv-opties",
     "voice": "Google-spraakopdrachten",
     "volume_step": "Volumestap in procenten (alleen volume via Google Cast)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Zet de tv aan en controleer of hij in hetzelfde netwerk zit als de Remote. Alleen tv's met de Android TV Remote Service worden gevonden. Kies Volgende om opnieuw te zoeken."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "De code is verlopen: {name} toont een nieuwe.",
+      "label": "Code",
+      "note": "Voer de code in die op {name} wordt getoond voor zijn geïnstalleerde apps.",
+      "replaced": "Een ander apparaat heeft een code gevraagd: {name} toont een nieuwe.",
+      "title": "SHIELD-code",
+      "wrong": "Dit was niet de code: {name} toont een nieuwe."
+    },
+    "connecting": {
+      "message": "{name} wordt om een code voor zijn geïnstalleerde apps gevraagd.",
+      "title": "Verbinden met de SHIELD"
+    },
+    "failed": {
+      "message": "De geïnstalleerde apps van {name} konden niet worden ingesteld: {reason} Ga verder om de tv met de ingebouwde lijst van apps te gebruiken. Je kunt de apps later koppelen met ‘De apps van een SHIELD koppelen’.",
+      "title": "Geïnstalleerde apps niet beschikbaar"
+    },
+    "offer": {
+      "label": "De geïnstalleerde apps van de SHIELD gebruiken",
+      "note": "Deze NVIDIA SHIELD kan zijn geïnstalleerde apps tonen en direct starten. Daarvoor toont hij een tweede code op de tv.",
+      "title": "Geïnstalleerde apps van de SHIELD"
+    },
+    "reading": {
+      "message": "De geïnstalleerde apps van {name} worden uitgelezen.",
+      "title": "Apps uitlezen"
+    },
+    "reason": {
+      "no_apps": "De SHIELD biedt zijn apps niet aan.",
+      "refused": "De SHIELD heeft de koppeling geweigerd.",
+      "too_many": "Te veel verkeerde codes.",
+      "unreachable": "De SHIELD heeft niet geantwoord."
     }
   }
 }

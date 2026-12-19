@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "nincs párosítva",
-    "pair_again": "párosítsd újra: a tévé elutasította a párosítást"
+    "pair_again": "párosítsd újra: a tévé elutasította a párosítást",
+    "shield_pair_again": "párosítsd újra a SHIELD alkalmazásait: a SHIELD már nem ismeri a párosítást"
   },
   "entity": {
     "remote": "{name} távirányító",
@@ -15,13 +16,15 @@
     "cancelled": "A párosítást megszakították a tévén.",
     "client_name": "A Remote neve nem jeleníthető meg a tévén. Állítsd az UC_CLIENT_NAME értékét egy egyszerű latin betűs névre.",
     "not_found": "A tévé nem található. Győződj meg róla, hogy be van kapcsolva, és ugyanazon a hálózaton van, mint a Remote.",
+    "not_shield": "A(z) {name} nem olyan NVIDIA SHIELD, amely felkínálja a telepített alkalmazásait.",
     "other_tv": "Ezen a címen egy másik tévé válaszolt. Keress újra.",
     "refused": "A tévé elutasította a párosítást.",
     "timeout": "A tévé nem válaszolt. Győződj meg róla, hogy be van kapcsolva, és nincs nyitva rajta régi párosítási ablak.",
     "unreachable": "A tévé nem érhető el. Győződj meg róla, hogy be van kapcsolva, és ugyanazon a hálózaton van, mint a Remote."
   },
   "menu": {
-    "pair_again": "Tévé újbóli párosítása"
+    "pair_again": "Tévé újbóli párosítása",
+    "pair_shield": "Egy SHIELD alkalmazásainak párosítása"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "A hosszú gombnyomás időtartama ezredmásodpercben",
     "long_press_range": "A hosszú gombnyomás időtartama 500 és 3000 közötti egész szám.",
     "preview": "Az „Előzetes” jelölésű beállítások újak, és egy későbbi verzióban megváltozhatnak.",
+    "shield_apps": "A SHIELD telepített alkalmazásai (töröld a jelölést a párosítás eltávolításához)",
+    "store_fallback": "Alkalmazás megnyitása a Play Áruházon keresztül, ha a SHIELD alkalmazásszolgáltatása nincs csatlakoztatva (a Play Áruház először az alkalmazás oldalát mutathatja)",
     "title": "A tévé beállításai",
     "voice": "Google hangparancsok",
     "volume_step": "Hangerőlépés százalékban (csak a Google Cast hangerejéhez)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Kapcsold be a tévét, és győződj meg róla, hogy ugyanazon a hálózaton van, mint a Remote. Csak az Android TV Remote Service szolgáltatást futtató tévék találhatók meg. Válaszd a Tovább gombot az újbóli kereséshez."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "A kód lejárt: a(z) {name} újat jelenít meg.",
+      "label": "Kód",
+      "note": "Add meg a(z) {name} képernyőjén megjelenő kódot a telepített alkalmazásokhoz.",
+      "replaced": "Egy másik eszköz kódot kért: a(z) {name} újat jelenít meg.",
+      "title": "SHIELD-kód",
+      "wrong": "Ez nem a kód volt: a(z) {name} újat jelenít meg."
+    },
+    "connecting": {
+      "message": "Kód kérése a(z) {name} eszköztől a telepített alkalmazásaihoz.",
+      "title": "Csatlakozás a SHIELD-hez"
+    },
+    "failed": {
+      "message": "A(z) {name} telepített alkalmazásait nem sikerült beállítani: {reason} Folytasd a tévé használatát a beépített alkalmazáslistával. Az alkalmazásokat később is párosíthatod „Egy SHIELD alkalmazásainak párosítása” menüponttal.",
+      "title": "A telepített alkalmazások nem érhetők el"
+    },
+    "offer": {
+      "label": "A SHIELD telepített alkalmazásainak használata",
+      "note": "Ez az NVIDIA SHIELD ki tudja listázni a telepített alkalmazásait, és közvetlenül el tudja indítani őket. Ehhez egy második kódot jelenít meg a tévén.",
+      "title": "A SHIELD telepített alkalmazásai"
+    },
+    "reading": {
+      "message": "A(z) {name} telepített alkalmazásainak lekérdezése.",
+      "title": "Az alkalmazások lekérdezése"
+    },
+    "reason": {
+      "no_apps": "A SHIELD nem kínálja fel az alkalmazásait.",
+      "refused": "A SHIELD elutasította a párosítást.",
+      "too_many": "Túl sok hibás kód.",
+      "unreachable": "A SHIELD nem válaszolt."
     }
   }
 }

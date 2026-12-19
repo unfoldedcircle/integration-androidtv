@@ -2,7 +2,9 @@
 //! setup-flow).
 //!
 //! [`PairingNetwork`] is all the I/O of the setup: the search, the certificate of a device at an
-//! address, the start of a pairing, the reading of a TV after it, and the identity of a pairing.
+//! address, the start of a pairing, the reading of a TV after it, the identity of a pairing, and
+//! the app service of an NVIDIA SHIELD for the pairing of its apps (design D7 of the change
+//! shield-apps).
 //! [`SetupNetwork`] is the production implementation on the protocol crate and the SDK's
 //! discovery; tests route it to simulated TVs. [`find`] is the search of `DeviceSetup::discover`:
 //! every TV found is identified by the certificate it presents, so that a configured TV is
@@ -105,6 +107,15 @@ pub trait PairingNetwork: Send + Sync + 'static {
         &self,
         client_name: String,
     ) -> impl Future<Output = Result<GeneratedIdentity, Error>> + Send + 'static;
+
+    /// Connects without an identity to the app service of an NVIDIA SHIELD at `address`, greeted
+    /// with `client_name`, to pair its apps (design D7 of the change shield-apps). Returns once
+    /// the SHIELD answered the greeting, within the protocol crate's connect limit.
+    fn connect_shield(
+        &self,
+        address: String,
+        client_name: String,
+    ) -> impl Future<Output = Result<shield_remote::Client, shield_remote::Error>> + Send + 'static;
 }
 
 /// The network of the setup: the protocol crate towards the TVs and the SDK's discovery.
@@ -112,6 +123,7 @@ pub trait PairingNetwork: Send + Sync + 'static {
 pub struct SetupNetwork {
     remote_port: u16,
     pairing_port: u16,
+    shield_port: u16,
 }
 
 impl Default for SetupNetwork {
@@ -121,12 +133,14 @@ impl Default for SetupNetwork {
 }
 
 impl SetupNetwork {
-    /// The network with the ports of a real TV: [`REMOTE_PORT`] and [`PAIRING_PORT`].
+    /// The network with the ports of a real TV: [`REMOTE_PORT`], [`PAIRING_PORT`] and the port
+    /// of a SHIELD's app service, [`shield_remote::PORT`].
     #[must_use]
     pub fn new() -> Self {
         Self {
             remote_port: REMOTE_PORT,
             pairing_port: PAIRING_PORT,
+            shield_port: shield_remote::PORT,
         }
     }
 
@@ -135,6 +149,13 @@ impl SetupNetwork {
     pub fn with_ports(mut self, remote_port: u16, pairing_port: u16) -> Self {
         self.remote_port = remote_port;
         self.pairing_port = pairing_port;
+        self
+    }
+
+    /// The same network with another port of a SHIELD's app service, for a simulated SHIELD.
+    #[must_use]
+    pub fn with_shield_port(mut self, port: u16) -> Self {
+        self.shield_port = port;
         self
     }
 }
@@ -236,6 +257,17 @@ impl PairingNetwork for SetupNetwork {
                 )))
             })
         }
+    }
+
+    fn connect_shield(
+        &self,
+        address: String,
+        client_name: String,
+    ) -> impl Future<Output = Result<shield_remote::Client, shield_remote::Error>> + Send + 'static
+    {
+        let port = self.shield_port;
+        let options = shield_remote::Options::new(client_name);
+        async move { shield_remote::Client::connect(&address, port, options).await }
     }
 }
 
