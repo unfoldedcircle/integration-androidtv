@@ -46,7 +46,7 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 3. The simulated SHIELD (`crates/fake-tv`)
 
-- [ ] 3.1 A launch result per package (started, no such app, no answer) and the reports of an
+- [x] 3.1 A launch result per package (started, no such app, no answer) and the reports of an
   update as removed then added; unit tests
 
 ## 4. The connection, the keeper and the removal (`src/device/`, `src/shield/keeper.rs`)

@@ -89,7 +89,8 @@ pub struct ShieldConfig {
     /// 64 it closes a connection that asks for host information, without bit 8192 one that uses
     /// the apps service.
     pub services: i32,
-    /// The apps it lists, in order, duplicates included. An empty list is not sent at all.
+    /// The apps it lists at the start, in order, duplicates included; a test changes them with
+    /// [`SimulatedShield::set_apps`]. An empty list is not sent at all.
     pub apps: Vec<App>,
     /// How long a code is shown before it expires (60 s on a SHIELD).
     pub code_lifetime: Duration,
@@ -134,6 +135,17 @@ pub fn app(package: &str, name: &str) -> App {
         enabled: true,
         tv_app: true,
     }
+}
+
+/// How the simulator answers a launch of a package (task 3.1 of the change shield-apps).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchAnswer {
+    /// The app was started.
+    Started,
+    /// No such app.
+    NoSuchApp,
+    /// No answer at all.
+    NoAnswer,
 }
 
 /// How the simulator writes its messages.
@@ -273,6 +285,10 @@ struct State {
     silent: bool,
     launches_unanswered: bool,
     fail_next_identity: bool,
+    /// The apps it lists and starts; the configured ones until a test sets others.
+    apps: Vec<App>,
+    /// The answer to a launch of a package, where a test chose one.
+    launch_answers: HashMap<String, LaunchAnswer>,
 }
 
 struct Shared {
@@ -315,9 +331,13 @@ impl SimulatedShield {
         let (certificate, server_config) = server_config(&config.name);
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("address").port();
+        let state = State {
+            apps: config.apps.clone(),
+            ..State::default()
+        };
         let shared = Arc::new(Shared {
             config,
-            state: Mutex::new(State::default()),
+            state: Mutex::new(state),
             record: watch::channel(ShieldRecord::default()).0,
             pushes: broadcast::channel(64).0,
         });
@@ -397,6 +417,39 @@ impl SimulatedShield {
         self.shared.state().launches_unanswered = unanswered;
     }
 
+    /// How it answers a launch of `package` from now on. Without an answer chosen, a package of
+    /// its apps is started and any other one is no such app.
+    pub fn set_launch_answer(&self, package: &str, answer: LaunchAnswer) {
+        self.shared
+            .state()
+            .launch_answers
+            .insert(package.to_owned(), answer);
+    }
+
+    /// The apps it lists and starts from now on, in order; nothing is reported. An empty list is
+    /// not sent at all.
+    pub fn set_apps(&self, apps: Vec<App>) {
+        self.shared.state().apps = apps;
+    }
+
+    /// The apps it lists now.
+    #[must_use]
+    pub fn apps(&self) -> Vec<App> {
+        self.shared.state().apps.clone()
+    }
+
+    /// Issues an identity under `client_id` as a pairing does, without a code: a connection
+    /// that presents it is authorised. A pairing under the same identifier replaces it.
+    #[must_use]
+    pub fn issue_for(&self, client_id: &str) -> IssuedIdentity {
+        let identity = issue_identity();
+        self.shared
+            .state()
+            .identities
+            .insert(client_id.to_owned(), identity.certificate.clone());
+        identity
+    }
+
     /// The next correct code makes it fail to create the identity (result 3).
     pub fn fail_next_identity(&self) {
         self.shared.state().fail_next_identity = true;
@@ -416,6 +469,13 @@ impl SimulatedShield {
             command: AppsCommand::AppUpdated,
             app,
         });
+    }
+
+    /// Reports an update of an app as a SHIELD may do it: the app removed, then added again,
+    /// each to every authorised client that greeted with bit 8192.
+    pub fn report_app_replaced(&self, app: App) {
+        self.report_app_removed(&app.package);
+        self.report_app_added(app);
     }
 
     /// Reports a removed app with only its package, as [`SimulatedShield::report_app_added`].
@@ -1083,11 +1143,11 @@ impl Connection {
         };
         match AppsCommand::try_from(message.command) {
             Ok(AppsCommand::ListRequest) => {
-                let apps = &self.shared.config.apps;
+                let apps = self.shared.state().apps.clone();
                 if apps.is_empty() {
                     return Vec::new();
                 }
-                let list = AppList { apps: apps.clone() };
+                let list = AppList { apps };
                 self.apps_message(AppsCommand::List, list.encode_to_vec())
             }
             Ok(AppsCommand::Launch) => {
@@ -1095,18 +1155,24 @@ impl Connection {
                     return Vec::new();
                 };
                 self.record(|r| r.launches.push(launch.package.clone()));
-                if self.shared.state().launches_unanswered {
-                    return Vec::new();
-                }
-                let installed = self
-                    .shared
-                    .config
-                    .apps
-                    .iter()
-                    .any(|app| app.package == launch.package);
-                let result = LaunchResult {
-                    result: i32::from(!installed),
+                let answer = {
+                    let state = self.shared.state();
+                    if state.launches_unanswered {
+                        LaunchAnswer::NoAnswer
+                    } else if let Some(answer) = state.launch_answers.get(&launch.package) {
+                        *answer
+                    } else if state.apps.iter().any(|app| app.package == launch.package) {
+                        LaunchAnswer::Started
+                    } else {
+                        LaunchAnswer::NoSuchApp
+                    }
                 };
+                let result = match answer {
+                    LaunchAnswer::Started => 0,
+                    LaunchAnswer::NoSuchApp => 1,
+                    LaunchAnswer::NoAnswer => return Vec::new(),
+                };
+                let result = LaunchResult { result };
                 self.apps_message(AppsCommand::LaunchResult, result.encode_to_vec())
             }
             _ => Vec::new(),

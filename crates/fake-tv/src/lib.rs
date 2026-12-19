@@ -35,7 +35,8 @@
 //!
 //! [`shield::SimulatedShield`] is a SHIELD's own remote service (crate `shield-remote`): it reads
 //! each received TLS record as one message as the SHIELD does, pairs and issues identities,
-//! answers host information, the app list and launches, and pushes app reports.
+//! answers host information, the app list and launches with a result chosen per package, and
+//! pushes app reports, an update also as a removal followed by an addition.
 
 mod cast;
 mod certificate;
