@@ -118,9 +118,10 @@ Each on a SHIELD TV (2015, 2017 or 2019 model; name the model and firmware), unl
 
 - [x] 8.1 `discover` and `info`: the SHIELD is found, host information and the offered services
   are printed; note whether the media service (bit 32) is offered
-  *(2026-12-19: passed, the maintainers' report. Services 81623: host information, framing, code
-  expiry, round trip and apps, plus bits 0x11817 the crate does not name; media (32) not offered.
-  TLS 1.3 with AES-256-GCM; host information with ABIs armeabi-v7a and armeabi.)*
+  *(2026-12-19: passed, the maintainers' report. All checks of group 8 on a SHIELD TV 2019
+  (P3430), Android 11, SHIELD software 9.2.2 (33.2.0.382). Services 81623: host information,
+  framing, code expiry, round trip and apps, plus bits 0x11817 the crate does not name; media (32)
+  not offered. TLS 1.3 with AES-256-GCM; host information with ABIs armeabi-v7a and armeabi.)*
 - [x] 8.2 `pair`: the code shows on the TV, the pairing succeeds; a wrong code is reported and a
   new code works on the same run; after a SHIELD reboot `info` reports a full access level
   *(2026-12-19: passed, the maintainers' report.)*
