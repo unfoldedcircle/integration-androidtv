@@ -12,6 +12,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use fake_tv::shield::{ShieldConfig, SimulatedShield};
 use fake_tv::{PairingMode, Rejection, SimulatedTv, TvConfig};
 use intg_androidtv::apps::Apps;
 use intg_androidtv::device::registry::Devices;
@@ -45,8 +46,18 @@ fn log() -> LogHandle {
     .clone()
 }
 
-/// A simulated TV that pairs.
+/// A simulated TV that pairs. Not an NVIDIA SHIELD, whose apps are paired after the pairing:
+/// see [`shield_tv`].
 async fn pairing_tv(name: &str, id: &str) -> SimulatedTv {
+    simulated_tv(name, id, "Philips", "Android TV 4K").await
+}
+
+/// A simulated NVIDIA SHIELD that pairs.
+async fn shield_tv(name: &str, id: &str) -> SimulatedTv {
+    simulated_tv(name, id, "NVIDIA", "SHIELD Android TV").await
+}
+
+async fn simulated_tv(name: &str, id: &str, manufacturer: &str, model: &str) -> SimulatedTv {
     let mac = id
         .as_bytes()
         .chunks(2)
@@ -56,8 +67,8 @@ async fn pairing_tv(name: &str, id: &str) -> SimulatedTv {
     let tv = SimulatedTv::start(TvConfig {
         name: name.to_owned(),
         mac,
-        manufacturer: "NVIDIA".to_owned(),
-        model: "SHIELD Android TV".to_owned(),
+        manufacturer: manufacturer.to_owned(),
+        model: model.to_owned(),
         ..TvConfig::default()
     })
     .await;
@@ -270,7 +281,7 @@ async fn a_first_setup_pairs_a_tv_with_the_defaults_and_no_settings_page() {
     let stored = running.get(LIVING);
     assert_eq!(stored.name(), "Living room");
     assert_eq!(stored.address(), A);
-    assert_eq!(stored.manufacturer(), "NVIDIA");
+    assert_eq!(stored.manufacturer(), "Philips");
     assert_eq!(*stored.options(), *Tv::new(LIVING).options());
     assert!(stored.identity().is_some());
     running.stop().await;
@@ -819,9 +830,11 @@ async fn wait_state(remote: &mut RemoteSimulator, id: &str, state: &str) {
 
 #[tokio::test]
 async fn a_completed_setup_offers_the_media_player_of_the_tv() {
-    let tv = pairing_tv("Living room", LIVING).await;
+    let tv = shield_tv("Living room", LIVING).await;
+    let shield = SimulatedShield::start(ShieldConfig::default()).await;
     let network = Routed::new();
     network.route(A, &tv);
+    network.route_shield(A, &shield);
     network.announce("Living room", A);
     let running = Running::with_media_players(Vec::new(), &network).await;
     let mut remote = running.remote().await;
@@ -834,7 +847,15 @@ async fn a_completed_setup_offers_the_media_player_of_the_tv() {
         .await
         .expect("chosen");
     enter_code(&mut setup, &tv).await;
+    // A SHIELD: its apps are paired with the second code (the change shield-apps).
+    page(&mut setup, "SHIELD code").await;
+    let code = shield.shown_code().expect("the SHIELD shows a code");
+    setup
+        .answer(json!({ "shield_code": code }))
+        .await
+        .expect("answered");
     assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert!(running.get(LIVING).shield().is_some());
 
     // The entity of the TV the setup stored, with the profile of the model read after pairing.
     let entity = media_player(&mut remote, LIVING, |entity| !entity.is_null()).await;

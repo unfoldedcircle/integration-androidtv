@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "niesparowany",
-    "pair_again": "sparuj ponownie: telewizor odrzucił parowanie"
+    "pair_again": "sparuj ponownie: telewizor odrzucił parowanie",
+    "shield_pair_again": "sparuj ponownie aplikacje SHIELD: SHIELD nie rozpoznaje już parowania"
   },
   "entity": {
     "remote": "Pilot {name}",
@@ -15,13 +16,15 @@
     "cancelled": "Parowanie zostało anulowane na telewizorze.",
     "client_name": "Nazwy urządzenia Remote nie można wyświetlić na telewizorze. Ustaw UC_CLIENT_NAME na nazwę ze zwykłych liter alfabetu łacińskiego.",
     "not_found": "Nie znaleziono telewizora. Upewnij się, że jest włączony i w tej samej sieci co Remote.",
+    "not_shield": "{name} nie jest urządzeniem NVIDIA SHIELD, które udostępnia zainstalowane aplikacje.",
     "other_tv": "Pod tym adresem odpowiedział inny telewizor. Wyszukaj ponownie.",
     "refused": "Telewizor odrzucił parowanie.",
     "timeout": "Telewizor nie odpowiedział. Upewnij się, że jest włączony i nie ma na nim otwartego starego okna parowania.",
     "unreachable": "Nie można połączyć się z telewizorem. Upewnij się, że jest włączony i w tej samej sieci co Remote."
   },
   "menu": {
-    "pair_again": "Sparuj ponownie telewizor"
+    "pair_again": "Sparuj ponownie telewizor",
+    "pair_shield": "Sparuj aplikacje urządzenia SHIELD"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Czas długiego naciśnięcia w milisekundach",
     "long_press_range": "Czas długiego naciśnięcia to liczba całkowita od 500 do 3000.",
     "preview": "Opcje oznaczone jako „Wersja zapoznawcza” są nowe i mogą się zmienić w późniejszej wersji.",
+    "shield_apps": "Zainstalowane aplikacje SHIELD (odznacz, aby usunąć parowanie)",
+    "store_fallback": "Otwieraj aplikację przez Sklep Play, gdy usługa aplikacji SHIELD nie jest połączona (Sklep Play może najpierw pokazać stronę aplikacji)",
     "title": "Opcje telewizora",
     "voice": "Polecenia głosowe Google",
     "volume_step": "Krok głośności w procentach (tylko głośność przez Google Cast)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Włącz telewizor i upewnij się, że jest w tej samej sieci co Remote. Wyszukiwane są tylko telewizory z usługą Android TV Remote Service. Wybierz Dalej, aby wyszukać ponownie."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "Kod wygasł: urządzenie {name} wyświetla nowy.",
+      "label": "Kod",
+      "note": "Wpisz kod do zainstalowanych aplikacji wyświetlany na urządzeniu {name}.",
+      "replaced": "Inne urządzenie poprosiło o kod: urządzenie {name} wyświetla nowy.",
+      "title": "Kod SHIELD",
+      "wrong": "To nie był ten kod: urządzenie {name} wyświetla nowy."
+    },
+    "connecting": {
+      "message": "Wysyłanie prośby o kod do zainstalowanych aplikacji do urządzenia {name}.",
+      "title": "Łączenie z SHIELD"
+    },
+    "failed": {
+      "message": "Nie udało się skonfigurować zainstalowanych aplikacji urządzenia {name}: {reason} Kontynuuj, aby używać telewizora z wbudowaną listą aplikacji. Aplikacje możesz sparować później za pomocą opcji „Sparuj aplikacje urządzenia SHIELD”.",
+      "title": "Zainstalowane aplikacje niedostępne"
+    },
+    "offer": {
+      "label": "Używaj zainstalowanych aplikacji SHIELD",
+      "note": "To urządzenie NVIDIA SHIELD może wyświetlić listę zainstalowanych aplikacji i uruchamiać je bezpośrednio. W tym celu pokazuje na telewizorze drugi kod.",
+      "title": "Zainstalowane aplikacje SHIELD"
+    },
+    "reading": {
+      "message": "Odczytywanie zainstalowanych aplikacji urządzenia {name}.",
+      "title": "Odczytywanie aplikacji"
+    },
+    "reason": {
+      "no_apps": "SHIELD nie udostępnia swoich aplikacji.",
+      "refused": "SHIELD odrzucił parowanie.",
+      "too_many": "Zbyt wiele błędnych kodów.",
+      "unreachable": "SHIELD nie odpowiedział."
     }
   }
 }

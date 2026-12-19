@@ -1,6 +1,8 @@
 //! The setup of the driver on the SDK's standard device setup flow (the change setup-flow): the
 //! search, the pairing as a conversation, the settings page, "pair again", the mark of a TV
-//! that needs the user, the check of a backup, and the texts of all of it.
+//! that needs the user, the check of a backup, and the texts of all of it; the pairing of a
+//! SHIELD's apps after the pairing and in the action "Pair the apps of a SHIELD" (the change
+//! shield-apps, [`crate::shield::setup`]).
 //!
 //! [`TvSetup`] is the driver's `DeviceSetup`; [`flow`] makes the SDK's flow of it (design D1).
 //! The setup never stores and never talks to a device task: the SDK stores what it returns in
@@ -17,6 +19,7 @@ pub mod settings;
 pub mod texts;
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use tracing::warn;
@@ -32,10 +35,16 @@ use ucr_integration::setup::{
 use self::client_name::ClientNameError;
 use self::search::{Found, PairingNetwork, SetupNetwork};
 use self::texts::keys;
+use crate::shield::setup::{Conversation, PAIR_SHIELD, is_shield};
 use crate::store::{Attention, Tv, check_backup};
 
 /// The targets of the driver's own code, for the log level "debug for this driver only".
-pub const DRIVER_TARGETS: [&str; 3] = ["intg_androidtv", "androidtv_remote", "google_cast"];
+pub const DRIVER_TARGETS: [&str; 4] = [
+    "intg_androidtv",
+    "androidtv_remote",
+    "google_cast",
+    "shield_remote",
+];
 
 /// The setup of the driver: how a TV is found, paired and configured.
 pub struct TvSetup<N = SetupNetwork> {
@@ -43,6 +52,8 @@ pub struct TvSetup<N = SetupNetwork> {
     texts: Catalog,
     client_name: Result<String, ClientNameError>,
     devices: DeviceStore<Tv>,
+    /// Where the list of a SHIELD's apps is kept (design D4 of the change shield-apps).
+    data_dir: Option<PathBuf>,
     /// The TVs that reported no voice support since the driver started (design D7).
     no_voice: Mutex<HashSet<String>>,
 }
@@ -70,7 +81,27 @@ impl<N: PairingNetwork> TvSetup<N> {
             texts,
             client_name,
             devices,
+            data_dir: None,
             no_voice: Mutex::new(HashSet::new()),
+        }
+    }
+
+    /// The same setup keeping the list of a SHIELD's apps it pairs in `data_dir`, where the
+    /// keeper of the SHIELD reads it (design D4, D7 of the change shield-apps). Without one, the
+    /// list is read at the SHIELD's first connection.
+    #[must_use]
+    pub fn with_data_dir(mut self, data_dir: impl Into<PathBuf>) -> Self {
+        self.data_dir = Some(data_dir.into());
+        self
+    }
+
+    /// The pairing of a SHIELD's apps with the client name `client_name`.
+    pub(crate) fn shield<'a>(&'a self, client_name: &'a str) -> Conversation<'a, N> {
+        Conversation {
+            network: &self.network,
+            texts: &self.texts,
+            client_name,
+            data_dir: self.data_dir.as_deref(),
         }
     }
 }
@@ -131,9 +162,16 @@ impl<N: PairingNetwork> DeviceSetup for TvSetup<N> {
         attention(&self.texts, tv)
     }
 
+    /// "Pair again", and "Pair the apps of a SHIELD" while a configured TV is a SHIELD (design
+    /// D8 of the change shield-apps): the SDK asks each time it shows the menu.
     fn menu_actions(&self) -> Vec<MenuAction> {
         let label = self.texts.text(keys::MENU_PAIR_AGAIN);
-        vec![MenuAction::for_device(pairing::PAIR_AGAIN, label)]
+        let mut actions = vec![MenuAction::for_device(pairing::PAIR_AGAIN, label)];
+        if self.devices.all().iter().any(is_shield) {
+            let label = self.texts.text(keys::MENU_PAIR_SHIELD);
+            actions.push(MenuAction::for_device(PAIR_SHIELD, label));
+        }
+        actions
     }
 
     async fn action(
@@ -144,6 +182,13 @@ impl<N: PairingNetwork> DeviceSetup for TvSetup<N> {
     ) -> Result<Option<Tv>, SetupError> {
         match (action, tv) {
             (pairing::PAIR_AGAIN, Some(tv)) => pairing::pair_again(self, ui, tv).await.map(Some),
+            (PAIR_SHIELD, Some(tv)) => {
+                let client_name = self
+                    .client_name
+                    .as_deref()
+                    .map_err(|error| search::client_name_error(&self.texts, error))?;
+                self.shield(client_name).action(ui, tv).await
+            }
             _ => Err(SetupError::not_supported()),
         }
     }
@@ -163,9 +208,7 @@ pub fn attention(texts: &Catalog, tv: &Tv) -> Option<Text> {
     match tv.attention()? {
         Attention::NotPaired => Some(texts.text(keys::ATTENTION_NOT_PAIRED)),
         Attention::PairingRejected => Some(texts.text(keys::ATTENTION_PAIR_AGAIN)),
-        // Nothing sets the SHIELD pairing before the setup can pair one; its text on the device
-        // page comes with that setup (task 6.4 of the change shield-apps).
-        Attention::ShieldNotPaired => None,
+        Attention::ShieldNotPaired => Some(texts.text(keys::ATTENTION_SHIELD_PAIR_AGAIN)),
     }
 }
 
@@ -233,6 +276,36 @@ mod tests {
         );
         let reason = attention(&texts, &Tv::new("AABBCCDDEEF0")).expect("a reason");
         assert_eq!(reason.get("en"), Some("not paired"));
+    }
+
+    /// Design D8 of the change shield-apps: the mark of a SHIELD that forgot the pairing of its
+    /// apps, unless the TV is marked for its Android TV pairing.
+    #[test]
+    fn the_reason_of_a_shield_that_forgot_the_pairing_of_its_apps() {
+        let texts = texts::catalog().expect("a catalog");
+        let mut tv = paired("AABBCCDDEEFF", "Living room");
+        let fingerprint = "00".repeat(32).parse().expect("a fingerprint");
+        let mut pairing =
+            crate::store::ShieldPairing::new("0123456789abcdef", "certificate", "key", fingerprint);
+        tv.set_shield(Some(pairing.clone()));
+        assert_eq!(attention(&texts, &tv), None);
+        pairing.set_needs_pairing(true);
+        tv.set_shield(Some(pairing));
+        let reason = attention(&texts, &tv).expect("a reason");
+        assert_eq!(
+            reason.get("en"),
+            Some("pair the apps of the SHIELD again: the SHIELD no longer knows the pairing")
+        );
+        assert_eq!(
+            reason.get("de_DE"),
+            Some("Apps des SHIELD erneut koppeln: Der SHIELD kennt die Kopplung nicht mehr")
+        );
+        tv.set_needs_pairing(true);
+        let reason = attention(&texts, &tv).expect("a reason");
+        assert_eq!(
+            reason.get("en"),
+            Some("pair again: the TV rejected the pairing")
+        );
     }
 
     #[test]

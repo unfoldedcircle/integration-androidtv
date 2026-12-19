@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "non associato",
-    "pair_again": "da associare di nuovo: il televisore ha rifiutato l'associazione"
+    "pair_again": "da associare di nuovo: il televisore ha rifiutato l'associazione",
+    "shield_pair_again": "associa di nuovo le app dello SHIELD: lo SHIELD non riconosce più l'associazione"
   },
   "entity": {
     "remote": "Telecomando {name}",
@@ -15,13 +16,15 @@
     "cancelled": "L'associazione è stata annullata sul televisore.",
     "client_name": "Il nome del Remote non può essere mostrato sul televisore. Imposta UC_CLIENT_NAME su un nome in semplici lettere latine.",
     "not_found": "Televisore non trovato. Assicurati che sia acceso e nella stessa rete del Remote.",
+    "not_shield": "{name} non è un NVIDIA SHIELD che offre le sue app installate.",
     "other_tv": "A questo indirizzo ha risposto un altro televisore. Cerca di nuovo.",
     "refused": "Il televisore ha rifiutato l'associazione.",
     "timeout": "Il televisore non ha risposto. Assicurati che sia acceso e che non vi sia aperta una vecchia finestra di associazione.",
     "unreachable": "Il televisore non è raggiungibile. Assicurati che sia acceso e nella stessa rete del Remote."
   },
   "menu": {
-    "pair_again": "Associa di nuovo un televisore"
+    "pair_again": "Associa di nuovo un televisore",
+    "pair_shield": "Associa le app di uno SHIELD"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Durata della pressione prolungata in millisecondi",
     "long_press_range": "La durata della pressione prolungata è un numero intero da 500 a 3000.",
     "preview": "Le opzioni contrassegnate come «Anteprima» sono nuove e potrebbero cambiare in una versione successiva.",
+    "shield_apps": "App installate dello SHIELD (deseleziona per rimuovere l'associazione)",
+    "store_fallback": "Apri un'app tramite il Play Store quando il servizio app dello SHIELD non è connesso (il Play Store potrebbe mostrare prima la pagina dell'app)",
     "title": "Opzioni del televisore",
     "voice": "Comandi vocali Google",
     "volume_step": "Passo del volume in percentuale (solo volume tramite Google Cast)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Accendi il televisore e assicurati che sia nella stessa rete del Remote. Vengono trovati solo i televisori con Android TV Remote Service. Seleziona Avanti per cercare di nuovo."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "Il codice è scaduto: {name} ne mostra uno nuovo.",
+      "label": "Codice",
+      "note": "Inserisci il codice mostrato su {name} per le sue app installate.",
+      "replaced": "Un altro dispositivo ha richiesto un codice: {name} ne mostra uno nuovo.",
+      "title": "Codice SHIELD",
+      "wrong": "Non era il codice: {name} ne mostra uno nuovo."
+    },
+    "connecting": {
+      "message": "Richiesta a {name} di un codice per le sue app installate.",
+      "title": "Connessione allo SHIELD"
+    },
+    "failed": {
+      "message": "Non è stato possibile configurare le app installate di {name}: {reason} Continua per usare il televisore con l'elenco di app integrato. Puoi associare le app più tardi con «Associa le app di uno SHIELD».",
+      "title": "App installate non disponibili"
+    },
+    "offer": {
+      "label": "Usa le app installate dello SHIELD",
+      "note": "Questo NVIDIA SHIELD può elencare le sue app installate e avviarle direttamente. Per farlo mostra un secondo codice sul televisore.",
+      "title": "App installate dello SHIELD"
+    },
+    "reading": {
+      "message": "Lettura delle app installate di {name}.",
+      "title": "Lettura delle app"
+    },
+    "reason": {
+      "no_apps": "Lo SHIELD non offre le sue app.",
+      "refused": "Lo SHIELD ha rifiutato l'associazione.",
+      "too_many": "Troppi codici errati.",
+      "unreachable": "Lo SHIELD non ha risposto."
     }
   }
 }

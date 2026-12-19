@@ -54,12 +54,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         warn!(%error, "no TV can be paired until the client name is set");
     }
     let shield_client_name = client_name.as_ref().ok().cloned();
+    let data_dir = ucr_integration::config::data_dir();
+    // The setup keeps the list of the apps of a SHIELD it pairs where the SHIELD's keeper reads
+    // it (design D4, D7 of the change shield-apps).
     let tv_setup = TvSetup::new(
         SetupNetwork::new(),
         texts::catalog()?,
         client_name,
         tvs.devices().clone(),
-    );
+    )
+    .with_data_dir(data_dir.clone());
     let integration = Integration::builder(metadata()?)
         .setup(flow(tv_setup, log))
         .artwork(ArtworkConfig::new().cache_size_mb(ARTWORK_CACHE_MB))
@@ -68,7 +72,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let handle = integration.handle();
     // App names and icons from the internet, for the TVs with that option (the change
     // app-metadata, design D6). It contacts nothing until such a TV asks.
-    let data_dir = ucr_integration::config::data_dir();
     let lookups = Service::start(Settings::google(data_dir.clone()), handle.artwork());
     let hooks = hooks
         .with_artwork(handle.artwork())

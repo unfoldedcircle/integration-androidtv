@@ -656,3 +656,32 @@ waits for it.
   directories of configured TVs without a member too removes such a leftover at the next start.
 - **The artwork scope of a removed TV is not cleared yet** (D10). It holds the banners, which come
   with phase 7 (D6, #193); until then the removal job unpairs and deletes the kept list only.
+
+**Decided while implementing phase 6, within the design:**
+
+- **"A SHIELD" is the TV's manufacturer after the reading** (D7 step 1, D8). The setup asks after
+  the reading of the Android TV pairing: the manufacturer the reading reported, or the stored one
+  of a configured TV when the reading failed. The menu action asks the stored manufacturer. Both
+  compare `NVIDIA` without regard to case.
+- **The SHIELD's service is reached through the setup's network seam** (D7 step 3):
+  `PairingNetwork::connect_shield`, so that the tests route it to the simulated SHIELD as they do
+  the TVs. A TV of another manufacturer never reaches it.
+- **A code the SHIELD no longer shows** (D7 step 4): `send_code` answered "invalid request" means
+  the code ended while the user typed it; the page asks for the new code with the reason the
+  SHIELD reported for the end (expired or replaced), else as for a wrong code. The receiver of the
+  SHIELD's events is subscribed again before each new code, so that the end of an earlier code is
+  not taken for the end of the new one. The connection ending while the code page waits shows the
+  page after a failure at once.
+- **A configured SHIELD in a first setup or a reset** (D7): leaving the apps out on the offer page,
+  or continuing after a failure, stores the TV without the SHIELD pairing, as for a new TV; the
+  registry then asks the SHIELD to forget the earlier pairing (D10). The menu action instead ends
+  without a change after a failure (D8).
+- **The reading in the setup takes the list only** (D7 step 5): the banners come with the change's
+  last pull request, which waits for unfoldedcircle/integration-rust-sdk#193.
+- **The log level "debug for this driver only"** includes the target `shield_remote`, as it
+  includes the Android TV and Google Cast clients.
+- **The log of the WebSocket library** (D12): at trace level for all targets, `tungstenite` writes
+  every raw frame of the Remote's connection, also the values a user enters in the setup, a code
+  among them; the SDK's own message trace leaves them out. This is the transport's log, not the
+  driver's, and applies to the Android TV code as well; the log test of task 6.6 checks every other
+  line. Raised as an open point for the SDK in the implementing pull request.
