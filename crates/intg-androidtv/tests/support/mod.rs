@@ -10,6 +10,7 @@
 pub mod devices;
 pub mod http;
 pub mod setup;
+pub mod shield;
 
 use std::collections::BTreeMap;
 use std::fs;

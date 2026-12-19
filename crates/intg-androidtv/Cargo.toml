@@ -17,6 +17,7 @@ reqwest = { workspace = true, features = ["rustls-no-provider"] }
 rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
 serde = { workspace = true, features = ["std", "derive"] }
 serde_json = { workspace = true }
+shield-remote = { workspace = true }
 time = { workspace = true, features = ["formatting", "parsing"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 tracing = { workspace = true }

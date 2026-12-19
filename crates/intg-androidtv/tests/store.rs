@@ -494,3 +494,60 @@ async fn a_first_start_waits_for_a_setup() {
     assert!(store.all().is_empty());
     assert_eq!(dir.snapshot(), BTreeMap::new());
 }
+
+// The driver's own file across versions (task 1.5 of the change shield-apps).
+
+/// `tests/fixtures/own/devices.json`: a TV as the driver stored it before the SHIELD's apps
+/// (every member of that version, no `shield`, no `store_fallback`), and a SHIELD paired for its
+/// apps with the mark and the option for the Play Store off. Invented like the Python fixtures:
+/// addresses of `192.0.2.0/24`, each identity a fresh 2048-bit RSA key with a self-signed
+/// certificate of the subject `CN=fixture` (`openssl req -x509 -newkey rsa:2048 -nodes -days
+/// 3650 -subj "/CN=fixture"`), the key as OpenSSL 3 writes it (PKCS#8).
+fn own_fixture() -> String {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/own/devices.json");
+    fs::read_to_string(path).expect("the fixture")
+}
+
+/// Spec `device-configuration` "Upgrade" and "Restore": both records are read with every value,
+/// and written back unchanged by a change that does not touch them.
+#[tokio::test]
+async fn an_older_record_and_a_shield_record_round_trip_unchanged() {
+    let fixture = own_fixture();
+    let expected: Value = serde_json::from_str(&fixture).expect("JSON");
+    let dir = TestDir::new();
+    dir.write(FILE_NAME, &fixture);
+    let (store, opened) = TvStore::open(dir.path()).await.expect("opened");
+    assert_eq!(opened, Opened::Own { tvs: 2 });
+
+    let older = store.get("0A1B2C3D4E01").expect("the older TV");
+    assert_eq!(older.shield(), None);
+    assert!(older.options().store_fallback);
+    older
+        .identity()
+        .expect("an identity")
+        .load()
+        .expect("loads");
+    let shield = store.get("0A1B2C3D4E02").expect("the SHIELD");
+    let pairing = shield.shield().expect("the SHIELD pairing");
+    assert!(pairing.needs_pairing());
+    assert_eq!(pairing.client_id(), "0f1e2d3c4b5a6978");
+    pairing.load().expect("the SHIELD identity loads");
+    assert!(!shield.options().store_fallback);
+    assert_eq!(stored(&store), expected.as_array().expect("a list").clone());
+
+    // A change of another member writes both records back as they were.
+    store
+        .set_address("0A1B2C3D4E01", "192.0.2.99")
+        .await
+        .expect("stored");
+    store
+        .set_address("0A1B2C3D4E01", "192.0.2.21")
+        .await
+        .expect("stored");
+    let written: Value = serde_json::from_str(&dir.read(FILE_NAME)).expect("JSON");
+    assert_eq!(written, expected);
+    // And a restart reads them the same.
+    let (again, _) = TvStore::open(dir.path()).await.expect("opened");
+    assert_eq!(again.all(), store.all());
+}

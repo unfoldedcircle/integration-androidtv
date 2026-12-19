@@ -1,7 +1,8 @@
 //! The one seam between the device task and the network (design D1 of the change
 //! device-connection): connecting to the remote service of a TV, reading the identifier in the
-//! certificate of the device at an address, searching the network for Android TVs, and the
-//! connector of Google Cast (design D1 of the change cast-media-info).
+//! certificate of the device at an address, searching the network for Android TVs, the
+//! connector of Google Cast (design D1 of the change cast-media-info), and the connector of the
+//! app service of an NVIDIA SHIELD (design D2 of the change shield-apps).
 //!
 //! The task uses only the [`Network`] trait, so its tests run against a scripted network in
 //! memory with paused time. [`TvNetwork`] is the production implementation on the protocol crate
@@ -26,6 +27,7 @@ use tracing::debug;
 use ucr_integration::discovery::{Discovery, MdnsQuery};
 
 use super::machine::TvInfo;
+use crate::setup::client_name;
 
 /// How long the certificate at an address may take to be read: TCP and the TLS handshake on the
 /// pairing port.
@@ -94,6 +96,66 @@ pub trait TvSession: Send + Sync + 'static {
     fn closed(&self) -> impl Future<Output = Error> + Send;
 }
 
+/// The connector of the app service of an NVIDIA SHIELD (design D2 of the change shield-apps).
+/// The task clones it into each attempt, so that the attempt owns what it needs.
+pub trait ShieldConnector: Clone + Send + Sync + 'static {
+    /// Connects to the SHIELD's service at `address` with the `identity` the SHIELD issued, and
+    /// returns once the greeting was answered, within the crate's connect limit.
+    fn connect(
+        &self,
+        address: String,
+        identity: Arc<shield_remote::Identity>,
+    ) -> impl Future<Output = Result<shield_remote::Client, shield_remote::Error>> + Send + 'static;
+}
+
+/// The SHIELD's service on its port, greeted with the client name of the Remote.
+#[derive(Debug, Clone)]
+pub struct ShieldTcp {
+    port: u16,
+    client_name: String,
+}
+
+impl Default for ShieldTcp {
+    /// The port of a real SHIELD ([`shield_remote::PORT`]) and the client name
+    /// [`client_name::FALLBACK`].
+    fn default() -> Self {
+        Self {
+            port: shield_remote::PORT,
+            client_name: client_name::FALLBACK.to_owned(),
+        }
+    }
+}
+
+impl ShieldConnector for ShieldTcp {
+    fn connect(
+        &self,
+        address: String,
+        identity: Arc<shield_remote::Identity>,
+    ) -> impl Future<Output = Result<shield_remote::Client, shield_remote::Error>> + Send + 'static
+    {
+        let port = self.port;
+        let options = shield_remote::Options::new(self.client_name.clone())
+            .with_identity((*identity).clone());
+        async move { shield_remote::Client::connect(&address, port, options).await }
+    }
+}
+
+/// A connector that reaches no SHIELD: every attempt fails at once as "connection failed". For
+/// the networks of tests that have no SHIELD.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoShield;
+
+impl ShieldConnector for NoShield {
+    fn connect(
+        &self,
+        _: String,
+        _: Arc<shield_remote::Identity>,
+    ) -> impl Future<Output = Result<shield_remote::Client, shield_remote::Error>> + Send + 'static
+    {
+        std::future::ready(Err(shield_remote::Error::ConnectionClosed))
+    }
+}
+
 /// All I/O of the device task towards TVs. Each call returns a future that owns what it needs,
 /// so that the task can keep it in a slot and drop it to abort it.
 pub trait Network: Send + Sync + 'static {
@@ -104,6 +166,8 @@ pub trait Network: Send + Sync + 'static {
     /// The connector of Google Cast (design D1 of the change cast-media-info). The task clones it
     /// into each attempt, so that the attempt owns what it needs.
     type Cast: CastConnector + Clone;
+    /// The connector of the SHIELD's app service (design D2 of the change shield-apps).
+    type Shield: ShieldConnector;
 
     /// Connects to the remote service at `address` with the `identity` and returns once the
     /// TV is ready for commands.
@@ -129,6 +193,9 @@ pub trait Network: Send + Sync + 'static {
 
     /// The connector of Google Cast.
     fn cast(&self) -> &Self::Cast;
+
+    /// The connector of the SHIELD's app service.
+    fn shield(&self) -> &Self::Shield;
 }
 
 impl TvRequests for Requests {
@@ -168,21 +235,23 @@ impl TvSession for Session {
     }
 }
 
-/// The network of the driver: the protocol crate towards the TVs, the SDK's discovery, and the
-/// Google Cast client.
+/// The network of the driver: the protocol crate towards the TVs, the SDK's discovery, the
+/// Google Cast client, and the SHIELD's protocol crate.
 #[derive(Debug, Clone)]
 pub struct TvNetwork {
     discovery: Discovery,
     remote_port: u16,
     pairing_port: u16,
     cast: TlsConnector,
+    shield: ShieldTcp,
 }
 
 impl TvNetwork {
     /// The network with the SDK's discovery and the ports of a real TV:
-    /// [`REMOTE_PORT`], [`PAIRING_PORT`], and [`google_cast::PORT`] for Google Cast, which it
+    /// [`REMOTE_PORT`], [`PAIRING_PORT`], [`google_cast::PORT`] for Google Cast, which it
     /// reaches with the protocol crate's TLS configuration without a client certificate (ADR
-    /// 0006, design D5 of the change cast-client).
+    /// 0006, design D5 of the change cast-client), and [`shield_remote::PORT`] for the SHIELD's
+    /// app service, greeted with the client name [`client_name::FALLBACK`].
     ///
     /// # Panics
     ///
@@ -196,6 +265,7 @@ impl TvNetwork {
             remote_port: REMOTE_PORT,
             pairing_port: PAIRING_PORT,
             cast: TlsConnector::new(Arc::new(tls)),
+            shield: ShieldTcp::default(),
         }
     }
 
@@ -213,15 +283,34 @@ impl TvNetwork {
         self.cast.port = port;
         self
     }
+
+    /// The same network with another port of the SHIELD's app service, for a simulated SHIELD.
+    #[must_use]
+    pub fn with_shield_port(mut self, port: u16) -> Self {
+        self.shield.port = port;
+        self
+    }
+
+    /// The same network greeting a SHIELD with this client name: the system's, as for a pairing.
+    #[must_use]
+    pub fn with_client_name(mut self, name: impl Into<String>) -> Self {
+        self.shield.client_name = name.into();
+        self
+    }
 }
 
 impl Network for TvNetwork {
     type Requests = Requests;
     type Session = Session;
     type Cast = TlsConnector;
+    type Shield = ShieldTcp;
 
     fn cast(&self) -> &TlsConnector {
         &self.cast
+    }
+
+    fn shield(&self) -> &ShieldTcp {
+        &self.shield
     }
 
     fn connect(

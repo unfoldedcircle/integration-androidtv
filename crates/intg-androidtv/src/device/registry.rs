@@ -7,13 +7,20 @@
 //! most [`RESTARTS`] times in [`RESTART_WINDOW`]; after that the TV is left unreachable until
 //! its record changes or the driver starts again. [`Devices::stop`] ends every task.
 //!
+//! When the SHIELD pairing of a TV disappears (the TV is removed, its SHIELD apps are turned off,
+//! or a restored backup lacks it), a job of its own asks the SHIELD to forget the pairing and
+//! deletes the TV's kept app list (design D10 of the change shield-apps); at the start, the kept
+//! lists of TVs without a SHIELD pairing are deleted.
+//!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::{AbortHandle, JoinError, JoinHandle, JoinSet};
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
@@ -21,10 +28,11 @@ use ucr_integration::config::DeviceChange;
 use ucr_integration::{DeviceConnection, DeviceHandle, IntegrationHandle};
 
 use super::commands::{self, CommandQueues};
-use super::network::Network;
+use super::network::{Network, ShieldConnector};
 use super::task::DeviceTask;
 use super::view::DeviceHooks;
-use crate::store::{Tv, TvStore};
+use crate::shield::keeper;
+use crate::store::{ShieldPairing, Tv, TvStore};
 
 /// How long the tasks may take to end, together, when the driver stops, and a task of a TV
 /// that is removed. What is left then is aborted.
@@ -35,6 +43,13 @@ pub const RESTARTS: usize = 3;
 
 /// The time in which [`RESTARTS`] count.
 pub const RESTART_WINDOW: Duration = Duration::from_secs(10 * 60);
+
+/// How long the SHIELD may take to be asked to forget a pairing that disappeared: connect, unpair
+/// and close (design D10 of the change shield-apps). The kept list is deleted then in any case.
+pub const UNPAIR_LIMIT: Duration = Duration::from_secs(5);
+
+/// How many SHIELD pairings are removed at the same time at most.
+pub const UNPAIR_JOBS: usize = 4;
 
 /// The registry of the device tasks. Started with [`Devices::start`], ended with
 /// [`Devices::stop`].
@@ -54,12 +69,28 @@ impl Devices {
         hooks: H,
         network: N,
     ) -> Self {
+        Self::start_with_data_dir(integration, store, hooks, network, None)
+    }
+
+    /// As [`start`](Self::start), with the driver's data directory, where the keepers of the
+    /// SHIELDs' lists keep them (design D4, D10 of the change shield-apps). Without one, nothing
+    /// is kept and nothing is deleted there.
+    #[must_use]
+    pub fn start_with_data_dir<H: DeviceHooks, N: Network + Clone>(
+        integration: IntegrationHandle,
+        store: TvStore,
+        hooks: H,
+        network: N,
+        data_dir: Option<PathBuf>,
+    ) -> Self {
         let (stop, stopped) = oneshot::channel();
         let registry = Registry {
             integration,
             store,
             hooks,
             network,
+            data_dir,
+            unpairs: Arc::new(Semaphore::new(UNPAIR_JOBS)),
             entries: HashMap::new(),
             tasks: JoinSet::new(),
             owners: HashMap::new(),
@@ -117,6 +148,9 @@ struct Registry<H: DeviceHooks, N: Network + Clone> {
     store: TvStore,
     hooks: H,
     network: N,
+    data_dir: Option<PathBuf>,
+    /// The jobs that remove a SHIELD pairing, at most [`UNPAIR_JOBS`] at a time.
+    unpairs: Arc<Semaphore>,
     entries: HashMap<String, Entry<H::Entities>>,
     tasks: JoinSet<()>,
     /// The TV of each task, and how to abort it.
@@ -125,6 +159,7 @@ struct Registry<H: DeviceHooks, N: Network + Clone> {
 
 impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
     async fn run(mut self, mut stopped: oneshot::Receiver<()>) {
+        remove_unpaired_lists(&self.store, self.data_dir.clone()).await;
         let mut changes = self.store.changes();
         let mut following = true;
         loop {
@@ -191,6 +226,10 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
             entry.restarts.clear();
             self.spawn_for(new.id());
         }
+        if old.shield().is_some() && new.shield().is_none() {
+            // The task stops the keeper of the list with the record.
+            self.forget_shield(old);
+        }
     }
 
     async fn removed(&mut self, tv: &Tv) {
@@ -213,7 +252,45 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
             debug!(tv = tv.id(), error = %failed, "the device cannot be removed");
         }
         self.hooks.removed(entities, &device, tv).await;
+        if tv.shield().is_some() {
+            self.forget_shield(tv);
+        }
         debug!(tv = tv.id(), "the TV is removed");
+    }
+
+    /// Asks the SHIELD of the TV to forget the pairing of its apps, within [`UNPAIR_LIMIT`], and
+    /// deletes the kept list whatever the result, in a job of its own (design D10 of the change
+    /// shield-apps).
+    fn forget_shield(&self, tv: &Tv) {
+        let id = tv.id().to_owned();
+        let pairing = tv.shield().cloned();
+        let address = tv.address().to_owned();
+        let connector = self.network.shield().clone();
+        let dir = self
+            .data_dir
+            .as_deref()
+            .and_then(|data_dir| keeper::dir_of(data_dir, &id));
+        let jobs = self.unpairs.clone();
+        tokio::spawn(async move {
+            // The semaphore is never closed.
+            let _job = jobs.acquire_owned().await;
+            if let Some(pairing) = pairing
+                && !address.is_empty()
+            {
+                let unpaired =
+                    tokio::time::timeout(UNPAIR_LIMIT, unpair(connector, address, pairing)).await;
+                match unpaired {
+                    Ok(Ok(())) => debug!(tv = id, "the SHIELD was asked to forget the pairing"),
+                    Ok(Err(failed)) => {
+                        debug!(tv = id, error = %failed, "the SHIELD pairing was not removed on the SHIELD");
+                    }
+                    Err(_) => debug!(tv = id, "the SHIELD did not take the removal in time"),
+                }
+            }
+            if let Some(dir) = dir {
+                remove_list(&id, dir).await;
+            }
+        });
     }
 
     /// Waits at most [`STOP_LIMIT`] for the task to end, handling the others that end meanwhile;
@@ -310,7 +387,8 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
             self.network.clone(),
             self.hooks.view(&entry.entities),
         )
-        .with_profiles(self.hooks.profiles());
+        .with_profiles(self.hooks.profiles())
+        .with_data_dir(self.data_dir.clone());
         let handle = self.tasks.spawn(task.run());
         entry.task = Some(handle.id());
         self.owners
@@ -330,5 +408,50 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
             );
             self.tasks.shutdown().await;
         }
+    }
+}
+
+/// Deletes the kept lists of the TVs that have no SHIELD pairing (design D10 of the change
+/// shield-apps), also of one whose keeper wrote while its pairing was removed.
+async fn remove_unpaired_lists(store: &TvStore, data_dir: Option<PathBuf>) {
+    let Some(data_dir) = data_dir else {
+        return;
+    };
+    let keep: HashSet<String> = store
+        .all()
+        .iter()
+        .filter(|tv| tv.shield().is_some())
+        .map(|tv| tv.id().to_owned())
+        .collect();
+    let removed =
+        tokio::task::spawn_blocking(move || keeper::remove_others(&data_dir, &keep)).await;
+    if let Ok(removed @ 1..) = removed {
+        debug!(
+            removed,
+            "the kept app lists of TVs without a SHIELD pairing are deleted"
+        );
+    }
+}
+
+/// Connects to the SHIELD with the pairing, asks it to forget the pairing, and closes.
+async fn unpair<C: ShieldConnector>(
+    connector: C,
+    address: String,
+    pairing: ShieldPairing,
+) -> Result<(), shield_remote::Error> {
+    let identity = Arc::new(pairing.load()?);
+    let client = connector.connect(address, identity).await?;
+    let result = client.unpair().await;
+    client.close().await;
+    result
+}
+
+/// Deletes the kept list of the TV; what cannot be deleted is logged.
+async fn remove_list(tv: &str, dir: PathBuf) {
+    let removed = tokio::task::spawn_blocking(move || keeper::remove(&dir)).await;
+    match removed {
+        Ok(Ok(())) => {}
+        Ok(Err(failed)) => debug!(tv, error = %failed, "the kept app list cannot be deleted"),
+        Err(_) => debug!(tv, "the kept app list was not deleted"),
     }
 }

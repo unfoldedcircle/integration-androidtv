@@ -14,66 +14,66 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 1. The stored member (`src/store/`)
 
-- [ ] 1.1 `ShieldPairing { client_id, identity (PEM), fingerprint, needs_pairing }` and
+- [x] 1.1 `ShieldPairing { client_id, identity (PEM), fingerprint, needs_pairing }` and
   `Tv::shield` with getters and setters, stored as the member `shield` (design D9); `Debug`
   without key and certificate; unit tests: read and write, a record without the member, a member
   with a value out of range read as absent with a `warn`, `Debug` shows no secret
-- [ ] 1.2 `changed()` (`connection` for another member) and `merge` (the setup's member) (design
+- [x] 1.2 `changed()` (`connection` for another member) and `merge` (the setup's member) (design
   D9); unit tests for each case of `merge` with and without a member
-- [ ] 1.3 `Tv::attention` with `ShieldNotPaired` after the existing reasons, and `check_backup`
+- [x] 1.3 `Tv::attention` with `ShieldNotPaired` after the existing reasons, and `check_backup`
   that also loads the SHIELD identity (design D8, D9); unit tests, among them a backup whose
   SHIELD key does not load is refused without a value of it in the message
-- [ ] 1.4 The option `store_fallback` in `Options`, on by default and for a record without it,
+- [x] 1.4 The option `store_fallback` in `Options`, on by default and for a record without it,
   stored as `store_fallback` (design D8); unit tests: the default, a record without the member,
   off read and written
-- [ ] 1.5 A fixture `devices.json` with a SHIELD member; verify an older record and this one
+- [x] 1.5 A fixture `devices.json` with a SHIELD member; verify an older record and this one
   round-trip unchanged through `tests/store.rs`
 
 ## 2. The list (`src/shield/list.rs`, pure)
 
-- [ ] 2.1 `ShieldApps` from the crate's `AppList`: `enabled` and `tv_app`, names trimmed and cut
+- [x] 2.1 `ShieldApps` from the crate's `AppList`: `enabled` and `tv_app`, names trimmed and cut
   at 100 characters, an empty name as the package, the order by lower-case name then package, the
   suffix for equal names (design D3); unit tests for each rule and for 1000 apps
-- [ ] 2.2 Lookups: by name ignoring case, by package, the name of a package, and the fallback of
+- [x] 2.2 Lookups: by name ignoring case, by package, the name of a package, and the fallback of
   design D5: the link from `apps.json` without `market://` and `https://play.google.com/`, else the
   package for the Play Store while `store_fallback` is on, else none; unit tests with the shipped
   `apps.json`: Netflix → `netflix://`, YouTube → `https://www.youtube.com`, Kodi and an unknown app
   → the package with the option on and none with it off
-- [ ] 2.3 `Pending`: reports applied 2 s after the last and at most 10 s after the first, removed
+- [x] 2.3 `Pending`: reports applied 2 s after the last and at most 10 s after the first, removed
   then added within that time kept in place as an update, time passed in (design D4); unit tests
   for each, including a removal that stays a removal
-- [ ] 2.4 Extend `tests/machine_has_no_io.rs` to `src/shield/list.rs`
+- [x] 2.4 Extend `tests/machine_has_no_io.rs` to `src/shield/list.rs`
 
 ## 3. The simulated SHIELD (`crates/fake-tv`)
 
-- [ ] 3.1 A launch result per package (started, no such app, no answer) and the reports of an
+- [x] 3.1 A launch result per package (started, no such app, no answer) and the reports of an
   update as removed then added; unit tests
 
 ## 4. The connection, the keeper and the removal (`src/device/`, `src/shield/keeper.rs`)
 
 Needs phases 1 to 3.
 
-- [ ] 4.1 The SHIELD part of the machine: states, events, effects, generations, wanted only with an
+- [x] 4.1 The SHIELD part of the machine: states, events, effects, generations, wanted only with an
   identity without the mark while the remote connection is up and the TV is used, the SDK's retry
   policy, `Stopped` and `Store(ShieldNeedsPairing(true))` on "not paired", never a `Link` (design
   D2); unit and property tests: never connected without the remote connection, at most one
   attempt, no `Link` from SHIELD events, late events dropped, out of `Stopped` only with a new
   identity
-- [ ] 4.2 `Route::ShieldOrLink` and the rejections "service unavailable" (design D5); unit tests
+- [x] 4.2 `Route::ShieldOrLink` and the rejections "service unavailable" (design D5); unit tests
   for each state of the SHIELD and remote parts
-- [ ] 4.3 The SHIELD connector on the network seam (`network.rs`) and its execution in the task:
+- [x] 4.3 The SHIELD connector on the network seam (`network.rs`) and its execution in the task:
   open, stop, the list request at each connection, the reports forwarded to the keeper, the launch
   with `SHIELD_COMMAND_LIMIT` = 5 s and the answers ok, not found (and a list read), timeout, and
   no fallback after a sent launch (design D2, D5); tests of the task with the scripted network and
   with the simulated SHIELD
-- [ ] 4.4 The keeper: `apps.json` read and written atomically with its bounds, the published
+- [x] 4.4 The keeper: `apps.json` read and written atomically with its bounds, the published
   `watch<Arc<ShieldApps>>`, the input of 16 (design D4); tests against the simulated SHIELD: a
   list, reports with the quiet time, a damaged `apps.json`, a restart with the kept list
-- [ ] 4.5 The registry: unpair within 5 s and the deletion of `<data dir>/shield/<tv id>/` when a
+- [x] 4.5 The registry: unpair within 5 s and the deletion of `<data dir>/shield/<tv id>/` when a
   SHIELD member disappears (removal, turned off, restore), at most 4 jobs; the deletion of the
   directories of TVs not configured at the start (design D10); tests with the simulated SHIELD
   (it records the unpair) and with a SHIELD that does not answer
-- [ ] 4.6 The log: `info`, `debug` and `warn` lines of design D12; a test captures a connection,
+- [x] 4.6 The log: `info`, `debug` and `warn` lines of design D12; a test captures a connection,
   a list and a launch at trace level and finds no key, certificate, client identifier or banner
   address
 

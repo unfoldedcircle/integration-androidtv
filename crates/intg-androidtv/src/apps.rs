@@ -211,6 +211,17 @@ impl Apps {
         self.sources.iter().map(|(name, _)| name.clone()).collect()
     }
 
+    /// The link of the source with this name, ignoring case; `None` for a name the table does
+    /// not have (design D5 of the change shield-apps).
+    #[must_use]
+    pub fn source_link(&self, name: &str) -> Option<&str> {
+        let wanted = name.to_lowercase();
+        self.sources
+            .iter()
+            .find(|(source, _)| source.to_lowercase() == wanted)
+            .map(|(_, link)| link.as_str())
+    }
+
     /// What a selected source becomes (`app-launching` "A selected source is resolved in a
     /// fixed order"): the link of a source of that name, ignoring case; else the key of an input
     /// of that name, ignoring case; else the source unchanged, a link or a package name.

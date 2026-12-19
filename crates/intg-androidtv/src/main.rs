@@ -53,6 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = &client_name {
         warn!(%error, "no TV can be paired until the client name is set");
     }
+    let shield_client_name = client_name.as_ref().ok().cloned();
     let tv_setup = TvSetup::new(
         SetupNetwork::new(),
         texts::catalog()?,
@@ -68,12 +69,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // App names and icons from the internet, for the TVs with that option (the change
     // app-metadata, design D6). It contacts nothing until such a TV asks.
     let data_dir = ucr_integration::config::data_dir();
-    let lookups = Service::start(Settings::google(data_dir), handle.artwork());
+    let lookups = Service::start(Settings::google(data_dir.clone()), handle.artwork());
     let hooks = hooks
         .with_artwork(handle.artwork())
         .with_lookups(lookups.lookups());
-    let network = TvNetwork::new(handle.discovery());
-    let devices = Devices::start(handle, tvs, hooks, network);
+    // The SHIELD's app service is greeted with the client name of a pairing (design D2 of the
+    // change shield-apps).
+    let mut network = TvNetwork::new(handle.discovery());
+    if let Some(name) = shield_client_name {
+        network = network.with_client_name(name);
+    }
+    let devices = Devices::start_with_data_dir(handle, tvs, hooks, network, Some(data_dir));
     info!(version = VERSION, address = %integration.local_addr(), "Android TV driver started");
     let result = integration.run_until(signal).await;
     devices.stop().await;

@@ -1,5 +1,6 @@
 //! The simulated SHIELD's own rules (task 5.1 of the change shield-protocol), checked with a raw
-//! TLS client that writes the bytes it is told to.
+//! TLS client that writes the bytes it is told to; and what the driver's tests need of it (task
+//! 3.1 of the change shield-apps), checked with the crate's client.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -7,8 +8,9 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use fake_tv::shield::{Closed, ShieldConfig, SimulatedShield};
+use fake_tv::shield::{Closed, LaunchAnswer, ShieldConfig, SimulatedShield, app};
 use prost::Message;
+use shield_remote::LaunchResult;
 use shield_remote::core::framing::{Decoder, Frame, announcement};
 use shield_remote::core::message;
 use shield_remote::proto::shield::{AuthMessage, Envelope, PairingResult};
@@ -312,4 +314,124 @@ async fn shield_wait(
     tokio::time::timeout(TIMEOUT, shield.wait_for(condition))
         .await
         .expect("in time");
+}
+
+// What the driver's tests need (task 3.1 of the change shield-apps).
+
+/// A client of the crate, authorised with an identity the simulator issued without a code.
+async fn authorised(shield: &SimulatedShield, client_id: &str) -> shield_remote::Client {
+    let issued = shield.issue_for(client_id);
+    let identity = shield_remote::Identity::from_der(issued.private_key, issued.certificate)
+        .expect("an identity");
+    let options = shield_remote::Options::new("test").with_identity(identity);
+    tokio::time::timeout(
+        TIMEOUT,
+        shield_remote::Client::connect(shield.address(), shield.port(), options),
+    )
+    .await
+    .expect("in time")
+    .expect("connects with the identity")
+}
+
+#[tokio::test]
+async fn a_launch_is_answered_as_chosen_per_package() {
+    let shield = SimulatedShield::start(ShieldConfig::default()).await;
+    let client = authorised(&shield, "0123456789abcdef").await;
+    assert_eq!(shield.paired_clients(), ["0123456789abcdef"]);
+    shield.set_launch_answer("org.xbmc.kodi", LaunchAnswer::NoSuchApp);
+    shield.set_launch_answer("com.example.sideloaded", LaunchAnswer::Started);
+    shield.set_launch_answer("com.google.android.youtube.tv", LaunchAnswer::NoAnswer);
+    let launch = |package: &'static str| {
+        let requests = client.requests();
+        async move { tokio::time::timeout(Duration::from_millis(800), requests.launch(package)).await }
+    };
+    // The default: an app of the list is started, any other one is no such app.
+    assert_eq!(
+        launch("com.netflix.ninja")
+            .await
+            .expect("answered")
+            .expect("ok"),
+        LaunchResult::Started
+    );
+    assert_eq!(
+        launch("com.example.unknown")
+            .await
+            .expect("answered")
+            .expect("ok"),
+        LaunchResult::NoSuchApp
+    );
+    // The chosen answers.
+    assert_eq!(
+        launch("org.xbmc.kodi")
+            .await
+            .expect("answered")
+            .expect("ok"),
+        LaunchResult::NoSuchApp
+    );
+    assert_eq!(
+        launch("com.example.sideloaded")
+            .await
+            .expect("answered")
+            .expect("ok"),
+        LaunchResult::Started
+    );
+    assert!(
+        launch("com.google.android.youtube.tv").await.is_err(),
+        "no answer"
+    );
+    let record = shield.record();
+    assert_eq!(
+        record.launches,
+        [
+            "com.netflix.ninja",
+            "com.example.unknown",
+            "org.xbmc.kodi",
+            "com.example.sideloaded",
+            "com.google.android.youtube.tv"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_apps_can_change_and_an_update_is_reported_as_removed_then_added() {
+    let shield = SimulatedShield::start(ShieldConfig::default()).await;
+    let client = authorised(&shield, "0123456789abcdef").await;
+    let mut events = client.events();
+    let plex = app("com.plexapp.android", "Plex");
+    shield.set_apps(vec![plex.clone()]);
+    assert_eq!(shield.apps(), std::slice::from_ref(&plex));
+    let list = client.apps().await.expect("the list");
+    assert_eq!(list.apps.len(), 1);
+    assert_eq!(list.apps[0].package, "com.plexapp.android");
+    // The list's apps are the ones started now.
+    assert_eq!(
+        client.launch("com.plexapp.android").await.expect("ok"),
+        LaunchResult::Started
+    );
+    assert_eq!(
+        client.launch("com.netflix.ninja").await.expect("ok"),
+        LaunchResult::NoSuchApp
+    );
+
+    shield.report_app_replaced(plex.clone());
+    let mut seen = Vec::new();
+    while seen.len() < 2 {
+        let event = tokio::time::timeout(TIMEOUT, events.recv())
+            .await
+            .expect("in time")
+            .expect("an event");
+        match event {
+            shield_remote::Event::AppRemoved(_) | shield_remote::Event::AppAdded(_) => {
+                seen.push(event);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            shield_remote::Event::AppRemoved("com.plexapp.android".to_owned()),
+            shield_remote::Event::AppAdded(shield_remote::App::from(plex)),
+        ]
+    );
 }

@@ -4,17 +4,16 @@
 //! The task owns the [`Machine`] of the TV, the [`Sequencer`] of its commands and every resource
 //! of its I/O. It turns what happens into [`Event`]s, hands them to the machine with the current
 //! time, and executes the [`Effect`]s the machine returns, in order, before it takes the next
-//! input. Every command of an entity goes to the sequencer; every step the sequencer sends goes
-//! to the machine as a command. It decides nothing itself: connecting, the SDK's view and whether
-//! a step can be sent are the machine's; the order and timing of the steps are the sequencer's.
+//! input. It decides nothing itself: connecting, the SDK's view and whether a step can be sent
+//! are the machine's; the order and timing of the steps are the sequencer's.
 //!
-//! Its inputs: the stored TV, `wanted` and `woken`, the attempt, the reports, voice events and end
-//! of the session, the Google Cast attempt, snapshots and end (design D2 of the change
-//! cast-media-info), the lookups, the commands, the results of the steps, abandoned replies, the
-//! guard of the open voice session, and the deadlines. It ends when the registry closes the stored
-//! TV's channel or the SDK stops. It keeps the open voice session (design D5 of the change
-//! voice-assistant) and ends it when its [`VoiceLink`] is dropped, before another start and before
-//! a close on purpose.
+//! Its inputs: the stored TV, `wanted` and `woken`, the remote session, Google Cast (design D2 of
+//! the change cast-media-info) and the SHIELD's app service with what the [`Keeper`] of its list
+//! publishes (design D2, D4 of the change shield-apps), the lookups, the commands and their
+//! results, abandoned replies, the guard of the open voice session, and the deadlines. It ends
+//! when the registry closes the stored TV's channel or the SDK stops. It keeps the open voice
+//! session (design D5 of the change voice-assistant) and ends it when its [`VoiceLink`] is
+//! dropped, before another start and before a close on purpose.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -24,6 +23,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::hash::BuildHasher;
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::pin::{Pin, pin};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
@@ -47,13 +47,15 @@ use super::machine::{
     CommandId, Effect, Event, Fingerprint, Generation, Link, Machine, Notice, Present, Reason,
     Rejection, Report, Route, Store, Target,
 };
-use super::network::{Connection, Network, TvRequests, TvSession};
+use super::network::{Connection, Network, ShieldConnector, TvRequests, TvSession};
 use super::retry;
 use super::sequencer::{self, Payload, ReplyId, Sequencer, StepId};
 use super::view::TvView;
 use crate::entities::cast::{self, CastRequest};
 use crate::profiles::Profiles;
-use crate::store::{DeviceInfo, StoredIdentity, Tv, TvStore};
+use crate::shield::keeper::{self, Keeper};
+use crate::shield::list::{Report as AppReport, ShieldApps};
+use crate::store::{DeviceInfo, ShieldPairing, StoredIdentity, Tv, TvStore};
 
 /// How long a write into the stored TV may take. A write that fails or takes longer is logged;
 /// the machine keeps its value and the next change writes again.
@@ -67,6 +69,10 @@ pub const RELEASE_LIMIT: Duration = Duration::from_secs(1);
 /// the change cast-media-info): below the SDK's command limit of 10 s, so that a Remote gets this
 /// answer and not the SDK's.
 pub const CAST_COMMAND_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long the launch of a SHIELD app may take before it is answered "timeout" (design D5 of
+/// the change shield-apps): below the SDK's command limit of 10 s, as [`CAST_COMMAND_LIMIT`].
+pub const SHIELD_COMMAND_LIMIT: Duration = Duration::from_secs(5);
 
 /// The identities the task remembers, to tell the store which one an attempt used: the current
 /// one and the one before.
@@ -87,6 +93,7 @@ pub struct DeviceTask<N: Network, V: TvView> {
     commands: CommandReceiver,
     jitter: Box<dyn FnMut() -> f64 + Send>,
     profiles: Arc<Profiles>,
+    data_dir: Option<PathBuf>,
 }
 
 impl<N: Network, V: TvView> std::fmt::Debug for DeviceTask<N, V> {
@@ -121,7 +128,17 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             commands,
             jitter: Box::new(retry::jitter),
             profiles: Arc::new(Profiles::built_in()),
+            data_dir: None,
         }
+    }
+
+    /// The same task with the driver's data directory, where the keeper of a SHIELD's list keeps
+    /// it (design D4 of the change shield-apps); without one, the list is not kept across
+    /// restarts.
+    #[must_use]
+    pub fn with_data_dir(mut self, data_dir: Option<PathBuf>) -> Self {
+        self.data_dir = data_dir;
+        self
     }
 
     /// The same task with the device profiles, whose settle time each connection takes (design
@@ -157,10 +174,12 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             commands,
             jitter,
             profiles,
+            data_dir,
         } = self;
         let tv = target.borrow_and_update().clone();
         let mut identities = Identities::default();
         let first = identities.target(&tv);
+        let shield_dir = data_dir.as_deref().and_then(|dir| keeper::dir_of(dir, &id));
         let changed = device.wanted();
         let woken = device.wanted();
         Runner {
@@ -188,6 +207,9 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             voice: None,
             voice_links: HashMap::new(),
             voice_to_end: None,
+            shield_dir,
+            keeper: None,
+            other_shield_noticed: false,
         }
     }
 }
@@ -214,6 +236,21 @@ enum Input<R, S, C> {
     CastReport(Generation),
     /// The Google Cast session of this generation ended.
     CastEnded(Generation, google_cast::Error),
+    /// The SHIELD attempt of this generation returned.
+    ShieldAttempt(
+        Generation,
+        Result<shield_remote::Client, shield_remote::Error>,
+    ),
+    /// The SHIELD's connection of this generation reported something.
+    ShieldEvent(Generation, shield_remote::Event),
+    /// The SHIELD's connection of this generation lost reports: the list is read again.
+    ShieldLagged(Generation),
+    /// The SHIELD's connection of this generation ended.
+    ShieldEnded(Generation, shield_remote::Error),
+    /// The list request on the SHIELD's connection returned; a stop drops a request that runs.
+    ShieldList(Result<shield_remote::AppList, shield_remote::Error>),
+    /// The keeper published another list.
+    ShieldApps,
     /// An identification or the search returned.
     Found(Found),
     /// A command of an entity.
@@ -250,6 +287,23 @@ type Attempt<R, S> = Pin<Box<dyn Future<Output = Result<Connection<R, S>, Error>
 
 /// A boxed Google Cast attempt, dropped to abort it.
 type CastAttempt<C> = Pin<Box<dyn Future<Output = Result<C, google_cast::Error>> + Send>>;
+
+/// A boxed SHIELD attempt, dropped to abort it.
+type ShieldAttempt =
+    Pin<Box<dyn Future<Output = Result<shield_remote::Client, shield_remote::Error>> + Send>>;
+
+/// A boxed list request on the SHIELD's connection, dropped when the connection ends.
+type ShieldRead =
+    Pin<Box<dyn Future<Output = Result<shield_remote::AppList, shield_remote::Error>> + Send>>;
+
+/// The SHIELD's connection of a generation (design D2 of the change shield-apps).
+struct ShieldLive {
+    generation: Generation,
+    /// Dropping it ends the connection; a stop closes it gracefully.
+    client: shield_remote::Client,
+    /// Its reports; `None` once the sender is gone.
+    events: Option<broadcast::Receiver<shield_remote::Event>>,
+}
 
 /// The Google Cast session of a generation.
 struct CastLive<C> {
@@ -326,6 +380,11 @@ struct Io<R, S, C> {
     cast: Option<CastLive<C>>,
     /// Why the last Google Cast attempt or session ended, for the log.
     cast_end: Option<String>,
+    shield_attempt: Option<(Generation, ShieldAttempt)>,
+    shield: Option<ShieldLive>,
+    shield_read: Option<(Generation, ShieldRead)>,
+    /// Why the last SHIELD attempt or connection ended, for the log.
+    shield_end: Option<String>,
     lookups: JoinSet<Found>,
     looking: HashMap<tokio::task::Id, Spawned>,
     sending: JoinSet<Sent>,
@@ -340,6 +399,10 @@ impl<R, S, C> Default for Io<R, S, C> {
             cast_attempt: None,
             cast: None,
             cast_end: None,
+            shield_attempt: None,
+            shield: None,
+            shield_read: None,
+            shield_end: None,
             lookups: JoinSet::new(),
             looking: HashMap::new(),
             sending: JoinSet::new(),
@@ -383,6 +446,29 @@ impl<R, S, C: CastSession> Io<R, S, C> {
             // Dropping the session closes the connection; the commands on it end below.
             self.session = None;
         }
+        if self
+            .shield_attempt
+            .as_ref()
+            .is_some_and(|(current, _)| *current == generation)
+        {
+            self.shield_attempt = None;
+        }
+        if self
+            .shield_read
+            .as_ref()
+            .is_some_and(|(current, _)| *current == generation)
+        {
+            self.shield_read = None;
+        }
+        if self
+            .shield
+            .as_ref()
+            .is_some_and(|live| live.generation == generation)
+            && let Some(live) = self.shield.take()
+        {
+            // Closed gracefully in a task of its own; the crate bounds the close.
+            tokio::spawn(live.client.close());
+        }
         for spawned in self.looking.values().chain(self.sent.values()) {
             if spawned.generation == generation {
                 spawned.abort.abort();
@@ -400,6 +486,10 @@ struct Identities {
     loaded: Option<Arc<Identity>>,
     /// The identities by their fingerprint, the newest last.
     known: Vec<(Fingerprint, StoredIdentity)>,
+    /// The stored SHIELD pairing the target was made of (design D2 of the change shield-apps).
+    shield: Option<ShieldPairing>,
+    /// It loaded, for the SHIELD's connections.
+    shield_loaded: Option<Arc<shield_remote::Identity>>,
 }
 
 impl Identities {
@@ -431,6 +521,32 @@ impl Identities {
             (Some(stored), Some(_)) => Some(fingerprint(stored)),
             _ => None,
         };
+        let same_shield = match (tv.shield(), &self.shield) {
+            (Some(new), Some(old)) => new.same_pairing(old),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_shield {
+            self.shield_loaded = None;
+            if let Some(pairing) = tv.shield() {
+                match pairing.load() {
+                    Ok(identity) => self.shield_loaded = Some(Arc::new(identity)),
+                    // The error names the part that failed and never quotes the PEM text.
+                    Err(failed) => error!(
+                        tv = tv.id(),
+                        error = %failed,
+                        "the stored SHIELD pairing of the TV cannot be used: its apps have to be \
+                         paired again"
+                    ),
+                }
+            }
+        }
+        // The mark is the record's; the pairing is the same.
+        self.shield = tv.shield().cloned();
+        let shield = match (&self.shield, &self.shield_loaded) {
+            (Some(pairing), Some(_)) => Some(shield_fingerprint(pairing)),
+            _ => None,
+        };
         Target {
             address: tv.address().to_owned(),
             identifier: tv.id().to_owned(),
@@ -442,7 +558,16 @@ impl Identities {
             manufacturer_known: !tv.manufacturer().is_empty(),
             voice: tv.options().voice,
             push_to_talk: tv.supports_push_to_talk(),
+            shield,
+            shield_needs_pairing: tv.shield().is_some_and(ShieldPairing::needs_pairing),
         }
+    }
+
+    /// The stored SHIELD pairing with this fingerprint, if it is the current one.
+    fn find_shield(&self, fingerprint: Fingerprint) -> Option<&ShieldPairing> {
+        self.shield
+            .as_ref()
+            .filter(|pairing| shield_fingerprint(pairing) == fingerprint)
     }
 
     /// The stored identity with this fingerprint, if it is one of the last ones.
@@ -460,6 +585,15 @@ fn fingerprint(identity: &StoredIdentity) -> Fingerprint {
     static KEYS: OnceLock<RandomState> = OnceLock::new();
     // Serialising two strings does not fail; the bytes are only hashed.
     let bytes = serde_json::to_vec(identity).unwrap_or_default();
+    Fingerprint(KEYS.get_or_init(RandomState::new).hash_one(bytes))
+}
+
+/// A hash of the SHIELD pairing without its mark, as [`fingerprint`].
+fn shield_fingerprint(pairing: &ShieldPairing) -> Fingerprint {
+    static KEYS: OnceLock<RandomState> = OnceLock::new();
+    let mut unmarked = pairing.clone();
+    unmarked.set_needs_pairing(false);
+    let bytes = serde_json::to_vec(&unmarked).unwrap_or_default();
     Fingerprint(KEYS.get_or_init(RandomState::new).hash_one(bytes))
 }
 
@@ -500,6 +634,12 @@ struct Runner<N: Network, V: TvView> {
     /// A voice session whose link was dropped without being finished: ended before anything
     /// else.
     voice_to_end: Option<(Generation, i32)>,
+    /// Where the keeper keeps the SHIELD's list; `None` without a data directory.
+    shield_dir: Option<PathBuf>,
+    /// The keeper of the SHIELD's list and what it publishes, while the TV has a SHIELD pairing.
+    keeper: Option<(Keeper, watch::Receiver<Arc<ShieldApps>>)>,
+    /// Whether another certificate of the SHIELD than the paired one was logged in this run.
+    other_shield_noticed: bool,
 }
 
 /// The SDK cannot be told the connection anymore: the driver stops.
@@ -507,6 +647,16 @@ struct SdkStopped;
 
 impl<N: Network, V: TvView> Runner<N, V> {
     async fn run(&mut self) {
+        let has_shield = self.target.borrow().shield().is_some();
+        self.follow_keeper(has_shield).await;
+        self.run_machine().await;
+        // A write of the keeper ends before the registry may delete its directory.
+        if let Some((keeper, _)) = self.keeper.take() {
+            keeper.stop().await;
+        }
+    }
+
+    async fn run_machine(&mut self) {
         if self.changed.get() {
             let event = Event::Use {
                 wanted: true,
@@ -518,10 +668,31 @@ impl<N: Network, V: TvView> Runner<N, V> {
         }
         while !self.machine.has_ended() {
             let input = self.next().await;
-            let event = self.event(input);
+            let event = self.event(input).await;
             if self.on_events(event).await.is_err() {
                 return;
             }
+        }
+    }
+
+    /// Starts the keeper of the SHIELD's list when the TV has a SHIELD pairing, and stops it when
+    /// it has none anymore: the view then shows no SHIELD list.
+    async fn follow_keeper(&mut self, has_shield: bool) {
+        match (&self.keeper, has_shield) {
+            (None, true) => {
+                let keeper = Keeper::start(self.id.clone(), self.shield_dir.clone());
+                let mut apps = keeper.apps();
+                // What it publishes first is passed on as a change.
+                apps.mark_changed();
+                self.keeper = Some((keeper, apps));
+            }
+            (Some(_), false) => {
+                if let Some((keeper, _)) = self.keeper.take() {
+                    keeper.stop().await;
+                }
+                self.view.shield_apps(&Arc::new(ShieldApps::default()));
+            }
+            _ => {}
         }
     }
 
@@ -587,6 +758,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
             woken,
             io,
             voice,
+            keeper,
             ..
         } = self;
         let deadline = machine.deadline().map(Instant::from_std);
@@ -637,6 +809,31 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     Input::CastEnded(generation, reason)
                 }
             },
+            (generation, result) = attempt_shield(&mut io.shield_attempt) => {
+                io.shield_attempt = None;
+                Input::ShieldAttempt(generation, result)
+            },
+            heard = heard_shield(&mut io.shield) => match heard {
+                ShieldHeard::Event(generation, event) => Input::ShieldEvent(generation, event),
+                ShieldHeard::Lagged(generation) => Input::ShieldLagged(generation),
+                ShieldHeard::Ended(generation, reason) => {
+                    io.shield = None;
+                    io.shield_read = None;
+                    Input::ShieldEnded(generation, reason)
+                }
+            },
+            (_, result) = read_shield(&mut io.shield_read) => {
+                io.shield_read = None;
+                Input::ShieldList(result)
+            },
+            published = published(keeper) => match published {
+                Ok(()) => Input::ShieldApps,
+                // The keeper ended: what it published last stays.
+                Err(_) => {
+                    *keeper = None;
+                    Input::Nothing
+                }
+            },
             Some(joined) = io.lookups.join_next_with_id(), if !io.lookups.is_empty() => {
                 match joined {
                     Ok((task, found)) => {
@@ -682,10 +879,11 @@ impl<N: Network, V: TvView> Runner<N, V> {
     }
 
     /// The event of an input, after the I/O it needs.
-    fn event(&mut self, input: Input<N::Requests, N::Session, CastOf<N>>) -> Option<Event> {
+    async fn event(&mut self, input: Input<N::Requests, N::Session, CastOf<N>>) -> Option<Event> {
         match input {
             Input::Target => {
                 let tv = self.target.borrow_and_update().clone();
+                self.follow_keeper(tv.shield().is_some()).await;
                 let target = self.identities.target(&tv);
                 if target == self.last_target {
                     return None;
@@ -791,6 +989,56 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 self.io.cast_end = Some(reason.to_string());
                 Some(Event::CastEnded { generation })
             }
+            Input::ShieldAttempt(generation, Ok(client)) => {
+                self.shield_connected(generation, client);
+                Some(Event::ShieldConnected { generation })
+            }
+            Input::ShieldAttempt(generation, Err(failed)) => {
+                debug!(tv = %self.id, error = %failed, "the SHIELD attempt failed");
+                self.io.shield_end = Some(failed.to_string());
+                Some(Event::ShieldEnded {
+                    generation,
+                    kind: failed.kind(),
+                })
+            }
+            Input::ShieldEvent(generation, event) => {
+                self.shield_event(generation, &event);
+                None
+            }
+            Input::ShieldLagged(generation) => {
+                debug!(tv = %self.id, "reports of the SHIELD were lost: the list is read again");
+                self.read_shield_apps(generation);
+                None
+            }
+            Input::ShieldEnded(generation, reason) => {
+                debug!(tv = %self.id, reason = %reason, "the SHIELD's connection ended");
+                self.io.shield_end = Some(reason.to_string());
+                Some(Event::ShieldEnded {
+                    generation,
+                    kind: reason.kind(),
+                })
+            }
+            Input::ShieldList(Ok(list)) => {
+                if let Some((keeper, _)) = &self.keeper
+                    && !keeper.list(list)
+                {
+                    debug!(tv = %self.id, "the keeper is busy: the list is read at the next connection");
+                }
+                None
+            }
+            Input::ShieldList(Err(failed)) => {
+                // Without an answer the list stays as it was (design D4 of the change
+                // shield-apps).
+                debug!(tv = %self.id, error = %failed, "the app list of the SHIELD was not read");
+                None
+            }
+            Input::ShieldApps => {
+                if let Some((_, apps)) = &mut self.keeper {
+                    let apps = apps.borrow_and_update().clone();
+                    self.view.shield_apps(&apps);
+                }
+                None
+            }
             Input::Found(Found::Identified {
                 generation,
                 address,
@@ -830,6 +1078,12 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 None
             }
             Input::Sent(step, result) => {
+                if result == Err(CommandError::AppNotFound)
+                    && let Some(generation) = self.io.shield.as_ref().map(|live| live.generation)
+                {
+                    // The list is out of date (design D4 of the change shield-apps).
+                    self.read_shield_apps(generation);
+                }
                 self.step_sent(step, result);
                 None
             }
@@ -954,6 +1208,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     let answer = match rejection {
                         Rejection::NotConnected => CommandError::NotConnected,
                         Rejection::NeedsPairing => CommandError::NeedsPairing,
+                        Rejection::ShieldNotConnected => CommandError::ShieldNotConnected,
                     };
                     self.step_done(step, Err(answer));
                 }
@@ -970,9 +1225,85 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 });
                 self.io.cast_attempt = Some((generation, attempt));
             }
+            Effect::OpenShield {
+                generation,
+                address,
+            } => {
+                debug!(tv = %self.id, %generation, address, "connecting the SHIELD's app service");
+                let attempt: ShieldAttempt = match &self.identities.shield_loaded {
+                    Some(identity) => {
+                        Box::pin(self.network.shield().connect(address, identity.clone()))
+                    }
+                    // The machine opens none without a loaded identity.
+                    None => Box::pin(std::future::ready(Err(shield_remote::Error::NoIdentity))),
+                };
+                self.io.shield_attempt = Some((generation, attempt));
+            }
             Effect::Notice(notice) => self.notice(notice),
         }
         Ok(())
+    }
+
+    /// Keeps the SHIELD's connection of the generation and reads the list on it (design D4 of the
+    /// change shield-apps). A certificate of the SHIELD other than the paired one is logged once
+    /// per run and changes nothing else (design D9).
+    fn shield_connected(&mut self, generation: Generation, client: shield_remote::Client) {
+        let fingerprint = client.info().tls.fingerprint;
+        if let Some(pairing) = &self.identities.shield
+            && pairing.fingerprint() != fingerprint
+            && !self.other_shield_noticed
+        {
+            self.other_shield_noticed = true;
+            warn!(
+                tv = %self.id,
+                "the SHIELD presents another certificate than at its pairing"
+            );
+        }
+        let events = client.events();
+        self.io.shield = Some(ShieldLive {
+            generation,
+            client,
+            events: Some(events),
+        });
+        self.read_shield_apps(generation);
+    }
+
+    /// Asks the SHIELD's connection of the generation for the list, unless a request runs.
+    fn read_shield_apps(&mut self, generation: Generation) {
+        let Some(live) = self
+            .io
+            .shield
+            .as_ref()
+            .filter(|live| live.generation == generation)
+        else {
+            return;
+        };
+        if self.io.shield_read.is_some() {
+            return;
+        }
+        let requests = live.client.requests();
+        self.io.shield_read = Some((generation, Box::pin(async move { requests.apps().await })));
+    }
+
+    /// Hands a report of the SHIELD to the keeper. A report the keeper cannot take is dropped:
+    /// the list is read at the next connection (design D4 of the change shield-apps).
+    fn shield_event(&mut self, generation: Generation, event: &shield_remote::Event) {
+        if self
+            .io
+            .shield
+            .as_ref()
+            .is_none_or(|live| live.generation != generation)
+        {
+            return;
+        }
+        let Some(report) = AppReport::of(event) else {
+            return;
+        };
+        if let Some((keeper, _)) = &self.keeper
+            && !keeper.report(report)
+        {
+            debug!(tv = %self.id, "the keeper is busy: a report of the SHIELD is dropped");
+        }
     }
 
     /// Hands the result of a step to the sequencer; what it returns is done next.
@@ -1151,6 +1482,26 @@ impl<N: Network, V: TvView> Runner<N, V> {
             self.send_cast(generation, step, payload);
             return;
         }
+        if self
+            .io
+            .shield
+            .as_ref()
+            .is_some_and(|live| live.generation == generation)
+        {
+            self.send_shield(generation, step, payload);
+            return;
+        }
+        let command = match payload {
+            Payload::Check => None,
+            Payload::Command(command) => Some(command),
+        };
+        self.send_remote(generation, step, command);
+    }
+
+    /// Sends the step on the remote session of the generation; `None` is a check, which sends
+    /// nothing: the machine let it pass. The launch of a SHIELD app opens its fallback (design D5
+    /// of the change shield-apps).
+    fn send_remote(&mut self, generation: Generation, step: StepId, command: Option<Command>) {
         let Some(live) = self
             .io
             .session
@@ -1160,12 +1511,25 @@ impl<N: Network, V: TvView> Runner<N, V> {
             self.step_done(step, Err(CommandError::NotConnected));
             return;
         };
-        let command = match payload {
-            Payload::Check => {
-                self.step_done(step, Ok(()));
-                return;
+        let Some(command) = command else {
+            self.step_done(step, Ok(()));
+            return;
+        };
+        let command = match command {
+            Command::LaunchShield {
+                package,
+                fallback: Some(fallback),
+            } => {
+                let store = !fallback.contains(':');
+                debug!(
+                    tv = %self.id,
+                    package,
+                    play_store = store,
+                    "the SHIELD's app service is not connected: the app is opened by its fallback"
+                );
+                Command::LaunchApp(fallback)
             }
-            Payload::Command(command) => command,
+            command => command,
         };
         let requests = live.requests.clone();
         // Another start ends the open voice session first (design D5 of the change
@@ -1184,6 +1548,57 @@ impl<N: Network, V: TvView> Runner<N, V> {
             .io
             .sending
             .spawn(async move { (step, send(&requests, command, open).await) });
+        self.io.sent.insert(
+            abort.id(),
+            Spawned {
+                generation,
+                address: None,
+                step: Some(step),
+                abort,
+            },
+        );
+    }
+
+    /// Sends the launch of a SHIELD app on the SHIELD's connection of the generation, at most
+    /// [`SHIELD_COMMAND_LIMIT`] (design D5 of the change shield-apps). A connection that has
+    /// ended before the launch was sent opens the fallback on the remote session; once sent, a
+    /// launch has none.
+    fn send_shield(&mut self, generation: Generation, step: StepId, payload: Payload) {
+        let Some(live) = self.io.shield.as_ref() else {
+            self.step_done(step, Err(CommandError::NotConnected));
+            return;
+        };
+        let Payload::Command(Command::LaunchShield { package, fallback }) = payload else {
+            // The machine sends only SHIELD launches there; a check passes.
+            let result = match payload {
+                Payload::Check => Ok(()),
+                Payload::Command(_) => Err(CommandError::NotConnected),
+            };
+            self.step_done(step, result);
+            return;
+        };
+        if now_or_never(live.client.closed()).is_some() {
+            // Not sent: as when the SHIELD's service is down.
+            let remote = self.io.session.as_ref().map(|live| live.generation);
+            match (remote, fallback) {
+                (Some(remote), Some(fallback)) => {
+                    let command = Command::LaunchShield {
+                        package,
+                        fallback: Some(fallback),
+                    };
+                    self.send_remote(remote, step, Some(command));
+                }
+                _ => self.step_done(step, Err(CommandError::ShieldNotConnected)),
+            }
+            return;
+        }
+        let requests = live.client.requests();
+        let tv = self.id.clone();
+        let abort = self.io.sending.spawn(async move {
+            let result = launch_shield(&requests, &package).await;
+            debug!(tv, package, ?result, "SHIELD launch");
+            (step, result.map(|()| Done::Handed))
+        });
         self.io.sent.insert(
             abort.id(),
             Spawned {
@@ -1306,6 +1721,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
             Store::Address(_) => "the address",
             Store::DeviceInfo { .. } => "the manufacturer and the model",
             Store::PushToTalk(_) => "the push-to-talk support",
+            Store::ShieldNeedsPairing { .. } => "the mark of the SHIELD pairing",
         };
         let written = match store {
             Store::NeedsPairing { needs, identity } => {
@@ -1340,6 +1756,14 @@ impl<N: Network, V: TvView> Runner<N, V> {
             Store::PushToTalk(supports) => {
                 info!(tv = %id, supports, "the push-to-talk support of the TV changed");
                 let write = self.store.set_push_to_talk(id, supports);
+                tokio::time::timeout(STORE_LIMIT, write).await
+            }
+            Store::ShieldNeedsPairing { identity } => {
+                let Some(used) = self.identities.find_shield(identity) else {
+                    debug!(tv = %id, "the SHIELD pairing of the attempt is not stored anymore");
+                    return;
+                };
+                let write = self.store.mark_shield_needs_pairing(id, used);
                 tokio::time::timeout(STORE_LIMIT, write).await
             }
         };
@@ -1419,6 +1843,32 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 let reason = self.io.cast_end.as_deref().unwrap_or("unknown");
                 info!(tv, reason, stable, "the Google Cast connection was lost");
             }
+            Notice::ShieldConnected => info!(tv, "the SHIELD's app service is connected"),
+            Notice::ShieldFailed { first, kind } => {
+                let reason = match kind {
+                    None => "the attempt took too long",
+                    Some(_) => self.io.shield_end.as_deref().unwrap_or("unknown"),
+                };
+                if first {
+                    info!(tv, reason, "the SHIELD's app service cannot be reached");
+                } else {
+                    debug!(tv, reason, "the SHIELD's app service cannot be reached");
+                }
+            }
+            Notice::ShieldLost { kind, stable } => {
+                let reason = self.io.shield_end.as_deref().unwrap_or("unknown");
+                info!(
+                    tv,
+                    ?kind,
+                    reason,
+                    stable,
+                    "the SHIELD's app service was lost"
+                );
+            }
+            Notice::ShieldNotPaired => info!(
+                tv,
+                "the SHIELD no longer knows the pairing of its apps: they have to be paired again"
+            ),
         }
     }
 }
@@ -1472,6 +1922,11 @@ async fn send<R: TvRequests>(
     let sent = match command {
         Command::Key { key, direction } => requests.key(key, direction).await,
         Command::LaunchApp(app) => requests.launch_app(app).await,
+        // The task sends the fallback as a link; without one, it is not sent here.
+        Command::LaunchShield { fallback, .. } => match fallback {
+            Some(fallback) => requests.launch_app(fallback).await,
+            None => return Err(CommandError::ShieldNotConnected),
+        },
         // The fallback of a volume command (design D3 of the change cast-media-info).
         Command::Volume { key, .. } => requests.key(key, Direction::Short).await,
         // The machine sends them on Google Cast only.
@@ -1488,6 +1943,29 @@ async fn send<R: TvRequests>(
             ErrorKind::Lost => CommandError::NotConnected,
             kind => CommandError::Failed(kind),
         })
+}
+
+/// Starts an app on the SHIELD, at most [`SHIELD_COMMAND_LIMIT`] (design D5 of the change
+/// shield-apps): "not found" for an app the SHIELD does not have, "timeout" without an answer,
+/// and "service unavailable" when the connection ended meanwhile, without a fallback: the SHIELD
+/// may have started the app.
+async fn launch_shield(
+    requests: &shield_remote::Requests,
+    package: &str,
+) -> Result<(), CommandError> {
+    let launched = tokio::time::timeout(SHIELD_COMMAND_LIMIT, requests.launch(package)).await;
+    match launched {
+        Ok(Ok(shield_remote::LaunchResult::Started)) => Ok(()),
+        Ok(Ok(shield_remote::LaunchResult::NoSuchApp)) => Err(CommandError::AppNotFound),
+        Ok(Ok(shield_remote::LaunchResult::Other(result))) => {
+            Err(CommandError::LaunchRefused(result))
+        }
+        Ok(Err(failed)) if failed.kind() == shield_remote::ErrorKind::NoAnswer => {
+            Err(CommandError::Timeout)
+        }
+        Ok(Err(_)) => Err(CommandError::ShieldNotConnected),
+        Err(_) => Err(CommandError::Timeout),
+    }
 }
 
 /// Sends a request on a Google Cast session, at most [`CAST_COMMAND_LIMIT`] (design D4 of the
@@ -1593,6 +2071,83 @@ async fn attempt_cast<C>(
     }
 }
 
+/// The result of the SHIELD attempt in the slot; waits forever without one.
+async fn attempt_shield(
+    slot: &mut Option<(Generation, ShieldAttempt)>,
+) -> (
+    Generation,
+    Result<shield_remote::Client, shield_remote::Error>,
+) {
+    match slot {
+        Some((generation, attempt)) => (*generation, attempt.await),
+        None => std::future::pending().await,
+    }
+}
+
+/// The answer to the list request in the slot; waits forever without one.
+async fn read_shield(
+    slot: &mut Option<(Generation, ShieldRead)>,
+) -> (
+    Generation,
+    Result<shield_remote::AppList, shield_remote::Error>,
+) {
+    match slot {
+        Some((generation, read)) => (*generation, read.await),
+        None => std::future::pending().await,
+    }
+}
+
+/// What the SHIELD's connection of a generation did.
+enum ShieldHeard {
+    Event(Generation, shield_remote::Event),
+    Lagged(Generation),
+    Ended(Generation, shield_remote::Error),
+}
+
+/// The next report or the end of the SHIELD's connection, reports first; waits forever without
+/// one. Cancel-safe.
+async fn heard_shield(slot: &mut Option<ShieldLive>) -> ShieldHeard {
+    let Some(live) = slot else {
+        return std::future::pending().await;
+    };
+    let generation = live.generation;
+    tokio::select! {
+        biased;
+        heard = shield_event(&mut live.events) => match heard {
+            Some(event) => ShieldHeard::Event(generation, event),
+            None => ShieldHeard::Lagged(generation),
+        },
+        reason = live.client.closed() => ShieldHeard::Ended(generation, reason),
+    }
+}
+
+/// The next event of the SHIELD's connection, `None` when some were lost; waits forever once
+/// its sender is gone.
+async fn shield_event(
+    events: &mut Option<broadcast::Receiver<shield_remote::Event>>,
+) -> Option<shield_remote::Event> {
+    loop {
+        let Some(receiver) = events else {
+            return std::future::pending().await;
+        };
+        match receiver.recv().await {
+            Ok(event) => return Some(event),
+            Err(broadcast::error::RecvError::Lagged(_)) => return None,
+            Err(broadcast::error::RecvError::Closed) => *events = None,
+        }
+    }
+}
+
+/// Waits until the keeper publishes another list; forever without a keeper.
+async fn published(
+    keeper: &mut Option<(Keeper, watch::Receiver<Arc<ShieldApps>>)>,
+) -> Result<(), watch::error::RecvError> {
+    match keeper {
+        Some((_, apps)) => apps.changed().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// The next snapshot or the end of the Google Cast session, snapshots first; waits forever
 /// without one.
 async fn heard_cast<C: CastSession>(slot: &mut Option<CastLive<C>>) -> Heard<google_cast::Error> {
@@ -1687,6 +2242,7 @@ mod tests {
     use super::*;
     use crate::device::commands::{self, DeviceCommands, Step};
     use crate::device::machine::{Route, TvInfo};
+    use crate::device::network::NoShield;
     use crate::store::testing::{TestDir, capture_async_log};
 
     const ID: &str = "0A1B2C3D4E5F";
@@ -1818,9 +2374,14 @@ mod tests {
         type Requests = StubRequests;
         type Session = StubSession;
         type Cast = StubCast;
+        type Shield = NoShield;
 
         fn cast(&self) -> &StubCast {
             &StubCast
+        }
+
+        fn shield(&self) -> &NoShield {
+            &NoShield
         }
 
         fn connect(
@@ -2007,9 +2568,10 @@ mod tests {
             Effect::Answer { .. } => 8,
             Effect::OpenCast { .. } => 9,
             Effect::Notice(_) => 10,
+            Effect::OpenShield { .. } => 11,
         }
     }
-    const VARIANTS: usize = 11;
+    const VARIANTS: usize = 12;
 
     /// The next command, past the reports of the session.
     async fn next_command(runner: &mut Runner<Stub, Recorded>) -> Queued {
@@ -2023,8 +2585,8 @@ mod tests {
     }
 
     /// The command the sequencer makes of a queued command of one step: its id and route.
-    fn step_of(runner: &mut Runner<Stub, Recorded>, queued: Queued) -> (CommandId, Route) {
-        assert!(runner.event(Input::Command(queued)).is_none());
+    async fn step_of(runner: &mut Runner<Stub, Recorded>, queued: Queued) -> (CommandId, Route) {
+        assert!(runner.event(Input::Command(queued)).await.is_none());
         let [Event::Command { id, route }] = runner.follow()[..] else {
             panic!("one step to send");
         };
@@ -2036,7 +2598,7 @@ mod tests {
         loop {
             match runner.next().await {
                 input @ Input::Sent(..) => {
-                    assert!(runner.event(input).is_none());
+                    assert!(runner.event(input).await.is_none());
                     assert!(runner.follow().is_empty(), "the answer only");
                     return;
                 }
@@ -2050,8 +2612,8 @@ mod tests {
     async fn every_effect_is_executed() {
         let identity = generated();
         let mut setup = setup(&identity).await;
-        let [first, second, third, fourth, fifth] = generations(&identity, 5)[..] else {
-            panic!("five generations");
+        let [first, second, third, fourth, fifth, sixth] = generations(&identity, 6)[..] else {
+            panic!("six generations");
         };
         let fingerprint = setup.runner.last_target.identity.expect("an identity");
         let runner = &mut setup.runner;
@@ -2084,7 +2646,12 @@ mod tests {
             panic!("the attempt");
         };
         assert_eq!(generation, second);
-        assert!(runner.event(Input::Attempt(generation, result)).is_some());
+        assert!(
+            runner
+                .event(Input::Attempt(generation, result))
+                .await
+                .is_some()
+        );
         assert!(runner.io.session.is_some());
 
         // An identification and a search, each with its result.
@@ -2182,7 +2749,7 @@ mod tests {
         });
         let runner = &mut setup.runner;
         let queued = next_command(runner).await;
-        let (id, route) = step_of(runner, queued);
+        let (id, route) = step_of(runner, queued).await;
         assert_eq!(route, Route::Remote);
         run(
             runner,
@@ -2196,7 +2763,7 @@ mod tests {
         assert_eq!(sent.await.expect("a result"), Ok(()));
         let answered = tokio::spawn(async move { commands.send(key).await });
         let queued = next_command(runner).await;
-        let (id, _) = step_of(runner, queued);
+        let (id, _) = step_of(runner, queued).await;
         run(
             runner,
             Effect::Answer {
@@ -2223,7 +2790,7 @@ mod tests {
         assert!(runner.io.cast_attempt.is_some());
         let connected = loop {
             match runner.next().await {
-                input @ Input::CastAttempt(..) => break runner.event(input),
+                input @ Input::CastAttempt(..) => break runner.event(input).await,
                 Input::Report(_) | Input::Nothing => {}
                 _ => panic!("the Google Cast attempt"),
             }
@@ -2236,6 +2803,32 @@ mod tests {
         let runner = &mut setup.runner;
         run(runner, Effect::Stop { generation: fifth }).await;
         assert!(runner.io.cast.is_none());
+
+        // The SHIELD: without a SHIELD identity the attempt fails at once, as "connection
+        // failed" of a network without a SHIELD would.
+        run(
+            runner,
+            Effect::OpenShield {
+                generation: sixth,
+                address: "192.0.2.1".to_owned(),
+            },
+        )
+        .await;
+        assert!(runner.io.shield_attempt.is_some());
+        let ended = loop {
+            match runner.next().await {
+                input @ Input::ShieldAttempt(..) => break runner.event(input).await,
+                Input::Report(_) | Input::Nothing => {}
+                _ => panic!("the SHIELD attempt"),
+            }
+        };
+        assert_eq!(
+            ended,
+            Some(Event::ShieldEnded {
+                generation: sixth,
+                kind: shield_remote::ErrorKind::RefusedLocally
+            })
+        );
 
         // A notice is a line.
         run(runner, Effect::Notice(Notice::Searching)).await;
@@ -2281,7 +2874,7 @@ mod tests {
         assert!(runner.on_event(used).await.is_ok());
         while runner.io.session.is_none() {
             let input = runner.next().await;
-            let event = runner.event(input);
+            let event = runner.event(input).await;
             assert!(runner.on_events(event).await.is_ok());
         }
         let mut executed = [false; 3];
@@ -2332,7 +2925,7 @@ mod tests {
         assert!(runner.on_event(used).await.is_ok());
         for _ in 0..2 {
             let input = runner.next().await;
-            if let Some(event) = runner.event(input) {
+            if let Some(event) = runner.event(input).await {
                 assert!(runner.on_event(event).await.is_ok());
             }
         }
@@ -2341,7 +2934,7 @@ mod tests {
         let runner = &mut setup.runner;
         for _ in 0..3 {
             let input = runner.next().await;
-            if let Some(event) = runner.event(input) {
+            if let Some(event) = runner.event(input).await {
                 assert!(runner.on_event(event).await.is_ok());
             }
         }

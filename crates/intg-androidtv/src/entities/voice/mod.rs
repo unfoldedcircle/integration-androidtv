@@ -273,7 +273,8 @@ fn start_error(tv: &str, failed: &CommandError) -> VoiceError {
         | CommandError::NeedsPairing
         | CommandError::Busy
         | CommandError::Stopped
-        | CommandError::VoiceNotGranted => VoiceError::service_unavailable(message),
+        | CommandError::VoiceNotGranted
+        | CommandError::ShieldNotConnected => VoiceError::service_unavailable(message),
         _ => VoiceError::unexpected(message),
     }
 }

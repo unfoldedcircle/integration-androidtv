@@ -1,6 +1,7 @@
 //! The pure parts of the driver do no I/O and read no clock (ADR 0003, design D1 and D2 of the
-//! change device-connection, design D1 of the changes media-player and app-metadata): a line of
-//! one of their files that uses Tokio or the SDK, or asks for the current time, fails this test.
+//! change device-connection, design D1 of the changes media-player, app-metadata and
+//! shield-apps): a line of one of their files that uses Tokio or the SDK, or asks for the current
+//! time, fails this test.
 //! The exceptions are imports of pure types of the SDK, each listed with its file as the exact
 //! line: the retry policy the machine applies (design D2 of the change sdk-update), and the names
 //! of the media player's features, commands and updates that the tables of the entities need
@@ -41,6 +42,7 @@ const FILES: &[(&str, &[&str])] = &[
     ),
     ("src/metadata/page.rs", &[]),
     ("src/metadata/policy.rs", &[]),
+    ("src/shield/list.rs", &[]),
     (
         "src/profiles.rs",
         &["use ucr_integration::entity::MediaPlayerFeature;"],

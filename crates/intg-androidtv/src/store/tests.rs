@@ -281,6 +281,76 @@ async fn an_unchanged_value_writes_nothing() {
     assert_eq!(modified(&dir), changed);
 }
 
+/// A SHIELD pairing with texts in place of the PEM; the store does not load it.
+fn shield_pairing(client_id: &str) -> ShieldPairing {
+    ShieldPairing::new(
+        client_id,
+        format!("certificate {client_id}"),
+        format!("key {client_id}"),
+        shield_remote::Fingerprint([1; 32]),
+    )
+}
+
+/// The mark of a SHIELD pairing is set only on the pairing that was used (design D2 of the
+/// change shield-apps), and once.
+#[tokio::test]
+async fn the_shield_mark_follows_only_the_pairing_that_was_used() {
+    let dir = TestDir::new();
+    let store = store_with_a_tv(&dir).await;
+    let (a, b) = (shield_pairing("a1"), shield_pairing("b2"));
+    let shield_marked = |store: &TvStore| {
+        store
+            .get("AABBCCDDEEFF")
+            .expect("a TV")
+            .shield()
+            .map(ShieldPairing::needs_pairing)
+    };
+    // A TV without a SHIELD pairing is not changed.
+    assert!(
+        !store
+            .mark_shield_needs_pairing("AABBCCDDEEFF", &a)
+            .await
+            .expect("ok")
+    );
+    assert_eq!(shield_marked(&store), None);
+
+    store
+        .devices()
+        .update("AABBCCDDEEFF", |tv| tv.set_shield(Some(a.clone())))
+        .await
+        .expect("stored");
+    // Another pairing than the stored one is not marked.
+    assert!(
+        !store
+            .mark_shield_needs_pairing("AABBCCDDEEFF", &b)
+            .await
+            .expect("ok")
+    );
+    assert_eq!(shield_marked(&store), Some(false));
+    assert!(
+        store
+            .mark_shield_needs_pairing("AABBCCDDEEFF", &a)
+            .await
+            .expect("ok")
+    );
+    assert_eq!(shield_marked(&store), Some(true));
+    // Twice is no change; an unknown TV neither.
+    assert!(
+        !store
+            .mark_shield_needs_pairing("AABBCCDDEEFF", &a)
+            .await
+            .expect("ok")
+    );
+    assert!(
+        !store
+            .mark_shield_needs_pairing("0A1B2C3D4E5F", &a)
+            .await
+            .expect("ok")
+    );
+    // The TV's own mark is not touched.
+    assert!(!store.get("AABBCCDDEEFF").expect("a TV").needs_pairing());
+}
+
 #[tokio::test]
 async fn the_mark_follows_only_the_identity_that_was_used() {
     let dir = TestDir::new();
