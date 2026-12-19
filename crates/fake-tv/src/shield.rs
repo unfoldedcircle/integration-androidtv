@@ -6,7 +6,8 @@
 //! write, or splits one, is therefore misread here as it would be on a SHIELD. It closes the
 //! connection where the SHIELD does, pairs with a code the test reads, issues identities,
 //! answers host information, the app list and launches, pushes app reports, echoes round-trip
-//! messages, and records what it received.
+//! messages, and records what it received. On request it serves the banners of its apps over
+//! HTTP, on a port of its own for each list and report ([`crate::banners`]).
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -40,6 +41,8 @@ use tokio::sync::{broadcast, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
+use crate::banners::{self, BANNER_IDLE, Banner};
+
 /// The services real SHIELDs offer: capability bits 1, 2, 4, 16, 64, 128, 512, 1024, 2048,
 /// 4096, 8192 and 65536.
 pub const SHIELD_SERVICES: i32 = 81_623;
@@ -55,6 +58,9 @@ const FRAMING: i32 = 128;
 const CODE_EXPIRY: i32 = 512;
 /// Capability bit: apps (service 1009).
 const APPS: i32 = 8192;
+
+/// The host of a banner address that is not the SHIELD's: nothing answers there.
+pub const OTHER_HOST: &str = "192.0.2.99";
 
 /// Service numbers.
 const SERVICE_HELLO: i32 = 1;
@@ -97,6 +103,10 @@ pub struct ShieldConfig {
     /// Whether it sends a message of the volume service (1008), which the client does not use,
     /// right after the access level of an authorised connection.
     pub volume_report: bool,
+    /// Whether it serves the banners of its apps: each list and report then names them on a
+    /// banner server of its own ([`crate::banners`]); otherwise an app keeps the banner address
+    /// it was given, and nothing serves it.
+    pub banners: bool,
 }
 
 impl Default for ShieldConfig {
@@ -120,6 +130,7 @@ impl Default for ShieldConfig {
             ],
             code_lifetime: Duration::from_secs(60),
             volume_report: false,
+            banners: false,
         }
     }
 }
@@ -212,6 +223,10 @@ pub struct ShieldRecord {
     pub unpairs: usize,
     /// Unpair requests on a connection without a client certificate.
     pub unpairs_without_certificate: usize,
+    /// The banner servers started, one per list and per report, by port.
+    pub banner_ports: Vec<u16>,
+    /// The paths requested from the banner servers (the package, without the `/`), in order.
+    pub banner_requests: Vec<String>,
 }
 
 /// A key and certificate as the SHIELD issues them at pairing.
@@ -289,6 +304,8 @@ struct State {
     apps: Vec<App>,
     /// The answer to a launch of a package, where a test chose one.
     launch_answers: HashMap<String, LaunchAnswer>,
+    /// The banner of a package, where a test chose one; [`Banner::default`] otherwise.
+    banners: HashMap<String, Banner>,
 }
 
 struct Shared {
@@ -436,6 +453,15 @@ impl SimulatedShield {
     #[must_use]
     pub fn apps(&self) -> Vec<App> {
         self.shared.state().apps.clone()
+    }
+
+    /// The banner of `package` from now on, in the lists and reports that follow and on the
+    /// servers that run.
+    pub fn set_banner(&self, package: &str, banner: Banner) {
+        self.shared
+            .state()
+            .banners
+            .insert(package.to_owned(), banner);
     }
 
     /// Issues an identity under `client_id` as a pairing does, without a code: a connection
@@ -1147,7 +1173,9 @@ impl Connection {
                 if apps.is_empty() {
                     return Vec::new();
                 }
-                let list = AppList { apps };
+                let list = AppList {
+                    apps: with_banners(&self.shared, apps),
+                };
                 self.apps_message(AppsCommand::List, list.encode_to_vec())
             }
             Ok(AppsCommand::Launch) => {
@@ -1189,6 +1217,11 @@ impl Connection {
                 self.pairing_result(status, message, None)
             }
             Push::App { command, app } if self.authorised && self.capabilities() & APPS != 0 => {
+                let app = if command == AppsCommand::AppRemoved {
+                    app
+                } else {
+                    with_banners(&self.shared, vec![app]).remove(0)
+                };
                 self.apps_message(command, app.encode_to_vec())
             }
             _ => Vec::new(),
@@ -1208,6 +1241,40 @@ impl Connection {
             Vec::new()
         }
     }
+}
+
+/// With [`ShieldConfig::banners`], the apps with the addresses of their banners on a banner server
+/// started for them, as the SHIELD starts one for each list and report; an app with
+/// [`Banner::OtherHost`] gets an address at [`OTHER_HOST`]. Otherwise the apps as they are.
+fn with_banners(shared: &Arc<Shared>, apps: Vec<App>) -> Vec<App> {
+    if !shared.config.banners {
+        return apps;
+    }
+    let answer: banners::Answer = {
+        let shared = Arc::clone(shared);
+        Arc::new(move |path: &str| {
+            shared
+                .record
+                .send_modify(|r| r.banner_requests.push(path.to_owned()));
+            let banner = shared.state().banners.get(path).copied();
+            banner.unwrap_or_default().body()
+        })
+    };
+    let port = banners::start(BANNER_IDLE, answer);
+    shared.record.send_modify(|r| r.banner_ports.push(port));
+    let state = shared.state();
+    apps.into_iter()
+        .map(|mut app| {
+            let banner = state.banners.get(&app.package).copied();
+            let host = if banner == Some(Banner::OtherHost) {
+                OTHER_HOST
+            } else {
+                "127.0.0.1"
+            };
+            app.banner_url = format!("http://{host}:{port}/{}", app.package);
+            app
+        })
+        .collect()
 }
 
 /// Sleeps until the deadline, or forever without one.
