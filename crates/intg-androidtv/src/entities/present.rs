@@ -5,9 +5,8 @@
 //! The name follows `app-launching`: on a SHIELD paired for its apps, the name of its source list
 //! (`shield-apps`); then the tables of the driver, then the name found on the internet, then the
 //! package. The picture follows one order for every state: the image of the played media (Google
-//! Cast, design D11 of the change cast-media-info), the app icon, the Android TV image of the
-//! driver; a SHIELD app has the same order until its banners come (design D6 of the change
-//! shield-apps).
+//! Cast, design D11 of the change cast-media-info), the kept banner of an app of a SHIELD's list
+//! (design D6 of the change shield-apps), the app icon, the Android TV image of the driver.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -25,6 +24,8 @@ pub const ANDROID_TV: &[u8] = include_bytes!("../../assets/androidtv.png");
 pub enum Picture {
     /// The image of the played media, at the address Google Cast reports.
     Media(String),
+    /// The kept banner of the app of a SHIELD's list with this package.
+    Banner(String),
     /// The icon of the app, at the address the store's page gave.
     Icon(String),
     /// The Android TV image of the driver.
@@ -40,15 +41,20 @@ pub struct Presented {
     pub title: Option<String>,
     /// The first picture of the order.
     pub picture: Picture,
-    /// The icon of the app that applies, the next picture after a media image; `None` for the
-    /// Android TV image.
+    /// The package of the app of a SHIELD's list with a kept banner, the next picture after a
+    /// media image; `None` without one.
+    pub banner: Option<String>,
+    /// The icon of the app that applies, the next picture after a media image or a banner;
+    /// `None` for the Android TV image.
     pub icon: Option<String>,
 }
 
 /// What the entity shows for `state`, with the TV's option `option` and what was found `known`.
 /// Nothing of `known` is used without the option, and only what was found for the app in the
 /// foreground now. An app of a SHIELD's source list is named as in that list, before the tables
-/// and what was found (`app-launching` "The foreground app is named in a fixed order").
+/// and what was found (`app-launching` "The foreground app is named in a fixed order"), and shows
+/// its kept banner before the icon, with and without the option (`shield-apps` "A SHIELD's
+/// banners are the image of its apps").
 #[must_use]
 pub fn present(state: &PlayerState, option: bool, known: &Known) -> Presented {
     let foreground = state.foreground.as_ref();
@@ -70,15 +76,21 @@ pub fn present(state: &PlayerState, option: bool, known: &Known) -> Presented {
         _ => state.title.clone(),
     };
     let icon = found.and_then(|found| found.icon.clone());
-    let picture = match (&state.image, &icon) {
-        (Some(image), _) => Picture::Media(image.clone()),
-        (None, Some(icon)) => Picture::Icon(icon.clone()),
-        (None, None) => Picture::AndroidTv,
+    let banner = foreground
+        .map(|app| app.package.as_str())
+        .filter(|package| state.shield_apps().has_banner(package))
+        .map(str::to_owned);
+    let picture = match (&state.image, &banner, &icon) {
+        (Some(image), _, _) => Picture::Media(image.clone()),
+        (None, Some(banner), _) => Picture::Banner(banner.clone()),
+        (None, None, Some(icon)) => Picture::Icon(icon.clone()),
+        (None, None, None) => Picture::AndroidTv,
     };
     Presented {
         source,
         title,
         picture,
+        banner,
         icon,
     }
 }
@@ -362,7 +374,7 @@ mod tests {
         assert_eq!(shown.title.as_deref(), Some("Video"));
     }
 
-    /// Task 5.4 of the change shield-apps: until the banners come, a SHIELD app shows the
+    /// Task 5.4 of the change shield-apps: without a kept banner, a SHIELD app shows the
     /// pictures of any app: the media image, then the icon with the option, then the Android TV
     /// image.
     #[test]
@@ -378,6 +390,42 @@ mod tests {
             Picture::Icon(ICON.to_owned())
         );
         assert_eq!(present(&plain, false, &known).picture, Picture::AndroidTv);
+    }
+
+    /// Task 7.4 of the change shield-apps; `shield-apps` "App with a banner", "Media image
+    /// first"; `app-metadata` "A SHIELD's banner first": a kept banner comes after the media
+    /// image and before the icon, with and without the option; only for the app in front.
+    #[test]
+    fn a_kept_banner_comes_after_the_media_image_and_before_the_icon() {
+        let with_banner = |state: PlayerState| {
+            let mut state = on_shield(state);
+            let listed = (**state.shield_apps()).clone();
+            let banners = [UNKNOWN.to_owned(), "com.example.gone".to_owned()];
+            let listed = listed.with_banners(&banners.into_iter().collect());
+            state.set_shield_apps(Arc::new(listed), &Apps::built_in());
+            state
+        };
+        let known = known(UNKNOWN, Lookup::Found);
+        let casting = with_banner(state(UNKNOWN, true));
+        let shown = present(&casting, true, &known);
+        assert_eq!(shown.picture, Picture::Media(MEDIA.to_owned()));
+        assert_eq!(shown.banner.as_deref(), Some(UNKNOWN));
+        assert_eq!(shown.icon.as_deref(), Some(ICON));
+        let plain = with_banner(state(UNKNOWN, false));
+        for option in [true, false] {
+            let shown = present(&plain, option, &known);
+            assert_eq!(
+                shown.picture,
+                Picture::Banner(UNKNOWN.to_owned()),
+                "{option}"
+            );
+            assert_eq!(shown.icon.is_some(), option);
+        }
+        // Another app of the list has no kept banner.
+        let plex = with_banner(state(PLEX, false));
+        let shown = present(&plex, false, &Known::new());
+        assert_eq!(shown.picture, Picture::AndroidTv);
+        assert_eq!(shown.banner, None);
     }
 
     #[test]

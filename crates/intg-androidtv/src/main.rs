@@ -21,6 +21,10 @@ use ucr_integration::{Integration, ShutdownSignal};
 /// the change app-metadata). `UC_ARTWORK_CACHE_SIZE_MB` overrides it.
 const ARTWORK_CACHE_MB: u32 = 16;
 
+/// The most the kept images may take, in MB: the banners of the SHIELDs' apps, which their
+/// SHIELD serves only for a while (design D6 of the change shield-apps). About 2 MB per SHIELD.
+const ARTWORK_KEPT_MB: u32 = 16;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let log = ucr_integration::logging::init();
@@ -69,7 +73,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // long (`entities::voice::CONNECT_LIMIT`).
     let integration = Integration::builder(metadata()?)
         .setup(flow(tv_setup, log))
-        .artwork(ArtworkConfig::new().cache_size_mb(ARTWORK_CACHE_MB))
+        .artwork(
+            ArtworkConfig::new()
+                .cache_size_mb(ARTWORK_CACHE_MB)
+                .kept_size_mb(ARTWORK_KEPT_MB),
+        )
         .bind()
         .await?;
     let handle = integration.handle();

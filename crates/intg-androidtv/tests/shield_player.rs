@@ -1,7 +1,8 @@
 //! The media player of an NVIDIA SHIELD paired for its apps (tasks 5.1 to 5.4 of the change
 //! shield-apps), with the SDK's test client `TestRemote`, a simulated TV and the simulated
 //! SHIELD over TLS: the source list from the SHIELD's apps, `select_source` through the SHIELD
-//! with its results and the fallbacks, the name of the app in front, and its picture.
+//! with its results and the fallbacks, the name of the app in front, and its picture; the banners
+//! of the SHIELD's apps from its banner server (phase 7).
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -13,6 +14,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use androidtv_remote::keycode::Direction;
+use fake_tv::banners::Banner;
 use fake_tv::shield::{LaunchAnswer, ShieldConfig, ShieldRecord, SimulatedShield, app};
 use fake_tv::{CastApp, CastMedia, CastMetadata, SimulatedCast, SimulatedTv, TvConfig};
 use intg_androidtv::apps::Apps;
@@ -79,8 +81,9 @@ impl Default for Start {
     }
 }
 
-/// A driver with the shipped profiles and app tables and a data directory, following a store
-/// with one simulated TV paired for the apps of the simulated SHIELD, and a Remote.
+/// A driver with the shipped profiles and app tables, a data directory and a directory of kept
+/// artwork, following a store with one simulated TV paired for the apps of the simulated SHIELD,
+/// and a Remote.
 struct Running {
     tv: SimulatedTv,
     shield: SimulatedShield,
@@ -90,8 +93,60 @@ struct Running {
     store: TvStore,
     remote: TestRemote,
     id: String,
-    _data: TestDir,
-    _dir: TestDir,
+    /// What the driver was started with, for a restart.
+    store_url: Option<String>,
+    data: TestDir,
+    artwork: TestDir,
+    dir: TestDir,
+}
+
+/// A [`Running`] whose driver was stopped.
+struct Halted {
+    tv: SimulatedTv,
+    shield: SimulatedShield,
+    store: TvStore,
+    id: String,
+    store_url: Option<String>,
+    data: TestDir,
+    artwork: TestDir,
+    dir: TestDir,
+}
+
+impl Halted {
+    /// The driver started again; the SHIELD's app service is reachable as `reachable` says.
+    async fn started(self, reachable: bool) -> Running {
+        let launched = launch(
+            &self.tv,
+            &self.shield,
+            &self.store,
+            reachable,
+            self.store_url.as_deref(),
+            [&self.data, &self.artwork, &self.dir],
+        )
+        .await;
+        Running {
+            tv: self.tv,
+            shield: self.shield,
+            driver: launched.driver,
+            devices: launched.devices,
+            service: launched.service,
+            store: self.store,
+            remote: launched.remote,
+            id: self.id,
+            store_url: self.store_url,
+            data: self.data,
+            artwork: self.artwork,
+            dir: self.dir,
+        }
+    }
+}
+
+/// What one start of the driver runs.
+struct Launched {
+    driver: Driver,
+    devices: Devices,
+    service: Option<Service>,
+    remote: TestRemote,
 }
 
 impl Running {
@@ -99,7 +154,12 @@ impl Running {
         // The artwork's downloads need the provider the driver installs in `main` (ADR 0006).
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let tv = SimulatedTv::start(start.tv).await;
-        let shield = SimulatedShield::start(start.shield).await;
+        // It serves the banners of its apps (phase 7).
+        let shield = SimulatedShield::start(ShieldConfig {
+            banners: true,
+            ..start.shield
+        })
+        .await;
         let mut record = Tv::new(tv.device_id());
         record.set_name("Living room");
         record.set_address(tv.address());
@@ -116,56 +176,68 @@ impl Running {
         let dir = TestDir::new();
         let (store, _) = TvStore::open(dir.path()).await.expect("a store");
         store.devices().replace(vec![record]).await.expect("stored");
-        let driver = Driver::start().await;
-        let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config");
-        let mut hooks = MediaPlayers::new(Profiles::load(&config), Apps::load(&config))
-            .with_artwork(driver.handle.artwork());
-        let service = start.store.map(|url| {
-            let settings = Settings {
-                store: url.clone(),
-                icons: format!("{url}/icons/"),
-                ..Settings::google(dir.path().to_owned())
-            };
-            Service::start(settings, driver.handle.artwork())
-        });
-        if let Some(service) = &service {
-            hooks = hooks.with_lookups(service.lookups());
-        }
-        let shield_port = if start.reachable {
-            shield.port()
-        } else {
-            closed_port()
-        };
-        let mut network = TvNetwork::new(driver.handle.discovery())
-            .with_ports(tv.remote_port(), tv.pairing_port())
-            .with_shield_port(shield_port);
-        if let Some(port) = tv.cast_port() {
-            network = network.with_cast_port(port);
-        }
-        let devices = Devices::start_with_data_dir(
-            driver.handle.clone(),
-            store.clone(),
-            hooks,
-            network,
-            Some(data.path().to_path_buf()),
-        );
-        // Longer than the SHIELD's limit of a launch, so that a "timeout" arrives.
-        let remote = TestRemote::builder(driver.addr)
-            .timeout(SHIELD_COMMAND_LIMIT * 2)
-            .connect()
-            .await
-            .expect("connect");
+        let artwork = TestDir::new();
+        let launched = launch(
+            &tv,
+            &shield,
+            &store,
+            start.reachable,
+            start.store.as_deref(),
+            [&data, &artwork, &dir],
+        )
+        .await;
         Self {
+            tv,
+            shield,
+            driver: launched.driver,
+            devices: launched.devices,
+            service: launched.service,
+            store,
+            remote: launched.remote,
+            id,
+            store_url: start.store,
+            data,
+            artwork,
+            dir,
+        }
+    }
+
+    /// Stops the driver and starts it again with the same directories, TV and SHIELD; the
+    /// SHIELD's app service is reachable as `reachable` says.
+    async fn restart(self, reachable: bool) -> Self {
+        self.stopped().await.started(reachable).await
+    }
+
+    /// The driver stopped; the directories, TV, SHIELD and store stay.
+    async fn stopped(self) -> Halted {
+        let Self {
             tv,
             shield,
             driver,
             devices,
             service,
             store,
-            remote,
             id,
-            _data: data,
-            _dir: dir,
+            store_url,
+            data,
+            artwork,
+            dir,
+            ..
+        } = self;
+        devices.stop().await;
+        if let Some(service) = service {
+            service.stop().await;
+        }
+        driver.stop().await;
+        Halted {
+            tv,
+            shield,
+            store,
+            id,
+            store_url,
+            data,
+            artwork,
+            dir,
         }
     }
 
@@ -280,6 +352,64 @@ impl Running {
             service.stop().await;
         }
         self.driver.stop().await;
+    }
+}
+
+/// Starts the driver for the TV of `store`: the data directory, the directory of kept artwork
+/// and the directory of the lookup service in `dirs`, in that order.
+async fn launch(
+    tv: &SimulatedTv,
+    shield: &SimulatedShield,
+    store: &TvStore,
+    reachable: bool,
+    store_url: Option<&str>,
+    dirs: [&TestDir; 3],
+) -> Launched {
+    let [data, artwork, dir] = dirs;
+    let driver = Driver::keeping(artwork.path()).await;
+    let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config");
+    let mut hooks = MediaPlayers::new(Profiles::load(&config), Apps::load(&config))
+        .with_artwork(driver.handle.artwork());
+    let service = store_url.map(|url| {
+        let settings = Settings {
+            store: url.to_owned(),
+            icons: format!("{url}/icons/"),
+            ..Settings::google(dir.path().to_owned())
+        };
+        Service::start(settings, driver.handle.artwork())
+    });
+    if let Some(service) = &service {
+        hooks = hooks.with_lookups(service.lookups());
+    }
+    let shield_port = if reachable {
+        shield.port()
+    } else {
+        closed_port()
+    };
+    let mut network = TvNetwork::new(driver.handle.discovery())
+        .with_ports(tv.remote_port(), tv.pairing_port())
+        .with_shield_port(shield_port);
+    if let Some(port) = tv.cast_port() {
+        network = network.with_cast_port(port);
+    }
+    let devices = Devices::start_with_data_dir(
+        driver.handle.clone(),
+        store.clone(),
+        hooks,
+        network,
+        Some(data.path().to_path_buf()),
+    );
+    // Longer than the SHIELD's limit of a launch, so that a "timeout" arrives.
+    let remote = TestRemote::builder(driver.addr)
+        .timeout(SHIELD_COMMAND_LIMIT * 2)
+        .connect()
+        .await
+        .expect("connect");
+    Launched {
+        driver,
+        devices,
+        service,
+        remote,
     }
 }
 
@@ -510,9 +640,10 @@ fn store_page(name: &str, icon: &str) -> String {
     )
 }
 
-/// Design D6 of the change shield-apps: until the banners come, an app of the SHIELD's list
-/// shows the pictures of any app: the media image, then the icon with the option, then the
-/// Android TV image; named by the SHIELD's list all the time.
+/// Design D6 of the change shield-apps: without a kept banner, an app of the SHIELD's list shows
+/// the pictures of any app: the media image, then the icon with the option, then the Android TV
+/// image; named by the SHIELD's list all the time. `app-metadata` "A SHIELD's banner first":
+/// once its banner is kept, it comes before the icon.
 #[tokio::test]
 async fn a_shield_app_shows_the_media_image_then_the_icon_then_the_android_tv_image() {
     let http = FakeHttp::start().await;
@@ -540,6 +671,7 @@ async fn a_shield_app_shows_the_media_image_then_the_icon_then_the_android_tv_im
         ..Start::default()
     })
     .await;
+    running.shield.set_banner(YOUTUBE, Banner::Missing);
     running.tv.set_app(YOUTUBE);
     running
         .cast()
@@ -579,5 +711,204 @@ async fn a_shield_app_shows_the_media_image_then_the_icon_then_the_android_tv_im
     running.shows(ANDROID_TV).await;
     let shown = running.attributes().await;
     assert_eq!(shown["source"], "YouTube for TV");
+
+    // With the option and a banner the SHIELD serves after an update: the banner first.
+    running
+        .set_options(|options| options.internet_metadata = true)
+        .await;
+    running.shows(ICON_PNG).await;
+    running.shield.set_banner(YOUTUBE, Banner::Image(5));
+    running
+        .shield
+        .report_app_updated(app(YOUTUBE, "YouTube for TV"));
+    running.shows(&banner(Banner::Image(5))).await;
+    running.stop().await;
+}
+
+// --- 7: the banners ------------------------------------------------------------------------------
+
+/// The bytes the SHIELD serves for `banner`.
+fn banner(banner: Banner) -> Vec<u8> {
+    banner.body().expect("an image")
+}
+
+impl Running {
+    /// Whether the banner of `package` is kept in the TV's artwork scope.
+    async fn kept_banner(&self, package: &str) -> bool {
+        let scope = self.driver.handle.artwork().scoped(self.id.as_str());
+        scope.cached(package).await.is_some()
+    }
+
+    /// Waits until the banner of `package` is kept, or no longer kept.
+    async fn wait_kept(&self, package: &str, kept: bool) {
+        for _ in 0..250 {
+            if self.kept_banner(package).await == kept {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the banner of {package} kept: not {kept}");
+    }
+
+    /// The path of the artwork address the Remote gets for `media_image_url`, without the
+    /// driver's address, which changes with each start.
+    async fn image_path(&mut self) -> String {
+        let shown = self
+            .attributes_where(|a| a["media_image_url"].as_str().is_some())
+            .await;
+        let url = shown["media_image_url"].as_str().unwrap_or_default();
+        let at = url.find("/artwork/").expect("an artwork address");
+        url[at..].to_owned()
+    }
+}
+
+/// Spec "A SHIELD's banners are the image of its apps", "Banners are loaded only from the SHIELD,
+/// once", "Banner at another host"; tasks 7.3 and 7.4: after the list, the banners of the SHIELD
+/// are kept in the TV's scope and the app in front shows its own; a banner at another host is
+/// not loaded, one over 5 MiB not kept, and an app without a kept banner shows the next picture.
+#[tokio::test]
+async fn the_banners_of_a_list_are_kept_and_shown_for_the_app_in_front() {
+    let mut running = Running::start(Start::default()).await;
+    running.shield.set_banner(NETFLIX, Banner::Image(1));
+    running.shield.set_banner(KODI, Banner::TooLarge);
+    running.shield.set_banner(YOUTUBE, Banner::OtherHost);
+    running.tv.set_app(NETFLIX);
+    running.subscribe().await;
+    running.shows(&banner(Banner::Image(1))).await;
+    let shown = running.attributes().await;
+    assert_eq!(shown["source"], "Netflix");
+    running.wait_kept(NETFLIX, true).await;
+    // The oversized banner is loaded and not kept; the one at another host is not loaded.
+    let record = shield_record(&running.shield, |r| r.banner_requests.len() == 2).await;
+    let mut requested = record.banner_requests.clone();
+    requested.sort();
+    assert_eq!(requested, [NETFLIX, KODI]);
+    assert!(!running.kept_banner(KODI).await);
+    assert!(!running.kept_banner(YOUTUBE).await);
+    running.tv.set_app(KODI);
+    running.shows(ANDROID_TV).await;
+    running.tv.set_app(YOUTUBE);
+    running.shows(ANDROID_TV).await;
+    // A kept banner is never loaded again for a list.
+    running.tv.set_app(NETFLIX);
+    running.shows(&banner(Banner::Image(1))).await;
+    assert_eq!(running.shield.record().banner_requests.len(), 2);
+    running.stop().await;
+}
+
+/// Spec "Updated app"; task 7.3: an app reported updated has its banner loaded again, which
+/// replaces the kept one; a removed app's banner is removed, and an installed app gets its own.
+#[tokio::test]
+async fn an_update_replaces_a_banner_and_a_removal_removes_it() {
+    let mut running = Running::start(Start::default()).await;
+    running.shield.set_banner(NETFLIX, Banner::Image(1));
+    running.tv.set_app(NETFLIX);
+    running.subscribe().await;
+    running.shows(&banner(Banner::Image(1))).await;
+
+    running.shield.set_banner(NETFLIX, Banner::Image(2));
+    running.shield.report_app_updated(app(NETFLIX, "Netflix"));
+    running.shows(&banner(Banner::Image(2))).await;
+
+    running.shield.report_app_removed(NETFLIX);
+    running.wait_kept(NETFLIX, false).await;
+    running.shows(ANDROID_TV).await;
+
+    running.shield.set_banner(EXAMPLE, Banner::Image(3));
+    running.shield.report_app_added(app(EXAMPLE, "Example"));
+    running.wait_kept(EXAMPLE, true).await;
+    running.tv.set_app(EXAMPLE);
+    running.shows(&banner(Banner::Image(3))).await;
+    running.stop().await;
+}
+
+/// Spec "A SHIELD's list is kept across restarts" with its banners; task 7.4: after a restart
+/// the banner is shown at the same address before the SHIELD's service connects, and is not
+/// loaded again once it does.
+#[tokio::test]
+async fn a_kept_banner_has_the_same_address_after_a_restart() {
+    let mut running = Running::start(Start::default()).await;
+    running.shield.set_banner(NETFLIX, Banner::Image(1));
+    running.tv.set_app(NETFLIX);
+    running.subscribe().await;
+    running.shows(&banner(Banner::Image(1))).await;
+    let before = running.image_path().await;
+    let requests = running.shield.record().banner_requests.len();
+
+    let mut running = running.restart(false).await;
+    running.subscribe().await;
+    running.shows(&banner(Banner::Image(1))).await;
+    assert_eq!(running.image_path().await, before);
+
+    let mut running = running.restart(true).await;
+    running.subscribe().await;
+    let lists = running.shield.record().banner_ports.len();
+    shield_record(&running.shield, |r| r.banner_ports.len() > lists).await;
+    running.shows(&banner(Banner::Image(1))).await;
+    tokio::time::sleep(SILENCE).await;
+    assert_eq!(running.shield.record().banner_requests.len(), requests);
+    assert_eq!(running.image_path().await, before);
+    running.stop().await;
+}
+
+/// `device-configuration` "Removing a SHIELD's apps removes the pairing on the SHIELD"; task
+/// 7.5: the banners go when the SHIELD's apps are turned off, and the TV's artwork scope is
+/// cleared when the TV is removed.
+#[tokio::test]
+async fn the_banners_go_with_the_apps_and_with_the_tv() {
+    let mut running = Running::start(Start::default()).await;
+    running.tv.set_app(NETFLIX);
+    running.subscribe().await;
+    running.shows(&banner(Banner::default())).await;
+    running.wait_kept(KODI, true).await;
+    running
+        .store
+        .devices()
+        .update(&running.id, |tv| tv.set_shield(None))
+        .await
+        .expect("stored");
+    running.wait_kept(NETFLIX, false).await;
+    running.wait_kept(KODI, false).await;
+    running.shows(ANDROID_TV).await;
+
+    // Paired again: the banners come back with the list; then the TV is removed.
+    let pairing = shield_pairing(&running.shield, CLIENT);
+    running
+        .store
+        .devices()
+        .update(&running.id, |tv| tv.set_shield(Some(pairing)))
+        .await
+        .expect("stored");
+    running.wait_kept(NETFLIX, true).await;
+    running
+        .store
+        .devices()
+        .remove(&running.id)
+        .await
+        .expect("removed");
+    running.wait_kept(NETFLIX, false).await;
+    running.wait_kept(YOUTUBE, false).await;
+    running.stop().await;
+}
+
+/// Design D10 of the change shield-apps; task 7.5: at the start, a TV whose SHIELD pairing went
+/// while the driver did not run has its kept list deleted and its artwork scope cleared.
+#[tokio::test]
+async fn at_the_start_the_banners_of_a_tv_without_the_pairing_are_removed() {
+    let mut running = Running::start(Start::default()).await;
+    running.tv.set_app(NETFLIX);
+    running.subscribe().await;
+    running.wait_kept(NETFLIX, true).await;
+    let running = running.stopped().await;
+    running
+        .store
+        .devices()
+        .update(&running.id, |tv| tv.set_shield(None))
+        .await
+        .expect("stored");
+    let mut running = running.started(true).await;
+    running.subscribe().await;
+    running.wait_kept(NETFLIX, false).await;
+    running.shows(ANDROID_TV).await;
     running.stop().await;
 }

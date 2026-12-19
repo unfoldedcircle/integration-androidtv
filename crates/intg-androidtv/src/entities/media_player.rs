@@ -31,6 +31,7 @@ use crate::device::view::TvView;
 use crate::metadata::Lookups;
 use crate::metadata::policy::Known;
 use crate::profiles::Profile;
+use crate::shield::banners;
 use crate::shield::list::ShieldApps;
 use crate::store::Options;
 
@@ -277,28 +278,32 @@ pub struct Pictures {
     pub lookups: Option<Lookups>,
 }
 
-/// The source of the artwork of a picture: the media image with the app icon or the Android TV
-/// image as its fallback, the app icon with the Android TV image as its fallback, or the
-/// Android TV image. Neither headers nor invalid certificates for an address of Google Cast
-/// (design D11 of the change cast-media-info).
+/// The source of the artwork of a picture, with the pictures after it in the order as its
+/// fallbacks: the media image, the kept banner of a SHIELD app (design D6 of the change
+/// shield-apps), the app icon, the Android TV image. Neither headers nor invalid certificates for
+/// an address of Google Cast (design D11 of the change cast-media-info). The banner is the image
+/// kept under its package in the TV's artwork scope, which the media player shows through.
 #[must_use]
 pub fn artwork_source(presented: &Presented) -> ArtworkSource {
-    let android_tv = || ArtworkSource::from(ANDROID_TV);
-    let icon = |url: &str| ArtworkSource::from(ImageRequest::new(url)).or(ANDROID_TV);
-    match &presented.picture {
-        Picture::Media(url) => {
-            let next = presented.icon.as_deref().map_or_else(android_tv, icon);
-            ArtworkSource::from(ImageRequest::new(url.as_str())).or(next)
-        }
-        Picture::Icon(url) => icon(url),
-        Picture::AndroidTv => android_tv(),
+    // Built from the last picture of the order to the first one.
+    let mut source = ArtworkSource::from(ANDROID_TV);
+    if let Some(icon) = &presented.icon {
+        source = ArtworkSource::from(ImageRequest::new(icon.as_str())).or(source);
     }
+    if let Some(banner) = &presented.banner {
+        source = banners::kept(banner).or(source);
+    }
+    if let Picture::Media(url) = &presented.picture {
+        source = ArtworkSource::from(ImageRequest::new(url.as_str())).or(source);
+    }
+    source
 }
 
 /// The picture for the log: its kind, never its address, which can carry a token.
 fn picture_kind(picture: &Picture) -> &'static str {
     match picture {
         Picture::Media(_) => "media",
+        Picture::Banner(_) => "banner",
         Picture::Icon(_) => "icon",
         Picture::AndroidTv => "Android TV",
     }
@@ -384,7 +389,9 @@ pub fn updater(
         let lookups = pictures.as_ref().and_then(|p| p.lookups.clone());
         let mut known = lookups.as_ref().map(Lookups::known);
         let mut updater = Updater {
-            covers: pictures.map(|p| p.artwork.for_player(&entity)),
+            // In the TV's artwork scope, where the banners of a SHIELD's apps are kept (design D6
+            // of the change shield-apps).
+            covers: pictures.map(|p| p.artwork.scoped(id.as_str()).for_player(&entity)),
             id,
             entity,
             lookups,
@@ -942,35 +949,60 @@ mod tests {
         assert_eq!(snapshot.borrow().volume_percent, Some(40));
     }
 
-    /// Task 6.5 of the change cast-media-info: the media image first, then the app icon or the
-    /// Android TV image; each address as Google Cast or the store gave it.
+    /// Task 6.5 of the change cast-media-info and task 7.4 of the change shield-apps: the media
+    /// image first, then the kept banner, then the app icon, then the Android TV image; each
+    /// address as Google Cast or the store gave it, the banner by its key alone.
     #[test]
     fn the_artwork_source_follows_the_order_of_the_pictures() {
         const MEDIA: &str = "http://192.0.2.5/thumb.jpg?X-Plex-Token=secret";
         const ICON: &str = "https://play-lh.googleusercontent.com/icon";
-        let presented = |picture, icon: Option<&str>| Presented {
+        const NETFLIX: &str = "com.netflix.ninja";
+        let presented = |picture, banner: Option<&str>, icon: Option<&str>| Presented {
             source: None,
             title: None,
             picture,
+            banner: banner.map(str::to_owned),
             icon: icon.map(str::to_owned),
         };
         let describe = |source: ArtworkSource| format!("{source:?}");
         let request = |url: &str| ArtworkSource::from(ImageRequest::new(url));
+        let kept = || banners::kept(NETFLIX);
+        let media = || Picture::Media(MEDIA.to_owned());
         let cases = [
             (
-                presented(Picture::Media(MEDIA.to_owned()), Some(ICON)),
+                presented(media(), Some(NETFLIX), Some(ICON)),
+                request(MEDIA).or(kept()).or(request(ICON)).or(ANDROID_TV),
+            ),
+            (
+                presented(media(), Some(NETFLIX), None),
+                request(MEDIA).or(kept()).or(ANDROID_TV),
+            ),
+            (
+                presented(media(), None, Some(ICON)),
                 request(MEDIA).or(request(ICON)).or(ANDROID_TV),
             ),
             (
-                presented(Picture::Media(MEDIA.to_owned()), None),
+                presented(media(), None, None),
                 request(MEDIA).or(ANDROID_TV),
             ),
             (
-                presented(Picture::Icon(ICON.to_owned()), Some(ICON)),
+                presented(
+                    Picture::Banner(NETFLIX.to_owned()),
+                    Some(NETFLIX),
+                    Some(ICON),
+                ),
+                kept().or(request(ICON)).or(ANDROID_TV),
+            ),
+            (
+                presented(Picture::Banner(NETFLIX.to_owned()), Some(NETFLIX), None),
+                kept().or(ANDROID_TV),
+            ),
+            (
+                presented(Picture::Icon(ICON.to_owned()), None, Some(ICON)),
                 request(ICON).or(ANDROID_TV),
             ),
             (
-                presented(Picture::AndroidTv, None),
+                presented(Picture::AndroidTv, None, None),
                 ArtworkSource::from(ANDROID_TV),
             ),
         ];

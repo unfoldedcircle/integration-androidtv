@@ -37,6 +37,7 @@ use tokio::sync::{broadcast, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
+use ucr_integration::artwork::ArtworkStore;
 use ucr_integration::{DeviceConnection, DeviceHandle, Wanted};
 
 use super::commands::{
@@ -94,6 +95,7 @@ pub struct DeviceTask<N: Network, V: TvView> {
     jitter: Box<dyn FnMut() -> f64 + Send>,
     profiles: Arc<Profiles>,
     data_dir: Option<PathBuf>,
+    artwork: Option<ArtworkStore>,
 }
 
 impl<N: Network, V: TvView> std::fmt::Debug for DeviceTask<N, V> {
@@ -129,6 +131,7 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             jitter: Box::new(retry::jitter),
             profiles: Arc::new(Profiles::built_in()),
             data_dir: None,
+            artwork: None,
         }
     }
 
@@ -138,6 +141,15 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
     #[must_use]
     pub fn with_data_dir(mut self, data_dir: Option<PathBuf>) -> Self {
         self.data_dir = data_dir;
+        self
+    }
+
+    /// The same task with the driver's artwork store, where the keeper of a SHIELD's list keeps
+    /// the banners of its apps (design D6 of the change shield-apps); without one, no banner is
+    /// loaded.
+    #[must_use]
+    pub fn with_artwork(mut self, artwork: Option<ArtworkStore>) -> Self {
+        self.artwork = artwork;
         self
     }
 
@@ -175,6 +187,7 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             jitter,
             profiles,
             data_dir,
+            artwork,
         } = self;
         let tv = target.borrow_and_update().clone();
         let mut identities = Identities::default();
@@ -208,6 +221,7 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             voice_links: HashMap::new(),
             voice_to_end: None,
             shield_dir,
+            artwork,
             keeper: None,
             other_shield_noticed: false,
         }
@@ -299,6 +313,8 @@ type ShieldRead =
 /// The SHIELD's connection of a generation (design D2 of the change shield-apps).
 struct ShieldLive {
     generation: Generation,
+    /// The address it was opened to.
+    address: String,
     /// Dropping it ends the connection; a stop closes it gracefully.
     client: shield_remote::Client,
     /// Its reports; `None` once the sender is gone.
@@ -385,6 +401,9 @@ struct Io<R, S, C> {
     shield_read: Option<(Generation, ShieldRead)>,
     /// Why the last SHIELD attempt or connection ended, for the log.
     shield_end: Option<String>,
+    /// The address of the last SHIELD attempt: the host the banners of its connection come
+    /// from.
+    shield_address: String,
     lookups: JoinSet<Found>,
     looking: HashMap<tokio::task::Id, Spawned>,
     sending: JoinSet<Sent>,
@@ -403,6 +422,7 @@ impl<R, S, C> Default for Io<R, S, C> {
             shield: None,
             shield_read: None,
             shield_end: None,
+            shield_address: String::new(),
             lookups: JoinSet::new(),
             looking: HashMap::new(),
             sending: JoinSet::new(),
@@ -636,6 +656,8 @@ struct Runner<N: Network, V: TvView> {
     voice_to_end: Option<(Generation, i32)>,
     /// Where the keeper keeps the SHIELD's list; `None` without a data directory.
     shield_dir: Option<PathBuf>,
+    /// Where the keeper keeps the banners; `None` without the driver's artwork store.
+    artwork: Option<ArtworkStore>,
     /// The keeper of the SHIELD's list and what it publishes, while the TV has a SHIELD pairing.
     keeper: Option<(Keeper, watch::Receiver<Arc<ShieldApps>>)>,
     /// Whether another certificate of the SHIELD than the paired one was logged in this run.
@@ -680,15 +702,20 @@ impl<N: Network, V: TvView> Runner<N, V> {
     async fn follow_keeper(&mut self, has_shield: bool) {
         match (&self.keeper, has_shield) {
             (None, true) => {
-                let keeper = Keeper::start(self.id.clone(), self.shield_dir.clone());
+                let keeper = Keeper::start(
+                    self.id.clone(),
+                    self.shield_dir.clone(),
+                    self.artwork.clone(),
+                );
                 let mut apps = keeper.apps();
                 // What it publishes first is passed on as a change.
                 apps.mark_changed();
                 self.keeper = Some((keeper, apps));
             }
             (Some(_), false) => {
+                // The SHIELD apps are turned off: the banners go with them.
                 if let Some((keeper, _)) = self.keeper.take() {
-                    keeper.stop().await;
+                    keeper.forget().await;
                 }
                 self.view.shield_apps(&Arc::new(ShieldApps::default()));
             }
@@ -1019,8 +1046,9 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 })
             }
             Input::ShieldList(Ok(list)) => {
+                let address = self.io.shield.as_ref().map_or("", |live| &live.address);
                 if let Some((keeper, _)) = &self.keeper
-                    && !keeper.list(list)
+                    && !keeper.list(list, address)
                 {
                     debug!(tv = %self.id, "the keeper is busy: the list is read at the next connection");
                 }
@@ -1230,6 +1258,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 address,
             } => {
                 debug!(tv = %self.id, %generation, address, "connecting the SHIELD's app service");
+                self.io.shield_address.clone_from(&address);
                 let attempt: ShieldAttempt = match &self.identities.shield_loaded {
                     Some(identity) => {
                         Box::pin(self.network.shield().connect(address, identity.clone()))
@@ -1262,6 +1291,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
         let events = client.events();
         self.io.shield = Some(ShieldLive {
             generation,
+            address: self.io.shield_address.clone(),
             client,
             events: Some(events),
         });
@@ -1288,19 +1318,19 @@ impl<N: Network, V: TvView> Runner<N, V> {
     /// Hands a report of the SHIELD to the keeper. A report the keeper cannot take is dropped:
     /// the list is read at the next connection (design D4 of the change shield-apps).
     fn shield_event(&mut self, generation: Generation, event: &shield_remote::Event) {
-        if self
+        let Some(live) = self
             .io
             .shield
             .as_ref()
-            .is_none_or(|live| live.generation != generation)
-        {
+            .filter(|live| live.generation == generation)
+        else {
             return;
-        }
+        };
         let Some(report) = AppReport::of(event) else {
             return;
         };
         if let Some((keeper, _)) = &self.keeper
-            && !keeper.report(report)
+            && !keeper.report(report, &live.address)
         {
             debug!(tv = %self.id, "the keeper is busy: a report of the SHIELD is dropped");
         }

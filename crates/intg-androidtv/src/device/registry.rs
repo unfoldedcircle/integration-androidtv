@@ -10,7 +10,9 @@
 //! When the SHIELD pairing of a TV disappears (the TV is removed, its SHIELD apps are turned off,
 //! or a restored backup lacks it), a job of its own asks the SHIELD to forget the pairing and
 //! deletes the TV's kept app list (design D10 of the change shield-apps); at the start, the kept
-//! lists of TVs without a SHIELD pairing are deleted.
+//! lists of TVs without a SHIELD pairing are deleted. A removed TV's artwork scope, with the
+//! banners of its SHIELD apps and the pictures of its media player, is cleared once its entities
+//! are removed, and so is the scope of a TV whose kept list is deleted at the start.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -159,7 +161,8 @@ struct Registry<H: DeviceHooks, N: Network + Clone> {
 
 impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
     async fn run(mut self, mut stopped: oneshot::Receiver<()>) {
-        remove_unpaired_lists(&self.store, self.data_dir.clone()).await;
+        // Before any TV is added: no entity shows an image of the scopes it clears.
+        remove_unpaired_lists(&self.store, self.data_dir.clone(), &self.integration).await;
         let mut changes = self.store.changes();
         let mut following = true;
         loop {
@@ -252,6 +255,8 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
             debug!(tv = tv.id(), error = %failed, "the device cannot be removed");
         }
         self.hooks.removed(entities, &device, tv).await;
+        // The entities are gone: no Remote is shown an image of the scope anymore.
+        clear_artwork(&self.integration, tv.id()).await;
         if tv.shield().is_some() {
             self.forget_shield(tv);
         }
@@ -388,7 +393,8 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
             self.hooks.view(&entry.entities),
         )
         .with_profiles(self.hooks.profiles())
-        .with_data_dir(self.data_dir.clone());
+        .with_data_dir(self.data_dir.clone())
+        .with_artwork(Some(self.integration.artwork()));
         let handle = self.tasks.spawn(task.run());
         entry.task = Some(handle.id());
         self.owners
@@ -412,8 +418,13 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
 }
 
 /// Deletes the kept lists of the TVs that have no SHIELD pairing (design D10 of the change
-/// shield-apps), also of one whose keeper wrote while its pairing was removed.
-async fn remove_unpaired_lists(store: &TvStore, data_dir: Option<PathBuf>) {
+/// shield-apps), also of one whose keeper wrote while its pairing was removed, and clears the
+/// artwork scopes of those TVs, which may hold banners.
+async fn remove_unpaired_lists(
+    store: &TvStore,
+    data_dir: Option<PathBuf>,
+    integration: &IntegrationHandle,
+) {
     let Some(data_dir) = data_dir else {
         return;
     };
@@ -425,11 +436,24 @@ async fn remove_unpaired_lists(store: &TvStore, data_dir: Option<PathBuf>) {
         .collect();
     let removed =
         tokio::task::spawn_blocking(move || keeper::remove_others(&data_dir, &keep)).await;
-    if let Ok(removed @ 1..) = removed {
-        debug!(
-            removed,
-            "the kept app lists of TVs without a SHIELD pairing are deleted"
-        );
+    let removed = removed.unwrap_or_default();
+    if removed.is_empty() {
+        return;
+    }
+    debug!(
+        removed = removed.len(),
+        "the kept app lists of TVs without a SHIELD pairing are deleted"
+    );
+    for tv in removed {
+        clear_artwork(integration, &tv).await;
+    }
+}
+
+/// Clears the artwork scope of the TV `tv` (design D6, D10 of the change shield-apps); what
+/// cannot be removed is logged.
+async fn clear_artwork(integration: &IntegrationHandle, tv: &str) {
+    if let Err(failed) = integration.artwork().scoped(tv).clear().await {
+        debug!(tv, error = %failed, "the artwork of the TV cannot be removed");
     }
 }
 

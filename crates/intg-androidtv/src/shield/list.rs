@@ -1,14 +1,15 @@
 //! The source list of an NVIDIA SHIELD paired for its apps (design D3, D4 and D5 of the change
 //! shield-apps): which of the SHIELD's apps are in it and under which names, the lookups of a
 //! selected source, the fallback link of a launch while the SHIELD's app service is not
-//! connected, and the quiet time of the SHIELD's reports of installed, updated and removed apps.
+//! connected, the quiet time of the SHIELD's reports of installed, updated and removed apps, and
+//! which apps have a kept banner (design D6).
 //!
 //! Pure: no I/O and no clock. The time of a report is passed in.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use shield_remote::{App, AppList, Event, MAX_APPS};
@@ -45,6 +46,8 @@ pub struct ShieldApps {
     apps: Vec<ShieldApp>,
     /// The SHIELD's names, cleaned, by package: what reports change and what is kept.
     names: BTreeMap<String, String>,
+    /// The packages of the list whose banner the SDK keeps (design D6).
+    banners: BTreeSet<String>,
 }
 
 impl From<&AppList> for ShieldApps {
@@ -101,7 +104,36 @@ impl ShieldApps {
                 name,
             });
         }
-        Self { apps, names }
+        Self {
+            apps,
+            names,
+            banners: BTreeSet::new(),
+        }
+    }
+
+    /// The same list with these packages marked as having a kept banner; a package that is not
+    /// in the list is left out.
+    #[must_use]
+    pub fn with_banners(mut self, banners: &BTreeSet<String>) -> Self {
+        self.banners = banners
+            .iter()
+            .filter(|package| self.names.contains_key(*package))
+            .cloned()
+            .collect();
+        self
+    }
+
+    /// Whether the app of `package` has a kept banner.
+    #[must_use]
+    pub fn has_banner(&self, package: &str) -> bool {
+        self.banners.contains(package)
+    }
+
+    /// Whether both lists hold the same apps under the same names, whatever their banners: what
+    /// the keeper writes.
+    #[must_use]
+    pub fn same_apps(&self, other: &Self) -> bool {
+        self.names == other.names
     }
 
     /// The apps in the order of the source list.
