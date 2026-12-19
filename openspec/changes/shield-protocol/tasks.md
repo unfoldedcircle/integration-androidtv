@@ -98,6 +98,11 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
   what to report; verify every example command against `--help`
 - [x] 6.3 Version 0.8.0 in `crates/atv-probe/Cargo.toml` and its changelog section; verify
   `cargo build -p atv-probe` and `atv-probe --version`
+- [x] 6.4 `shield apps --banners <dir>` (design D13): the banners downloaded right after the list,
+  safe file names, the extension from the type, the time, size and redirect limits, a summary of
+  saved, skipped and failed; tests of the option, the names and extensions, and end to end with a
+  test HTTP server (saved files, a 404, an oversized body); verify the README example against
+  `--help`
 
 ## 7. Records
 

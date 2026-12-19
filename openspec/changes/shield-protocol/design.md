@@ -303,13 +303,21 @@ New subcommands, each taking the SHIELD's address:
 | `shield discover` | Lists SHIELDs found by mDNS with name, address, device identifier and offered services |
 | `shield info <host>` | TLS details, the server certificate fingerprint, host information and access level; pairs nothing |
 | `shield pair <host> [--name]` | Pairs. Stores the identity, the client identifier and the server fingerprint in private files next to the Android TV Remote identity |
-| `shield apps <host>` | Prints the list: package, name, category, TV app, enabled, banner address; the number of entries before and after deduplication, and whether the answer was announced |
+| `shield apps <host> [--banners <dir>]` | Prints the list: package, name, category, TV app, enabled, banner address; the number of entries before and after deduplication, and whether the answer was announced. With `--banners`, then downloads each app's banner into `<dir>` (see below) |
 | `shield launch <host> <package>` | Launches and prints the result and the time it took |
 | `shield watch <host> [--seconds]` | Stays connected and prints every report and the round-trip times |
 | `shield unpair <host>` | Unpairs and deletes the stored identity |
 
 Every command connected with an identity prints the access level and warns when the server
-fingerprint differs from the stored one. The probe's version becomes 0.8.0. Its README gets a
+fingerprint differs from the stored one.
+
+`--banners <dir>` fetches the banners right after the list arrives, since the SHIELD's banner
+server stops 20 seconds after its last request (D6): four at a time, `http` and `https` only, no
+redirect, 10 seconds and 5 MiB per banner. Each is saved as the package name, made a safe single
+file name, with the extension of its type (`png`, `jpg`, `webp`, else `bin`), replacing an
+existing file. A banner that fails is reported and counted and does not fail the command. The
+HTTP client is the workspace's `reqwest` without a crypto provider of its own; the probe installs
+`aws-lc-rs` (ADR 0006). The probe's version becomes 0.8.0. Its README gets a
 SHIELD section with working examples and the list of what to report.
 
 ### D14 What the crate leaves out, and why

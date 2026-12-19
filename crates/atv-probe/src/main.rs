@@ -9,6 +9,7 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 mod app;
+mod banners;
 mod cast;
 mod commands;
 mod files;
@@ -675,6 +676,23 @@ mod tests {
             Cli::try_parse_from(["atv-probe", "shield", "info", "192.0.2.1", "-v"])
                 .is_ok_and(|cli| cli.verbose)
         );
+    }
+
+    #[test]
+    fn shield_apps_banners_takes_a_directory() {
+        use shield::Command as Shield;
+        let Ok(Shield::Apps { banners, .. }) = shield(&["apps", "192.0.2.1"]) else {
+            panic!("apps");
+        };
+        assert_eq!(banners, None);
+        let Ok(Shield::Apps { banners, .. }) =
+            shield(&["apps", "192.0.2.1", "--banners", "banners"])
+        else {
+            panic!("apps --banners");
+        };
+        assert_eq!(banners, Some(PathBuf::from("banners")));
+        let refused = shield(&["apps", "192.0.2.1", "--banners"]).expect_err("no directory");
+        assert_eq!(refused.kind(), clap::error::ErrorKind::InvalidValue);
     }
 
     #[test]
