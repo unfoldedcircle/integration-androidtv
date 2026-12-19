@@ -1,7 +1,8 @@
 # atv-probe
 
 A small command line tool that tests whether an Android TV works with the protocol client and the
-Google Cast client of the Rust driver. It exists for devices the maintainers do not have: older TVs in particular, where it
+Google Cast client of the Rust driver, and an NVIDIA SHIELD with the client of its own remote
+service. It exists for devices the maintainers do not have: older TVs in particular, where it
 is not known whether the TLS library of the driver can talk to them at all.
 
 It prints a report that can be pasted into an issue. The report contains no keys and no pairing
@@ -47,6 +48,7 @@ atv-probe keys 192.168.1.20        # send what you type as key presses until Ctr
 atv-probe text 192.168.1.20 "big buck bunny" --submit   # type into the focused text field; see below
 atv-probe voice 192.168.1.20 search.wav   # a spoken search; see below
 atv-probe cast 192.168.1.20        # the Google Cast receiver; needs no pairing; see below
+atv-probe shield info 192.168.1.20 # an NVIDIA SHIELD's own remote service; see below
 ```
 
 `pair` creates a client identity and stores it in `atv-probe-cert.pem` and `atv-probe-key.pem` in
@@ -541,11 +543,151 @@ a device prints its own values.
 9. **Long connection:** `--watch 600` with something playing: `still connected after 600 s`.
 
 
+### NVIDIA SHIELD
+
+A SHIELD runs a remote service of its own next to the Android TV Remote service: TLS on port
+8987, with a pairing of its own. It lists the installed apps and launches an app by its package,
+which the Android TV Remote protocol cannot. The driver does not use it yet; `atv-probe shield`
+checks it on SHIELDs first. The commands above (`pair`, `connect`, `key`, …) are unchanged and
+still talk to the Android TV Remote service of a SHIELD.
+
+```shell
+atv-probe shield discover                            # find SHIELDs
+atv-probe shield info 192.168.1.20                   # TLS, access level, services, host information; pairs nothing
+atv-probe shield pair 192.168.1.20                   # pair; enter the code the TV shows
+atv-probe shield info 192.168.1.20                   # again: access level full
+atv-probe shield apps 192.168.1.20                   # the installed apps
+atv-probe shield launch 192.168.1.20 com.netflix.ninja   # launch an app by its package
+atv-probe shield watch 192.168.1.20 --seconds 600    # reports of installed, updated and removed apps for 10 minutes
+atv-probe shield unpair 192.168.1.20                 # the SHIELD forgets this client; the identity is deleted
+```
+
+`shield pair` stores four files in the current directory, or in the directory of `--dir <DIR>`,
+which every `shield` command takes:
+
+| File | Holds |
+|---|---|
+| `atv-probe-shield-key.pem` | The private key the SHIELD created for this client. Secret |
+| `atv-probe-shield-cert.pem` | The certificate the SHIELD issued with it |
+| `atv-probe-shield-client-id.txt` | The client identifier the SHIELD keeps the certificate under. A new pairing under it replaces the earlier one; it stays after `unpair` |
+| `atv-probe-shield-fingerprint.txt` | The SHA-256 fingerprint of the SHIELD's certificate at pairing |
+
+Only the owner can read them. They are a single set, like the Android TV Remote identity: one
+SHIELD at a time, or a `--dir` per SHIELD. `pair --name <NAME>` sets the name the TV shows while
+pairing (`atv-probe` by default). The report prints no key, no certificate, no client identifier
+and no code.
+
+What each command prints:
+
+- **`discover`**: per SHIELD found by mDNS (`_nv_shield_remote._tcp`): its name, port and
+  addresses, the device identifier and the services it announces.
+- **`info`**: TLS (protocol, cipher suite, the fingerprint of the SHIELD's certificate, whether it
+  is the one stored at pairing, whether the stored identity was sent), the access level (`full`
+  when paired, else `none`) with the SHIELD's name, the services it offers (by name, unknown bits
+  in hexadecimal, and the number), whether the media (32) and apps (8192) services are offered,
+  and the host information: name, address, port, device identifier and ABIs. It uses the stored
+  identity if there is one; if the SHIELD no longer knows it, `info` says so and connects
+  without it.
+- **`pair`**: the TLS and access level lines of `info`, then asks for the code. A mistyped code,
+  an expired code (the TV shows it for 60 seconds) or a code replaced by another client's request
+  asks the TV for a new code, up to three codes. Then the files it stored and `access level now
+  full`.
+- **`apps`**: a table of package, name, category, TV app (the app has a TV launcher entry),
+  enabled and banner address; then how many entries the SHIELD sent, how many are left after
+  duplicates are removed, whether the answer was announced (a long answer is), and how long it
+  took.
+- **`launch`**: `started` or `no such app`, and the time to the SHIELD's answer. Without an answer
+  in 10 seconds it ends with `no answer`.
+- **`watch`**: with the seconds since the start, every installed, updated and removed app, the
+  round-trip time about every 5 seconds, and at the end how many round trips with the shortest,
+  longest and average time. An update may come as a removal followed by an installation.
+- **`unpair`**: that the request was sent (the SHIELD does not answer it), and the files deleted.
+
+`apps`, `launch`, `watch` and `unpair` need the stored identity. Each connects with it and prints
+its access level. Each command that connects warns when the SHIELD's certificate is not the one
+stored at pairing:
+
+```text
+WARNING: the SHIELD's certificate is not the one stored at pairing (…): another device answers at this address, or the SHIELD was reset
+```
+
+An error is one line with its kind, for example
+`the SHIELD does not know the stored identity: …; pair again: atv-probe shield pair 192.168.1.20 (kind NotPaired)`
+after a factory reset or an `unpair` from another computer with the same files.
+
+The output of `info` after pairing and of `apps`, here from the simulated SHIELD of the tests; a
+SHIELD prints its own values:
+
+```text
+atv-probe 0.8.0 — SHIELD report for 192.168.1.20
+identity: stored in .
+port 8987: TLS handshake ok
+  protocol        TLSv1_3
+  cipher suite    TLS13_AES_256_GCM_SHA384
+  fingerprint     e7ecd8b82b6d4e872542a50b41a28b160001204596de17c2965089802c668f6c
+  at pairing      the same
+  client cert     the stored identity
+access level      full
+  device name     "SHIELD"
+  services        host_info framing code_expiry round_trip apps +0x11817 (81623)
+  media (32)      not offered
+  apps (8192)     offered
+host information
+  device name     "SHIELD"
+  address         192.168.1.20
+  port            8987
+  device id       0123456789abcdef
+  ABIs            arm64-v8a, armeabi-v7a, armeabi
+```
+
+```text
+atv-probe 0.8.0 — SHIELD apps for 192.168.1.20
+connected with the stored identity: TLSv1_3, access level full, SHIELD "SHIELD"
+  package                        name     category  TV app  enabled  banner
+  com.google.android.youtube.tv  YouTube  video     yes     yes      http://192.168.1.20:40123/com.google.android.youtube.tv
+  com.netflix.ninja              Netflix  video     yes     yes      http://192.168.1.20:40123/com.netflix.ninja
+  org.xbmc.kodi                  Kodi     video     yes     yes      http://192.168.1.20:40123/org.xbmc.kodi
+3 entries received, 3 after removing duplicates (at most 1000); the answer was not announced; 21 ms
+```
+
+`-v` adds what the client logs: messages it ignored or did not expect, with their service,
+command and length, and why a connection ended; never a code, key, certificate or client
+identifier.
+
+#### The device checks
+
+What the maintainers check with `shield` before the driver uses the service (change
+`shield-protocol`, tasks group 8), on a SHIELD TV (2015, 2017 or 2019 model):
+
+1. `discover` and `info`: the SHIELD is found; the host information and the offered services are
+   printed. Is the media service (32) offered?
+2. `pair`: the code shows on the TV and the pairing succeeds. Type a wrong code once: it is
+   reported and a new code works in the same run. After a reboot of the SHIELD, `info` reports
+   `access level full`.
+3. `apps`: compare the list with the SHIELD's apps screen. Is it complete, are the names in the
+   SHIELD's language, was the answer announced?
+4. `watch --seconds 600` while an app is installed, updated and removed on the SHIELD: each is
+   reported, the round-trip times are printed, and the connection stays for the 10 minutes.
+5. `launch`: YouTube (`com.google.android.youtube.tv`), Netflix (`com.netflix.ninja`), a package
+   that is not installed, and Kodi (`org.xbmc.kodi`) if it is installed; once with the SHIELD
+   asleep. Did the app start, also from sleep?
+6. Two clients: pair from two computers (each with its own files); both stay paired.
+7. `atv-probe connect <host> --watch 600` and `atv-probe shield watch <host> --seconds 600` at the
+   same time: neither affects the other.
+8. `unpair`, then `info`: `access level none`.
+
+#### What to report
+
+The model of the SHIELD (2015, 2017 or 2019, Pro or not) and its software version, then for
+each check above the lines the probe printed and what you saw on the TV. Of `apps`, the summary
+line and a few rows are enough; say which apps were missing or doubled. The device identifier and
+the fingerprint identify the SHIELD; shorten them if you like.
+
 ## What to report
 
 Please send the output of `tls` and `connect` (and of `cast` for a Google TV or a device with
 Chromecast built-in, of the `voice` runs above for voice, of the `volume` runs above for the
-volume, of the text input runs above, and of the app launch runs above), with the make and model of the TV
+volume, of the text input runs above, and of the app launch runs above, and of `shield` for a SHIELD), with the make and model of the TV
 and its Android version. If a command fails, its error output is the interesting part.
 
 ## Optional: testing an identity of the Python driver

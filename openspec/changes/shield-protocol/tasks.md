@@ -91,23 +91,21 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 6. `atv-probe shield`
 
-- [ ] 6.1 The commands of design D13 with their options and help texts; the identity, client
+- [x] 6.1 The commands of design D13 with their options and help texts; the identity, client
   identifier and server fingerprint in private files next to the Android TV Remote identity;
   the warning on a changed fingerprint; tests of argument parsing and file handling
-- [ ] 6.2 README: a SHIELD section with working examples first, then what each command prints and
+- [x] 6.2 README: a SHIELD section with working examples first, then what each command prints and
   what to report; verify every example command against `--help`
-- [ ] 6.3 Version 0.8.0 in `crates/atv-probe/Cargo.toml` and its changelog section; verify
+- [x] 6.3 Version 0.8.0 in `crates/atv-probe/Cargo.toml` and its changelog section; verify
   `cargo build -p atv-probe` and `atv-probe --version`
 
 ## 7. Records
 
-- [ ] 7.1 `CHANGELOG.md`: the new crate and `atv-probe shield` under `## Unreleased` (the crate:
-  done; `atv-probe shield` follows with group 6)
-- [ ] 7.2 `THIRD-PARTY-LICENSES.md`: regenerate with `cargo about`; verify it is unchanged, since
-  no dependency is new (unchanged with the crate; checked again with group 6)
-- [ ] 7.3 `docs/specs/rust-migration/PLAN.md`: progress of `shield-protocol`; verify
-  `npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict` (the crate part: done;
-  updated again with group 6)
+- [x] 7.1 `CHANGELOG.md`: the new crate and `atv-probe shield` under `## Unreleased`
+- [x] 7.2 `THIRD-PARTY-LICENSES.md`: regenerate with `cargo about`; verify it is unchanged, since
+  no dependency is new
+- [x] 7.3 `docs/specs/rust-migration/PLAN.md`: progress of `shield-protocol`; verify
+  `npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict`
 
 ## 8. Device checks (maintainers, `atv-probe shield`)
 
