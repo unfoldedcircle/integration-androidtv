@@ -19,7 +19,7 @@ use ucr_integration::entity::{
 };
 
 use super::cast::Moment;
-use super::plan::{plan_for, select_source};
+use super::plan::{plan_for, select_source_in};
 use super::present::{ANDROID_TV, Picture, Presented, present};
 use super::resolve::resolve;
 use super::state::PlayerState;
@@ -31,6 +31,7 @@ use crate::device::view::TvView;
 use crate::metadata::Lookups;
 use crate::metadata::policy::Known;
 use crate::profiles::Profile;
+use crate::shield::list::ShieldApps;
 use crate::store::Options;
 
 /// The features the option "Google Cast media information" adds (`media-player-entity`).
@@ -112,12 +113,16 @@ pub struct MediaPlayerHandler {
 impl MediaPlayerHandler {
     /// The run of a command, or why there is none. `volume` and `seek` go through Google Cast
     /// and follow their option: without it they are answered "service unavailable" at once
-    /// (design D5 of the change cast-media-info; the SDK checked their values).
+    /// (design D5 of the change cast-media-info; the SDK checked their values). A source is
+    /// looked up in the SHIELD's list first (design D5 of the change shield-apps).
     fn run(&self, command: MediaPlayerCommand) -> Result<Command, CommandError> {
         let name = command.name();
         let options = self.config.borrow().options;
         let run = match command {
-            MediaPlayerCommand::SelectSource(source) => select_source(self.apps.select(&source)),
+            MediaPlayerCommand::SelectSource(source) => {
+                let shield = self.state.borrow().shield_apps().clone();
+                select_source_in(&source, &self.apps, &shield, options.store_fallback)
+            }
             MediaPlayerCommand::Volume(volume) if options.cast_volume => {
                 Run::new(vec![Step::Send(Command::SetVolume(volume))])
             }
@@ -244,6 +249,20 @@ impl TvView for MediaPlayerView {
             }
             _ => false,
         });
+    }
+
+    // The source list, the lookup of a selected source and the name of the app in front follow
+    // the SHIELD's list (design D3 to D5 of the change shield-apps).
+    fn shield_apps(&mut self, apps: &Arc<ShieldApps>) {
+        if self.state.set_shield_apps(apps.clone(), &self.apps) {
+            debug!(
+                tv = %self.id,
+                apps = apps.len(),
+                shield = !apps.is_empty(),
+                "the source list changes"
+            );
+        }
+        self.published.send_replace(self.state.clone());
     }
 }
 

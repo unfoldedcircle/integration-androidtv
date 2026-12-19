@@ -12,9 +12,10 @@ use androidtv_remote::keycode::Direction;
 
 use super::resolve::{Power, Resolved, Volume};
 use super::state::PlayerState;
-use crate::apps::Target;
+use crate::apps::{Apps, Target};
 use crate::device::commands::{Command, Run, Step, VolumeChange};
 use crate::profiles::{Action, Mapping};
+use crate::shield::list::{self, ShieldApps};
 
 /// The default long-press duration of a TV, the 0.8 s of the Python driver; each TV has its own
 /// (design D15 of the change remote-entity).
@@ -94,6 +95,27 @@ pub fn select_source(target: Target) -> Run {
         },
     };
     Run::new(vec![Step::Send(command)])
+}
+
+/// The run of `select_source` on a TV whose SHIELD lists `shield` (`app-launching` "A selected
+/// source is resolved in a fixed order", design D5 of the change shield-apps): a name of the
+/// SHIELD's list, regardless of case, or a package of it is a launch through the SHIELD, with the
+/// fallback of [`list::fallback`] for the TV's option `store_fallback`; any other source, and
+/// every source while the list is empty, is resolved by the tables `apps` as on any TV.
+#[must_use]
+pub fn select_source_in(
+    source: &str,
+    apps: &Apps,
+    shield: &ShieldApps,
+    store_fallback: bool,
+) -> Run {
+    match shield.find(source) {
+        Some(app) => Run::new(vec![Step::Send(Command::LaunchShield {
+            package: app.package.clone(),
+            fallback: list::fallback(&app.package, apps, store_fallback),
+        })]),
+        None => select_source(apps.select(source)),
+    }
 }
 
 #[cfg(test)]
@@ -263,5 +285,80 @@ mod tests {
                 "org.jellyfin.androidtv".to_owned()
             ))]
         );
+    }
+
+    /// Task 5.2 of the change shield-apps: the SHIELD's list first, by name regardless of case
+    /// and by package, with the fallback of design D5; everything else as on any TV.
+    #[test]
+    fn a_source_of_a_shields_list_is_a_launch_through_the_shield() {
+        let apps = Apps::built_in();
+        let shield = ShieldApps::of_names([
+            ("com.netflix.ninja".to_owned(), "Netflix".to_owned()),
+            ("org.xbmc.kodi".to_owned(), "Kodi".to_owned()),
+            ("com.example.app".to_owned(), "Example".to_owned()),
+        ]);
+        let launch = |package: &str, fallback: Option<&str>| {
+            vec![Step::Send(Command::LaunchShield {
+                package: package.to_owned(),
+                fallback: fallback.map(str::to_owned),
+            })]
+        };
+        for (source, store, expected) in [
+            (
+                "Netflix",
+                true,
+                launch("com.netflix.ninja", Some("netflix://")),
+            ),
+            (
+                "netflix",
+                false,
+                launch("com.netflix.ninja", Some("netflix://")),
+            ),
+            ("kodi", true, launch("org.xbmc.kodi", Some("org.xbmc.kodi"))),
+            ("Kodi", false, launch("org.xbmc.kodi", None)),
+            (
+                "org.xbmc.kodi",
+                true,
+                launch("org.xbmc.kodi", Some("org.xbmc.kodi")),
+            ),
+            (
+                "EXAMPLE",
+                true,
+                launch("com.example.app", Some("com.example.app")),
+            ),
+            ("com.example.app", false, launch("com.example.app", None)),
+            // Not in the list: as on any TV.
+            (
+                "HDMI 1",
+                true,
+                vec![send("TV_INPUT_HDMI_1", Direction::Short)],
+            ),
+            (
+                "HBO Max",
+                true,
+                vec![Step::Send(Command::LaunchApp(
+                    "https://play.hbomax.com".to_owned(),
+                ))],
+            ),
+            (
+                "com.example.other",
+                true,
+                vec![Step::Send(Command::LaunchApp(
+                    "com.example.other".to_owned(),
+                ))],
+            ),
+        ] {
+            let run = select_source_in(source, &apps, &shield, store);
+            assert_eq!(run.steps(), expected, "{source} {store}");
+        }
+        // An empty list: the built-in apps, also for a package.
+        let empty = ShieldApps::default();
+        for source in ["Kodi", "Netflix", "org.xbmc.kodi"] {
+            assert_eq!(
+                select_source_in(source, &apps, &empty, true),
+                select_source(apps.select(source)),
+                "{source}"
+            );
+        }
     }
 }
