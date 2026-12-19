@@ -19,6 +19,7 @@ use ucr_integration::entity::{MediaPlayerState, MediaPlayerUpdate};
 use super::cast::{CastView, Front, Moment, Playback};
 use crate::apps::{Apps, Kind};
 use crate::device::machine::Report;
+use crate::shield::list::ShieldApps;
 
 /// The state of the media-player entity (`media-player-entity` "The state follows the TV").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,8 +124,12 @@ pub struct PlayerState {
     pub volume_percent: Option<u8>,
     /// Whether the TV is muted.
     pub muted: Option<bool>,
-    /// The names of the sources, the same for every TV.
+    /// The names of the sources: the built-in apps, or the installed apps of a SHIELD paired
+    /// for them once its list was read (`shield-apps`).
     pub source_list: Arc<[String]>,
+    /// The installed apps of a SHIELD paired for them; empty for any other TV and until the
+    /// SHIELD's list was read (design D3 and D4 of the change shield-apps).
+    shield: Arc<ShieldApps>,
 }
 
 impl PlayerState {
@@ -154,7 +159,31 @@ impl PlayerState {
             volume_percent: None,
             muted: None,
             source_list: source_list.into(),
+            shield: Arc::default(),
         }
+    }
+
+    /// The installed apps of the SHIELD; empty for any other TV and until the SHIELD's list was
+    /// read.
+    #[must_use]
+    pub fn shield_apps(&self) -> &Arc<ShieldApps> {
+        &self.shield
+    }
+
+    /// The keeper published the SHIELD's list `shield` (design D4 of the change shield-apps): the
+    /// source list is its apps, or the built-in apps of `apps` while it is empty
+    /// (`shield-apps` "A SHIELD's source list holds its installed TV apps"). Whether the source
+    /// list changed.
+    pub fn set_shield_apps(&mut self, shield: Arc<ShieldApps>, apps: &Apps) -> bool {
+        let source_list: Arc<[String]> = if shield.is_empty() {
+            apps.source_list().into()
+        } else {
+            shield.source_list().into()
+        };
+        let changed = source_list != self.source_list;
+        self.source_list = source_list;
+        self.shield = shield;
+        changed
     }
 
     /// The power the TV reported last; `None` before its first report.
@@ -516,6 +545,36 @@ mod tests {
             assert_eq!(state.source.as_deref(), Some(name));
             assert!(list.iter().any(|source| source == name), "{name}");
         }
+    }
+
+    /// Task 5.1 of the change shield-apps: the SHIELD's list replaces the built-in apps while it
+    /// holds apps, and the built-in apps return when it is empty.
+    #[test]
+    fn the_source_list_is_the_shields_while_it_has_apps() {
+        let (mut state, apps) = player();
+        let built_in: Arc<[String]> = apps.source_list().into();
+        let listed = ShieldApps::of_names([
+            ("org.xbmc.kodi".to_owned(), "Kodi".to_owned()),
+            (NETFLIX.to_owned(), "Netflix".to_owned()),
+        ]);
+        assert!(state.set_shield_apps(Arc::new(listed.clone()), &apps));
+        assert_eq!(&*state.source_list, ["Kodi", "Netflix"]);
+        assert_eq!(**state.shield_apps(), listed);
+        assert!(
+            !state.set_shield_apps(Arc::new(listed), &apps),
+            "the same list"
+        );
+        let update = state.update();
+        assert_eq!(
+            update,
+            MediaPlayerUpdate::new()
+                .state(MediaPlayerState::Unknown)
+                .clear_media()
+                .source_list(["Kodi".to_owned(), "Netflix".to_owned()])
+        );
+        assert!(state.set_shield_apps(Arc::default(), &apps));
+        assert_eq!(state.source_list, built_in);
+        assert!(state.shield_apps().is_empty());
     }
 
     #[test]

@@ -2,10 +2,12 @@
 //! state the device task publishes, the TV's option "app names and icons from the internet" and
 //! what the lookup service found (design D8 of the change app-metadata). Pure.
 //!
-//! The name follows `app-launching`: the tables of the driver, then the name found on the
-//! internet, then the package. The picture follows one order for every state: the image of the
-//! played media (Google Cast, design D11 of the change cast-media-info), the app icon, the Android
-//! TV image of the driver.
+//! The name follows `app-launching`: on a SHIELD paired for its apps, the name of its source list
+//! (`shield-apps`); then the tables of the driver, then the name found on the internet, then the
+//! package. The picture follows one order for every state: the image of the played media (Google
+//! Cast, design D11 of the change cast-media-info), the app icon, the Android TV image of the
+//! driver; a SHIELD app has the same order until its banners come (design D6 of the change
+//! shield-apps).
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -45,7 +47,8 @@ pub struct Presented {
 
 /// What the entity shows for `state`, with the TV's option `option` and what was found `known`.
 /// Nothing of `known` is used without the option, and only what was found for the app in the
-/// foreground now.
+/// foreground now. An app of a SHIELD's source list is named as in that list, before the tables
+/// and what was found (`app-launching` "The foreground app is named in a fixed order").
 #[must_use]
 pub fn present(state: &PlayerState, option: bool, known: &Known) -> Presented {
     let foreground = state.foreground.as_ref();
@@ -53,12 +56,16 @@ pub fn present(state: &PlayerState, option: bool, known: &Known) -> Presented {
         .filter(|_| option)
         .filter(|app| app.kind == Kind::App)
         .and_then(|app| known.found(&app.package));
+    let listed = foreground
+        .and_then(|app| state.shield_apps().name_of(&app.package))
+        .map(str::to_owned);
     let found_name = foreground
         .filter(|app| app.naming == Naming::Package)
         .and(found)
         .map(|found| found.name.clone());
-    let source = found_name.clone().or_else(|| state.source.clone());
-    let title = match &found_name {
+    let name = listed.or(found_name);
+    let source = name.clone().or_else(|| state.source.clone());
+    let title = match &name {
         Some(name) if state.title_by_app() => Some(name.clone()),
         _ => state.title.clone(),
     };
@@ -89,6 +96,7 @@ impl Presented {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
 
     use google_cast::api::{
@@ -100,6 +108,7 @@ mod tests {
     use crate::device::machine::Report;
     use crate::entities::cast::Moment;
     use crate::metadata::policy::{Entry, Pause};
+    use crate::shield::list::ShieldApps;
 
     const HOME: &str = "com.google.android.apps.tv.launcherx";
     const SCREENSAVER: &str = "com.google.android.backdrop";
@@ -281,6 +290,94 @@ mod tests {
         assert_eq!(applied.source.as_deref(), Some("Store name"));
         assert_eq!(applied.title.as_deref(), Some("Store name"));
         assert_eq!(applied.state, state.state);
+    }
+
+    /// `state` on a SHIELD whose source list names `com.example.unknown` `Example`, Plex by a
+    /// name of its own and Netflix as the tables do.
+    fn on_shield(mut state: PlayerState) -> PlayerState {
+        let listed = ShieldApps::of_names([
+            (UNKNOWN.to_owned(), "Example".to_owned()),
+            (PLEX.to_owned(), "Plex: Movies & TV".to_owned()),
+            (NETFLIX.to_owned(), "Netflix".to_owned()),
+        ]);
+        state.set_shield_apps(Arc::new(listed), &Apps::built_in());
+        state
+    }
+
+    /// Task 5.3 of the change shield-apps: the name of the SHIELD's list first, before the
+    /// tables, the name found on the internet and the package, with and without the option.
+    #[test]
+    fn an_app_of_a_shields_list_is_named_by_the_list() {
+        for option in [false, true] {
+            for lookup in [Lookup::Nothing, Lookup::Found] {
+                for (package, name) in [
+                    (UNKNOWN, "Example"),
+                    (PLEX, "Plex: Movies & TV"),
+                    (NETFLIX, "Netflix"),
+                ] {
+                    let case = format!("{option} {lookup:?} {package}");
+                    let state = on_shield(state(package, false));
+                    let shown = present(&state, option, &known(package, lookup));
+                    assert_eq!(shown.source.as_deref(), Some(name), "{case}");
+                    assert_eq!(shown.title.as_deref(), Some(name), "{case}");
+                    let applied = shown.apply(&state);
+                    assert_eq!(applied.source.as_deref(), Some(name), "{case}");
+                }
+            }
+        }
+    }
+
+    /// An app that is not in the SHIELD's list is named as on any TV; the home screen is never
+    /// in it.
+    #[test]
+    fn an_app_outside_a_shields_list_is_named_as_on_any_tv() {
+        let other = on_shield(state("com.example.other", false));
+        assert_eq!(
+            present(&other, true, &known("com.example.other", Lookup::Found))
+                .source
+                .as_deref(),
+            Some("Store name")
+        );
+        assert_eq!(
+            present(&other, false, &Known::new()).source.as_deref(),
+            Some("com.example.other")
+        );
+        let disney = on_shield(state("com.disney.disneyplus", false));
+        assert_eq!(
+            present(&disney, false, &Known::new()).source.as_deref(),
+            Some("Disney+")
+        );
+        let home = on_shield(state(HOME, false));
+        let shown = present(&home, true, &Known::new());
+        assert_eq!(shown.source.as_deref(), Some("Android TV"));
+        assert_eq!(shown.title, None);
+    }
+
+    /// The title of the played media stays; the source is the list's name.
+    #[test]
+    fn a_shield_app_with_media_keeps_the_media_title() {
+        let state = on_shield(state(UNKNOWN, true));
+        let shown = present(&state, false, &Known::new());
+        assert_eq!(shown.source.as_deref(), Some("Example"));
+        assert_eq!(shown.title.as_deref(), Some("Video"));
+    }
+
+    /// Task 5.4 of the change shield-apps: until the banners come, a SHIELD app shows the
+    /// pictures of any app: the media image, then the icon with the option, then the Android TV
+    /// image.
+    #[test]
+    fn a_shield_app_shows_the_pictures_of_any_app() {
+        let known = known(UNKNOWN, Lookup::Found);
+        let casting = on_shield(state(UNKNOWN, true));
+        let shown = present(&casting, true, &known);
+        assert_eq!(shown.picture, Picture::Media(MEDIA.to_owned()));
+        assert_eq!(shown.icon.as_deref(), Some(ICON));
+        let plain = on_shield(state(UNKNOWN, false));
+        assert_eq!(
+            present(&plain, true, &known).picture,
+            Picture::Icon(ICON.to_owned())
+        );
+        assert_eq!(present(&plain, false, &known).picture, Picture::AndroidTv);
     }
 
     #[test]

@@ -81,16 +81,16 @@ Needs phases 1 to 3.
 
 Needs phases 2 and 4.
 
-- [ ] 5.1 The source list from the keeper's snapshot for a SHIELD with a list, the built-in list
+- [x] 5.1 The source list from the keeper's snapshot for a SHIELD with a list, the built-in list
   otherwise (`shield-apps` "A SHIELD's source list holds its installed TV apps"); tests with the
   SDK's test client: the list, a change after a report, the list at the start from the kept file
-- [ ] 5.2 `select_source`: the SHIELD's list first by name and package, then `apps.select`
+- [x] 5.2 `select_source`: the SHIELD's list first by name and package, then `apps.select`
   (`app-launching` MODIFIED); `Command::LaunchShield { package, fallback }`; tests with the test
   client for ok, not found, timeout, the link fallback, the Play Store fallback, "service
   unavailable" with the option off, an input and a built-in name the SHIELD does not have
-- [ ] 5.3 The name of the foreground app from the SHIELD's list first (`app-launching` MODIFIED
+- [x] 5.3 The name of the foreground app from the SHIELD's list first (`app-launching` MODIFIED
   "The foreground app is named in a fixed order"); unit tests of `present`
-- [ ] 5.4 A SHIELD app shows the picture chain of `app-metadata` D8 until phase 7 (design D6); a
+- [x] 5.4 A SHIELD app shows the picture chain of `app-metadata` D8 until phase 7 (design D6); a
   test with the test client: media image, then the store icon with the option, then the Android
   TV image
 
