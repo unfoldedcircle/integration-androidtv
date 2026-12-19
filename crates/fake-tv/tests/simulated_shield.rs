@@ -52,14 +52,20 @@ impl Raw {
     }
 
     /// The next message from the SHIELD, with whether it was announced; `None` when the
-    /// connection ends or nothing comes within a second.
+    /// connection ends or nothing comes within [`TIMEOUT`]. Long enough for a key the SHIELD
+    /// generates in a debug build while the other tests run.
     async fn next_frame(&mut self) -> Option<Frame> {
+        self.next_frame_within(TIMEOUT).await
+    }
+
+    /// The next message, or `None` when the connection ends or nothing comes within `wait`.
+    async fn next_frame_within(&mut self, wait: Duration) -> Option<Frame> {
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             if let Some(frame) = self.frames.pop_front() {
                 return Some(frame);
             }
-            let read = tokio::time::timeout(Duration::from_secs(1), self.stream.read(&mut buf));
+            let read = tokio::time::timeout(wait, self.stream.read(&mut buf));
             match read.await {
                 Ok(Ok(n)) if n > 0 => {
                     let frames = self.decoder.push(&buf[..n], Instant::now()).expect("valid");
@@ -71,7 +77,13 @@ impl Raw {
     }
 
     async fn next(&mut self) -> Option<Envelope> {
-        let frame = self.next_frame().await?;
+        self.next_within(TIMEOUT).await
+    }
+
+    /// The next message, or `None` when nothing comes within `wait`: for a message that must
+    /// not come.
+    async fn next_within(&mut self, wait: Duration) -> Option<Envelope> {
+        let frame = self.next_frame_within(wait).await?;
         Some(Envelope::decode(frame.bytes.as_slice()).expect("an envelope"))
     }
 
@@ -260,7 +272,8 @@ async fn an_expired_code_is_reported_only_with_bit_512() {
         raw.hello(capabilities).await;
         raw.write(&message::code_request().encode_to_vec()).await;
         raw.next().await.expect("code shown");
-        let next = raw.next().await;
+        // The code expires after 100 ms; a second is ample for the report.
+        let next = raw.next_within(Duration::from_secs(1)).await;
         assert_eq!(next.is_some(), reported, "{capabilities}");
         if let Some(envelope) = next {
             assert_eq!(auth_command(&envelope), 2101);
