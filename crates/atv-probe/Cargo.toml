@@ -14,8 +14,11 @@ clap = { workspace = true }
 crossterm = { workspace = true, features = ["events", "windows"] }
 google-cast = { workspace = true }
 mdns-sd = { workspace = true }
+# The banners of `shield apps --banners`: rustls without a crypto provider of its own; the probe
+# installs aws-lc-rs as the process's provider (ADR 0006).
+reqwest = { workspace = true, features = ["rustls-no-provider"] }
 # The crypto provider comes with the configuration of `androidtv-remote` (ADR 0006).
-rustls = { workspace = true, features = ["std"] }
+rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
 shield-remote = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros", "io-std", "io-util", "time", "fs", "net", "sync"] }

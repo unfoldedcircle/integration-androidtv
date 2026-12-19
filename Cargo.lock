@@ -160,6 +160,7 @@ dependencies = [
  "google-cast",
  "mdns-sd 0.23.0",
  "rcgen",
+ "reqwest",
  "rustls",
  "serde_json",
  "shield-remote",

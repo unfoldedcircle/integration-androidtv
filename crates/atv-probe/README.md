@@ -557,6 +557,7 @@ atv-probe shield info 192.168.1.20                   # TLS, access level, servic
 atv-probe shield pair 192.168.1.20                   # pair; enter the code the TV shows
 atv-probe shield info 192.168.1.20                   # again: access level full
 atv-probe shield apps 192.168.1.20                   # the installed apps
+atv-probe shield apps 192.168.1.20 --banners banners # and each app's banner image, into ./banners
 atv-probe shield launch 192.168.1.20 com.netflix.ninja   # launch an app by its package
 atv-probe shield watch 192.168.1.20 --seconds 600    # reports of installed, updated and removed apps for 10 minutes
 atv-probe shield unpair 192.168.1.20                 # the SHIELD forgets this client; the identity is deleted
@@ -595,7 +596,13 @@ What each command prints:
 - **`apps`**: a table of package, name, category, TV app (the app has a TV launcher entry),
   enabled and banner address; then how many entries the SHIELD sent, how many are left after
   duplicates are removed, whether the answer was announced (a long answer is), and how long it
-  took.
+  took. With `--banners <DIR>` it then downloads each app's banner into DIR (created if missing)
+  as `<package>.png`, `.jpg` or `.webp` after its type (`.bin` for any other), replacing an
+  existing file: a line per app with the file and its size, or why it failed, then how many were
+  saved, skipped (no banner address) and failed. The SHIELD serves the banners only for 20 seconds
+  after its last request, so they are fetched right after the list, four at a time, each within 10
+  seconds and at most 5 MiB, without following redirects. A failed banner does not fail the
+  command.
 - **`launch`**: `started` or `no such app`, and the time to the SHIELD's answer. Without an answer
   in 10 seconds it ends with `no answer`.
 - **`watch`**: with the seconds since the start, every installed, updated and removed app, the

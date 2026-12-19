@@ -82,6 +82,10 @@ pub(crate) enum Command {
     Apps {
         /// Address or host name of the SHIELD.
         host: String,
+        /// Then download each app's banner image into this directory (created if missing), named
+        /// after the package with .png, .jpg, .webp or .bin; an existing file is replaced.
+        #[arg(long, value_name = "DIR")]
+        banners: Option<PathBuf>,
         #[command(flatten)]
         files: Files,
     },
@@ -165,7 +169,11 @@ pub(crate) async fn run(command: Command) -> Result<(), Error> {
             let input = BufReader::new(tokio::io::stdin());
             pair(target(&host), &name, &files, input, &mut out).await
         }
-        Command::Apps { host, files } => apps(target(&host), &files, &mut out).await,
+        Command::Apps {
+            host,
+            banners,
+            files,
+        } => apps(target(&host), banners.as_deref(), &files, &mut out).await,
         Command::Launch {
             host,
             package,
@@ -623,8 +631,10 @@ fn print_apps(out: &mut impl Write, list: &AppList, took: Duration) {
 }
 
 /// `shield apps`.
+/// `shield apps`, with the banners downloaded into `banners` if given.
 pub(crate) async fn apps(
     target: Target<'_>,
+    banners: Option<&std::path::Path>,
     files: &Files,
     out: &mut impl Write,
 ) -> Result<(), Error> {
@@ -641,6 +651,10 @@ pub(crate) async fn apps(
         }
     };
     print_apps(out, &list, took);
+    // At once: the SHIELD's banner server stops 20 seconds after its last request (design D6).
+    if let Some(dir) = banners {
+        crate::banners::download(&list.apps, dir, out).await;
+    }
     client.close().await;
     Ok(())
 }
@@ -962,7 +976,7 @@ pub(crate) mod tests {
         );
 
         let mut out = Vec::new();
-        within(apps(target(&shield), &files, &mut out))
+        within(apps(target(&shield), None, &files, &mut out))
             .await
             .expect("apps");
         let printed = text(out);
@@ -1029,7 +1043,7 @@ pub(crate) mod tests {
         }
         assert!(files.client_id().exists());
 
-        let refused = within(apps(target(&shield), &files, &mut Vec::new()))
+        let refused = within(apps(target(&shield), None, &files, &mut Vec::new()))
             .await
             .expect_err("not paired any more");
         assert!(
@@ -1146,7 +1160,7 @@ pub(crate) mod tests {
         assert!(printed.contains("access level      none"), "{printed}");
         assert!(printed.contains("  at pairing      the same"), "{printed}");
 
-        let error = within(apps(target(&shield), &files, &mut Vec::new()))
+        let error = within(apps(target(&shield), None, &files, &mut Vec::new()))
             .await
             .expect_err("not paired");
         let error = error.to_string();
@@ -1173,7 +1187,7 @@ pub(crate) mod tests {
             let mut out = Vec::new();
             let run = async {
                 match command {
-                    "apps" => apps(target(&shield), &files, &mut out).await,
+                    "apps" => apps(target(&shield), None, &files, &mut out).await,
                     _ => info(target(&shield), &files, &mut out).await,
                 }
             };
@@ -1244,7 +1258,7 @@ pub(crate) mod tests {
         let files = dir.files();
         pair_typing(&shield, &files, &[]).await.0.expect("paired");
         let mut out = Vec::new();
-        within(apps(target(&shield), &files, &mut out))
+        within(apps(target(&shield), None, &files, &mut out))
             .await
             .expect("apps");
         let printed = text(out);
@@ -1257,6 +1271,156 @@ pub(crate) mod tests {
         );
         assert_eq!(printed.matches("org.example.app07").count(), 2, "{printed}");
         assert!(!printed.contains("App 7 again"), "{printed}");
+    }
+
+    /// A tiny HTTP server for banners: `/png` and `/jpeg` answer an image, `/big` more than
+    /// 5 MiB without a length, `/huge` a length above 5 MiB, anything else 404.
+    async fn banner_server() -> (u16, tokio::task::JoinHandle<()>) {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut buf = [0u8; 1024];
+                    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut buf).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => request.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    let request = String::from_utf8_lossy(&request);
+                    let path = request.split(' ').nth(1).unwrap_or("").to_owned();
+                    let image = |kind: &str, body: &[u8]| {
+                        let mut answer = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+                             Connection: close\r\n\r\n",
+                            body.len()
+                        )
+                        .into_bytes();
+                        answer.extend_from_slice(body);
+                        answer
+                    };
+                    let answer = match path.as_str() {
+                        "/png" => image("image/png", b"\x89PNG banner"),
+                        "/jpeg" => image("image/jpeg; charset=binary", b"\xff\xd8 banner"),
+                        "/huge" => b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\
+                                     Content-Length: 6000000\r\nConnection: close\r\n\r\n"
+                            .to_vec(),
+                        "/big" => {
+                            let _ = stream
+                                .write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\
+                                      Connection: close\r\n\r\n",
+                                )
+                                .await;
+                            let piece = vec![0u8; 64 * 1024];
+                            for _ in 0..(crate::banners::MAX_SIZE / piece.len() + 2) {
+                                if stream.write_all(&piece).await.is_err() {
+                                    return;
+                                }
+                            }
+                            return;
+                        }
+                        _ => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\
+                               Connection: close\r\n\r\n"
+                            .to_vec(),
+                    };
+                    let _ = stream.write_all(&answer).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        (port, task)
+    }
+
+    #[tokio::test]
+    async fn apps_with_banners_saves_them_and_counts_what_failed() {
+        let (port, server) = banner_server().await;
+        let with_banner = |package: &str, path: &str| {
+            let mut app = app(package, package);
+            app.banner_url = if path.is_empty() || path.contains(':') {
+                path.to_owned()
+            } else {
+                format!("http://127.0.0.1:{port}{path}")
+            };
+            app
+        };
+        let shield = SimulatedShield::start(ShieldConfig {
+            apps: vec![
+                with_banner("com.example.png", "/png"),
+                with_banner("com.example.jpeg", "/jpeg"),
+                with_banner("com.example.missing", "/missing"),
+                with_banner("com.example.big", "/big"),
+                with_banner("com.example.huge", "/huge"),
+                with_banner("com.example.none", ""),
+                with_banner("com.example.ftp", "ftp://127.0.0.1/banner"),
+            ],
+            ..ShieldConfig::default()
+        })
+        .await;
+        let dir = TestDir::new();
+        let files = dir.files();
+        pair_typing(&shield, &files, &[]).await.0.expect("paired");
+        let banners = dir.0.join("banners").join("of the SHIELD");
+        std::fs::create_dir_all(&banners).expect("a directory");
+        std::fs::write(banners.join("com.example.png.png"), "an older banner").expect("written");
+        let mut out = Vec::new();
+        within(apps(target(&shield), Some(&banners), &files, &mut out))
+            .await
+            .expect("the list, whatever the banners");
+        let printed = text(out);
+        let png = banners.join("com.example.png.png");
+        let jpeg = banners.join("com.example.jpeg.jpg");
+        assert_eq!(std::fs::read(&png).expect("saved"), b"\x89PNG banner");
+        assert_eq!(std::fs::read(&jpeg).expect("saved"), b"\xff\xd8 banner");
+        for line in [
+            format!("downloading 7 banners into {} …", banners.display()),
+            format!(
+                "  banner com.example.png: saved {} (11 bytes)",
+                png.display()
+            ),
+            format!(
+                "  banner com.example.jpeg: saved {} (9 bytes)",
+                jpeg.display()
+            ),
+            "  banner com.example.missing: failed: HTTP 404 Not Found".to_owned(),
+            format!(
+                "  banner com.example.big: failed: larger than {} bytes",
+                crate::banners::MAX_SIZE
+            ),
+            format!(
+                "  banner com.example.huge: failed: larger than {} bytes",
+                crate::banners::MAX_SIZE
+            ),
+            "  banner com.example.none: skipped, no banner address".to_owned(),
+            "  banner com.example.ftp: failed: not an http or https address: ftp".to_owned(),
+            format!(
+                "banners: 2 saved, 1 skipped, 4 failed, in {}",
+                banners.display()
+            ),
+        ] {
+            assert!(printed.contains(&line), "{line:?} in {printed}");
+        }
+        let mut saved: Vec<String> = std::fs::read_dir(&banners)
+            .expect("the directory")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        saved.sort();
+        assert_eq!(saved, ["com.example.jpeg.jpg", "com.example.png.png"]);
+        server.abort();
     }
 
     #[test]
