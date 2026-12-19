@@ -619,3 +619,40 @@ None. The questions of the first version of this plan were answered by the maint
 (decisions 5 to 8). The SDK issue for an own action limited to some devices was filed as
 unfoldedcircle/integration-rust-sdk#194 ("What the SDK does not provide"); nothing in this change
 waits for it.
+
+## Deviations found while implementing
+
+**Decided while implementing phases 1 to 4, within the design:**
+
+- **The record writes `store_fallback` only when it is off** (D8, D9). A record without the member
+  reads it as on, so writing the default would change every record of an earlier version at its
+  first write; written only when off, an older record round-trips unchanged
+  (`tests/fixtures/own/devices.json`, task 1.5).
+- **`Store(ShieldNeedsPairing { identity })` instead of `Store(ShieldNeedsPairing(bool))`** (D2). The
+  driver only sets the mark; a new SHIELD pairing from the setup replaces the member with one
+  without it. Like `Store::NeedsPairing`, the effect names the SHIELD identity the attempt used,
+  and the store sets the mark only while that pairing is still stored
+  (`TvStore::mark_shield_needs_pairing`), so a pairing made meanwhile is never marked. A mark of
+  the same pairing that comes with the record (a restore) stops a running connection too.
+- **A launch whose connection ends while it is in flight has no fallback** (D5). The protocol
+  crate answers a launch on a connection that ended with the same `Lost`, whether the request was
+  written or not. The task opens the fallback when the connection had ended before the launch was
+  handed over (the crate reports the end at once); a loss while the launch is in flight is
+  answered "service unavailable" without a fallback, since the SHIELD may have started the app
+  (`shield-apps` "A sent launch has no fallback"). Another result of the SHIELD than "started" or
+  "no such app" is answered "failed" (500), and a request the crate refuses locally "service
+  unavailable".
+- **Reports are handed to the keeper one by one; the quiet time is the keeper's** (D4). A full
+  input of 16 drops one report (`debug`); the list is read at every connection anyway, so no
+  mark for a re-read is kept. Reports the task's receiver lost (the crate's broadcast lagged) make
+  the task read the list again at once.
+- **The keeper's list reaches the entities through the view** (D4). The device task passes each
+  list the keeper publishes to `TvView::shield_apps`, also the kept one at its start, and an empty
+  list when the member is removed; phase 5 keeps it where the handler and the updater read it. The
+  task starts the keeper when the record has a SHIELD member and stops it, waiting for a write
+  that runs, when the member goes or the task ends.
+- **At the start, the kept lists of every TV without a SHIELD member are deleted** (D10: "TVs that
+  are not configured"). A keeper may still write while its member is removed; deleting the
+  directories of configured TVs without a member too removes such a leftover at the next start.
+- **The artwork scope of a removed TV is not cleared yet** (D10). It holds the banners, which come
+  with phase 7 (D6, #193); until then the removal job unpairs and deletes the kept list only.

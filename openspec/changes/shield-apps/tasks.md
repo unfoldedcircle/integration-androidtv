@@ -53,27 +53,27 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 Needs phases 1 to 3.
 
-- [ ] 4.1 The SHIELD part of the machine: states, events, effects, generations, wanted only with an
+- [x] 4.1 The SHIELD part of the machine: states, events, effects, generations, wanted only with an
   identity without the mark while the remote connection is up and the TV is used, the SDK's retry
   policy, `Stopped` and `Store(ShieldNeedsPairing(true))` on "not paired", never a `Link` (design
   D2); unit and property tests: never connected without the remote connection, at most one
   attempt, no `Link` from SHIELD events, late events dropped, out of `Stopped` only with a new
   identity
-- [ ] 4.2 `Route::ShieldOrLink` and the rejections "service unavailable" (design D5); unit tests
+- [x] 4.2 `Route::ShieldOrLink` and the rejections "service unavailable" (design D5); unit tests
   for each state of the SHIELD and remote parts
-- [ ] 4.3 The SHIELD connector on the network seam (`network.rs`) and its execution in the task:
+- [x] 4.3 The SHIELD connector on the network seam (`network.rs`) and its execution in the task:
   open, stop, the list request at each connection, the reports forwarded to the keeper, the launch
   with `SHIELD_COMMAND_LIMIT` = 5 s and the answers ok, not found (and a list read), timeout, and
   no fallback after a sent launch (design D2, D5); tests of the task with the scripted network and
   with the simulated SHIELD
-- [ ] 4.4 The keeper: `apps.json` read and written atomically with its bounds, the published
+- [x] 4.4 The keeper: `apps.json` read and written atomically with its bounds, the published
   `watch<Arc<ShieldApps>>`, the input of 16 (design D4); tests against the simulated SHIELD: a
   list, reports with the quiet time, a damaged `apps.json`, a restart with the kept list
-- [ ] 4.5 The registry: unpair within 5 s and the deletion of `<data dir>/shield/<tv id>/` when a
+- [x] 4.5 The registry: unpair within 5 s and the deletion of `<data dir>/shield/<tv id>/` when a
   SHIELD member disappears (removal, turned off, restore), at most 4 jobs; the deletion of the
   directories of TVs not configured at the start (design D10); tests with the simulated SHIELD
   (it records the unpair) and with a SHIELD that does not answer
-- [ ] 4.6 The log: `info`, `debug` and `warn` lines of design D12; a test captures a connection,
+- [x] 4.6 The log: `info`, `debug` and `warn` lines of design D12; a test captures a connection,
   a list and a launch at trace level and finds no key, certificate, client identifier or banner
   address
 

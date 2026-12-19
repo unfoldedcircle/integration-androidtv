@@ -84,6 +84,15 @@ pub enum Command {
         /// The key pressed instead.
         key: KeyCode,
     },
+    /// Start an app of an NVIDIA SHIELD by its package through the SHIELD's app service, or
+    /// open the fallback on the remote service while that service is not connected (design D5
+    /// of the change shield-apps).
+    LaunchShield {
+        /// The package of the app.
+        package: String,
+        /// The link or package the remote service opens instead; `None`: none.
+        fallback: Option<String>,
+    },
     /// Start a voice session on the TV (design D4 of the change voice-assistant), answered with
     /// a [`VoiceLink`] through [`DeviceCommands::voice`].
     Voice {
@@ -131,6 +140,9 @@ impl Command {
             Command::Seek(_) => Route::Cast,
             Command::SetVolume(_) => Route::CastVolume,
             Command::Volume { .. } => Route::CastVolumeOrKey,
+            Command::LaunchShield { fallback, .. } => Route::ShieldOrLink {
+                fallback: fallback.is_some(),
+            },
         }
     }
 }
@@ -281,6 +293,15 @@ pub enum CommandError {
     /// The TV did not grant voice, or push-to-talk, on the connection (design D8 of the change
     /// voice-assistant).
     VoiceNotGranted,
+    /// The SHIELD has no app with the package (design D5 of the change shield-apps).
+    AppNotFound,
+    /// The SHIELD did not answer the launch in time; it may have started the app.
+    Timeout,
+    /// The SHIELD answered the launch with this other result.
+    LaunchRefused(i32),
+    /// The remote connection is up, but the SHIELD's app service is not, and the launch has no
+    /// fallback.
+    ShieldNotConnected,
 }
 
 impl fmt::Display for CommandError {
@@ -295,6 +316,14 @@ impl fmt::Display for CommandError {
             CommandError::VoiceNotGranted => {
                 f.write_str("the TV did not grant voice on this connection")
             }
+            CommandError::AppNotFound => f.write_str("the SHIELD has no such app"),
+            CommandError::Timeout => f.write_str("the SHIELD did not answer in time"),
+            CommandError::LaunchRefused(result) => {
+                write!(f, "the SHIELD did not start the app (result {result})")
+            }
+            CommandError::ShieldNotConnected => {
+                f.write_str("the app service of the SHIELD is not connected")
+            }
         }
     }
 }
@@ -305,18 +334,23 @@ impl From<CommandError> for entity::CommandError {
     /// The answer a Remote gets (design D9): 409 when the TV needs pairing, 400 for a request
     /// the TV cannot take, 503 for everything else. A failed Google Cast command (design D4 of
     /// the change cast-media-info): 500 when Google Cast refused it, did not answer it or plays
-    /// nothing, 400 for a value it cannot take, 503 when the connection ended meanwhile.
+    /// nothing, 400 for a value it cannot take, 503 when the connection ended meanwhile. A
+    /// SHIELD launch (design D5 of the change shield-apps): 404 for an app the SHIELD does not
+    /// have, 408 without an answer in time.
     fn from(error: CommandError) -> Self {
         let text = error.to_string();
         match error {
             CommandError::NeedsPairing => entity::CommandError::Conflict(text),
+            CommandError::AppNotFound => entity::CommandError::NotFound(text),
+            CommandError::Timeout => entity::CommandError::Timeout,
             CommandError::Failed(ErrorKind::InvalidRequest)
             | CommandError::Cast(CastErrorKind::InvalidRequest) => {
                 entity::CommandError::BadRequest(text)
             }
             CommandError::Cast(
                 CastErrorKind::Refused | CastErrorKind::Timeout | CastErrorKind::NoMediaSession,
-            ) => entity::CommandError::Failed(text),
+            )
+            | CommandError::LaunchRefused(_) => entity::CommandError::Failed(text),
             _ => entity::CommandError::ServiceUnavailable(text),
         }
     }
@@ -679,6 +713,10 @@ mod tests {
         assert_eq!(status(CommandError::Failed(ErrorKind::Lost)), 503);
         assert_eq!(status(CommandError::Stopped), 503);
         assert_eq!(status(CommandError::VoiceNotGranted), 503);
+        assert_eq!(status(CommandError::AppNotFound), 404);
+        assert_eq!(status(CommandError::Timeout), 408);
+        assert_eq!(status(CommandError::LaunchRefused(2)), 500);
+        assert_eq!(status(CommandError::ShieldNotConnected), 503);
     }
 
     #[test]
@@ -722,6 +760,20 @@ mod tests {
             ),
             (Command::SetVolume(30), Route::CastVolume),
             (volume_up, Route::CastVolumeOrKey),
+            (
+                Command::LaunchShield {
+                    package: "org.xbmc.kodi".to_owned(),
+                    fallback: None,
+                },
+                Route::ShieldOrLink { fallback: false },
+            ),
+            (
+                Command::LaunchShield {
+                    package: "com.netflix.ninja".to_owned(),
+                    fallback: Some("netflix://".to_owned()),
+                },
+                Route::ShieldOrLink { fallback: true },
+            ),
         ] {
             assert_eq!(command.route(), route, "{command:?}");
         }

@@ -19,7 +19,7 @@ use androidtv_remote::{DeviceCertificate, Error, Identity};
 use fake_tv::SimulatedTv;
 
 use super::devices::FakeCast;
-use intg_androidtv::device::network::{Connection, Network, TvNetwork};
+use intg_androidtv::device::network::{Connection, Network, NoShield, TvNetwork};
 use intg_androidtv::setup::search::{Announced, DeviceRead, PairingNetwork, SetupNetwork};
 use intg_androidtv::setup::{TvSetup, texts};
 use intg_androidtv::store::TvStore;
@@ -305,9 +305,14 @@ impl Network for RoutedDevices {
     type Requests = Requests;
     type Session = Session;
     type Cast = FakeCast;
+    type Shield = NoShield;
 
     fn cast(&self) -> &FakeCast {
         &self.cast
+    }
+
+    fn shield(&self) -> &NoShield {
+        &NoShield
     }
 
     fn connect(

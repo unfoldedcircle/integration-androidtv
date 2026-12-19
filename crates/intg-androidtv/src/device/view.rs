@@ -20,6 +20,7 @@ use ucr_integration::DeviceHandle;
 use super::commands::DeviceCommands;
 use super::machine::{Report, TvInfo};
 use crate::profiles::Profiles;
+use crate::shield::list::ShieldApps;
 use crate::store::Tv;
 
 /// What the connection of one TV tells its entities, called by the TV's task in the order it
@@ -57,6 +58,14 @@ pub trait TvView: Send + 'static {
     /// The TV rejected a push-to-talk session on the ready session: later sessions on it use the
     /// search key (design D2 of the change voice-assistant). Nothing by default.
     fn push_to_talk_rejected(&mut self) {}
+
+    /// The source list of a SHIELD paired for its apps changed (design D4 of the change
+    /// shield-apps): what the keeper published, also the kept list at the task's start. Empty
+    /// when no list was read yet, and when the TV is no longer paired for the SHIELD's apps: the
+    /// built-in apps apply then. Nothing by default.
+    fn shield_apps(&mut self, apps: &Arc<ShieldApps>) {
+        let _ = apps;
+    }
 }
 
 /// What the registry asks of the entities of the TVs. One value serves every TV; what belongs to

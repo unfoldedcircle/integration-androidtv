@@ -18,10 +18,13 @@ use androidtv_remote::{Error, Identity};
 use google_cast::api::{CastConnector, CastSession, CastState};
 use intg_androidtv::device::commands::{Command, DeviceCommands};
 use intg_androidtv::device::machine::{Report, TvInfo};
-use intg_androidtv::device::network::{Connection, Network, TvRequests, TvSession};
+use intg_androidtv::device::network::{
+    Connection, Network, ShieldConnector, TvRequests, TvSession,
+};
 use intg_androidtv::device::view::{DeviceHooks, TvView};
 use intg_androidtv::metadata;
-use intg_androidtv::store::{StoredIdentity, Tv};
+use intg_androidtv::shield::list::ShieldApps;
+use intg_androidtv::store::{ShieldPairing, StoredIdentity, Tv};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot, watch};
 use tokio::time::Instant;
@@ -65,6 +68,61 @@ pub fn tv(id: &str, address: &str) -> Tv {
     tv.set_address(address);
     tv.set_identity(Some(identity()));
     tv
+}
+
+/// A SHIELD pairing with an identity the simulated SHIELD issued under `client_id`, and the
+/// fingerprint of its certificate.
+pub fn shield_pairing(shield: &fake_tv::shield::SimulatedShield, client_id: &str) -> ShieldPairing {
+    let issued = shield.issue_for(client_id);
+    let identity = shield_remote::Identity::from_der(issued.private_key, issued.certificate)
+        .expect("an identity");
+    ShieldPairing::new(
+        client_id,
+        identity.certificate_pem(),
+        identity.private_key_pem(),
+        shield_remote::Fingerprint::of(shield.certificate()),
+    )
+}
+
+/// The SHIELD's app service of the scripted network: an attempt to any address reaches the
+/// simulated SHIELD on the loopback address at the port the test set; without one, it fails at
+/// once.
+#[derive(Clone, Default)]
+pub struct ScriptedShield {
+    port: Arc<Mutex<Option<u16>>>,
+    attempts: Arc<Mutex<Vec<String>>>,
+}
+
+impl ScriptedShield {
+    /// The addresses of the attempts so far.
+    pub fn attempts(&self) -> Vec<String> {
+        self.attempts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl ShieldConnector for ScriptedShield {
+    fn connect(
+        &self,
+        address: String,
+        identity: Arc<shield_remote::Identity>,
+    ) -> impl Future<Output = Result<shield_remote::Client, shield_remote::Error>> + Send + 'static
+    {
+        let port = *self.port.lock().unwrap_or_else(PoisonError::into_inner);
+        self.attempts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(address);
+        async move {
+            let Some(port) = port else {
+                return Err(shield_remote::Error::ConnectionClosed);
+            };
+            let options = shield_remote::Options::new("test").with_identity((*identity).clone());
+            shield_remote::Client::connect("127.0.0.1", port, options).await
+        }
+    }
 }
 
 /// What a TV at an address does with an attempt.
@@ -199,10 +257,25 @@ pub struct ScriptedNetwork {
     script: Arc<Mutex<Script>>,
     record: Arc<watch::Sender<Record>>,
     cast: FakeCast,
+    shield: ScriptedShield,
     gate: VoiceGate,
 }
 
 impl ScriptedNetwork {
+    /// Its SHIELD connector.
+    pub fn scripted_shield(&self) -> &ScriptedShield {
+        &self.shield
+    }
+
+    /// The SHIELD's app service is the simulated SHIELD at this port from now on.
+    pub fn shield_at(&self, port: u16) {
+        *self
+            .shield
+            .port
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(port);
+    }
+
     /// Its Google Cast.
     pub fn google_cast(&self) -> &FakeCast {
         &self.cast
@@ -424,9 +497,14 @@ impl Network for ScriptedNetwork {
     type Requests = ScriptedRequests;
     type Session = HeldSession;
     type Cast = FakeCast;
+    type Shield = ScriptedShield;
 
     fn cast(&self) -> &FakeCast {
         &self.cast
+    }
+
+    fn shield(&self) -> &ScriptedShield {
+        &self.shield
     }
 
     fn connect(
@@ -916,6 +994,15 @@ impl TvView for TestView {
     fn push_to_talk_rejected(&mut self) {
         self.viewed
             .push(format!("{} push-to-talk rejected", self.id));
+    }
+
+    /// `<id> shield apps <names, by commas>`.
+    fn shield_apps(&mut self, apps: &Arc<ShieldApps>) {
+        self.viewed.push(format!(
+            "{} shield apps {}",
+            self.id,
+            apps.source_list().join(",")
+        ));
     }
 }
 

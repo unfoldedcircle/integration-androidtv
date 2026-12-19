@@ -4,11 +4,14 @@
 //! One [`Machine`] per TV decides everything that is policy for its connections: when to connect,
 //! wait, retry, verify a rejection, search for a new address or stop; the mark "needs pairing";
 //! what the SDK is told about the connection; whether a command can be sent; and the Google Cast
-//! connection, which follows the remote connection. It owns no socket, task, timer or clock: the
+//! connection and the connection to the app service of an NVIDIA SHIELD (design D2 of the change
+//! shield-apps), which both follow the remote connection. It owns no socket, task, timer or
+//! clock: the
 //! device task hands it [`Event`]s with the current time and executes the [`Effect`]s it returns,
 //! in order, and sleeps until [`Machine::deadline`] to hand it an [`Event::Tick`].
 //!
-//! Every remote attempt, verification, search and Google Cast attempt gets a new [`Generation`].
+//! Every remote attempt, verification, search, Google Cast attempt and SHIELD attempt gets a new
+//! [`Generation`].
 //! An event carries the generation of the I/O it comes from, and an event of a generation that is
 //! not the current one of its part changes nothing, so a late result of an ended connection cannot
 //! act.
@@ -21,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use androidtv_remote::ErrorKind;
 use androidtv_remote::session::Volume;
+use shield_remote::ErrorKind as ShieldErrorKind;
 
 use ucr_integration::supervisor::RetryPolicy;
 
@@ -45,8 +49,13 @@ pub const MAX_CANDIDATES: usize = 8;
 /// How long one Google Cast attempt may take (`cast-media-info` "Attempt limited in time").
 pub const CAST_ATTEMPT_LIMIT: Duration = Duration::from_secs(10);
 
+/// How long one attempt of the SHIELD's connection may take: TCP, TLS and the greeting (design D2
+/// of the change shield-apps).
+pub const SHIELD_ATTEMPT_LIMIT: Duration = Duration::from_secs(10);
+
 /// The generation of one piece of I/O: a remote attempt and the session it leads to, a
-/// verification, a search with its identifications, or a Google Cast attempt and its connection.
+/// verification, a search with its identifications, a Google Cast attempt and its connection, or a
+/// SHIELD attempt and its connection.
 /// Generations increase and are never reused within a machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Generation(u64);
@@ -106,6 +115,12 @@ pub struct Target {
     /// Whether the record says that the TV offers push-to-talk; compared at every connection
     /// (design D17 of the change voice-assistant).
     pub push_to_talk: bool,
+    /// The fingerprint of the stored SHIELD identity (design D2 of the change shield-apps).
+    /// `None`: the TV is not paired for the SHIELD's apps, and the SHIELD's service is not
+    /// connected.
+    pub shield: Option<Fingerprint>,
+    /// The stored mark of the SHIELD pairing: the SHIELD no longer knows it.
+    pub shield_needs_pairing: bool,
 }
 
 /// What a ready session tells about the TV.
@@ -149,6 +164,12 @@ pub enum Route {
     /// Google Cast while it can change the volume, else the remote service: a volume step and
     /// the mute toggle with "Google Cast volume".
     CastVolumeOrKey,
+    /// The SHIELD's app service while it is connected, else the remote service if the command
+    /// has a fallback: the launch of a SHIELD app (design D5 of the change shield-apps).
+    ShieldOrLink {
+        /// Whether the command has a link or a package to open on the remote service.
+        fallback: bool,
+    },
 }
 
 /// What happened, for [`Machine::on_event`].
@@ -234,6 +255,19 @@ pub enum Event {
         /// type is not `fixed`.
         volume: bool,
     },
+    /// The SHIELD attempt of this generation is connected (design D2 of the change
+    /// shield-apps).
+    ShieldConnected {
+        /// The generation of the SHIELD attempt.
+        generation: Generation,
+    },
+    /// The SHIELD attempt or connection of this generation failed or ended.
+    ShieldEnded {
+        /// The generation of the SHIELD attempt.
+        generation: Generation,
+        /// `Error::kind()` of the SHIELD's protocol crate.
+        kind: ShieldErrorKind,
+    },
     /// The deadline passed.
     Tick,
     /// The task ends. Every later event gives no effect.
@@ -276,6 +310,12 @@ pub enum Store {
     /// Whether the TV offers push-to-talk, when it differs from the record (design D17 of the
     /// change voice-assistant).
     PushToTalk(bool),
+    /// Set the mark of the SHIELD pairing, only while the stored SHIELD identity is still the
+    /// one with this fingerprint (design D2 of the change shield-apps).
+    ShieldNeedsPairing {
+        /// The SHIELD identity the attempt used.
+        identity: Fingerprint,
+    },
 }
 
 /// What the task passes to the view of the entities (design D13), in order.
@@ -306,6 +346,9 @@ pub enum Rejection {
     NotConnected,
     /// The TV needs pairing (409 conflict).
     NeedsPairing,
+    /// The remote connection is up, but the SHIELD's app service is not connected and the
+    /// command has no fallback (503 service unavailable, design D5 of the change shield-apps).
+    ShieldNotConnected,
 }
 
 /// Why an attempt failed, for a log line.
@@ -393,6 +436,24 @@ pub enum Notice {
         /// Whether it was up long enough to be opened again at once.
         stable: bool,
     },
+    /// The SHIELD's app service is connected (info).
+    ShieldConnected,
+    /// A SHIELD attempt failed: the first in a row (info), or a further one (debug).
+    ShieldFailed {
+        /// Whether it is the first failure since the SHIELD's service was connected.
+        first: bool,
+        /// Why: `None` when it took longer than [`SHIELD_ATTEMPT_LIMIT`].
+        kind: Option<ShieldErrorKind>,
+    },
+    /// An established connection to the SHIELD's service ended (info).
+    ShieldLost {
+        /// Why it ended.
+        kind: ShieldErrorKind,
+        /// Whether it was up long enough to be opened again at once.
+        stable: bool,
+    },
+    /// The SHIELD answered "not paired": no attempt until it is paired again (info).
+    ShieldNotPaired,
 }
 
 /// What the task does, in the order returned.
@@ -408,8 +469,8 @@ pub enum Effect {
         address: String,
     },
     /// End every piece of I/O of this generation: an attempt, a session, a verification, a
-    /// search with its identifications, a Google Cast attempt or connection, and the commands in
-    /// flight on it.
+    /// search with its identifications, a Google Cast or SHIELD attempt or connection, and the
+    /// commands in flight on it.
     Stop {
         /// The generation.
         generation: Generation,
@@ -447,6 +508,14 @@ pub enum Effect {
     /// Open a Google Cast connection to this address.
     OpenCast {
         /// The generation of the Google Cast attempt and its connection.
+        generation: Generation,
+        /// The address of the remote connection.
+        address: String,
+    },
+    /// Open a connection to the SHIELD's app service at this address with the stored SHIELD
+    /// identity (design D2 of the change shield-apps).
+    OpenShield {
+        /// The generation of the SHIELD attempt and its connection.
         generation: Generation,
         /// The address of the remote connection.
         address: String,
@@ -551,6 +620,52 @@ struct Cast {
     failing: bool,
 }
 
+/// The connection to the SHIELD's app service (design D2 of the change shield-apps).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShieldState {
+    /// Not wanted: no SHIELD identity, or the remote connection is not up.
+    Off,
+    Connecting {
+        generation: Generation,
+        started: Instant,
+    },
+    Connected {
+        generation: Generation,
+        since: Instant,
+    },
+    Waiting {
+        until: Instant,
+    },
+    /// The SHIELD answered "not paired", or the stored pairing carries the mark: no attempt
+    /// until a new SHIELD identity.
+    Stopped,
+}
+
+#[derive(Debug)]
+struct Shield {
+    state: ShieldState,
+    failed: u32,
+    last_end: Option<Instant>,
+    /// Whether attempts failed since the SHIELD's service was last connected, for the log.
+    failing: bool,
+}
+
+impl Shield {
+    fn new(target: &Target) -> Self {
+        let state = if target.shield.is_some() && target.shield_needs_pairing {
+            ShieldState::Stopped
+        } else {
+            ShieldState::Off
+        };
+        Self {
+            state,
+            failed: 0,
+            last_end: None,
+            failing: false,
+        }
+    }
+}
+
 impl Default for Cast {
     fn default() -> Self {
         Self {
@@ -592,6 +707,7 @@ pub struct Machine {
     noticed: bool,
     search: Search,
     cast: Cast,
+    shield: Shield,
     /// After [`Event::Shutdown`].
     ended: bool,
 }
@@ -606,6 +722,7 @@ impl fmt::Debug for Machine {
             .field("marked", &self.marked)
             .field("search", &self.search)
             .field("cast", &self.cast)
+            .field("shield", &self.shield)
             .field("ended", &self.ended)
             .finish_non_exhaustive()
     }
@@ -619,6 +736,7 @@ impl Machine {
     pub fn new(target: Target, jitter: impl FnMut() -> f64 + Send + 'static) -> Self {
         Self {
             marked: target.needs_pairing,
+            shield: Shield::new(&target),
             target,
             policy: RetryPolicy::default(),
             jitter: Box::new(jitter),
@@ -679,6 +797,12 @@ impl Machine {
             Event::CastReport { generation, volume } => {
                 self.on_cast_report(generation, volume, &mut out);
             }
+            Event::ShieldConnected { generation } => {
+                self.on_shield_connected(generation, now, &mut out);
+            }
+            Event::ShieldEnded { generation, kind } => {
+                self.on_shield_ended(generation, kind, now, &mut out);
+            }
             Event::Tick => {}
             Event::Shutdown => {
                 self.shutdown(now, &mut out);
@@ -690,8 +814,9 @@ impl Machine {
     }
 
     /// When the machine wants the next [`Event::Tick`]: the earliest of the attempt limit, the end
-    /// of the delay, the verification limit, the next search, and the Google Cast attempt limit
-    /// and delay. `None` when nothing is timed, and after [`Event::Shutdown`].
+    /// of the delay, the verification limit, the next search, and the attempt limits and delays
+    /// of Google Cast and the SHIELD. `None` when nothing is timed, and after
+    /// [`Event::Shutdown`].
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
         if self.ended {
@@ -708,7 +833,12 @@ impl Machine {
             CastState::Waiting { until } => Some(until),
             CastState::Off | CastState::Connected { .. } | CastState::Asleep => None,
         };
-        [remote, self.search_due(), cast]
+        let shield = match self.shield.state {
+            ShieldState::Connecting { started, .. } => Some(started + SHIELD_ATTEMPT_LIMIT),
+            ShieldState::Waiting { until } => Some(until),
+            ShieldState::Off | ShieldState::Connected { .. } | ShieldState::Stopped => None,
+        };
+        [remote, self.search_due(), cast, shield]
             .into_iter()
             .flatten()
             .min()
@@ -866,6 +996,7 @@ impl Machine {
     fn release(&mut self, now: Instant, out: &mut Vec<Effect>) {
         let was_connected = self.is_connected();
         self.stop_cast(now, out);
+        self.stop_shield(now, out);
         self.stop_search(out);
         self.stop_remote(now, out);
         if was_connected {
@@ -884,6 +1015,7 @@ impl Machine {
     fn shutdown(&mut self, now: Instant, out: &mut Vec<Effect>) {
         let was_connected = self.is_connected();
         self.stop_cast(now, out);
+        self.stop_shield(now, out);
         self.stop_search(out);
         self.stop_remote(now, out);
         if was_connected {
@@ -910,6 +1042,7 @@ impl Machine {
             match &self.remote {
                 Remote::Connected { .. } => {
                     self.stop_cast(now, out);
+                    self.stop_shield(now, out);
                     self.stop_remote(now, out);
                     self.failed = 0;
                     // The entities keep their state through the new attempt.
@@ -932,6 +1065,7 @@ impl Machine {
                 }
                 Remote::Connected { .. } => {
                     self.stop_cast(now, out);
+                    self.stop_shield(now, out);
                     self.stop_remote(now, out);
                     self.failed = 0;
                     // The entities keep their state through the attempt with the new identity.
@@ -955,6 +1089,7 @@ impl Machine {
                 self.cast_lost(out);
             }
         }
+        self.shield_configured(&old, now, out);
     }
 
     fn on_succeeded(
@@ -1013,6 +1148,7 @@ impl Machine {
         self.stop_search(out);
         self.cast.tv_off = false;
         self.start_cast(now, out);
+        self.start_shield(now, out);
     }
 
     fn on_failed(
@@ -1112,6 +1248,7 @@ impl Machine {
         self.last_end = Some(now);
         self.unsuccessful_since.get_or_insert(now);
         self.stop_cast(now, out);
+        self.stop_shield(now, out);
         let stable = self.policy.is_stable(now.duration_since(since));
         out.push(Effect::Notice(Notice::Lost {
             reason: kind,
@@ -1165,7 +1302,9 @@ impl Machine {
 
     /// Decides where a command goes (design D3 of the change cast-media-info): a volume step
     /// with "Google Cast volume" goes to Google Cast while it can change the volume, and to the
-    /// remote service otherwise, at the moment it is sent.
+    /// remote service otherwise, at the moment it is sent. The launch of a SHIELD app goes to the
+    /// SHIELD's service while it is connected, and to the remote service with its fallback
+    /// otherwise (design D5 of the change shield-apps).
     fn on_command(&mut self, id: CommandId, route: Route, out: &mut Vec<Effect>) {
         let remote = match &self.remote {
             Remote::Connected { generation, .. } => Some(*generation),
@@ -1176,14 +1315,25 @@ impl Machine {
             _ => None,
         };
         let volume = cast.filter(|_| self.cast.volume);
+        let shield = match self.shield.state {
+            ShieldState::Connected { generation, .. } => Some(generation),
+            _ => None,
+        };
         let generation = match route {
             Route::Remote => remote,
             Route::Cast => cast,
             Route::CastVolume => volume,
             Route::CastVolumeOrKey => volume.or(remote),
+            Route::ShieldOrLink { fallback } => shield.or(remote.filter(|_| fallback)),
         };
         let effect = match generation {
             Some(generation) => Effect::Execute { generation, id },
+            None if remote.is_some() && matches!(route, Route::ShieldOrLink { .. }) => {
+                Effect::Answer {
+                    id,
+                    rejection: Rejection::ShieldNotConnected,
+                }
+            }
             None => Effect::Answer {
                 id,
                 rejection: self.rejection(),
@@ -1215,6 +1365,7 @@ impl Machine {
                 self.start_search(now, out);
             }
             self.expire_cast(now, out);
+            self.expire_shield(now, out);
         }
     }
 
@@ -1603,6 +1754,201 @@ impl Machine {
             _ => {}
         }
     }
+
+    // --- the SHIELD's app service (design D2 of the change shield-apps) ------------------------
+
+    /// The address of the remote connection while it is up and the SHIELD's service is wanted:
+    /// a SHIELD identity without the mark. Unlike Google Cast, it does not sleep while the TV
+    /// reports that it is off: the SHIELD answers in standby, and a launch wakes it.
+    fn shield_address(&self) -> Option<String> {
+        match &self.remote {
+            Remote::Connected { address, .. }
+                if self.target.shield.is_some() && self.shield.state != ShieldState::Stopped =>
+            {
+                Some(address.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The remote connection is up, or a new SHIELD identity is stored: open the SHIELD's
+    /// service.
+    fn start_shield(&mut self, now: Instant, out: &mut Vec<Effect>) {
+        if self.shield_address().is_none() || self.shield.state != ShieldState::Off {
+            return;
+        }
+        self.shield.failed = 0;
+        self.open_shield(now, out);
+    }
+
+    /// Opens the SHIELD's service, or waits for the gap to the end of the last attempt.
+    fn open_shield(&mut self, now: Instant, out: &mut Vec<Effect>) {
+        let Some(address) = self.shield_address() else {
+            if self.shield.state != ShieldState::Stopped {
+                self.shield.state = ShieldState::Off;
+            }
+            return;
+        };
+        if let Some(end) = self.shield.last_end
+            && now < end + self.policy.min_gap()
+        {
+            self.shield.state = ShieldState::Waiting {
+                until: end + self.policy.min_gap(),
+            };
+            return;
+        }
+        let generation = self.generation();
+        self.shield.state = ShieldState::Connecting {
+            generation,
+            started: now,
+        };
+        out.push(Effect::OpenShield {
+            generation,
+            address,
+        });
+    }
+
+    /// Ends the SHIELD's service: the remote connection ended or was released. `Stopped` stays.
+    fn stop_shield(&mut self, now: Instant, out: &mut Vec<Effect>) {
+        if let ShieldState::Connecting { generation, .. }
+        | ShieldState::Connected { generation, .. } = self.shield.state
+        {
+            out.push(Effect::Stop { generation });
+            self.shield.last_end = Some(now);
+        }
+        if self.shield.state != ShieldState::Stopped {
+            self.shield.state = ShieldState::Off;
+        }
+        self.shield.failed = 0;
+    }
+
+    /// A new record: another SHIELD identity starts over and replaces a running connection; a
+    /// mark stops it; no identity ends it.
+    fn shield_configured(&mut self, old: &Target, now: Instant, out: &mut Vec<Effect>) {
+        let identity_changed = old.shield != self.target.shield;
+        let marked = self.target.shield.is_some() && self.target.shield_needs_pairing;
+        if identity_changed {
+            self.stop_shield(now, out);
+            self.shield.state = if marked {
+                ShieldState::Stopped
+            } else {
+                ShieldState::Off
+            };
+            self.shield.failing = false;
+            self.start_shield(now, out);
+        } else if marked && self.shield.state != ShieldState::Stopped {
+            // The mark of a restored record for the same pairing.
+            self.stop_shield(now, out);
+            self.shield.state = ShieldState::Stopped;
+        }
+    }
+
+    /// A SHIELD attempt failed, or a connection ended that is not opened again at once: wait the
+    /// delay of the SDK's policy from `from`.
+    fn shield_failed(&mut self, from: Instant, now: Instant) {
+        self.shield.failed += 1;
+        let delay = self.delay(self.shield.failed);
+        let until = (from + delay).max(now + self.policy.min_gap());
+        self.shield.state = ShieldState::Waiting { until };
+    }
+
+    /// A SHIELD attempt failed: logged at the first failure in a row.
+    fn shield_attempt_failed(&mut self, kind: Option<ShieldErrorKind>, out: &mut Vec<Effect>) {
+        out.push(Effect::Notice(Notice::ShieldFailed {
+            first: !self.shield.failing,
+            kind,
+        }));
+        self.shield.failing = true;
+    }
+
+    /// The SHIELD no longer knows the pairing: mark it and stop until a new identity.
+    fn shield_not_paired(&mut self, out: &mut Vec<Effect>) {
+        self.shield.state = ShieldState::Stopped;
+        self.shield.failed = 0;
+        out.push(Effect::Notice(Notice::ShieldNotPaired));
+        if let Some(identity) = self.target.shield
+            && !self.target.shield_needs_pairing
+        {
+            self.target.shield_needs_pairing = true;
+            out.push(Effect::Store(Store::ShieldNeedsPairing { identity }));
+        }
+    }
+
+    fn on_shield_connected(&mut self, generation: Generation, now: Instant, out: &mut Vec<Effect>) {
+        if let ShieldState::Connecting {
+            generation: current,
+            ..
+        } = self.shield.state
+            && current == generation
+        {
+            self.shield.state = ShieldState::Connected {
+                generation,
+                since: now,
+            };
+            self.shield.failing = false;
+            out.push(Effect::Notice(Notice::ShieldConnected));
+        }
+    }
+
+    /// The end of an attempt or a connection: "not paired" stops, a stable connection that was
+    /// lost is opened again at once, anything else waits the delay.
+    fn on_shield_ended(
+        &mut self,
+        generation: Generation,
+        kind: ShieldErrorKind,
+        now: Instant,
+        out: &mut Vec<Effect>,
+    ) {
+        match self.shield.state {
+            ShieldState::Connecting {
+                generation: current,
+                started,
+            } if current == generation => {
+                self.shield.last_end = Some(now);
+                if kind == ShieldErrorKind::NotPaired {
+                    self.shield_not_paired(out);
+                } else {
+                    self.shield_attempt_failed(Some(kind), out);
+                    self.shield_failed(started, now);
+                }
+            }
+            ShieldState::Connected {
+                generation: current,
+                since,
+            } if current == generation => {
+                self.shield.last_end = Some(now);
+                if kind == ShieldErrorKind::NotPaired {
+                    self.shield_not_paired(out);
+                    return;
+                }
+                let stable = self.policy.is_stable(now.duration_since(since));
+                out.push(Effect::Notice(Notice::ShieldLost { kind, stable }));
+                if stable && kind == ShieldErrorKind::Lost {
+                    self.shield.failed = 0;
+                    self.open_shield(now, out);
+                } else {
+                    self.shield_failed(now, now);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn expire_shield(&mut self, now: Instant, out: &mut Vec<Effect>) {
+        match self.shield.state {
+            ShieldState::Connecting {
+                generation,
+                started,
+            } if now >= started + SHIELD_ATTEMPT_LIMIT => {
+                out.push(Effect::Stop { generation });
+                self.shield.last_end = Some(now);
+                self.shield_attempt_failed(None, out);
+                self.shield_failed(started, now);
+            }
+            ShieldState::Waiting { until } if now >= until => self.open_shield(now, out),
+            _ => {}
+        }
+    }
 }
 
 /// Whether two identifiers name the same device: the MAC address without separators, in any case.
@@ -1642,6 +1988,8 @@ mod tests {
             manufacturer_known: true,
             voice: false,
             push_to_talk: false,
+            shield: None,
+            shield_needs_pairing: false,
         }
     }
 
@@ -3800,6 +4148,424 @@ mod tests {
         assert!(effects.contains(&Effect::Stop { generation: again }));
     }
 
+    // --- the SHIELD's app service (design D2, D5 of the change shield-apps) --------------------
+
+    const SHIELD: Fingerprint = Fingerprint(70);
+
+    fn with_shield() -> Target {
+        Target {
+            shield: Some(SHIELD),
+            ..target()
+        }
+    }
+
+    fn open_shield_of(effects: &[Effect]) -> Option<Generation> {
+        effects.iter().find_map(|effect| match effect {
+            Effect::OpenShield { generation, .. } => Some(*generation),
+            _ => None,
+        })
+    }
+
+    fn shield_ended(generation: Generation, kind: ShieldErrorKind) -> Event {
+        Event::ShieldEnded { generation, kind }
+    }
+
+    fn launch(id: u64, fallback: bool) -> Event {
+        Event::Command {
+            id: CommandId(id),
+            route: Route::ShieldOrLink { fallback },
+        }
+    }
+
+    fn execute(id: u64, generation: Generation) -> Effect {
+        Effect::Execute {
+            generation,
+            id: CommandId(id),
+        }
+    }
+
+    impl Tv {
+        /// Connected with the SHIELD's service opened; returns the generations of the session
+        /// and of the SHIELD attempt.
+        fn connected_with_shield(&mut self) -> (Generation, Generation) {
+            let generation = connect_of(&self.wake()).expect("an attempt");
+            let shield = open_shield_of(&self.succeed(generation)).expect("the SHIELD");
+            (generation, shield)
+        }
+
+        fn shield_waits(&self) -> Option<Duration> {
+            match self.m.shield.state {
+                ShieldState::Waiting { until } => Some(until - self.now),
+                _ => None,
+            }
+        }
+    }
+
+    /// "Wanted": the SHIELD's service opens with the remote connection, at its address, and
+    /// only for a TV with a SHIELD identity.
+    #[test]
+    fn the_shield_opens_with_the_remote_connection_and_only_with_an_identity() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert!(open_shield_of(&tv.succeed(generation)).is_none());
+
+        let mut tv = Tv::new(with_shield());
+        let effects = tv.wake();
+        assert!(
+            open_shield_of(&effects).is_none(),
+            "not before the remote connection"
+        );
+        let generation = connect_of(&effects).expect("an attempt");
+        let effects = tv.succeed(generation);
+        let shield = open_shield_of(&effects).expect("the SHIELD");
+        assert_eq!(
+            effects.last(),
+            Some(&Effect::OpenShield {
+                generation: shield,
+                address: ADDRESS.to_owned()
+            })
+        );
+        assert_eq!(tv.until_deadline(), Some(SHIELD_ATTEMPT_LIMIT));
+        let effects =
+            tv.m.on_event(Event::ShieldConnected { generation: shield }, tv.now);
+        assert_eq!(effects, [Effect::Notice(Notice::ShieldConnected)]);
+        assert_eq!(tv.m.deadline(), None);
+    }
+
+    /// Unlike Google Cast, the SHIELD's service stays while the TV reports that it is off.
+    #[test]
+    fn the_shield_does_not_sleep_while_the_tv_is_off() {
+        let mut tv = Tv::new(with_shield());
+        let (generation, shield) = tv.connected_with_shield();
+        tv.on(Event::ShieldConnected { generation: shield });
+        assert_eq!(tv.on(power(generation, false)).len(), 1, "only the report");
+        tv.on(shield_ended(shield, ShieldErrorKind::ConnectionFailed));
+        assert_eq!(tv.shield_waits(), Some(policy().initial()));
+        assert!(
+            open_shield_of(&tv.next()).is_some(),
+            "also while the TV is off"
+        );
+    }
+
+    /// "Never connected without the remote connection": closed with it, and opened again with
+    /// the next one.
+    #[test]
+    fn the_shield_is_closed_with_the_remote_connection() {
+        let mut tv = Tv::new(with_shield());
+        let (generation, shield) = tv.connected_with_shield();
+        tv.on(Event::ShieldConnected { generation: shield });
+        let effects = tv.release();
+        assert!(effects.contains(&Effect::Stop { generation: shield }));
+        assert!(effects.contains(&Effect::Stop { generation }));
+        assert_eq!(tv.on(shield_ended(shield, ShieldErrorKind::Lost)), []);
+        assert_eq!(tv.m.deadline(), None);
+
+        tv.wait(secs(1));
+        let (generation, shield) = tv.connected_with_shield();
+        tv.wait(secs(60));
+        let effects = tv.end(generation, ErrorKind::Lost);
+        assert!(effects.contains(&Effect::Stop { generation: shield }));
+        assert!(open_shield_of(&effects).is_none());
+        // While the remote connection waits, nothing of the SHIELD is timed.
+        assert_eq!(tv.m.shield.state, ShieldState::Off);
+        let again = tv.next_attempt();
+        assert!(open_shield_of(&tv.succeed(again)).is_some());
+
+        // Also at shutdown.
+        let mut tv = Tv::new(with_shield());
+        let (_, shield) = tv.connected_with_shield();
+        assert!(
+            tv.on(Event::Shutdown)
+                .contains(&Effect::Stop { generation: shield })
+        );
+    }
+
+    /// The SDK's retry policy: a failed attempt waits the delay from its start; a stable
+    /// connection that was lost is opened again at once; an unstable one waits.
+    #[test]
+    fn a_failed_or_lost_shield_connection_is_opened_again_by_the_sdks_policy() {
+        let mut tv = Tv::new(with_shield());
+        let (_, shield) = tv.connected_with_shield();
+        tv.wait(ms(200));
+        tv.on(shield_ended(shield, ShieldErrorKind::ConnectionFailed));
+        assert_eq!(tv.shield_waits(), Some(policy().initial() - ms(200)));
+        let second = open_shield_of(&tv.next()).expect("the next attempt");
+        tv.on(shield_ended(second, ShieldErrorKind::Protocol));
+        assert_eq!(tv.shield_waits(), Some(policy().delay(2, 0.0)));
+        let third = open_shield_of(&tv.next()).expect("the next attempt");
+        tv.on(Event::ShieldConnected { generation: third });
+
+        // Lost after a stable connection: at once, after the gap.
+        tv.wait(secs(31));
+        let effects = tv.on(shield_ended(third, ShieldErrorKind::Lost));
+        assert!(open_shield_of(&effects).is_none());
+        assert_eq!(tv.shield_waits(), Some(policy().min_gap()));
+        let fourth = open_shield_of(&tv.next()).expect("at once");
+        tv.on(Event::ShieldConnected { generation: fourth });
+
+        // Lost soon after the connection: the delay.
+        tv.wait(secs(1));
+        tv.on(shield_ended(fourth, ShieldErrorKind::Lost));
+        assert_eq!(tv.shield_waits(), Some(policy().initial()));
+        // Another end of a stable connection: the delay too.
+        let fifth = open_shield_of(&tv.next()).expect("the next attempt");
+        tv.on(Event::ShieldConnected { generation: fifth });
+        tv.wait(secs(40));
+        tv.on(shield_ended(fifth, ShieldErrorKind::Protocol));
+        assert_eq!(tv.shield_waits(), Some(policy().delay(2, 0.0)));
+    }
+
+    #[test]
+    fn a_shield_attempt_is_limited_in_time() {
+        let mut tv = Tv::new(with_shield());
+        let (_, shield) = tv.connected_with_shield();
+        tv.now += SHIELD_ATTEMPT_LIMIT;
+        let effects = tv.m.on_event(Event::Tick, tv.now);
+        assert!(effects.contains(&Effect::Stop { generation: shield }));
+        assert!(effects.contains(&Effect::Notice(Notice::ShieldFailed {
+            first: true,
+            kind: None
+        })));
+        assert!(tv.shield_waits().is_some());
+        // A late answer of the attempt changes nothing.
+        assert_eq!(tv.on(Event::ShieldConnected { generation: shield }), []);
+    }
+
+    /// "Not paired": the mark is stored, and no attempt follows, also not with the next remote
+    /// connection, until a new SHIELD identity.
+    #[test]
+    fn a_shield_that_forgot_the_pairing_stops_until_a_new_identity() {
+        let mut tv = Tv::new(with_shield());
+        let (generation, shield) = tv.connected_with_shield();
+        let effects =
+            tv.m.on_event(shield_ended(shield, ShieldErrorKind::NotPaired), tv.now);
+        assert_eq!(
+            effects,
+            [
+                Effect::Notice(Notice::ShieldNotPaired),
+                Effect::Store(Store::ShieldNeedsPairing { identity: SHIELD }),
+            ]
+        );
+        assert_eq!(tv.m.deadline(), None);
+        // The stored mark comes back with the record: nothing more.
+        assert_eq!(
+            tv.on(Event::Configured(Target {
+                shield_needs_pairing: true,
+                ..with_shield()
+            })),
+            []
+        );
+        // The next remote connection opens no SHIELD.
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let again = tv.next_attempt();
+        assert!(open_shield_of(&tv.succeed(again)).is_none());
+        assert_eq!(tv.on(tv_wake_event()), []);
+        // A new identity opens it at once.
+        let effects = tv.on(Event::Configured(Target {
+            shield: Some(Fingerprint(71)),
+            ..with_shield()
+        }));
+        assert!(open_shield_of(&effects).is_some());
+    }
+
+    fn tv_wake_event() -> Event {
+        Event::Use {
+            wanted: true,
+            woken: true,
+        }
+    }
+
+    /// A record whose SHIELD pairing carries the mark opens nothing; a restored mark of the
+    /// same pairing stops a running connection.
+    #[test]
+    fn a_marked_shield_pairing_is_not_connected() {
+        let mut tv = Tv::new(Target {
+            shield_needs_pairing: true,
+            ..with_shield()
+        });
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert!(open_shield_of(&tv.succeed(generation)).is_none());
+
+        let mut tv = Tv::new(with_shield());
+        let (_, shield) = tv.connected_with_shield();
+        let effects = tv.on(Event::Configured(Target {
+            shield_needs_pairing: true,
+            ..with_shield()
+        }));
+        assert_eq!(effects, [Effect::Stop { generation: shield }]);
+        assert_eq!(tv.m.shield.state, ShieldState::Stopped);
+    }
+
+    /// A new SHIELD identity replaces a running connection; no identity ends it.
+    #[test]
+    fn a_new_shield_identity_replaces_the_connection_and_none_ends_it() {
+        let mut tv = Tv::new(with_shield());
+        let (_, shield) = tv.connected_with_shield();
+        tv.on(Event::ShieldConnected { generation: shield });
+        tv.wait(secs(1));
+        let effects = tv.on(Event::Configured(Target {
+            shield: Some(Fingerprint(71)),
+            ..with_shield()
+        }));
+        assert_eq!(effects.first(), Some(&Effect::Stop { generation: shield }));
+        assert!(open_shield_of(&effects).is_none(), "after the gap");
+        let replaced = open_shield_of(&tv.next()).expect("the new identity");
+        assert!(replaced > shield);
+        assert_eq!(
+            tv.on(Event::Configured(target())),
+            [Effect::Stop {
+                generation: replaced
+            }]
+        );
+        assert_eq!(tv.m.deadline(), None);
+        // A new pairing while the remote connection is down opens nothing yet.
+        let mut tv = Tv::new(target());
+        tv.failing(1);
+        assert!(open_shield_of(&tv.on(Event::Configured(with_shield()))).is_none());
+    }
+
+    /// "The SHIELD's service never makes entities unavailable": no SHIELD event links.
+    #[test]
+    fn shield_events_never_change_the_link() {
+        let mut tv = Tv::new(with_shield());
+        let (_, shield) = tv.connected_with_shield();
+        let mut effects = tv.on(Event::ShieldConnected { generation: shield });
+        tv.wait(secs(40));
+        effects.extend(tv.on(shield_ended(shield, ShieldErrorKind::Lost)));
+        let again = open_shield_of(&tv.next()).expect("at once");
+        effects.extend(tv.on(shield_ended(again, ShieldErrorKind::NotPaired)));
+        assert_eq!(links(&effects), []);
+    }
+
+    /// Design D5: where a launch goes in each state of the SHIELD and the remote connection.
+    #[test]
+    fn a_launch_goes_to_the_shield_else_to_its_fallback_else_is_answered() {
+        // Remote up, SHIELD connecting.
+        let mut tv = Tv::new(with_shield());
+        let (generation, shield) = tv.connected_with_shield();
+        assert_eq!(tv.on(launch(1, true)), [execute(1, generation)]);
+        assert_eq!(
+            tv.on(launch(2, false)),
+            [answer(2, Rejection::ShieldNotConnected)]
+        );
+        // SHIELD connected: always the SHIELD.
+        tv.on(Event::ShieldConnected { generation: shield });
+        assert_eq!(tv.on(launch(3, true)), [execute(3, shield)]);
+        assert_eq!(tv.on(launch(4, false)), [execute(4, shield)]);
+        // SHIELD waiting.
+        tv.on(shield_ended(shield, ShieldErrorKind::Lost));
+        assert_eq!(tv.on(launch(5, true)), [execute(5, generation)]);
+        assert_eq!(
+            tv.on(launch(6, false)),
+            [answer(6, Rejection::ShieldNotConnected)]
+        );
+        // Stopped: as when it is down.
+        let again = open_shield_of(&tv.next()).expect("the next attempt");
+        tv.on(shield_ended(again, ShieldErrorKind::NotPaired));
+        assert_eq!(tv.on(launch(7, true)), [execute(7, generation)]);
+        assert_eq!(
+            tv.on(launch(8, false)),
+            [answer(8, Rejection::ShieldNotConnected)]
+        );
+        // Remote down: as any command.
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        assert_eq!(tv.on(launch(9, true)), [answer(9, Rejection::NotConnected)]);
+        assert_eq!(
+            tv.on(launch(10, false)),
+            [answer(10, Rejection::NotConnected)]
+        );
+        // Without a SHIELD identity and with a remote connection: the fallback, else "not
+        // connected" of the SHIELD.
+        let mut tv = Tv::new(target());
+        let generation = tv.connected();
+        assert_eq!(tv.on(launch(11, true)), [execute(11, generation)]);
+        assert_eq!(
+            tv.on(launch(12, false)),
+            [answer(12, Rejection::ShieldNotConnected)]
+        );
+        // A TV that needs pairing.
+        let mut tv = Tv::new(Target {
+            identity: None,
+            ..with_shield()
+        });
+        tv.wake();
+        assert_eq!(
+            tv.on(launch(13, true)),
+            [answer(13, Rejection::NeedsPairing)]
+        );
+        // Other routes are answered as before while the remote connection is up.
+        let mut tv = Tv::new(with_cast());
+        tv.connected();
+        assert_eq!(
+            tv.on(Event::Command {
+                id: CommandId(14),
+                route: Route::Cast
+            }),
+            [answer(14, Rejection::NotConnected)]
+        );
+    }
+
+    /// Late events of another generation give no effect.
+    #[test]
+    fn an_event_of_an_old_shield_generation_changes_nothing() {
+        let mut tv = Tv::new(with_shield());
+        let (generation, shield) = tv.connected_with_shield();
+        tv.on(shield_ended(shield, ShieldErrorKind::ConnectionFailed));
+        let again = open_shield_of(&tv.next()).expect("the next attempt");
+        assert_eq!(tv.on(Event::ShieldConnected { generation: shield }), []);
+        assert_eq!(tv.on(shield_ended(shield, ShieldErrorKind::NotPaired)), []);
+        // The remote generation is no SHIELD generation, and the other way round.
+        assert_eq!(tv.on(Event::ShieldConnected { generation }), []);
+        assert_eq!(
+            tv.on(Event::ConnectionEnded {
+                generation: again,
+                kind: ErrorKind::Lost
+            }),
+            []
+        );
+        assert!(matches!(tv.m.shield.state, ShieldState::Connecting { .. }));
+    }
+
+    #[test]
+    fn the_first_failed_shield_attempt_is_a_notice_and_the_next_ones_are_quiet() {
+        let mut tv = Tv::new(with_shield());
+        let (_, shield) = tv.connected_with_shield();
+        let failed = |first| {
+            Effect::Notice(Notice::ShieldFailed {
+                first,
+                kind: Some(ShieldErrorKind::ConnectionFailed),
+            })
+        };
+        let effects = tv.m.on_event(
+            shield_ended(shield, ShieldErrorKind::ConnectionFailed),
+            tv.now,
+        );
+        assert!(effects.contains(&failed(true)), "{effects:?}");
+        let again = open_shield_of(&tv.next()).expect("the next attempt");
+        let effects = tv.m.on_event(
+            shield_ended(again, ShieldErrorKind::ConnectionFailed),
+            tv.now,
+        );
+        assert!(effects.contains(&failed(false)), "{effects:?}");
+        let third = open_shield_of(&tv.next()).expect("the next attempt");
+        tv.on(Event::ShieldConnected { generation: third });
+        tv.wait(secs(40));
+        let effects =
+            tv.m.on_event(shield_ended(third, ShieldErrorKind::Lost), tv.now);
+        assert!(effects.contains(&Effect::Notice(Notice::ShieldLost {
+            kind: ShieldErrorKind::Lost,
+            stable: true
+        })));
+        let fourth = open_shield_of(&tv.next()).expect("at once");
+        let effects = tv.m.on_event(
+            shield_ended(fourth, ShieldErrorKind::ConnectionFailed),
+            tv.now,
+        );
+        assert!(effects.contains(&failed(true)), "{effects:?}");
+    }
+
     // --- 4.5: properties ---------------------------------------------------------------------
 
     mod properties {
@@ -3818,6 +4584,15 @@ mod tests {
 
         const POOL: [&str; 4] = [ADDRESS, OTHER, "192.168.1.40", ""];
 
+        const SHIELD_KINDS: [ShieldErrorKind; 6] = [
+            ShieldErrorKind::ConnectionFailed,
+            ShieldErrorKind::NotPaired,
+            ShieldErrorKind::Lost,
+            ShieldErrorKind::Protocol,
+            ShieldErrorKind::RefusedLocally,
+            ShieldErrorKind::NoAnswer,
+        ];
+
         /// One step of the world around the machine. The numbers choose among what is live.
         #[derive(Debug, Clone)]
         enum Step {
@@ -3831,6 +4606,8 @@ mod tests {
                 cast: bool,
                 marked: bool,
                 known: bool,
+                shield: u8,
+                shield_marked: bool,
             },
             Succeed(usize),
             Fail(usize, usize),
@@ -3842,6 +4619,8 @@ mod tests {
             CastConnected(usize),
             CastEnded(usize),
             CastReport(usize, bool),
+            ShieldConnected(usize),
+            ShieldEnded(usize, usize),
             Stale(usize, u8),
             Mismatch(usize, u8),
             Advance(u64),
@@ -3852,15 +4631,21 @@ mod tests {
             prop_oneof![
                 3 => (any::<bool>(), any::<bool>())
                     .prop_map(|(wanted, woken)| Step::Use { wanted, woken }),
-                1 => (0..4u8, 0..3u8, any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
-                    |(identity, address, cast, marked, known)| Step::Configure {
-                        identity,
-                        address,
-                        cast,
-                        marked,
-                        known,
-                    }
-                ),
+                1 => (
+                    (0..4u8, 0..3u8, any::<bool>(), any::<bool>(), any::<bool>()),
+                    (0..3u8, proptest::bool::weighted(0.2)),
+                )
+                    .prop_map(|((identity, address, cast, marked, known), (shield, shield_marked))| {
+                        Step::Configure {
+                            identity,
+                            address,
+                            cast,
+                            marked,
+                            known,
+                            shield,
+                            shield_marked,
+                        }
+                    }),
                 3 => any::<usize>().prop_map(Step::Succeed),
                 4 => (any::<usize>(), 0..KINDS.len()).prop_map(|(i, k)| Step::Fail(i, k)),
                 2 => (any::<usize>(), 0..KINDS.len()).prop_map(|(i, k)| Step::End(i, k)),
@@ -3869,12 +4654,14 @@ mod tests {
                 3 => (any::<usize>(), 0..3u8).prop_map(|(i, who)| Step::Identify(i, who)),
                 2 => (any::<usize>(), proptest::collection::vec(0..4u8, 0..5))
                     .prop_map(|(i, list)| Step::SearchDone(i, list)),
-                2 => (0..4u8).prop_map(Step::Command),
+                2 => (0..6u8).prop_map(Step::Command),
                 2 => any::<usize>().prop_map(Step::CastConnected),
                 2 => any::<usize>().prop_map(Step::CastEnded),
                 2 => (any::<usize>(), any::<bool>()).prop_map(|(i, v)| Step::CastReport(i, v)),
-                2 => (any::<usize>(), 0..9u8).prop_map(|(i, kind)| Step::Stale(i, kind)),
-                1 => (any::<usize>(), 0..7u8).prop_map(|(i, kind)| Step::Mismatch(i, kind)),
+                2 => any::<usize>().prop_map(Step::ShieldConnected),
+                2 => (any::<usize>(), 0..SHIELD_KINDS.len()).prop_map(|(i, k)| Step::ShieldEnded(i, k)),
+                2 => (any::<usize>(), 0..11u8).prop_map(|(i, kind)| Step::Stale(i, kind)),
+                1 => (any::<usize>(), 0..9u8).prop_map(|(i, kind)| Step::Mismatch(i, kind)),
                 3 => (0..120u64).prop_map(Step::Advance),
                 3 => (0..3_000u64).prop_map(Step::Advance),
                 2 => (0..40_000u64).prop_map(Step::Advance),
@@ -3900,6 +4687,15 @@ mod tests {
             searches: BTreeSet<Generation>,
             cast_attempts: BTreeSet<Generation>,
             casts: BTreeSet<Generation>,
+            shield_attempts: BTreeSet<Generation>,
+            shields: BTreeSet<Generation>,
+            shield_end: Option<Instant>,
+            /// The SHIELD identity of the record and whether it carries the mark.
+            shield_target: Option<(Fingerprint, bool)>,
+            /// The SHIELD answered "not paired", and no new SHIELD identity came since.
+            shield_blocked: bool,
+            /// Whether the event handed in last came from the SHIELD's connection.
+            shield_event: bool,
             /// The connected Google Cast generations that reported that they can change the
             /// volume, as last reported.
             volume: BTreeSet<Generation>,
@@ -3926,6 +4722,12 @@ mod tests {
                     || self.searches.contains(&generation)
                     || self.cast_attempts.contains(&generation)
                     || self.casts.contains(&generation)
+                    || self.shield_attempts.contains(&generation)
+                    || self.shields.contains(&generation)
+            }
+
+            fn shield_live(&self) -> BTreeSet<Generation> {
+                self.shield_attempts.union(&self.shields).copied().collect()
             }
 
             fn remote_live(&self) -> BTreeSet<Generation> {
@@ -3942,6 +4744,7 @@ mod tests {
                 for effect in effects {
                     match effect {
                         Effect::Link(link) => {
+                            prop_assert!(!self.shield_event, "a link from the SHIELD");
                             prop_assert_ne!(self.link, Some(*link), "a link repeated");
                             self.link = Some(*link);
                         }
@@ -3970,6 +4773,11 @@ mod tests {
                             if self.cast_attempts.remove(generation) | self.casts.remove(generation)
                             {
                                 self.cast_end = Some(now);
+                            }
+                            if self.shield_attempts.remove(generation)
+                                | self.shields.remove(generation)
+                            {
+                                self.shield_end = Some(now);
                             }
                             self.identifications.remove(generation);
                             self.searches.remove(generation);
@@ -4026,6 +4834,11 @@ mod tests {
                                     (cast && volume) || (session && !any_volume),
                                     "a volume step on the wrong connection"
                                 ),
+                                Some(Route::ShieldOrLink { fallback }) => prop_assert!(
+                                    self.shields.contains(generation)
+                                        || (fallback && session && self.shields.is_empty()),
+                                    "a launch on the wrong connection"
+                                ),
                                 None => prop_assert!(false, "an execution without a command"),
                             }
                         }
@@ -4040,6 +4853,42 @@ mod tests {
                             }
                             prop_assert!(self.issued.insert(*generation), "a generation reused");
                             self.cast_attempts.insert(*generation);
+                        }
+                        Effect::OpenShield { generation, .. } => {
+                            prop_assert!(!self.sessions.is_empty(), "the SHIELD without remote");
+                            prop_assert!(self.shield_live().is_empty(), "two SHIELD attempts");
+                            prop_assert!(!self.shield_blocked, "the SHIELD while stopped");
+                            prop_assert!(
+                                matches!(self.shield_target, Some((_, false))),
+                                "the SHIELD without an identity or with the mark"
+                            );
+                            if let Some(end) = self.shield_end {
+                                prop_assert!(
+                                    now >= end + policy().min_gap(),
+                                    "the SHIELD within 50 ms"
+                                );
+                            }
+                            prop_assert!(self.issued.insert(*generation), "a generation reused");
+                            self.shield_attempts.insert(*generation);
+                        }
+                        Effect::Store(Store::ShieldNeedsPairing { identity }) => {
+                            prop_assert_eq!(
+                                self.shield_target.map(|(fp, _)| fp),
+                                Some(*identity),
+                                "the mark of another SHIELD identity"
+                            );
+                            self.shield_blocked = true;
+                        }
+                        Effect::Answer {
+                            rejection: Rejection::ShieldNotConnected,
+                            ..
+                        } => {
+                            prop_assert!(
+                                matches!(self.route, Some(Route::ShieldOrLink { .. })),
+                                "a SHIELD answer for another route"
+                            );
+                            prop_assert!(!self.sessions.is_empty());
+                            prop_assert!(self.shields.is_empty());
                         }
                         Effect::Store(_) | Effect::Answer { .. } | Effect::Notice(_) => {}
                     }
@@ -4060,6 +4909,11 @@ mod tests {
                 prop_assert!(
                     self.cast_live().is_empty() || !self.sessions.is_empty(),
                     "Google Cast without the remote connection"
+                );
+                prop_assert!(self.shield_live().len() <= 1);
+                prop_assert!(
+                    self.shield_live().is_empty() || !self.sessions.is_empty(),
+                    "the SHIELD without the remote connection"
                 );
                 prop_assert_eq!(
                     self.presented,
@@ -4086,7 +4940,15 @@ mod tests {
             }
         }
 
-        fn target_of(identity: u8, address: u8, cast: bool, marked: bool, known: bool) -> Target {
+        fn target_of(
+            identity: u8,
+            address: u8,
+            cast: bool,
+            marked: bool,
+            known: bool,
+            shield: u8,
+            shield_marked: bool,
+        ) -> Target {
             Target {
                 address: [String::new(), ADDRESS.to_owned(), OTHER.to_owned()]
                     [usize::from(address) % 3]
@@ -4102,6 +4964,12 @@ mod tests {
                 manufacturer_known: known,
                 voice: false,
                 push_to_talk: false,
+                shield: match shield {
+                    0 => None,
+                    1 => Some(Fingerprint(80)),
+                    _ => Some(SHIELD),
+                },
+                shield_needs_pairing: shield_marked,
             }
         }
 
@@ -4114,6 +4982,7 @@ mod tests {
             m: &Machine,
             now: Instant,
         ) -> Option<(Event, bool)> {
+            world.shield_event = matches!(step, Step::ShieldConnected(_) | Step::ShieldEnded(..));
             let event = match step {
                 Step::Use { wanted, woken } => {
                     if wanted && (woken || !world.wanted) {
@@ -4128,11 +4997,25 @@ mod tests {
                     cast,
                     marked,
                     known,
+                    shield,
+                    shield_marked,
                 } => {
-                    let target = target_of(identity, address, cast, marked, known);
+                    let target = target_of(
+                        identity,
+                        address,
+                        cast,
+                        marked,
+                        known,
+                        shield,
+                        shield_marked,
+                    );
                     if target.identity != m.target.identity {
                         world.blocked = false;
                     }
+                    if target.shield != m.target.shield {
+                        world.shield_blocked = false;
+                    }
+                    world.shield_target = target.shield.map(|fp| (fp, target.shield_needs_pairing));
                     Event::Configured(target)
                 }
                 Step::Succeed(index) => {
@@ -4208,7 +5091,9 @@ mod tests {
                         Route::Cast,
                         Route::CastVolume,
                         Route::CastVolumeOrKey,
-                    ][usize::from(route) % 4];
+                        Route::ShieldOrLink { fallback: true },
+                        Route::ShieldOrLink { fallback: false },
+                    ][usize::from(route) % 6];
                     world.route = Some(route);
                     Event::Command {
                         id: CommandId(1),
@@ -4227,6 +5112,22 @@ mod tests {
                     world.casts.remove(&generation);
                     world.cast_end = Some(now);
                     Event::CastEnded { generation }
+                }
+                Step::ShieldConnected(index) => {
+                    let generation = pick(world.shield_attempts.iter().copied(), index)?;
+                    world.shield_attempts.remove(&generation);
+                    world.shields.insert(generation);
+                    Event::ShieldConnected { generation }
+                }
+                Step::ShieldEnded(index, kind) => {
+                    let generation = pick(world.shield_live(), index)?;
+                    world.shield_attempts.remove(&generation);
+                    world.shields.remove(&generation);
+                    world.shield_end = Some(now);
+                    Event::ShieldEnded {
+                        generation,
+                        kind: SHIELD_KINDS[kind],
+                    }
                 }
                 Step::CastReport(index, volume) => {
                     let generation = pick(world.casts.iter().copied(), index)?;
@@ -4256,7 +5157,9 @@ mod tests {
                         3 => (pick(world.cast_live(), index)?, 3),
                         4 => (pick(world.remote_live(), index)?, 6),
                         5 => (pick(world.remote_live(), index)?, 7),
-                        _ => (pick(world.remote_live(), index)?, 8),
+                        6 => (pick(world.remote_live(), index)?, 9),
+                        7 => (pick(world.shield_live(), index)?, 0),
+                        _ => (pick(world.cast_live(), index)?, 10),
                     };
                     return Some((late(generation, event), true));
                 }
@@ -4295,9 +5198,14 @@ mod tests {
                 },
                 6 => Event::CastConnected { generation },
                 7 => Event::CastEnded { generation },
-                _ => Event::CastReport {
+                8 => Event::CastReport {
                     generation,
                     volume: true,
+                },
+                9 => Event::ShieldConnected { generation },
+                _ => Event::ShieldEnded {
+                    generation,
+                    kind: ShieldErrorKind::NotPaired,
                 },
             }
         }
@@ -4326,11 +5234,17 @@ mod tests {
                 seed in 1..u64::MAX,
                 cast in any::<bool>(),
                 marked in proptest::bool::weighted(0.2),
+                shield in 0..3u8,
+                shield_marked in proptest::bool::weighted(0.2),
                 steps in proptest::collection::vec(step(), 0..100),
             ) {
                 let mut now = Instant::now();
-                let mut m = Machine::new(target_of(2, 1, cast, marked, true), jitter_from(seed));
-                let mut world = World::default();
+                let first = target_of(2, 1, cast, marked, true, shield, shield_marked);
+                let mut world = World {
+                    shield_target: first.shield.map(|fp| (fp, shield_marked)),
+                    ..World::default()
+                };
+                let mut m = Machine::new(first, jitter_from(seed));
                 for step in steps {
                     if let Step::Advance(ms) = step {
                         now += Duration::from_millis(ms);
