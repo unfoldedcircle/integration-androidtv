@@ -1,5 +1,6 @@
 //! Generates the Rust types of the protocols from their `.proto` files: the Android TV Remote v2
-//! protocol of `androidtv-remote` and the Cast channel of `google-cast`.
+//! protocol of `androidtv-remote`, the Cast channel of `google-cast` and the SHIELD's remote
+//! service of `shield-remote`.
 //!
 //! The generated files are committed, so building the workspace needs neither `protoc` nor this
 //! tool. Run it after changing a `.proto` file:
@@ -43,6 +44,14 @@ const TARGETS: &[Target] = &[
         outputs: &[("extensions.api.cast_channel.rs", "cast_channel.rs")],
         // The JSON payload can hold access tokens (design D14 of the change cast-client).
         skip_debug: &[".extensions.api.cast_channel.CastMessage"],
+    },
+    Target {
+        krate: "shield-remote",
+        protos: &["shield.proto"],
+        outputs: &[("shield.rs", "shield.rs")],
+        // The pairing result holds the client's private key and certificate, the pairing code
+        // the code and the client identifier (design D10 of the change shield-protocol).
+        skip_debug: &[".shield.PairingResult", ".shield.PairingCode"],
     },
 ];
 

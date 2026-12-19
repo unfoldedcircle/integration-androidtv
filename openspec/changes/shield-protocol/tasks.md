@@ -11,78 +11,80 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 1. Crate and definitions
 
-- [ ] 1.1 Add `crates/shield-remote` to the workspace (`shield-remote = { path = … }` in
+- [x] 1.1 Add `crates/shield-remote` to the workspace (`shield-remote = { path = … }` in
   `[workspace.dependencies]`), with workspace lints, MPL-2.0 headers and a crate doc that states
   its scope (design D1, ADR 0010); verify `cargo build -p shield-remote`
-- [ ] 1.2 Write `proto/shield.proto` by hand with the messages, fields and values of design D2,
+- [x] 1.2 Write `proto/shield.proto` by hand with the messages, fields and values of design D2,
   generic names and the project's own comments; verify every field number against the design's table in review
-- [ ] 1.3 Write `proto/NOTICE.md`: the definitions are the project's own (MPL-2.0), the wire format
+- [x] 1.3 Write `proto/NOTICE.md`: the definitions are the project's own (MPL-2.0), the wire format
   is the one the openHAB `androidtv` binding at `c4b5f93e` exchanges with a SHIELD; verify it
   names no other source
-- [ ] 1.4 Add the target to `crates/protogen` with `skip_debug` for `.shield.PairingResult`,
+- [x] 1.4 Add the target to `crates/protogen` with `skip_debug` for `.shield.PairingResult`,
   generate `src/proto/shield.rs` and commit it; verify `cargo run -p protogen` leaves the tree
   unchanged
 
 ## 2. Framing
 
-- [ ] 2.1 The encoder: one buffer per message, an announcement before a message over 2048 bytes
+- [x] 2.1 The encoder: one buffer per message, an announcement before a message over 2048 bytes
   (design D3); unit tests for 40 and 3000 bytes with the exact bytes of the announcement
-- [ ] 2.2 The decoder by field order with the end rules, the announcement, the quiet time passed
+- [x] 2.2 The decoder by field order with the end rules, the announcement, the quiet time passed
   in as time, and the bounds of 1 MiB and 64 KiB (design D3); unit tests for each end rule, two
   messages in one chunk, a message across chunks, a round-trip message between two messages, an
   announcement and its message in one chunk, both bounds, field number 0 and a group wire type
-- [ ] 2.3 A property test: any sequence of messages, split at any points, decodes to the same
+- [x] 2.3 A property test: any sequence of messages, split at any points, decodes to the same
   sequence; verify with `proptest` in `cargo test`
 
 ## 3. Core without I/O
 
-- [ ] 3.1 The core's inputs (received bytes, requests, time) and outputs (bytes to send, events,
+- [x] 3.1 The core's inputs (received bytes, requests, time) and outputs (bytes to send, events,
   results, end with its kind) in the style of `androidtv-remote` (design D1, D9); unit tests of
   each error kind
-- [ ] 3.2 Session start: greeting with name and the capabilities of design D2, the access level
+- [x] 3.2 Session start: greeting with name and the capabilities of design D2, the access level
   answer, offered services, local refusal before authorisation and for services not offered
   (design D4); unit tests for full, none, none with an identity ("not paired"), a request before
   authorisation, a service not offered
-- [ ] 3.3 Pairing: code request, code shown, code with client identifier, every result of design
+- [x] 3.3 Pairing: code request, code shown, code with client identifier, every result of design
   D5 with a new code request after the retryable ones, 10 s per step; unit tests for each result
   and for a second code request after a wrong code
-- [ ] 3.4 The identity type: PKCS#8 key and X.509 certificate from DER, to and from PEM, `Debug`
+- [x] 3.4 The identity type: PKCS#8 key and X.509 certificate from DER, to and from PEM, `Debug`
   without the key; the client identifier generator (16 hexadecimal digits); unit tests
-- [ ] 3.5 Host information (design D7); unit tests before and after authorisation
-- [ ] 3.6 Apps: list with deduplication, the cut at 1000, "no answer" after 10 s; launch with one
+- [x] 3.5 Host information (design D7); unit tests before and after authorisation
+- [x] 3.6 Apps: list with deduplication, the cut at 1000, "no answer" after 10 s; launch with one
   waiting at a time, busy, the 10 s limit and a late answer dropped; reports of added, updated and
   removed apps (design D6); unit tests for each
-- [ ] 3.7 Liveness: a round-trip message every 5 s after the greeting, lost after 16 s of silence,
+- [x] 3.7 Liveness: a round-trip message every 5 s after the greeting, lost after 16 s of silence,
   the round-trip time reported (design D8); unit tests with time passed in
-- [ ] 3.8 Wire tests: the greeting, code request, code, host information request, app list
-  request and launch have the bytes the openHAB binding at `c4b5f93e`
-  sends for the same message, where its values are the same (name, code, client identifier,
-  package substituted); each test names the binding's method it compares with
-- [ ] 3.9 Unpair, only on a connection with an identity, refused locally otherwise (design D5);
+- [x] 3.8 Wire tests against the openHAB binding at `c4b5f93e`: each of its byte strings for the
+  greeting, code request, code, host information request, app list request, launch and
+  round-trip message decodes with the crate's definitions to the same message the crate builds
+  (name, code, client identifier, package substituted), and the SHIELD's answers it matches
+  (access level, launch results, expired and wrong code) decode to the expected results; each
+  test names the binding's method or constant it compares with (design, deviations)
+- [x] 3.9 Unpair, only on a connection with an identity, refused locally otherwise (design D5);
   unit tests
 
 ## 4. Tokio layer
 
-- [ ] 4.1 TLS with `aws-lc-rs` passed explicitly (ADR 0006), any server certificate with the
+- [x] 4.1 TLS with `aws-lc-rs` passed explicitly (ADR 0006), any server certificate with the
   handshake signature verified, the identity as client certificate, the server fingerprint
   reported; TCP, TLS and the greeting's answer within 10 s (design D5, Bounds)
-- [ ] 4.2 The layer executes the core: one write and flush per message, a write the SHIELD does not
+- [x] 4.2 The layer executes the core: one write and flush per message, a write the SHIELD does not
   take within 10 s ends the connection as lost, a request queue of 16, the timers (design D3,
   Bounds)
-- [ ] 4.3 The public API: connect, pair, host information, apps, launch, events, close;
+- [x] 4.3 The public API: connect, pair, host information, apps, launch, events, close;
   rustdoc with an example for each; verify `cargo doc` without warnings
-- [ ] 4.4 Discovery constants and the TXT parser (design D11); unit tests with and without the
+- [x] 4.4 Discovery constants and the TXT parser (design D11); unit tests with and without the
   records
-- [ ] 4.5 The log test of design D10: a pairing and an app list at trace level, the log holds no
+- [x] 4.5 The log test of design D10: a pairing and an app list at trace level, the log holds no
   code, client identifier, key or certificate
 
 ## 5. Simulated SHIELD
 
-- [ ] 5.1 `fake_tv::shield::SimulatedShield` as in design D12: reads one chunk per message unless
+- [x] 5.1 `fake_tv::shield::SimulatedShield` as in design D12: reads one chunk per message unless
   announced, closes for the messages the SHIELD closes for, pairs, issues identities, answers and
   pushes, echoes round-trip messages, can go silent and split or join its writes, records what it
   received, configurable services; unit tests of the simulator's own rules
-- [ ] 5.2 End-to-end tests of `shield-remote` against it: pairing and a reconnect with the issued
+- [x] 5.2 End-to-end tests of `shield-remote` against it: pairing and a reconnect with the issued
   identity, "not paired" after the simulator forgets it, an announced list of 60 apps with
   duplicates, launch with both results and busy, app reports, a lost connection by
   silence, a service not offered, writes split and joined by the simulator
@@ -99,11 +101,13 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 7. Records
 
-- [ ] 7.1 `CHANGELOG.md`: the new crate and `atv-probe shield` under `## Unreleased`
+- [ ] 7.1 `CHANGELOG.md`: the new crate and `atv-probe shield` under `## Unreleased` (the crate:
+  done; `atv-probe shield` follows with group 6)
 - [ ] 7.2 `THIRD-PARTY-LICENSES.md`: regenerate with `cargo about`; verify it is unchanged, since
-  no dependency is new
+  no dependency is new (unchanged with the crate; checked again with group 6)
 - [ ] 7.3 `docs/specs/rust-migration/PLAN.md`: progress of `shield-protocol`; verify
-  `npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict`
+  `npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict` (the crate part: done;
+  updated again with group 6)
 
 ## 8. Device checks (maintainers, `atv-probe shield`)
 

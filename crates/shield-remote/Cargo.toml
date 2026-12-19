@@ -1,0 +1,27 @@
+[package]
+name = "shield-remote"
+version = "0.1.0"
+description = "Client for the NVIDIA SHIELD's own remote service: pairing, host information, installed apps and app launch"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+prost = { workspace = true }
+rustls = { workspace = true, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-pki-types = { workspace = true, features = ["std"] }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "rt", "macros"] }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
+tracing = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+fake-tv = { workspace = true }
+proptest = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "test-util"] }
