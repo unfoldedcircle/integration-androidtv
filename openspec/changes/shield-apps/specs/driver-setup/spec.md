@@ -85,9 +85,10 @@ declining SHALL end the setup and store nothing.
 ### Requirement: A configured SHIELD can be paired for its apps
 
 While at least one configured TV is a SHIELD, a reconfiguration SHALL offer, also outside the
-advanced setup, an action to pair the installed apps of a configured TV without pairing the
-Android TV Remote service again. For a TV that is not a SHIELD offering its apps it SHALL end
-with a message that says so. It SHALL replace an earlier pairing and read the list of apps.
+advanced setup, an action to pair the installed apps of a configured SHIELD without pairing the
+Android TV Remote service again. The action SHALL offer only the configured TVs that are SHIELDs.
+For a SHIELD that does not offer its apps it SHALL end with a message that says so. It SHALL
+replace an earlier pairing and read the list of apps.
 
 #### Scenario: A SHIELD set up before this version
 
@@ -95,10 +96,22 @@ with a message that says so. It SHALL replace an earlier pairing and read the li
 - **WHEN** the user chooses the action for it and enters the code the SHIELD shows
 - **THEN** the TV keeps its pairing and entities and has its installed apps as its source list
 
-#### Scenario: Not a SHIELD
+#### Scenario: Another TV next to a SHIELD
 
-- **GIVEN** a SHIELD and a TV of another manufacturer are configured
-- **WHEN** the user chooses the action for the TV of the other manufacturer
+- **GIVEN** two SHIELDs and a TV of another manufacturer are configured
+- **WHEN** the user chooses the action
+- **THEN** the TVs offered for it are the two SHIELDs
+
+#### Scenario: One SHIELD next to another TV
+
+- **GIVEN** one SHIELD and a TV of another manufacturer are configured
+- **WHEN** the user chooses the action
+- **THEN** the pairing of the SHIELD's apps begins without a choice of the TV
+
+#### Scenario: A SHIELD without the apps service
+
+- **GIVEN** a configured SHIELD whose remote service does not offer its apps
+- **WHEN** the user chooses the action for it
 - **THEN** the setup ends with a message that the TV is not a SHIELD with installed apps
 
 #### Scenario: No SHIELD configured

@@ -162,16 +162,19 @@ impl<N: PairingNetwork> DeviceSetup for TvSetup<N> {
         attention(&self.texts, tv)
     }
 
-    /// "Pair again", and "Pair the apps of a SHIELD" while a configured TV is a SHIELD (design
-    /// D8 of the change shield-apps): the SDK asks each time it shows the menu.
+    /// "Pair again", and "Pair the apps of a SHIELD" (design D8 of the change shield-apps). The
+    /// SDK leaves the second out while no configured TV is a SHIELD ([`Self::action_applies`]).
     fn menu_actions(&self) -> Vec<MenuAction> {
-        let label = self.texts.text(keys::MENU_PAIR_AGAIN);
-        let mut actions = vec![MenuAction::for_device(pairing::PAIR_AGAIN, label)];
-        if self.devices.all().iter().any(is_shield) {
-            let label = self.texts.text(keys::MENU_PAIR_SHIELD);
-            actions.push(MenuAction::for_device(PAIR_SHIELD, label));
-        }
-        actions
+        vec![
+            MenuAction::for_device(pairing::PAIR_AGAIN, self.texts.text(keys::MENU_PAIR_AGAIN)),
+            MenuAction::for_device(PAIR_SHIELD, self.texts.text(keys::MENU_PAIR_SHIELD)),
+        ]
+    }
+
+    /// "Pair the apps of a SHIELD" applies only to the TVs that are SHIELDs, so the device page
+    /// lists only those (design D8 of the change shield-apps); "Pair again" to every TV.
+    fn action_applies(&self, action: &str, tv: &Tv) -> bool {
+        action != PAIR_SHIELD || is_shield(tv)
     }
 
     async fn action(

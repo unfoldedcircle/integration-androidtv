@@ -31,8 +31,10 @@ use ucr_integration_testing::{SetupPage, SetupResult, SetupSession, SetupStep, T
 
 const A: &str = "192.0.2.1";
 const B: &str = "192.0.2.2";
+const C: &str = "192.0.2.3";
 const LIVING: &str = "0A1B2C3D4E01";
 const KITCHEN: &str = "0A1B2C3D4E02";
+const BEDROOM: &str = "0A1B2C3D4E03";
 const CLIENT: &str = "0123456789abcdef";
 
 const SHIELD_CODE: &str = "SHIELD code";
@@ -753,7 +755,8 @@ async fn menu(running: &Running) -> Vec<String> {
 }
 
 /// `driver-setup` "A configured SHIELD can be paired for its apps": offered only while a SHIELD
-/// is configured, also outside the advanced setup.
+/// is configured, also outside the advanced setup. The driver offers it always; the SDK leaves it
+/// out while it applies to no configured TV (`DeviceSetup::action_applies`).
 #[tokio::test]
 async fn the_action_is_offered_only_while_a_shield_is_configured() {
     let network = Routed::new();
@@ -787,7 +790,7 @@ async fn action(setup: &mut SetupSession<'_>) {
         .expect("the action");
 }
 
-/// Chooses the action and the TV on its device page, which is returned. Several TVs are
+/// Chooses the action and the TV on its device page, which is returned. Several SHIELDs are
 /// configured: with one, the SDK shows no device page.
 async fn choose(setup: &mut SetupSession<'_>, id: &str) -> SetupPage {
     action(setup).await;
@@ -850,7 +853,8 @@ async fn a_marked_shield_is_preselected_and_paired_again_under_its_client_identi
     pairing.set_needs_pairing(true);
     tv.set_shield(Some(pairing.clone()));
     let other = configured(KITCHEN, "Kitchen", B, "Philips");
-    let running = Running::start(vec![other, tv], &network).await;
+    let bedroom = configured(BEDROOM, "Bedroom", C, "NVIDIA");
+    let running = Running::start(vec![other, bedroom, tv], &network).await;
     // A pairing of another tool under its own identifier stays.
     let _ = shield.issue_for("fedcba9876543210");
 
@@ -867,7 +871,7 @@ async fn a_marked_shield_is_preselected_and_paired_again_under_its_client_identi
     assert_eq!(
         labels,
         [
-            format!("Kitchen ({KITCHEN})"),
+            format!("Bedroom ({BEDROOM})"),
             format!(
                 "! Living room ({LIVING}): pair the apps of the SHIELD again: the SHIELD no \
                  longer knows the pairing"
@@ -888,30 +892,53 @@ async fn a_marked_shield_is_preselected_and_paired_again_under_its_client_identi
 }
 
 /// `driver-setup` "A configured SHIELD can be paired for its apps": another TV next to a SHIELD
-/// ends with a message.
+/// is not offered for the action. With two SHIELDs the device page lists only them; with one the
+/// SDK shows no device page and the SHIELD's pairing begins at once.
 #[tokio::test]
-async fn another_tv_next_to_a_shield_ends_with_a_message() {
+async fn another_tv_next_to_a_shield_is_not_offered() {
     let network = Routed::new();
     let shield = SimulatedShield::start(ShieldConfig::default()).await;
-    network.route_shield(B, &shield);
+    network.route_shield(A, &shield);
     let other = configured(KITCHEN, "Kitchen", B, "Philips");
     let tvs = vec![
         configured(LIVING, "Living room", A, "NVIDIA"),
         other.clone(),
+        configured(BEDROOM, "Bedroom", C, "NVIDIA"),
     ];
     let running = Running::start(tvs, &network).await;
     let mut remote = running.remote().await;
     let mut setup = remote.start_setup(true, json!({})).await.expect("started");
-    let devices = choose(&mut setup, KITCHEN).await;
-    assert_eq!(devices.items("uc.device"), [LIVING, KITCHEN]);
-    assert_eq!(
-        result(&mut setup).await,
-        SetupResult::Failed("OTHER".to_owned())
-    );
-    assert_eq!(running.get(KITCHEN), other);
-    assert!(network.shield_attempts().is_empty());
+    let devices = choose(&mut setup, LIVING).await;
+    assert_eq!(devices.items("uc.device"), [LIVING, BEDROOM]);
+    setup.abort().await.expect("aborted");
+    drop(remote);
 
-    // The message, from the driver's part of the setup.
+    running
+        .store
+        .devices()
+        .replace(vec![
+            configured(LIVING, "Living room", A, "NVIDIA"),
+            other.clone(),
+        ])
+        .await
+        .expect("stored");
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+    action(&mut setup).await;
+    shield_code(&mut setup, &shield, None).await;
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert!(running.get(LIVING).shield().is_some());
+    assert_eq!(running.get(KITCHEN), other);
+    running.stop().await;
+}
+
+/// The answer for a choice that should not happen: the driver's part of the setup, given another
+/// TV for the action, ends with a message and connects to nothing.
+#[tokio::test]
+async fn the_action_for_another_tv_ends_with_a_message() {
+    let network = Routed::new();
+    let other = configured(KITCHEN, "Kitchen", B, "Philips");
+    let running = Running::start(vec![other.clone()], &network).await;
     let setup = tv_setup(&network, &running.store);
     let error = setup
         .action(&mut SetupScript::new().ui(), PAIR_SHIELD, Some(other))
@@ -926,6 +953,23 @@ async fn another_tv_next_to_a_shield_ends_with_a_message() {
         message,
         "Kitchen is not an NVIDIA SHIELD that offers its installed apps."
     );
+    assert!(network.shield_attempts().is_empty());
+    running.stop().await;
+}
+
+/// `action_applies`: "Pair the apps of a SHIELD" applies to the SHIELDs only, "Pair again" to every
+/// TV.
+#[tokio::test]
+async fn the_shield_action_applies_to_shields_only() {
+    let network = Routed::new();
+    let running = Running::start(Vec::new(), &network).await;
+    let setup = tv_setup(&network, &running.store);
+    let shield = configured(LIVING, "Living room", A, "NVIDIA");
+    let other = configured(KITCHEN, "Kitchen", B, "Philips");
+    assert!(setup.action_applies(PAIR_SHIELD, &shield));
+    assert!(!setup.action_applies(PAIR_SHIELD, &other));
+    assert!(setup.action_applies("pair_again", &shield));
+    assert!(setup.action_applies("pair_again", &other));
     running.stop().await;
 }
 

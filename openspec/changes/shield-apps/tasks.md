@@ -105,8 +105,9 @@ Needs phases 1, 2 and 4.
   tests with the SDK's test client and the
   simulated SHIELD for each path, an abort at each page, and a TV of another manufacturer that is
   never connected on port 8987
-- [x] 6.2 The menu action `pair_shield`, not advanced, returned by `menu_actions` only while a
-  configured TV reports `NVIDIA`; for the chosen TV its client identifier reused, the mark removed,
+- [x] 6.2 The menu action `pair_shield`, not advanced, offered only while a configured TV reports
+  `NVIDIA` (since the change `sdk-update-2` through the SDK's `action_applies`, which also lists
+  only the SHIELDs on its device page); for the chosen TV its client identifier reused, the mark removed,
   `error.not_shield` (design D8); tests with the test client: no SHIELD configured (not offered),
   a SHIELD paired before, a SHIELD paired again, another TV next to a SHIELD
 - [x] 6.3 The settings fields `shield_apps` and `store_fallback`, shown only with a member;
@@ -171,7 +172,7 @@ Remote 3 (name it) and the preview archive of PR 3; the banner part of 8.5 with 
   total size of `shield/<tv id>/banners/`
 - [ ] 8.6 A SHIELD configured before this version: an activity's buttons keep working; the menu
   action "Pair the apps of a SHIELD" is offered (and is not offered on a Remote with no SHIELD
-  configured), pairs the apps; the source list changes and the buttons still work
+  configured), lists only the SHIELDs when another TV is configured, pairs the apps; the source list changes and the buttons still work
 - [ ] 8.7 Remove the Remote's pairing in the SHIELD's settings: the TV is marked on the device
   page, the remote control works, Netflix opens by its link, Kodi opens through the Play Store
   (note whether it shows the store page or the app), and with the option for the Play Store off
