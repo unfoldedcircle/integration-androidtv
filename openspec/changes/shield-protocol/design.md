@@ -122,7 +122,7 @@ keyboard client (D14).
 *Alternatives.*
 - **Copy the openHAB binding's byte strings.** Rejected: EPL-2.0 code in an MPL-2.0 crate, and
   fixed strings cannot carry other names, lengths or codes. The crate's tests check that its
-  messages have the bytes the binding sends where both send the same message (task 3.9).
+  messages are the ones the binding sends where both send the same message (task 3.8).
 - **No definition file, hand-written `prost` structs.** Rejected: the other crates generate from
   `.proto` files with `protogen`; one way for all three.
 
@@ -381,3 +381,47 @@ Nothing is migrated; the driver does not change. Verification:
 - Does current firmware run the media service (bit 32)? If it does, a later change may use its
   playback reports. The probe prints the offered services (device check 8.1).
 - Does a launch wake a sleeping SHIELD and start the app in one step? Device check 8.5.
+
+## Deviations found while implementing
+
+Recorded with the crate (tasks 1 to 5); none changes behaviour a user, a Remote or a SHIELD
+observes, so the spec delta stays as it is.
+
+- **Wire tests compare messages, not bytes (task 3.8).** The openHAB binding writes only field 1
+  of the envelope, where the crate writes fields 1 and 3 (D2), and writes some zero values
+  explicitly (command 0 of the app list request, field 1 = 0 of its round-trip message), which
+  protobuf leaves out. Its bytes are therefore not the crate's. Each test decodes the binding's
+  bytes with the crate's definitions and checks that they are the message the crate builds, and,
+  where the binding writes no zero value, that the crate's bytes are the binding's followed by
+  field 3. The SHIELD's answers the binding matches are fed to the core and give the expected
+  results.
+- **`PairingCode` has no derived `Debug` either**, besides `PairingResult` (D10): it holds the
+  code and the client identifier.
+- **Error kinds.** `ErrorKind` has the five classes of D9 and two more: `NoAnswer` for a request
+  without an answer in time while the connection stays (D6, D7), and `PairingFailed` for a
+  pairing result other than "paired" and for a pairing step without an answer, which also ends
+  the connection (Bounds). `PairingFailure::can_retry` tells the wrong, expired and replaced
+  codes apart.
+- **What the core refuses locally besides D4:** a request before the answer to the greeting (as
+  not authorised; the layer returns the client only after the answer), a code that is not six
+  ASCII digits, an empty client identifier, a code while no code is shown, an empty package.
+- **Expired and replaced codes while nobody waits** (the code is shown and the caller has not
+  sent it yet) are an event, `Event::PairingEnded`; a successful pairing and a later access level
+  message are `Event::AccessLevel`.
+- **A paired result with an identity that cannot be used** answers the code with a protocol
+  error; the connection counts as authorised, as the SHIELD authorised it.
+- **Requests that wait together share one message.** A host information or app list request
+  while one of the same kind waits sends nothing more and gets the same answer.
+- **Framing bounds act early.** An announcement of 0 bytes or fewer is a protocol error, like one
+  over 1 MiB. A length-delimited field longer than 64 KiB without an announcement is a protocol
+  error as soon as its length is read, instead of after 64 KiB have arrived.
+- **The timestamp of a round-trip message** is the wall clock the layer passes in when the
+  machine is created, plus the time passed since: the core reads no clock.
+- **PEM is written by the crate itself.** `rustls-pki-types` reads PEM but does not write it, so
+  the identity encodes base64 without a lookup table, as it encodes a private key; no dependency
+  is added.
+- **The simulated SHIELD drives its TLS server connection itself** and feeds the received bytes to
+  `rustls` one TLS record at a time. `tokio-rustls` may return the data of several records in one
+  read, which would hide a client that writes two messages at once; one record per chunk is the
+  strictest reading of the SHIELD's rule (D3). The identities it issues are RSA keys of 2048 bits
+  with a self-signed SHA256withRSA certificate, as the SHIELD's (`rcgen` with `aws-lc-rs`).

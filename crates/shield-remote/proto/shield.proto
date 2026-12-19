@@ -1,0 +1,251 @@
+// The remote service of an NVIDIA SHIELD: the messages this project's client uses.
+//
+// The project's own definitions (MPL-2.0), written by hand with names chosen by the project. Only
+// the messages and values the crate `shield-remote` uses are defined. See NOTICE.md.
+//
+// Transport: TLS on TCP port 8987. Every message in both directions is one `Envelope`. There is
+// no length prefix: the SHIELD takes each chunk it reads as one message, unless the chunk was
+// announced by an `Envelope` that carries only `size`.
+//
+// Session start:
+//   client -> SHIELD  Hello                    service 1
+//   SHIELD -> client  AuthMessage ACCESS_LEVEL service 10, body AccessLevel
+//
+// Pairing (service 10):
+//   client -> SHIELD  AuthMessage CODE_REQUEST
+//   SHIELD -> client  AuthMessage CODE_SHOWN   six digits on the TV for 60 seconds
+//   client -> SHIELD  AuthMessage CODE         body PairingCode
+//   SHIELD -> client  AuthMessage PAIRING_RESULT, body PairingResult
+//
+// Host information (service 11) and apps (service 1009) are requests with an answer; the apps
+// service also reports installed, updated and removed apps by itself.
+
+syntax = "proto3";
+
+package shield;
+
+// Every message on the connection.
+message Envelope {
+  // The service the payload belongs to. The client writes the same number here and in
+  // `service_number`; the SHIELD does the same.
+  int32 service = 1;
+  // The message of the service, serialized.
+  bytes payload = 2;
+  // The service again. The SHIELD reads this field and falls back to `service` when it is 0.
+  int32 service_number = 3;
+  // Alone in an envelope: the next message is this many bytes long. Sent before a message of
+  // more than 2048 bytes.
+  int32 size = 4;
+  // Alone in an envelope: a round-trip message, which the SHIELD sends back unchanged. The client
+  // puts the current time in milliseconds here.
+  uint64 timestamp = 5;
+}
+
+// Service numbers.
+enum Service {
+  SERVICE_UNSPECIFIED = 0;
+  // The greeting.
+  SERVICE_HELLO = 1;
+  // Access level and pairing.
+  SERVICE_AUTH = 10;
+  // Host information.
+  SERVICE_HOST_INFO = 11;
+  // Installed apps.
+  SERVICE_APPS = 1009;
+}
+
+// Service 1: the client's greeting, the first message after TLS.
+message Hello {
+  HelloCommand command = 1;
+  // Shown on the TV while pairing.
+  string client_name = 2;
+  Platform platform = 3;
+  // Field 4 is not used.
+  // The capability bits of the services the client supports. The SHIELD sends reports and
+  // announcements of long messages only to a client that names the matching bit.
+  int32 capabilities = 5;
+}
+
+enum HelloCommand {
+  HELLO_COMMAND_UNSPECIFIED = 0;
+  HELLO_COMMAND_HELLO = 1;
+}
+
+enum Platform {
+  PLATFORM_UNSPECIFIED = 0;
+  PLATFORM_ANDROID = 1;
+}
+
+// Service 10: access level and pairing.
+message AuthMessage {
+  AuthCommand command = 1;
+  // The serialized message of the command, if it has one.
+  bytes body = 2;
+}
+
+enum AuthCommand {
+  AUTH_COMMAND_UNSPECIFIED = 0;
+  // From the SHIELD, the answer to the greeting: body AccessLevel.
+  AUTH_COMMAND_ACCESS_LEVEL = 1000;
+  // From the client: show a code on the TV. No body.
+  AUTH_COMMAND_CODE_REQUEST = 1101;
+  // From the SHIELD: the code is shown. No body.
+  AUTH_COMMAND_CODE_SHOWN = 1103;
+  // From the client: the code the user read, body PairingCode.
+  AUTH_COMMAND_CODE = 1105;
+  // From the SHIELD: body PairingResult.
+  AUTH_COMMAND_PAIRING_RESULT = 2101;
+  // From the client: forget the certificate of this TLS connection. No body, no answer.
+  AUTH_COMMAND_UNPAIR = 2200;
+}
+
+// What the connection may do, with the SHIELD's name and services.
+message AccessLevel {
+  Level level = 1;
+  string device_name = 2;
+  // The capability bits of the services the SHIELD runs.
+  int32 capabilities = 3;
+}
+
+enum Level {
+  LEVEL_UNSPECIFIED = 0;
+  // Only the greeting, pairing and host information.
+  LEVEL_NONE = 1;
+  // The client certificate of the connection is paired: every service it runs.
+  LEVEL_FULL = 1000;
+}
+
+message PairingCode {
+  // The six digits shown on the TV, leading zeros included.
+  string code = 1;
+  // Identifies the client installation. The SHIELD stores the issued certificate under it; a
+  // new pairing under the same identifier replaces the earlier one.
+  string client_id = 2;
+}
+
+message PairingResult {
+  PairingStatus result = 1;
+  // A text of the SHIELD for the result, for example "Success".
+  string message = 2;
+  // With PAIRING_STATUS_PAIRED: the client's private key, PKCS#8 DER. Secret.
+  bytes private_key = 3;
+  // With PAIRING_STATUS_PAIRED: the client's certificate, X.509 DER.
+  bytes certificate = 4;
+}
+
+enum PairingStatus {
+  PAIRING_STATUS_UNSPECIFIED = 0;
+  // The identity is in the message, and the connection is authorised.
+  PAIRING_STATUS_PAIRED = 1;
+  // The code was wrong; the code screen is closed.
+  PAIRING_STATUS_WRONG_CODE = 2;
+  // The SHIELD could not create the client's key and certificate.
+  PAIRING_STATUS_IDENTITY_FAILED = 3;
+  // The code was shown for 60 seconds without an answer. Sent only to a client whose greeting
+  // names capability bit 512.
+  PAIRING_STATUS_EXPIRED = 4;
+  // Another client asked for a code, which replaced this one. Sent only to a client whose
+  // greeting names capability bit 512.
+  PAIRING_STATUS_REPLACED = 5;
+  PAIRING_STATUS_UNKNOWN_FAILURE = 1000;
+}
+
+// Service 11: host information, allowed before pairing.
+message HostInfoMessage {
+  HostInfoCommand command = 1;
+  // With HOST_INFO_COMMAND_HOST_INFO: a serialized HostInfo.
+  bytes body = 2;
+}
+
+enum HostInfoCommand {
+  HOST_INFO_COMMAND_UNSPECIFIED = 0;
+  // From the client. No body.
+  HOST_INFO_COMMAND_REQUEST = 1101;
+  // From the SHIELD: body HostInfo.
+  HOST_INFO_COMMAND_HOST_INFO = 2101;
+}
+
+message HostInfo {
+  string device_name = 1;
+  // The SHIELD's IPv4 address; may be empty.
+  string address = 2;
+  // The port of this service, 8987.
+  int32 port = 3;
+  // Hexadecimal; stays the same until a factory reset. The mDNS TXT record SERVER holds the same
+  // value.
+  string device_id = 4;
+  // The processor ABIs, for example "arm64-v8a".
+  repeated string abis = 5;
+}
+
+// Service 1009: installed apps.
+message AppsMessage {
+  AppsCommand command = 1;
+  // The serialized message of the command, if it has one.
+  bytes body = 2;
+}
+
+enum AppsCommand {
+  // From the client: send the list. No body.
+  APPS_COMMAND_LIST_REQUEST = 0;
+  // From the SHIELD: body AppList. Nothing is sent for an empty list.
+  APPS_COMMAND_LIST = 1;
+  // From the client: body Launch.
+  APPS_COMMAND_LAUNCH = 2;
+  // From the SHIELD: body LaunchResult.
+  APPS_COMMAND_LAUNCH_RESULT = 3;
+  // From the SHIELD, to a client whose greeting names capability bit 8192: body App.
+  APPS_COMMAND_APP_ADDED = 4;
+  // As APP_ADDED; the App holds only the package.
+  APPS_COMMAND_APP_REMOVED = 5;
+  // As APP_ADDED. An update may also come as a removal followed by an addition.
+  APPS_COMMAND_APP_UPDATED = 6;
+}
+
+// One launcher entry of an app.
+message App {
+  // The Android package name.
+  string package = 1;
+  // The app's name, in the SHIELD's language.
+  string name = 2;
+  AppCategory category = 3;
+  // An HTTP address on the SHIELD that serves the app's banner image, on a port that changes.
+  string banner_url = 4;
+  bool enabled = 5;
+  // The app has a launcher entry for TV.
+  bool tv_app = 6;
+}
+
+enum AppCategory {
+  APP_CATEGORY_UNDEFINED = 0;
+  APP_CATEGORY_AUDIO = 1;
+  APP_CATEGORY_GAME = 2;
+  APP_CATEGORY_IMAGE = 3;
+  APP_CATEGORY_MAPS = 4;
+  APP_CATEGORY_NEWS = 5;
+  APP_CATEGORY_PRODUCTIVITY = 6;
+  APP_CATEGORY_SOCIAL = 7;
+  APP_CATEGORY_VIDEO = 8;
+}
+
+message AppList {
+  // One entry per launcher entry; the same package may come more than once. The home screen app
+  // is not in the list.
+  repeated App apps = 1;
+}
+
+message Launch {
+  // The Android package name of the app to start.
+  string package = 1;
+}
+
+message LaunchResult {
+  LaunchStatus result = 1;
+}
+
+enum LaunchStatus {
+  // The app was started.
+  LAUNCH_STATUS_STARTED = 0;
+  // The SHIELD has no such app.
+  LAUNCH_STATUS_NO_SUCH_APP = 1;
+}
