@@ -18,8 +18,9 @@ remote service (2026-12-18) are the sources `shield-protocol` cites.
 | A SHIELD's list is kept across restarts | brief of decision 2 (the source list right at the start) | new (design D4) |
 | A selected source is looked up in a SHIELD's list first | decision 3; `app-launching` "A selected source is resolved in a fixed order" | new (design D5) |
 | A SHIELD app is started by its package | decision 3; `shield-protocol` D6 (launch result, wake), device check 8.5 | new (design D5); device check 8.5 |
-| Without the SHIELD's service an app opens by its link | decision 3; `protocol-crate` D9 and its device check 14.5 (a package as a store link) | new (design D5); device check 8.7 |
-| A SHIELD's banners are the image of its apps | decision 4; `app-metadata` D8 | new (design D6); device check 8.5 |
+| Without the SHIELD's service an app opens by its link or the Play Store | decisions 3 and 6; `protocol-crate` D9 and its device check 14.5, `crates/atv-probe/README.md:373` (#268: a package as a store link may show the store page) | new; the Play Store last and with an option (design D5, D8); device check 8.7 |
+| A sent launch has no fallback | decision 6 | new (design D5) |
+| A SHIELD's banners are the image of its apps | decisions 4 and 7; `app-metadata` D8; unfoldedcircle/integration-rust-sdk#193 | new; kept by the SDK, after #193 (design D6, tasks phase 7); device check 8.5 |
 | Banners are loaded only from the SHIELD, once | `shield-protocol` D6 (plain HTTP, changing port, 20 s), D13 (the probe's limits) | new (design D6, analysis B) |
 | The foreground app of a SHIELD is named by its list | `app-launching` "A foreground app of the source list has the name of the list" | new (design D3) |
 
@@ -45,8 +46,10 @@ remote service (2026-12-18) are the sources `shield-protocol` cites.
 | A SHIELD is paired for its installed apps in the setup | decision 1; the profile `NVIDIA_SHIELD.json` (manufacturer `NVIDIA`) | new (design D7); device check 8.1 |
 | The advanced setup can leave a SHIELD's apps out | decision 1 | new (design D7); device check 8.1 |
 | A failed SHIELD pairing does not lose the TV | ADR 0010 (optional service) | new (design D7) |
-| A configured SHIELD can be paired for its apps | decision 1 (reconfiguration for existing SHIELDs) | new (design D8); device check 8.6 |
+| A configured SHIELD can be paired for its apps | decisions 1 and 8; the SDK reads `menu_actions` at each menu (`setup/devices/runner.rs:237-258` at `a27ce7a`) | new; offered only while a SHIELD is configured (design D8); device check 8.6 |
 | A SHIELD's apps can be turned off | decision 1 | new (design D8) |
+| Options are off unless the user enables them (MODIFIED) | decision 6 (the option on by default) | the Play Store option of a SHIELD as the one exception |
+| A SHIELD with apps has the option for the Play Store | decision 6 | new (design D8); device check 8.7 |
 | A SHIELD that forgot the apps pairing is marked | setup-flow D9 (the mark); `shield-protocol` D9 (not paired) | new (design D8); device check 8.7 |
 
 ## device-pairing (delta)
@@ -71,4 +74,5 @@ remote service (2026-12-18) are the sources `shield-protocol` cites.
 | Requirement | Evidence | Disposition |
 |---|---|---|
 | What is stored for a SHIELD's apps | ADR 0010 item 4; device-store D3 (unknown members kept), D12 (secrets); setup-flow D11 (backup) | new (design D9) |
+| The Play Store option of a SHIELD is stored with the TV | decision 6 | new (design D8) |
 | Removing a SHIELD's apps removes the pairing on the SHIELD | `shield-protocol` D5 (unpair); `driver-setup` "Removing a TV removes everything that belongs to it" | new; best effort, 5 s (design D10); device check 8.8 |

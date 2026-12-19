@@ -143,12 +143,12 @@ within 5 seconds. After "not found" the driver SHALL read the list again.
 - **WHEN** the Remote selects the source `YouTube`
 - **THEN** the SHIELD wakes and starts YouTube
 
-### Requirement: Without the SHIELD's service an app opens by its link
+### Requirement: Without the SHIELD's service an app opens by its link or the Play Store
 
 When `select_source` names an app of a SHIELD's list while the SHIELD's service is not connected
 and the Android TV Remote connection is, the driver SHALL open the link of the built-in app of
-the same name when there is one that does not lead to an app store, and SHALL answer as for any
-link. Otherwise it SHALL answer "service unavailable" and send nothing.
+the same name if it has one that does not lead to an app store; otherwise, while the TV's option
+for the Play Store is on, the app's Play Store link; otherwise answer "service unavailable".
 
 #### Scenario: A built-in app
 
@@ -158,9 +158,26 @@ link. Otherwise it SHALL answer "service unavailable" and send nothing.
 
 #### Scenario: An app without a link
 
-- **GIVEN** the SHIELD's service is not connected and the remote connection is
+- **GIVEN** the SHIELD's service is not connected, the remote connection is, and the option for the Play Store is on
 - **WHEN** the Remote selects the source `Kodi`, whose built-in entry is a store link
+- **THEN** the TV is asked to open `market://launch?id=org.xbmc.kodi`, which may show the app's store page
+
+#### Scenario: Play Store turned off
+
+- **GIVEN** the SHIELD's service is not connected and the option for the Play Store is off
+- **WHEN** the Remote selects the source `Kodi`
 - **THEN** the result is "service unavailable" and nothing is sent
+
+### Requirement: A sent launch has no fallback
+
+When the SHIELD's service received a launch, the driver SHALL NOT open the app by a link or the
+Play Store afterwards, whether the SHIELD answered that it started the app, that it has no such
+app, or did not answer in time.
+
+#### Scenario: No answer
+
+- **WHEN** the SHIELD does not answer a launch within 5 seconds
+- **THEN** the result is "timeout" and no link is opened
 
 ### Requirement: A SHIELD's banners are the image of its apps
 

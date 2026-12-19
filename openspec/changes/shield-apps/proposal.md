@@ -16,8 +16,9 @@ the static list.
   SHIELD service answers is paired for its installed apps as well: a second, six-digit code on
   the TV. This is the default; the advanced setup can leave it out. A failure of this second
   pairing never costs the user the TV: the setup offers to continue without the installed apps.
-  Configured SHIELDs get it through a new menu action, "Pair the apps of a SHIELD", which also
-  pairs again a SHIELD that has forgotten the pairing. The settings page of a paired SHIELD can
+  Configured SHIELDs get it through a new menu action, "Pair the apps of a SHIELD", offered to
+  every user while a SHIELD is configured, which also pairs again a SHIELD that has forgotten the
+  pairing. The settings page of a paired SHIELD can
   turn the installed apps off again (the pairing is forgotten and removed from the SHIELD).
 - **The source list of a SHIELD** is the SHIELD's enabled apps that have a TV launcher entry,
   sorted by name, each name once. It is read in the setup, at every connection of the SHIELD's
@@ -26,16 +27,19 @@ the static list.
   kept in the data directory, so the source list is right at the start before the SHIELD answers.
 - **Launch** of a SHIELD app goes by its package through the SHIELD's service and is answered
   with the SHIELD's result. While that service is not connected, the app opens by the link of
-  the built-in app table where it has one that is not a store link; otherwise the command is
-  answered "service unavailable".
+  the built-in app table where it has one that is not a store link; otherwise by its Play Store
+  link, which may show the app's store page first. An advanced option per SHIELD, on by default,
+  turns that last step off; the command is then answered "service unavailable".
 - **The SHIELD's connection** is a third part of the TV's connection machine next to the Android
   TV Remote connection and Google Cast: open while the remote connection is up (a Remote uses
   the TV), closed with it, retried with the SDK's policy, never a reason for the entities to be
   unavailable. A SHIELD that no longer knows the pairing is marked on the device page and not
   retried.
-- **Banners** of the apps are downloaded once, kept in the data directory, and shown as the image
-  of the app in the foreground, before the store icon of `app-metadata`. They need no internet
-  and no option.
+- **Banners** of the apps are downloaded once, kept by the SDK's artwork store as images it does
+  not evict (unfoldedcircle/integration-rust-sdk#193), and shown as the image of the app in the
+  foreground, before the store icon of `app-metadata`. They need no internet and no option. This
+  part waits for #193 and is the last pull request; until then a SHIELD app shows the
+  `app-metadata` picture chain.
 - **The foreground app's name** comes from the SHIELD's list first, so that `source` matches the
   source list.
 - New texts for the setup in all 15 languages of the driver.
@@ -60,14 +64,17 @@ other TVs, which the Android TV Remote protocol cannot read.
   its exception).
 - `app-metadata`: MODIFIED "The icon of the app is shown while there is no artwork" (a SHIELD's
   banner comes before the icon).
-- `driver-setup`: ADDED the SHIELD's pairing in the setup, leaving it out in the advanced setup,
-  continuing without it after a failure, the menu action, turning it off, the mark.
+- `driver-setup`: MODIFIED "Options are off unless the user enables them" (the Play Store option
+  of a SHIELD is on); ADDED the SHIELD's pairing in the setup, leaving it out in the advanced
+  setup, continuing without it after a failure, the menu action, turning it off, the option for
+  the Play Store, the mark.
 - `device-pairing`: ADDED the SHIELD's code, a new code after a wrong or expired one, the client
   identifier of a SHIELD pairing.
 - `connection-lifecycle`: ADDED the SHIELD's connection while the remote connection is up, never
   a reason for unavailable entities, retried, stopped when the SHIELD forgot the pairing.
-- `device-configuration`: ADDED what is stored for a SHIELD's pairing, and that removing a TV or
-  turning the apps off removes the pairing from the SHIELD and the kept apps.
+- `device-configuration`: ADDED what is stored for a SHIELD's pairing, the Play Store option, and
+  that removing a TV or turning the apps off removes the pairing from the SHIELD and the kept
+  apps.
 
 ## Impact
 
@@ -81,15 +88,18 @@ settings field; the SDK's `/artwork/…` on the driver's port for the banners. N
 **Stored data and upgrades.** Entity identifiers and the Android TV pairing do not change.
 `devices.json` gains, for a SHIELD paired for its apps, an optional member `shield` with the
 identity the SHIELD issued (a secret, like the Android TV identity), its client identifier, the
-SHIELD's certificate fingerprint at the pairing, and the mark "needs pairing". A record
+SHIELD's certificate fingerprint at the pairing, and the mark "needs pairing". The options gain
+`store_fallback`, read as on when absent. A record
 without it is a TV without the SHIELD's apps, as every TV is after the upgrade; an older driver
 keeps the member as an unknown one (device-store D3), so a downgrade and an upgrade keep the
 pairing. The member is part of a backup. New files in the data directory, not in a backup and
-deletable at any time: `shield/<tv id>/apps.json` and `shield/<tv id>/banners/`. Existing
+deletable at any time: `shield/<tv id>/apps.json`; the banners in the SDK's artwork directory
+(after #193). Existing
 SHIELDs keep the static list until the user pairs their apps with the new menu action.
 
 **New dependencies.** None. `shield-remote` is a workspace crate; the banners are downloaded with
-the SDK's `ArtworkStore::fetch` (feature `artwork-download`, enabled since `app-metadata`).
+the SDK's `ArtworkStore::fetch` (feature `artwork-download`, enabled since `app-metadata`). The
+last pull request moves the SDK pin to a revision with unfoldedcircle/integration-rust-sdk#193.
 
 **Code.**
 - `crates/intg-androidtv/src/device/`: the SHIELD part of the machine, the network seam, the task.

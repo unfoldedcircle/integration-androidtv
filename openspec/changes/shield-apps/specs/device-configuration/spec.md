@@ -36,3 +36,14 @@ the kept list and the kept banners of that TV whether or not that succeeded.
 
 - **WHEN** the user removes a SHIELD that does not answer
 - **THEN** the TV is removed within 5 seconds and the kept files are deleted
+
+### Requirement: The Play Store option of a SHIELD is stored with the TV
+
+The driver SHALL store with the TV whether a SHIELD app may open through the Play Store, and SHALL
+read a TV stored without that value as allowing it.
+
+#### Scenario: Configuration of an earlier version
+
+- **GIVEN** a SHIELD stored before this version and paired for its apps afterwards
+- **WHEN** the driver reads its configuration
+- **THEN** the option for the Play Store is on

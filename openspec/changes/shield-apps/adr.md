@@ -13,8 +13,9 @@ No ADR is superseded; all ten are in force.
 - docs/adr/0001-adopt-openspec.md - this change follows the workflow; archived after its device
   checks.
 - docs/adr/0002-rewrite-in-rust-on-the-uc-sdk.md - followed: the keeper publishes a `watch`
-  snapshot, no shared state behind locks; what the SDK lacks for kept images is a proposed SDK
-  issue, not a workaround (design "What the SDK does not provide").
+  snapshot, no shared state behind locks; what the SDK lacks for kept images is
+  unfoldedcircle/integration-rust-sdk#193, and the banners wait for it instead of a workaround
+  (design D6, "What the SDK does not provide").
 - docs/adr/0003-one-sans-io-state-machine-owns-the-connections-of-a-tv.md - followed: the SHIELD's
   connection is a third part of the TV's machine, with its own generations (design D2).
 - docs/adr/0004-an-own-passive-google-cast-client.md - not affected; the SHIELD part is modelled on
@@ -34,9 +35,10 @@ No ADR is superseded; all ten are in force.
 ## Repository-Level ADRs Created
 
 None. The SHIELD's connection in the TV's machine applies ADR 0003 and ADR 0010; the source list,
-the update strategy and the banner files are decisions of this change's design.
+the update strategy, the launch fallbacks and the use of the SDK's kept images are decisions of
+this change's design.
 
 ## Notes
 
-Tactical choices stay in `design.md`: the update strategy (D4, analysis A), the banner files
-(D6, analysis B), the setup pages and the menu action (D7, D8), the stored member (D9).
+Tactical choices stay in `design.md`: the update strategy (D4, analysis A), the launch fallbacks
+(D5), the banners kept by the SDK (D6, analysis B), the setup pages and the menu action (D7, D8), the stored member (D9).

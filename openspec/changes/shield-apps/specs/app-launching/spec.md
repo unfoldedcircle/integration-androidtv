@@ -62,6 +62,12 @@ SHALL ask the TV to open the source as it was given. Names SHALL match regardles
 - **WHEN** the Remote selects the source `kodi`
 - **THEN** the SHIELD is asked to start `org.xbmc.kodi`
 
+#### Scenario: An app of a SHIELD while its service is down
+
+- **GIVEN** a SHIELD whose list names `org.xbmc.kodi` `Kodi`, its service not connected and the option for the Play Store on
+- **WHEN** the Remote selects the source `Kodi`
+- **THEN** the TV is asked to open `market://launch?id=org.xbmc.kodi`, as `shield-apps` defines
+
 #### Scenario: A built-in app the SHIELD does not have
 
 - **GIVEN** a SHIELD paired for its apps without the HBO Max app

@@ -24,6 +24,15 @@ See proposal.md for why. Constraints:
 | 3 | **Launch:** by package through the SHIELD's service; the existing link launch as the fallback while the SHIELD's connection is down. | D5 |
 | 4 | **Banners:** used as the app image, where `app-metadata` D8 shows the store icon today; verify whether the SDK's artwork cache can hold them or the driver keeps them itself. | D6, analysis B |
 
+### Decisions of the maintainers on #274 (2026-12-19)
+
+| # | Decision | Where |
+|---|---|---|
+| 5 | **Update strategy (c) of analysis A is decided:** the list is read at each connection of the SHIELD's service, then the SHIELD's reports apply; no timer. | D4 |
+| 6 | **The Play Store link is the final fallback of a launch:** by package through the SHIELD; while its connection is down, the built-in table's link where the app has one; otherwise `market://launch?id=<package>`. An advanced option per TV, on by default, turns the last step off; the command is then answered with an error. | D5, D8 |
+| 7 | **The SDK manages the banners:** the maintainers filed unfoldedcircle/integration-rust-sdk#193, "ArtworkStore: keep images a driver cannot download again" (`keep(source)`: always replaces, excluded from eviction, its own configurable limit, survives restarts; `remove(key)` for one key). The driver keeps no banner files. | D6, analysis B |
+| 8 | **The menu action "Pair the apps of a SHIELD"** is offered to every user, not only in the advanced setup, but only while at least one configured TV is a SHIELD. | D8 |
+
 The facts about the SHIELD come from the change `shield-protocol`, its device checks (tasks group
 8 there: a SHIELD TV 2019, P3430, Android 11, SHIELD software 9.2.2) and the sources it cites: the
 openHAB `androidtv` binding at `c4b5f93e` and the maintainers' analysis of the SHIELD remote
@@ -91,11 +100,11 @@ preselects the first marked device (`src/setup/devices/mod.rs:280-292`). `Comman
 | `src/device/machine.rs` | the SHIELD part of the machine (D2) | yes |
 | `src/device/network.rs`, `task.rs` | the SHIELD connector on the seam; the task executes its effects and forwards the list and the reports to the keeper (D2, D4) | — |
 | `src/shield/list.rs` (new) | which apps, names, order, lookup by name or package, the fallback link, the quiet time of reports (D3, D5) | yes |
-| `src/shield/keeper.rs` (new) | per TV: the kept list and banners, their files, the downloads, the published `watch<Arc<ShieldApps>>` (D4, D6) | — |
+| `src/shield/keeper.rs` (new) | per TV: the kept list and its file, the banner downloads into the SDK's kept images, the published `watch<Arc<ShieldApps>>` (D4, D6) | — |
 | `src/shield/setup.rs` (new) | the conversation of the SHIELD pairing, used by `pair` and the new action (D7, D8) | — |
 | `src/entities/…` | source list, `select_source`, name and picture from the keeper's snapshot (D5, D6) | `present` stays pure |
 | `src/store/record.rs`, `checks.rs` | the member `shield`, `merge`, `changed`, the mark, the backup check (D9) | yes |
-| `src/device/registry.rs` | unpair and file removal after a removal or when the apps are turned off (D10) | — |
+| `src/device/registry.rs` | unpair, the kept list and the TV's artwork scope removed after a removal or when the apps are turned off (D10) | — |
 
 The import test of the machine (`tests/machine_has_no_io.rs`) is extended to `shield/list.rs`.
 
@@ -157,9 +166,9 @@ generations, the SDK's retry policy and the same 10 s attempt limit:
 
 ### D4 Keeping the list up to date (analysis A)
 
-**Recommendation: the list follows the SHIELD's connection, which follows the remote
-connection** (option c of analysis A):
-- **In the setup** the list is read right after the pairing, with the banners (D7).
+**Decided (2026-12-19, decision 5): the list follows the SHIELD's connection, which follows the
+remote connection** (option c of analysis A):
+- **In the setup** the list is read right after the pairing, with the banners once D6 is in (D7).
 - **At every SHIELD connection** (a Remote wakes and uses the TV, a reconnect after a loss) the
   task asks for the list once. `NoAnswer` after 10 s keeps the list (the SHIELD sends nothing for
   an empty list).
@@ -172,44 +181,61 @@ connection** (option c of analysis A):
   SHIELD's connection (analysis A).
 - **After "not found"** from a launch (D5), the list is read again.
 - **Kept** in `<data dir>/shield/<tv id>/apps.json`:
-  `{"version": 1, "read": "<RFC 3339>", "apps": [{"package", "name", "banner": "<file>|null"}]}`,
+  `{"version": 1, "read": "<RFC 3339>", "apps": [{"package", "name"}]}`,
   at most 1 MiB, written atomically (temporary file, `fsync`, rename) after each change of the
   list; read when the keeper starts, so the source list is the SHIELD's from the driver's start
   (`shield-apps` "… kept across restarts"). Damaged, too large or another version: ignored with a
   `warn` and replaced at the next read. Only the kept fields; never the banner address.
 - **The keeper** is a Tokio task per SHIELD TV started by the device task with the TV's data
-  directory; it owns the files and the downloads and publishes `watch<Arc<ShieldApps>>` for the
+  directory; it owns the file and the banner downloads and publishes `watch<Arc<ShieldApps>>` for the
   entity's handler and updater. Bounded input channel of 16; a full channel drops a report batch
   and marks the list for a re-read at the next connection (`debug`).
 
-### D5 Launch: by package through the SHIELD, the link as fallback
+### D5 Launch: by package through the SHIELD, then the link, then the Play Store
 
 `select_source(source)` on a SHIELD with a list (`app-launching` MODIFIED, `shield-apps`):
 1. Source = a name of the list (ignoring case) or a package of the list → `Command::LaunchShield
-   { package, fallback }`, where `fallback` is the link of the built-in app of the same name:
-   `apps.json` `packages[package]` → `sources[name].link` (`apps.rs:249-258`, `:218`), **only when
-   the link is not a store link**: not `market://…`, not `https://play.google.com/…`. Netflix →
-   `netflix://`, YouTube → `https://www.youtube.com`; Kodi (`market://launch?id=org.xbmc.kodi`)
-   and every app outside the table → none.
+   { package, fallback }`. `fallback` is the first of these that applies:
+   - **the link of the built-in app** of the same name: `apps.json` `packages[package]` →
+     `sources[name].link` (`apps.rs:249-258`, `:218`), only when it is not a store link (not
+     `market://…`, not `https://play.google.com/…`). Netflix → `netflix://`, YouTube →
+     `https://www.youtube.com`;
+   - **the Play Store link** of the package, while the TV's option `store_fallback` is on (D8):
+     the package handed to the remote connection unchanged, which the protocol crate turns into
+     `market://launch?id=<package>` (protocol-crate D9), as `app-launching` "Any link or package
+     identifier can be opened" does today. Kodi (whose built-in entry is
+     `market://launch?id=org.xbmc.kodi`) and every app outside the table get this one;
+   - **none** while the option is off and there is no link.
 2. Otherwise the resolution of `app-launching` as on any TV.
 
 The machine routes `LaunchShield` by `Route::ShieldOrLink` (as `CastVolumeOrKey`,
 `machine.rs:1169-1193`): the SHIELD's generation while it is `Connected`; else the remote
 generation if there is a fallback and the remote connection is up; else `Answer` "service
-unavailable" ("the app service of the SHIELD is not connected").
+unavailable" ("the app service of the SHIELD is not connected" when the remote connection is up).
 
 The task executes on the SHIELD with `client.launch(package)` and answers within
 **`SHIELD_COMMAND_LIMIT` = 5 s** (as `CAST_COMMAND_LIMIT`, below the SDK's 10 s):
 `Started` → ok; `NoSuchApp` → "not found" and a re-read (D4); `NoAnswer`, or 5 s passed →
-"timeout", **no fallback**: the SHIELD may have started the app, and a second start by link would
-open it twice or open the store. `Busy` cannot happen: the device task runs one command of a TV
-at a time (ADR 0009). A lost connection before the launch was sent → the fallback, as when it is
-down.
+"timeout". **No fallback after a launch was sent and answered or timed out**: the SHIELD may have
+started the app, and a second start by link would open it twice or open the store; an app the
+SHIELD does not have is not in the store's hands either. `Busy` cannot happen: the device task
+runs one command of a TV at a time (ADR 0009). A connection lost before the launch was sent →
+the fallback, as when it is down.
 
-*Alternatives.* The static table's `market://` link as a fallback. Rejected (decision 3; device
-check 14.5 of `protocol-crate`): the store page is no launch.
+**What the user sees with the Play Store step.** On a SHIELD, `market://launch?id=<package>` goes
+to the Play Store, which, depending on the device and its Play Store version, opens the app or
+**shows the app's store page with "Open"** (`crates/atv-probe/README.md:373`, #268; protocol-crate
+device check 14.5). The user then presses "Open" with the Remote. That is why the step is last,
+used only while the SHIELD's service is not connected and the app has no link of its own, and why
+a user who prefers an error to the store page can turn it off. It is on by default (decision 6):
+for most users an app that opens with one more press is better than a button that does nothing.
 
-### D6 Banners: own files, shown through the SDK (analysis B)
+### D6 Banners: kept by the SDK (analysis B, unfoldedcircle/integration-rust-sdk#193)
+
+Decision 7: the SDK manages the banners through the kept images of
+unfoldedcircle/integration-rust-sdk#193. The driver keeps no banner files. This part depends on
+#193 and on a pin of the SDK that contains it; it is the last implementation pull request (tasks
+phase 7). Everything else of this change does not wait for it.
 
 - **Download** right after a list or a report names an app without a kept banner, or an app
   reported installed or updated: `ArtworkStore::fetch(ImageRequest::new(url))` (SDK
@@ -218,17 +244,21 @@ check 14.5 of `protocol-crate`): the store page is no launch.
   host or scheme is not loaded (`shield-apps` "Banners are loaded only from the SHIELD"). At most
   **4 at a time**, because the SDK's 10 s include the wait for its own 4 slots (`download.rs:18`).
   Larger than **5 MiB** → not kept.
-- **Kept** as `<data dir>/shield/<tv id>/banners/<package>.<png|jpg|webp|gif>`, the original bytes,
-  replaced atomically; the package is a valid Android package name (`metadata::policy::valid`) or
-  the banner is not kept. At most **32 MiB** per TV; beyond that no further banner is kept
-  (`warn` once). A banner that failed leaves the app without one until its next install, update,
-  or a list read that finds no banner kept.
-- **Shown:** `Picture::Banner(bytes)` between `Media` and `Icon` in `present` (`present.rs:66-70`):
-  media image → banner → store icon (with the option) → Android TV image. `artwork_source` gives
-  `ArtworkSource::from(bytes).or(next)` (`source.rs:141-163`); its key is the hash of the bytes
-  (`source.rs:40`, `:64`), so the same banner has the same URL after a restart and a new banner a
-  new one. The updater reads the file when the foreground app changes and keeps only that one
-  banner in memory.
+- **Kept** with #193's `keep(source)`: `ArtworkSource::from(bytes).with_key(package)`
+  (`source.rs:72-77`, `:141-163`) in the TV's scope, `artwork.scoped(<tv id>)` (`mod.rs:476`).
+  `keep` replaces an earlier image under the key, so an updated banner replaces the old one. A
+  removed app → `remove(package)` in the scope. The TV removed or its apps turned off → the scope
+  is cleared (`clear()`, `mod.rs:491`; D10). The limit of kept images is the SDK's, configured by
+  the driver (`ArtworkConfig`, as #193 provides it) at **16 MB**: a SHIELD's banners fitted to
+  480 × 270 are about 1.5–2 MB, so this holds several SHIELDs.
+- **Shown:** `Picture::Banner(package)` between `Media` and `Icon` in `present`
+  (`present.rs:66-70`): media image → banner → store icon (with the option `internet_metadata`) →
+  Android TV image. `artwork_source` gives the source of the kept key in the TV's scope, `.or(next)`
+  with the rest of the chain, as #193 provides it. A key that is not kept falls through to the next
+  picture.
+- **Until #193 is in the pinned SDK**, a SHIELD app shows the existing picture chain of
+  `app-metadata` D8: the media image, then the store icon (with the option), then the Android TV
+  image; no banner is downloaded.
 - **Without an option and without the internet:** the banner is the SHIELD's.
 
 ### D7 The SHIELD pairing in the setup
@@ -249,9 +279,9 @@ In `TvSetup::pair`, after the reading (setup-flow D6) and before the TV is retur
    SHIELD's `Event::PairingEnded` while the page waits is handled the same way. At most **5
    codes**.
 5. **Paired:** the identity, the client identifier, the fingerprint of the connection
-   (`ConnectionInfo::tls`). Then `ui.wait_for("Reading the apps", …)`: the list (10 s) and the
-   banners (4 at a time, the rest of a total of **30 s**), written to the TV's data directory
-   (D4, D6). Banners not loaded in time are loaded at the next connection.
+   (`ConnectionInfo::tls`). Then `ui.wait_for("Reading the apps", …)`: the list (10 s), written to
+   the TV's data directory (D4), and, once D6 is in, the banners (4 at a time, the rest of a total
+   of **30 s**) kept by the SDK. Banners not loaded in time are loaded at the next connection.
 6. **Any failure** of steps 3–5 (no answer, the apps not offered, `PairingFailed`, 5 codes, the
    SHIELD closed the connection): `ui.confirm` a page `shield.failed` with the reason and
    "Continue without the installed apps". Continue → the TV without SHIELD apps; decline → the
@@ -267,15 +297,31 @@ D6) and so reuses its client identifier.
 ### D8 Reconfiguration: the menu action, the option, the mark
 
 - **Menu action** `pair_shield`, "Pair the apps of a SHIELD", `MenuAction::for_device`, not
-  advanced, so every user of a configured SHIELD finds it. For the chosen TV: steps 3–6 of D7 at
+  advanced, so every user of a configured SHIELD finds it (decision 8). **Offered only while a
+  configured TV is a SHIELD** (its stored manufacturer is `NVIDIA`): `TvSetup` holds the
+  `DeviceStore` (`src/setup/mod.rs:41-48`), and the SDK reads `menu_actions()` each time it builds
+  the menu, together with the configured devices (`setup/devices/runner.rs:237-258`; the trait's
+documentation does not promise it, which the SDK issue text below asks to add), so the driver
+  returns the action only when `devices.all()` holds a SHIELD (`config/devices.rs:197`, no I/O).
+  The SDK's device page of an own action lists every configured TV (`runner.rs:319-330`; only
+  `configure` is filtered, by `settings_form`): with a SHIELD and another TV configured, the other
+  TV is listed too, and choosing it ends with `error.not_shield`. A filter per action is missing in
+  the SDK ("What the SDK does not provide"). For the chosen TV: steps 3–6 of D7 at
   its stored address, without the Android TV pairing and the offer page; the TV returned with the
   new SHIELD member and the mark removed, stored through `merge`. A TV that does not report
   `NVIDIA` or whose service does not offer the apps → `SetupError::other` with `error.not_shield`.
   For a failure the confirmation of step 6 ends the action without a change.
 - **The option on the settings page** (advanced, setup-flow D7): the checkbox `shield_apps`,
   shown only for a TV with a SHIELD member, checked. Cleared → `apply_settings` removes the member;
-  the registry unpairs and deletes the files (D10). Turning it on again is the menu action: a
+  the registry unpairs and removes what is kept (D10). Turning it on again is the menu action: a
   settings page cannot hold a pairing conversation.
+- **The option `store_fallback`** (decision 6) on the same page, shown only for a TV with a SHIELD
+  member, after `shield_apps`: "Open an app through the Play Store when the SHIELD's app service is
+  not connected", **on** by default and for every TV that gets a SHIELD member. Off → the last
+  step of D5 is left out and such a launch is answered "service unavailable". Stored in
+  `Options` (`record.rs:85-96`) as `store_fallback`; a record without it reads it as on. It is the
+  one option that is on by default (`driver-setup` "Options are off unless the user enables them"
+  MODIFIED).
 - **The mark** `attention.shield_pair_again` ("pair the apps of the SHIELD again: the SHIELD no
   longer knows the pairing") when the member has the mark and the TV has no mark of its own
   (`Tv::attention` gains `ShieldNotPaired` after the existing ones, `checks.rs:26-30`). The SDK
@@ -315,9 +361,10 @@ it would preselect the TV for "pair again" of the Android TV pairing.
 The registry sees the removed record (`registry.rs:196-217`) and the old one of an update
 (`:179`). When a SHIELD member disappears (TV removed, apps turned off, a restore without it): a
 detached, bounded job connects with the old identity at the TV's address, sends `unpair`, closes,
-all within **5 s**, and deletes `<data dir>/shield/<tv id>/` whatever the result; `debug` on
-failure. At most 4 such jobs at a time. At the start, the keeper's directories of TVs that are
-not configured are deleted.
+all within **5 s**, and, whatever the result, deletes `<data dir>/shield/<tv id>/` and clears the
+TV's artwork scope (`artwork.scoped(<tv id>).clear()`, `mod.rs:491`; the entities of a removed TV
+are gone by then, as `clear` asks); `debug` on failure. At most 4 such jobs at a time. At the
+start, the keeper's directories of TVs that are not configured are deleted.
 
 ### D11 Texts
 
@@ -340,13 +387,14 @@ listed in the implementing PR for review; no test counts languages or keys.
 | `error.not_shield` | {name} is not an NVIDIA SHIELD that offers its installed apps. |
 | `attention.shield_pair_again` | pair the apps of the SHIELD again: the SHIELD no longer knows the pairing |
 | `settings.shield_apps` | Installed apps of the SHIELD (clear to remove the pairing) |
+| `settings.store_fallback` | Open an app through the Play Store when the SHIELD's app service is not connected (the Play Store may show the app's page first) |
 
 ### D12 Logging
 
 `info`: the SHIELD's connection up and lost (first failure in a row, as Google Cast), a list read
 (the number of apps, whether it changed), "not paired". `debug`: reports, the quiet time, each
-banner (package, size, or why not). `warn`: a damaged kept list, a changed fingerprint, the
-banner limit per TV. Never: the code, the client identifier, the key, the certificate, a banner
+banner (package, size, or why not), each launch by fallback (link or Play Store). `warn`: a
+damaged kept list, a changed fingerprint. Never: the code, the client identifier, the key, the certificate, a banner
 address (it carries the SHIELD's port only, but is not needed).
 
 ### Bounds
@@ -363,19 +411,36 @@ address (it carries the SHIELD's port only, but is not needed).
 | `apps.json` | 1 MiB | ignored with a `warn`, read again from the SHIELD |
 | Banner | 5 MiB kept (the SDK's download: 8 MiB, 10 s) | not kept |
 | Banner downloads at a time | 4 | wait |
-| Banners per TV | 32 MiB | no further banner kept, `warn` once |
+| Kept banners of all TVs | the SDK's limit of kept images (#193), set by the driver to 16 MB | as #193 defines; the banner is then not shown and the next picture of D6 is |
 | Launch answer | 5 s in the driver (crate: 10 s) | "timeout", no fallback |
+| Launch fallbacks | the link of the built-in app, then the Play Store link while `store_fallback` is on | "service unavailable" |
 | Codes in one pairing | 5 (each lives 60 s on the SHIELD) | the confirmation of D7 step 6 |
 | List and banners in the setup | 30 s | the rest at the next connection |
-| Unpair at removal | 5 s, 4 jobs at a time | files deleted anyway |
+| Unpair at removal | 5 s, 4 jobs at a time | the kept list and the TV's artwork scope removed anyway |
 
 ### What the SDK does not provide
 
 - **Images a driver cannot download again.** The SDK's cache can hold bytes under a stable key
   but evicts any image no entity shows, cannot replace a key, and cannot remove one key (analysis
-  B). Resolved for this change by the driver's own files as the source of the bytes (D6), which
-  needs nothing from the SDK. Proposed SDK issue below for the maintainers to file if they want the
-  driver to drop its files later; this change does not wait for it.
+  B). Resolved by the maintainers: unfoldedcircle/integration-rust-sdk#193 (`keep(source)`,
+  `remove(key)`), filed 2026-12-19. The banner part of this change (D6, tasks phase 7) waits for
+  it and for a pin that contains it; until then a SHIELD app shows the `app-metadata` picture
+  chain. Nothing else waits for it.
+- **An own action for some of the devices.** The device page of an own action lists every
+  configured device; only the library's `configure` is filtered (`runner.rs:319-330`). The driver
+  answers a TV that is not a SHIELD with `error.not_shield` (D8), which is correct but offers a
+  choice that cannot succeed. Proposed SDK issue, for the maintainers to file if they want it; this
+  change does not wait for it:
+
+  > **DeviceSetup: an own action for some of the configured devices.** `MenuAction::for_device`
+  > offers every configured device on the device page; only `configure` is limited to the devices
+  > with a settings form. Proposal: `DeviceSetup::action_applies(&self, action: &str, device:
+  > &Self::Device) -> bool` (default `true`, without I/O, like `attention`), used to list the
+  > devices of an own action and to leave the action out of the menu when no device applies. Also
+  > document that `menu_actions` is read each time the menu is shown, so a driver may make its
+  > list depend on the configured devices. Use case: "Pair the apps of a SHIELD" in
+  > integration-androidtv, which applies only to NVIDIA SHIELDs.
+
 - Nothing else: the setup's conversation, the menu action, the attention mark, `fetch` and the
   bytes source exist at `a27ce7a`.
 
@@ -425,7 +490,7 @@ a list read: **about 11 KB**. Banners only when new or updated (D6); their size 
 | (d) on demand (a menu action "read the apps again") | when the user thinks of it | — | as (b) | not needed beside (c); the action of D8 re-reads anyway |
 | (e) connect per launch, read then | at the next launch | +1 reconnect per launch: 2 round trips, an RSA signature, the SHIELD's TLS setup | ≈ 11 KB per launch | a slower launch, a failure point at every press, and still no reports |
 
-**Recommendation (c), D4.** The connection is needed for decision 3 anyway, and it costs about as
+**Recommendation (c), D4; decided by the maintainers (decision 5).** The connection is needed for decision 3 anyway, and it costs about as
 much as the connection the driver already keeps. It is tied to the TV's wanted lifecycle like
 Google Cast: open while a Remote uses the TV, closed in standby. The list is right after each
 wake, updates come within 2 s while used, and there is no timer. Updates that the SHIELD reports
@@ -462,30 +527,25 @@ the 16 MB, and it cannot be loaded again until the next list read with that app 
 updated banner needs a new key, and the old one stays until evicted. A SHIELD's 60 banners fitted
 to 480 × 270 are about 1.5–2 MB, so eviction is realistic over months of Cast images.
 
-**Recommendation: the driver keeps the original bytes in its data directory and hands them to
-the SDK when an app is in front (D6).** The bytes are data of the TV that cannot be fetched again,
-like `app_names.json` of `app-metadata`, not a cache; the SDK's cache stays a cache of what is
-shown, and eviction costs only a decode. It needs no SDK change, is per TV, deleted with the TV,
-and bounded (32 MiB per TV). Cost: a few MB in the data directory per SHIELD, a second copy of
-the shown banner in the SDK's cache, and a file read when the app in front changes.
+**Two ways were compared:** the driver's own files of the original bytes in its data directory,
+handed to the SDK when an app is in front; or the SDK keeping the images itself. The first needs
+no SDK change; the second keeps one place for images, one limit and no second copy, and serves
+other drivers with the same problem. **Decided (decision 7): the SDK keeps them**, through
+unfoldedcircle/integration-rust-sdk#193, filed by the maintainers on 2026-12-19:
 
-**SDK issue text, proposed for the maintainers to file (optional, not blocking):**
+> **ArtworkStore: keep images a driver cannot download again.** `keep(source)` always stores
+> (replaces) the image under its key, excludes it from eviction, counts it against its own
+> configurable limit, and keeps it across restarts; `remove(key)` removes one key.
 
-> **ArtworkStore: keep images a driver cannot download again.** Some images come from a source
-> that is gone after a while (a device's temporary HTTP server, a one-time upload). A driver can
-> load them with `ArtworkSource::from(bytes).with_key(k)` in a scope, but (1) the LRU removes them
-> once no entity shows them, (2) loading new bytes under an existing key keeps the old image
-> (`mod.rs:679-683`), (3) only a whole scope can be removed. Proposal: `ArtworkStore::keep(source)`
-> that always stores (replaces) the image under its key and marks it kept, excluded from
-> `make_room` and counted against a separate, configurable limit; `ArtworkStore::remove(key)`
-> for one key; kept images survive restarts like the others (e.g. a reserved prefix). Use case:
-> the banners of a SHIELD's installed apps in integration-androidtv.
+D6 uses it: `keep` with the package as the key in the TV's scope, `remove` for a removed app,
+`clear` of the scope for a removed TV. The driver keeps no banner files. Until #193 is in the
+pinned SDK, a SHIELD app shows the picture chain of `app-metadata` D8.
 
 ## Analysis C: where the SHIELD's connection lives
 
 Answered by D2: a third part of the TV's machine, beside Google Cast, with its own generation per
 attempt, wanted only while the remote connection is up, never a `Link`. When only the remote
-connection is up the entity is fully usable with the kept list and the link fallback; the
+connection is up the entity is fully usable with the kept list and the fallbacks of D5; the
 SHIELD's connection is never up alone. On "not paired" the machine stores the mark and stops; the
 setup shows the mark on the device page (D8) and the menu action pairs again, like `pair_again`
 for the Android TV pairing. No endless retry: `Stopped` ends only with a new SHIELD identity.
@@ -495,7 +555,9 @@ for the Android TV pairing. No endless retry: `Stopped` ends only with a new SHI
 Failure Mode Analysis (pairing and identities, a second connection and its reconnect, standby and
 wake, files in the data directory, the setup):
 - [The SHIELD's service is down or slow while the TV works] → Never a `Link`; the kept list and
-  the link fallback; retries with the SDK's policy (D2, D5).
+  the fallbacks; retries with the SDK's policy (D2, D5).
+- [The Play Store shows the app's page instead of opening it] → The last fallback only, logged;
+  the option `store_fallback` turns it off (D5, D8); device check 8.7.
 - [The SHIELD forgot the pairing (reset, unpair on the SHIELD, another pairing under the same
   identifier)] → `NotPaired` → mark, `Stopped`, device page, the menu action (D2, D8).
 - [A launch is answered late and also opened by link] → No fallback after a sent launch; 5 s then
@@ -511,7 +573,13 @@ wake, files in the data directory, the setup):
   the connection, plain HTTP, 5 MiB, image formats only (D6).
 - [The SHIELD's banner server is gone when a banner is fetched] → Fetched right after the list or
   report; a failure leaves the app without one and it is tried at the next list read (D6).
-- [The data directory fills] → 32 MiB of banners per TV, 1 MiB list; deleted with the TV (D6, D10).
+- [The data directory fills] → 1 MiB list per TV; banners within the SDK's limit of kept images;
+  both removed with the TV (D6, D10).
+- [#193 is late or changes shape] → Only the banners wait (tasks phase 7); the app-metadata
+  picture chain is shown meanwhile (D6).
+- [The menu offers "Pair the apps of a SHIELD" for a TV that is not one] → Offered only with a
+  SHIELD configured; the device page still lists every TV, and another TV ends with
+  `error.not_shield` (D8; the proposed SDK issue in "What the SDK does not provide").
 - [A damaged `apps.json`] → Ignored with a `warn`, read again from the SHIELD (D4).
 - [The second pairing fails in the setup] → The user continues without it; the TV is stored (D7).
 - [A pairing of a second Remote or of the probe replaces this one] → A client identifier per TV
@@ -539,22 +607,17 @@ Verification:
   remote connection, `Stopped` on "not paired", routes), the record (member, merge, changed,
   backup check, `Debug`), the keeper's file format and bounds;
 - the task and the keeper against the simulated SHIELD of `fake-tv` (list at connect, reports
-  with the quiet time, launch results and the 5 s limit, banners from its HTTP server, a lost
-  connection, "not paired");
+  with the quiet time, launch results and the 5 s limit, the fallbacks with and without
+  `store_fallback`, a lost connection, "not paired"; after #193, banners from its HTTP server);
 - the setup with the SDK's test client (`ucr_integration_testing::RemoteSimulator`): a new SHIELD,
-  the advanced page, a wrong and an expired code, a failure and "continue", the menu action, the
-  checkbox, the mark;
+  the advanced page, a wrong and an expired code, a failure and "continue", the menu action with
+  and without a configured SHIELD, the checkbox, the option, the mark;
 - the media player with the test client: source list, `select_source` with each result and the
   fallback, name and picture;
 - device checks on a SHIELD TV (tasks group 8), with the model and firmware named.
 
 ## Open Questions
 
-For the maintainers; the PR stays a draft until they are answered:
-1. **Update strategy (analysis A):** confirm (c), the list read at every connection of the
-   SHIELD's service plus its reports while connected, the connection open while a Remote uses the
-   TV, no timer.
-2. **Banners (analysis B):** confirm the driver's own files in the data directory, and say whether
-   the SDK issue above should be filed.
-3. **The menu action** "Pair the apps of a SHIELD" for every user, not only in the advanced setup,
-   as the way existing SHIELDs are offered the pairing (decision 1).
+None. The questions of the first version of this plan were answered by the maintainers on #274
+(decisions 5 to 8). The SDK issue text for an own action limited to some devices ("What the SDK
+does not provide") is a proposal the maintainers may file; nothing in this change waits for it.
