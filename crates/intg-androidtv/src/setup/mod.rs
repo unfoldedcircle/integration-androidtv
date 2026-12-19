@@ -163,6 +163,9 @@ pub fn attention(texts: &Catalog, tv: &Tv) -> Option<Text> {
     match tv.attention()? {
         Attention::NotPaired => Some(texts.text(keys::ATTENTION_NOT_PAIRED)),
         Attention::PairingRejected => Some(texts.text(keys::ATTENTION_PAIR_AGAIN)),
+        // Nothing sets the SHIELD pairing before the setup can pair one; its text on the device
+        // page comes with that setup (task 6.4 of the change shield-apps).
+        Attention::ShieldNotPaired => None,
     }
 }
 

@@ -6,7 +6,7 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
-use super::record::{IdentityError, Tv};
+use super::record::Tv;
 
 /// Why a configured TV needs the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,17 +17,26 @@ pub enum Attention {
     NotPaired,
     /// The TV rejected its identity (the mark "needs pairing"): it has to be paired again.
     PairingRejected,
+    /// The SHIELD no longer knows the pairing of its app service (the mark of the SHIELD
+    /// pairing): its apps have to be paired again (design D8 of the change shield-apps).
+    ShieldNotPaired,
 }
 
 impl Tv {
     /// Why the TV needs the user, from what its record holds; `None` for a TV that is fine.
-    /// [`Attention::NotPaired`] takes precedence over the mark. Without I/O.
+    /// [`Attention::NotPaired`] takes precedence over the mark, and both over the mark of the
+    /// SHIELD pairing. Without I/O.
     #[must_use]
     pub fn attention(&self) -> Option<Attention> {
         if self.identity().is_none() {
             Some(Attention::NotPaired)
         } else if self.needs_pairing() {
             Some(Attention::PairingRejected)
+        } else if self
+            .shield()
+            .is_some_and(super::ShieldPairing::needs_pairing)
+        {
+            Some(Attention::ShieldNotPaired)
         } else {
             None
         }
@@ -40,19 +49,23 @@ impl Tv {
 pub enum BackupProblem {
     /// Its identity is stored but cannot be loaded.
     IdentityDoesNotLoad,
+    /// The identity of its SHIELD pairing is stored but cannot be loaded (design D9 of the
+    /// change shield-apps).
+    ShieldIdentityDoesNotLoad,
 }
 
 /// A backup that cannot be restored: the TV and its problem.
 ///
 /// It names the TV by its name and identifier and never quotes a value of the backup: a backup
-/// can hold private keys. [`source`](std::error::Error::source) is the protocol crate's error,
-/// which names the part that failed and never quotes the PEM text either.
+/// can hold private keys. [`source`](std::error::Error::source) is the error of the protocol
+/// crate the identity is for, which names the part that failed and never quotes the PEM text
+/// either.
 #[derive(Debug)]
 pub struct BackupRefused {
     id: String,
     name: String,
     problem: BackupProblem,
-    source: IdentityError,
+    source: Box<dyn std::error::Error + Send + Sync>,
 }
 
 impl BackupRefused {
@@ -83,34 +96,51 @@ impl std::fmt::Display for BackupRefused {
                 "the identity of the TV {} ({}) in the backup cannot be loaded",
                 self.name, self.id
             ),
+            BackupProblem::ShieldIdentityDoesNotLoad => write!(
+                f,
+                "the identity of the SHIELD pairing of the TV {} ({}) in the backup cannot be loaded",
+                self.name, self.id
+            ),
         }
     }
 }
 
 impl std::error::Error for BackupRefused {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.source)
+        Some(&*self.source)
     }
 }
 
 /// Checks the TVs of a backup, as the record read them, before they replace the configured TVs:
-/// every stored identity loads. A TV without an identity passes; it is paired after the restore.
+/// every stored identity loads, that of a SHIELD pairing too. A TV without an identity passes; it
+/// is paired after the restore.
 ///
 /// Values out of range are not refused: the record reads them as their defaults, as a backup of
 /// another version of the driver requires, so the check never sees one.
 ///
 /// # Errors
 ///
-/// [`BackupRefused`] for the first TV, in the order of the backup, whose identity does not load.
+/// [`BackupRefused`] for the first TV, in the order of the backup, whose identity or SHIELD
+/// identity does not load.
 pub fn check_backup(tvs: &[Tv]) -> Result<(), BackupRefused> {
     for tv in tvs {
+        let refused = |problem, source: Box<dyn std::error::Error + Send + Sync>| BackupRefused {
+            id: tv.id().to_owned(),
+            name: tv.name().to_owned(),
+            problem,
+            source,
+        };
         if let Some(Err(source)) = tv.identity().map(super::StoredIdentity::load) {
-            return Err(BackupRefused {
-                id: tv.id().to_owned(),
-                name: tv.name().to_owned(),
-                problem: BackupProblem::IdentityDoesNotLoad,
-                source,
-            });
+            return Err(refused(
+                BackupProblem::IdentityDoesNotLoad,
+                Box::new(source),
+            ));
+        }
+        if let Some(Err(source)) = tv.shield().map(super::ShieldPairing::load) {
+            return Err(refused(
+                BackupProblem::ShieldIdentityDoesNotLoad,
+                Box::new(source),
+            ));
         }
     }
     Ok(())
@@ -246,6 +276,117 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A SHIELD pairing as the SHIELD issues it, and its key.
+    fn shield(marked: bool) -> (super::super::ShieldPairing, String) {
+        let issued = fake_tv::shield::issue_identity();
+        let identity = shield_remote::Identity::from_der(issued.private_key, issued.certificate)
+            .expect("an identity");
+        let key = identity.private_key_pem();
+        let mut pairing = super::super::ShieldPairing::new(
+            "0123456789abcdef",
+            identity.certificate_pem(),
+            key.clone(),
+            shield_remote::Fingerprint([7; 32]),
+        );
+        pairing.set_needs_pairing(marked);
+        (pairing, key)
+    }
+
+    /// The mark of the SHIELD pairing comes after the TV's own reasons (design D8 of the change
+    /// shield-apps).
+    #[test]
+    fn a_shield_that_forgot_the_pairing_needs_the_user_after_the_tvs_own_reasons() {
+        let table = [
+            (None, false, Some(true), Some(Attention::NotPaired)),
+            (
+                Some(pkcs1()),
+                true,
+                Some(true),
+                Some(Attention::PairingRejected),
+            ),
+            (
+                Some(pkcs1()),
+                false,
+                Some(true),
+                Some(Attention::ShieldNotPaired),
+            ),
+            (Some(pkcs1()), false, Some(false), None),
+            (Some(pkcs1()), false, None, None),
+        ];
+        let (pairing, _) = shield(false);
+        for (identity, marked, shield_marked, expected) in table {
+            let mut tv = tv("A1", identity, marked);
+            tv.set_shield(shield_marked.map(|marked| {
+                let mut pairing = pairing.clone();
+                pairing.set_needs_pairing(marked);
+                pairing
+            }));
+            assert_eq!(
+                tv.attention(),
+                expected,
+                "mark: {marked}, SHIELD mark: {shield_marked:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_backup_with_a_shield_pairing_that_loads_passes() {
+        let mut with_shield = tv("A1", Some(pkcs1()), false);
+        with_shield.set_shield(Some(shield(true).0));
+        assert!(check_backup(&[with_shield]).is_ok());
+    }
+
+    /// A backup whose SHIELD key does not belong to its certificate is refused, and nothing of
+    /// the key or the certificate is in the message.
+    #[test]
+    fn a_backup_whose_shield_key_does_not_load_is_refused_without_a_value_of_it() {
+        let (good, _) = shield(false);
+        let (other, other_key) = shield(false);
+        let broken = super::super::ShieldPairing::new(
+            "0123456789abcdef",
+            serde_json::to_value(&good).expect("JSON")["certificate"]
+                .as_str()
+                .expect("a text")
+                .to_owned(),
+            other_key.clone(),
+            good.fingerprint(),
+        );
+        assert!(broken.load().is_err());
+        let mut fine = tv("A1", Some(pkcs1()), false);
+        fine.set_shield(Some(other));
+        let mut refused_tv = tv("A2", Some(pkcs1()), false);
+        refused_tv.set_shield(Some(broken));
+        let refused = check_backup(&[fine, refused_tv]).expect_err("refused");
+        assert_eq!(refused.id(), "A2");
+        assert_eq!(refused.problem(), BackupProblem::ShieldIdentityDoesNotLoad);
+        let certificate = serde_json::to_value(&good).expect("JSON")["certificate"]
+            .as_str()
+            .expect("a text")
+            .to_owned();
+        let texts = [
+            refused.to_string(),
+            format!("{refused:?}"),
+            std::error::Error::source(&refused)
+                .expect("a source")
+                .to_string(),
+        ];
+        for text in texts {
+            assert!(!text.contains("BEGIN"), "{text}");
+            assert!(!text.contains("0123456789abcdef"), "{text}");
+            for line in other_key.lines().chain(certificate.lines()) {
+                if line.len() > 8 && !line.starts_with("-----") {
+                    assert!(!text.contains(line), "a line of the PEM text in {text}");
+                }
+            }
+        }
+        // The TV's own identity is checked first.
+        let broken_own = StoredIdentity::new(PKCS1_CERTIFICATE.to_owned(), String::new());
+        let mut both = tv("A3", Some(broken_own), false);
+        both.set_shield(Some(shield(false).0));
+        let refused = check_backup(&[both]).expect_err("refused");
+        assert_eq!(refused.problem(), BackupProblem::IdentityDoesNotLoad);
     }
 
     /// A value out of range is read as its default, so the check does not refuse it.

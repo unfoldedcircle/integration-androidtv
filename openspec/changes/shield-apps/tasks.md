@@ -14,19 +14,19 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 1. The stored member (`src/store/`)
 
-- [ ] 1.1 `ShieldPairing { client_id, identity (PEM), fingerprint, needs_pairing }` and
+- [x] 1.1 `ShieldPairing { client_id, identity (PEM), fingerprint, needs_pairing }` and
   `Tv::shield` with getters and setters, stored as the member `shield` (design D9); `Debug`
   without key and certificate; unit tests: read and write, a record without the member, a member
   with a value out of range read as absent with a `warn`, `Debug` shows no secret
-- [ ] 1.2 `changed()` (`connection` for another member) and `merge` (the setup's member) (design
+- [x] 1.2 `changed()` (`connection` for another member) and `merge` (the setup's member) (design
   D9); unit tests for each case of `merge` with and without a member
-- [ ] 1.3 `Tv::attention` with `ShieldNotPaired` after the existing reasons, and `check_backup`
+- [x] 1.3 `Tv::attention` with `ShieldNotPaired` after the existing reasons, and `check_backup`
   that also loads the SHIELD identity (design D8, D9); unit tests, among them a backup whose
   SHIELD key does not load is refused without a value of it in the message
-- [ ] 1.4 The option `store_fallback` in `Options`, on by default and for a record without it,
+- [x] 1.4 The option `store_fallback` in `Options`, on by default and for a record without it,
   stored as `store_fallback` (design D8); unit tests: the default, a record without the member,
   off read and written
-- [ ] 1.5 A fixture `devices.json` with a SHIELD member; verify an older record and this one
+- [x] 1.5 A fixture `devices.json` with a SHIELD member; verify an older record and this one
   round-trip unchanged through `tests/store.rs`
 
 ## 2. The list (`src/shield/list.rs`, pure)

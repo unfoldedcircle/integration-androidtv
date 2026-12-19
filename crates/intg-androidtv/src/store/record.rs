@@ -13,6 +13,8 @@ use std::ops::RangeInclusive;
 use androidtv_remote::Identity;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
+use shield_remote::Fingerprint;
+use tracing::warn;
 use ucr_integration::config::DeviceConfig;
 
 /// The volume step of a TV that has none, or one outside [`VOLUME_STEPS`].
@@ -80,6 +82,144 @@ impl StoredIdentity {
     }
 }
 
+/// The longest client identifier of a SHIELD pairing that is read; the driver creates 16
+/// hexadecimal digits.
+pub const MAX_SHIELD_CLIENT_ID: usize = 64;
+
+/// Why a stored SHIELD identity cannot be used: the error of the crate `shield-remote`, which
+/// names the part that failed and never quotes the PEM text.
+pub type ShieldIdentityError = shield_remote::Error;
+
+/// The pairing of a SHIELD's app service (design D9 of the change shield-apps): the identity the
+/// SHIELD issued, the client identifier it was issued under, the fingerprint of the SHIELD's
+/// certificate at the pairing, and the mark that the SHIELD no longer knows the pairing.
+///
+/// The identity and the client identifier are secrets: its `Debug` prints only the mark. The
+/// PEM text is checked only when it is [loaded](Self::load).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ShieldPairing {
+    client_id: String,
+    certificate: String,
+    key: String,
+    fingerprint: Fingerprint,
+    needs_pairing: bool,
+}
+
+impl std::fmt::Debug for ShieldPairing {
+    /// Never prints the client identifier, the certificate or the key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShieldPairing")
+            .field("needs_pairing", &self.needs_pairing)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ShieldPairing {
+    /// A pairing with the client identifier it was made under, the PEM text of the issued
+    /// certificate and key, and the fingerprint of the SHIELD's certificate; without the mark.
+    #[must_use]
+    pub fn new(
+        client_id: impl Into<String>,
+        certificate_pem: impl Into<String>,
+        key_pem: impl Into<String>,
+        fingerprint: Fingerprint,
+    ) -> Self {
+        Self {
+            client_id: client_id.into(),
+            certificate: certificate_pem.into(),
+            key: key_pem.into(),
+            fingerprint,
+            needs_pairing: false,
+        }
+    }
+
+    /// The client identifier the SHIELD issued the identity under; a later pairing of the same
+    /// TV uses it again. Secret: never logged.
+    #[must_use]
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+
+    /// The fingerprint of the SHIELD's certificate at the pairing.
+    #[must_use]
+    pub fn fingerprint(&self) -> Fingerprint {
+        self.fingerprint
+    }
+
+    /// Whether the SHIELD no longer knows the pairing.
+    #[must_use]
+    pub fn needs_pairing(&self) -> bool {
+        self.needs_pairing
+    }
+
+    /// Sets or removes the mark that the SHIELD no longer knows the pairing.
+    pub fn set_needs_pairing(&mut self, needs_pairing: bool) {
+        self.needs_pairing = needs_pairing;
+    }
+
+    /// Whether `other` is the same pairing: the same client identifier and identity, whatever
+    /// the mark.
+    #[must_use]
+    pub fn same_pairing(&self, other: &ShieldPairing) -> bool {
+        self.client_id == other.client_id
+            && self.certificate == other.certificate
+            && self.key == other.key
+    }
+
+    /// The identity for a connection to the SHIELD's app service.
+    ///
+    /// # Errors
+    ///
+    /// When the key or the certificate cannot be read, or the key does not belong to the
+    /// certificate.
+    pub fn load(&self) -> Result<shield_remote::Identity, ShieldIdentityError> {
+        shield_remote::Identity::from_pem(&self.key, &self.certificate)
+    }
+
+    /// The pairing of a member `shield`; `None` for a value out of range: a client identifier
+    /// that is empty, longer than [`MAX_SHIELD_CLIENT_ID`] or not made of letters and digits, an
+    /// empty certificate or key, a fingerprint that is not 64 hexadecimal digits, or a mark that
+    /// is not a boolean.
+    fn from_value(value: &Value) -> Option<Self> {
+        let object = value.as_object()?;
+        let text = |name: &str| object.get(name)?.as_str().filter(|text| !text.is_empty());
+        let client_id = text("client_id").filter(|id| {
+            id.len() <= MAX_SHIELD_CLIENT_ID && id.chars().all(|c| c.is_ascii_alphanumeric())
+        })?;
+        let certificate = text("certificate")?;
+        let key = text("key")?;
+        let fingerprint = text("fingerprint")?.parse().ok()?;
+        let needs_pairing = match object.get("needs_pairing") {
+            None | Some(Value::Null) => false,
+            Some(value) => value.as_bool()?,
+        };
+        let mut pairing = Self::new(client_id, certificate, key, fingerprint);
+        pairing.needs_pairing = needs_pairing;
+        Some(pairing)
+    }
+}
+
+impl Serialize for ShieldPairing {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Form<'a> {
+            client_id: &'a str,
+            certificate: &'a str,
+            key: &'a str,
+            fingerprint: String,
+            needs_pairing: bool,
+        }
+        Form {
+            client_id: &self.client_id,
+            certificate: &self.certificate,
+            key: &self.key,
+            fingerprint: self.fingerprint.to_string(),
+            needs_pairing: self.needs_pairing,
+        }
+        .serialize(serializer)
+    }
+}
+
 /// The options of a TV, which the user chooses in the setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
@@ -93,6 +233,10 @@ pub struct Options {
     /// Voice commands.
     pub voice: bool,
     long_press_ms: u16,
+    /// A SHIELD app opens through its Play Store link while the SHIELD's app service is not
+    /// connected and the app has no link of its own (design D5, D8 of the change shield-apps).
+    /// The one option that is on by default.
+    pub store_fallback: bool,
 }
 
 impl Default for Options {
@@ -104,6 +248,7 @@ impl Default for Options {
             internet_metadata: false,
             voice: false,
             long_press_ms: DEFAULT_LONG_PRESS_MS,
+            store_fallback: true,
         }
     }
 }
@@ -144,8 +289,9 @@ impl Options {
 /// What changed between two versions of a TV, for the followers of the store (design D11).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Changed {
-    /// The address, the identity or the option "voice": what a connection uses or asks the TV
-    /// for (design D9 of the change voice-assistant).
+    /// The address, the identity, the option "voice" or the SHIELD pairing: what a connection
+    /// uses or asks the TV for (design D9 of the change voice-assistant, design D9 of the change
+    /// shield-apps).
     pub connection: bool,
     /// The mark "needs pairing".
     pub mark: bool,
@@ -181,6 +327,8 @@ pub struct Tv {
     needs_pairing: bool,
     options: Options,
     identity: Option<StoredIdentity>,
+    /// The pairing of the SHIELD's app service; `None` for every TV without the SHIELD's apps.
+    shield: Option<ShieldPairing>,
     python_files: Vec<String>,
     /// The members this version does not know, written back unchanged.
     unknown: Map<String, Value>,
@@ -198,6 +346,7 @@ impl std::fmt::Debug for Tv {
             .field("needs_pairing", &self.needs_pairing)
             .field("options", &self.options)
             .field("identity", &self.identity)
+            .field("shield", &self.shield)
             .field("python_files", &self.python_files)
             .field("unknown", &self.unknown.keys().collect::<Vec<_>>())
             .finish()
@@ -220,6 +369,7 @@ impl Tv {
             needs_pairing: false,
             options: Options::default(),
             identity: None,
+            shield: None,
             python_files: Vec::new(),
             unknown: Map::new(),
         }
@@ -279,6 +429,22 @@ impl Tv {
     #[must_use]
     pub fn identity(&self) -> Option<&StoredIdentity> {
         self.identity.as_ref()
+    }
+
+    /// The pairing of the SHIELD's app service, if the TV is a SHIELD paired for its apps.
+    #[must_use]
+    pub fn shield(&self) -> Option<&ShieldPairing> {
+        self.shield.as_ref()
+    }
+
+    /// The pairing of the SHIELD's app service, to set or remove its mark.
+    pub fn shield_mut(&mut self) -> Option<&mut ShieldPairing> {
+        self.shield.as_mut()
+    }
+
+    /// Sets or removes the pairing of the SHIELD's app service.
+    pub fn set_shield(&mut self, shield: Option<ShieldPairing>) {
+        self.shield = shield;
     }
 
     /// The names of the Python driver's files the identity was imported from, which are
@@ -348,7 +514,8 @@ impl Tv {
         Changed {
             connection: self.address != old.address
                 || self.identity != old.identity
-                || self.options.voice != old.options.voice,
+                || self.options.voice != old.options.voice
+                || self.shield != old.shield,
             mark: self.needs_pairing != old.needs_pairing,
             device_info: self.manufacturer != old.manufacturer || self.model != old.model,
             entities: self.name != old.name
@@ -367,6 +534,10 @@ impl Tv {
     /// - The mark: the setup's after a new pairing (another identity than the stored one),
     ///   else as the address.
     /// - Name, options, identity: the setup's.
+    /// - The SHIELD pairing: the setup's, as the identity (design D9 of the change shield-apps).
+    ///   Its mark is the stored one while the setup's pairing is the stored one and the setup did
+    ///   not change the mark against `before`, as the mark of the TV: the driver may have set it
+    ///   meanwhile.
     /// - The names of the Python files: the stored ones while the setup's identity is the
     ///   stored one, else the setup's; a new pairing does not use them (design D14).
     /// - Unknown members: the stored ones, with those of the setup over them.
@@ -403,6 +574,11 @@ impl Tv {
         } else {
             edited.python_files
         };
+        let shield = merge_shield(
+            before.and_then(|before| before.shield.as_ref()),
+            stored.shield.as_ref(),
+            edited.shield,
+        );
         let mut unknown = stored.unknown.clone();
         unknown.extend(edited.unknown);
         Tv {
@@ -415,10 +591,31 @@ impl Tv {
             needs_pairing,
             options: edited.options,
             identity: edited.identity,
+            shield,
             python_files,
             unknown,
         }
     }
+}
+
+/// The SHIELD pairing of [`Tv::merge`]: the setup's, with the stored mark while the pairing is
+/// the stored one and the setup did not change the mark.
+fn merge_shield(
+    before: Option<&ShieldPairing>,
+    stored: Option<&ShieldPairing>,
+    edited: Option<ShieldPairing>,
+) -> Option<ShieldPairing> {
+    let mut edited = edited?;
+    let mark_by_setup = before.is_some_and(|before| {
+        before.same_pairing(&edited) && before.needs_pairing != edited.needs_pairing
+    });
+    if let Some(stored) = stored
+        && stored.same_pairing(&edited)
+        && !mark_by_setup
+    {
+        edited.needs_pairing = stored.needs_pairing;
+    }
+    Some(edited)
 }
 
 impl DeviceConfig for Tv {
@@ -549,7 +746,9 @@ mod member {
     pub const INTERNET_METADATA: &str = "internet_metadata";
     pub const VOICE: &str = "voice";
     pub const LONG_PRESS_MS: &str = "long_press_ms";
+    pub const STORE_FALLBACK: &str = "store_fallback";
     pub const IDENTITY: &str = "identity";
+    pub const SHIELD: &str = "shield";
     pub const PYTHON_FILES: &str = "python_files";
 }
 
@@ -569,12 +768,23 @@ struct StoredForm<'a> {
     internet_metadata: bool,
     voice: bool,
     long_press_ms: u16,
+    /// Written only when it is off, so that the record of a TV that never turned it off stays
+    /// as an earlier version wrote it.
+    #[serde(skip_serializing_if = "is_true")]
+    store_fallback: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     identity: Option<&'a StoredIdentity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shield: Option<&'a ShieldPairing>,
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     python_files: &'a [String],
     #[serde(flatten)]
     unknown: &'a Map<String, Value>,
+}
+
+/// Whether the option is on, for `skip_serializing_if`.
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 impl Serialize for Tv {
@@ -593,7 +803,9 @@ impl Serialize for Tv {
             internet_metadata: self.options.internet_metadata,
             voice: self.options.voice,
             long_press_ms: self.options.long_press_ms,
+            store_fallback: self.options.store_fallback,
             identity: self.identity.as_ref(),
+            shield: self.shield.as_ref(),
             python_files: &self.python_files,
             unknown: &self.unknown,
         }
@@ -632,10 +844,24 @@ impl Tv {
             voice: take_bool(object, member::VOICE).or(false),
             long_press_ms: take_long_press_ms(object, member::LONG_PRESS_MS)
                 .or(DEFAULT_LONG_PRESS_MS),
+            // On for a record without it (design D8 of the change shield-apps).
+            store_fallback: take_bool(object, member::STORE_FALLBACK).or(true),
         };
         tv.identity = match take(object, member::IDENTITY, StoredIdentity::from_value) {
             Member::Valid(identity) => Some(identity),
             Member::Absent | Member::Invalid => None,
+        };
+        tv.shield = match take(object, member::SHIELD, ShieldPairing::from_value) {
+            Member::Valid(shield) => Some(shield),
+            Member::Absent => None,
+            Member::Invalid => {
+                // The value is a secret: only the TV is named.
+                warn!(
+                    tv = %tv.id,
+                    "the stored SHIELD pairing of the TV is not valid: the TV is read without it"
+                );
+                None
+            }
         };
         tv.python_files = take(object, member::PYTHON_FILES, |value| {
             value
@@ -928,6 +1154,286 @@ mod tests {
         // A key of another identity.
         let mixed = StoredIdentity::new(PKCS1_CERTIFICATE.to_owned(), pkcs8().key.clone());
         assert!(mixed.load().is_err());
+    }
+
+    // --- the SHIELD pairing and the option for the Play Store (change shield-apps) ----------
+
+    /// A SHIELD identity as the SHIELD issues it, generated once for these tests.
+    fn shield_pem() -> &'static (String, String) {
+        static PEM: OnceLock<(String, String)> = OnceLock::new();
+        PEM.get_or_init(|| {
+            let issued = fake_tv::shield::issue_identity();
+            let identity =
+                shield_remote::Identity::from_der(issued.private_key, issued.certificate)
+                    .expect("an identity");
+            (identity.certificate_pem(), identity.private_key_pem())
+        })
+    }
+
+    const FINGERPRINT: &str = "34aa000000000000000000000000000000000000000000000000000000000075";
+
+    fn shield_pairing() -> ShieldPairing {
+        let (certificate, key) = shield_pem();
+        ShieldPairing::new(
+            "0123456789abcdef",
+            certificate.clone(),
+            key.clone(),
+            FINGERPRINT.parse().expect("a fingerprint"),
+        )
+    }
+
+    fn shield_member() -> Value {
+        let (certificate, key) = shield_pem();
+        json!({
+            "client_id": "0123456789abcdef",
+            "certificate": certificate,
+            "key": key,
+            "fingerprint": FINGERPRINT,
+            "needs_pairing": false
+        })
+    }
+
+    #[test]
+    fn a_shield_pairing_is_read_and_written_as_the_member_shield() {
+        let mut value = full();
+        value["shield"] = shield_member();
+        let tv = read(value.clone());
+        let shield = tv.shield().expect("a SHIELD pairing");
+        assert_eq!(shield.client_id(), "0123456789abcdef");
+        assert_eq!(shield.fingerprint().to_string(), FINGERPRINT);
+        assert!(!shield.needs_pairing());
+        shield.load().expect("the SHIELD identity loads");
+        assert_eq!(serde_json::to_value(&tv).expect("JSON"), value);
+
+        // The mark is written and read.
+        let mut marked = tv.clone();
+        marked
+            .shield_mut()
+            .expect("a SHIELD pairing")
+            .set_needs_pairing(true);
+        let written = serde_json::to_value(&marked).expect("JSON");
+        assert_eq!(written["shield"]["needs_pairing"], true);
+        assert!(read(written).shield().expect("kept").needs_pairing());
+
+        // A fingerprint in upper case with colons is read, and written as 64 lower-case digits.
+        let mut value = full();
+        value["shield"] = shield_member();
+        value["shield"]["fingerprint"] = json!(
+            "34:AA:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:75"
+        );
+        let written = serde_json::to_value(read(value)).expect("JSON");
+        assert_eq!(written["shield"]["fingerprint"], FINGERPRINT);
+    }
+
+    #[test]
+    fn a_record_without_the_member_has_no_shield_pairing_and_writes_none() {
+        let tv = read(full());
+        assert_eq!(tv.shield(), None);
+        assert_eq!(serde_json::to_value(&tv).expect("JSON").get("shield"), None);
+        let mut tv = tv;
+        tv.set_shield(Some(shield_pairing()));
+        tv.set_shield(None);
+        assert_eq!(serde_json::to_value(&tv).expect("JSON").get("shield"), None);
+    }
+
+    #[test]
+    fn a_shield_member_with_a_value_out_of_range_is_read_as_absent_with_a_warning() {
+        let cases: [(&str, Value); 10] = [
+            ("client_id", json!("")),
+            ("client_id", json!("x".repeat(MAX_SHIELD_CLIENT_ID + 1))),
+            ("client_id", json!("0123-4567")),
+            ("client_id", json!(7)),
+            ("certificate", json!("")),
+            ("key", json!(null)),
+            ("fingerprint", json!("34aa")),
+            ("fingerprint", json!("zz".repeat(32))),
+            ("needs_pairing", json!("yes")),
+            ("fingerprint", json!(false)),
+        ];
+        for (member, bad) in cases {
+            let mut value = json!({ "id": "A1", "shield": shield_member() });
+            value["shield"][member] = bad.clone();
+            let (tv, log) = crate::store::testing::capture_log(|| read(value));
+            assert_eq!(tv.shield(), None, "{member}: {bad}");
+            assert!(log.contains("WARN"), "{member}: {log}");
+            assert!(log.contains("A1"), "{log}");
+            // Not kept as an unknown member, and no value in the log.
+            assert_eq!(serde_json::to_value(&tv).expect("JSON").get("shield"), None);
+            assert!(!log.contains("BEGIN"), "{log}");
+            assert!(!log.contains("0123456789abcdef"), "{log}");
+        }
+        for not_an_object in [json!("text"), json!([1])] {
+            let (tv, _) = crate::store::testing::capture_log(|| {
+                read(json!({ "id": "A1", "shield": not_an_object }))
+            });
+            assert_eq!(tv.shield(), None);
+        }
+        // A pairing without the mark reads it as absent: not marked.
+        let mut value = json!({ "id": "A1", "shield": shield_member() });
+        value["shield"]
+            .as_object_mut()
+            .expect("an object")
+            .remove("needs_pairing");
+        assert!(!read(value).shield().expect("read").needs_pairing());
+    }
+
+    #[test]
+    fn debug_shows_no_secret_of_the_shield_pairing() {
+        let mut tv = read(full());
+        let mut pairing = shield_pairing();
+        pairing.set_needs_pairing(true);
+        tv.set_shield(Some(pairing.clone()));
+        let (certificate, key) = shield_pem();
+        for debug in [format!("{tv:?}"), format!("{pairing:?}")] {
+            assert!(!debug.contains("BEGIN"), "{debug}");
+            assert!(!debug.contains("0123456789abcdef"), "{debug}");
+            for line in certificate.lines().chain(key.lines()) {
+                if line.len() > 8 && !line.starts_with("-----") {
+                    assert!(!debug.contains(line), "{debug}");
+                }
+            }
+        }
+        assert_eq!(
+            format!("{pairing:?}"),
+            "ShieldPairing { needs_pairing: true, .. }"
+        );
+    }
+
+    #[test]
+    fn another_shield_pairing_is_a_change_of_the_connection() {
+        let old = tv(Some(&pkcs1()));
+        let connection = Changed {
+            connection: true,
+            ..Changed::default()
+        };
+        let mut added = old.clone();
+        added.set_shield(Some(shield_pairing()));
+        assert_eq!(added.changed(&old), connection);
+        assert_eq!(old.changed(&added), connection);
+        let mut marked = added.clone();
+        marked
+            .shield_mut()
+            .expect("a SHIELD pairing")
+            .set_needs_pairing(true);
+        assert_eq!(marked.changed(&added), connection);
+        assert!(!added.changed(&added).any());
+        // The option for the Play Store is an option of the entities.
+        let mut off = added.clone();
+        off.options_mut().store_fallback = false;
+        assert_eq!(
+            off.changed(&added),
+            Changed {
+                entities: true,
+                ..Changed::default()
+            }
+        );
+    }
+
+    #[test]
+    fn merge_takes_the_setups_shield_pairing_with_the_stored_mark() {
+        let base = tv(Some(&pkcs1()));
+        let with = |pairing: Option<ShieldPairing>| {
+            let mut tv = base.clone();
+            tv.set_shield(pairing);
+            tv
+        };
+        let paired = shield_pairing();
+        let mut marked = paired.clone();
+        marked.set_needs_pairing(true);
+        let other = {
+            let (certificate, key) = shield_pem();
+            ShieldPairing::new(
+                "fedcba9876543210",
+                certificate.clone(),
+                key.clone(),
+                FINGERPRINT.parse().expect("a fingerprint"),
+            )
+        };
+        type Case<'a> = (
+            &'a str,
+            Option<&'a ShieldPairing>,
+            Option<&'a ShieldPairing>,
+            Option<&'a ShieldPairing>,
+            Option<&'a ShieldPairing>,
+        );
+        let cases: [Case<'_>; 7] = [
+            // (case, before, stored, edited, merged)
+            ("none anywhere", None, None, None, None),
+            (
+                "turned off by the setup",
+                Some(&paired),
+                Some(&paired),
+                None,
+                None,
+            ),
+            (
+                "paired by the setup",
+                None,
+                None,
+                Some(&paired),
+                Some(&paired),
+            ),
+            (
+                "paired again by the setup",
+                Some(&marked),
+                Some(&marked),
+                Some(&other),
+                Some(&other),
+            ),
+            (
+                "marked by the driver meanwhile",
+                Some(&paired),
+                Some(&marked),
+                Some(&paired),
+                Some(&marked),
+            ),
+            (
+                "mark removed by the setup",
+                Some(&marked),
+                Some(&marked),
+                Some(&paired),
+                Some(&paired),
+            ),
+            (
+                "paired while the driver had none",
+                None,
+                Some(&marked),
+                Some(&paired),
+                Some(&marked),
+            ),
+        ];
+        for (case, before, stored, edited, merged) in cases {
+            let before = with(before.cloned());
+            let result = Tv::merge(Some(&before), &with(stored.cloned()), with(edited.cloned()));
+            assert_eq!(result.shield(), merged, "{case}");
+        }
+        // Without `before`, the stored mark stays on the same pairing.
+        let result = Tv::merge(
+            None,
+            &with(Some(marked.clone())),
+            with(Some(paired.clone())),
+        );
+        assert_eq!(result.shield(), Some(&marked));
+    }
+
+    #[test]
+    fn the_option_for_the_play_store_is_on_by_default_and_written_only_when_off() {
+        assert!(Options::default().store_fallback);
+        // A record without the member reads it as on, and is written without it.
+        let tv = read(full());
+        assert!(tv.options().store_fallback);
+        assert_eq!(serde_json::to_value(&tv).expect("JSON"), full());
+        // Off is written and read.
+        let mut tv = tv;
+        tv.options_mut().store_fallback = false;
+        let written = serde_json::to_value(&tv).expect("JSON");
+        assert_eq!(written["store_fallback"], false);
+        assert!(!read(written).options().store_fallback);
+        // On, written by hand, reads on; a value of the wrong type reads on.
+        for value in [json!(true), json!("no"), json!(0)] {
+            let tv = read(json!({ "id": "A", "store_fallback": value }));
+            assert!(tv.options().store_fallback, "{value}");
+        }
     }
 
     /// A TV for the tables of `merge` and `changed`.

@@ -1567,6 +1567,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "shield-remote",
  "time",
  "tokio",
  "tracing",

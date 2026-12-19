@@ -26,8 +26,9 @@ use ucr_integration::config::{ConfigError, ConfigStore, DeviceChanges, DeviceSto
 
 pub use checks::{Attention, BackupProblem, BackupRefused, check_backup};
 pub use record::{
-    Changed, DEFAULT_LONG_PRESS_MS, DEFAULT_VOLUME_STEP, IdentityError, LONG_PRESS_MS, Options,
-    StoredIdentity, Tv, VOLUME_STEPS,
+    Changed, DEFAULT_LONG_PRESS_MS, DEFAULT_VOLUME_STEP, IdentityError, LONG_PRESS_MS,
+    MAX_SHIELD_CLIENT_ID, Options, ShieldIdentityError, ShieldPairing, StoredIdentity, Tv,
+    VOLUME_STEPS,
 };
 
 /// The driver's own file in the configuration directory.
@@ -277,6 +278,29 @@ impl TvStore {
             }
             tv.set_supports_push_to_talk(supports);
             true
+        })
+        .await
+    }
+
+    /// Sets the mark that the SHIELD no longer knows the pairing of its app service, but only if
+    /// the stored pairing is still `used`, the one the SHIELD did not know (design D2 of the
+    /// change shield-apps). A TV paired again meanwhile keeps its new pairing unmarked. Returns
+    /// whether the mark was set now.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] when the file cannot be written; the TV is then as it was.
+    pub async fn mark_shield_needs_pairing(
+        &self,
+        id: &str,
+        used: &ShieldPairing,
+    ) -> Result<bool, ConfigError> {
+        self.update(id, |tv| match tv.shield_mut() {
+            Some(shield) if shield.same_pairing(used) && !shield.needs_pairing() => {
+                shield.set_needs_pairing(true);
+                true
+            }
+            _ => false,
         })
         .await
     }
