@@ -99,7 +99,7 @@ on which push-to-talk opens the Google Assistant instead of the voice search, or
 rejects push-to-talk ends that voice command with an error, and the driver uses the search key for the rest of the
 connection.
 
-A voice command waits up to 3 seconds for the TV's connection, for example right after the Remote wakes up. A TV that
+A voice command waits up to 1.5 seconds for the TV's connection, for example right after the Remote wakes up. A TV that
 misses the first key after connecting can get a longer settle time in its
 [device profile](command_mapping.md#settle-time-after-connecting).
 

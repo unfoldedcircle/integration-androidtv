@@ -28,8 +28,10 @@ use self::plan::{KeyInstead, Note, Offered};
 use super::state::{PlayerState, State};
 use crate::device::commands::{CommandError, DeviceCommands, VoiceEnd, VoiceLink};
 
-/// How long a start waits for the TV's connection, from `voice_start` (design D6).
-pub const CONNECT_LIMIT: Duration = Duration::from_secs(3);
+/// How long a start waits for the TV's connection, from `voice_start` (design D6): as long as
+/// the SDK holds a command while its device connects (`IntegrationBuilder::connect_wait`), whose
+/// wait does not cover a voice start, which is not an entity command.
+pub const CONNECT_LIMIT: Duration = Duration::from_millis(1500);
 
 /// How long the handler waits for the task to tell how a session ended whose audio the TV
 /// refused.

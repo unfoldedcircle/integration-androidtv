@@ -16,6 +16,7 @@ use intg_androidtv::apps::Apps;
 use intg_androidtv::device::network::TvNetwork;
 use intg_androidtv::device::registry::Devices;
 use intg_androidtv::entities::MediaPlayers;
+use intg_androidtv::entities::voice::CONNECT_LIMIT;
 use intg_androidtv::profiles::{self, Profiles};
 use intg_androidtv::store::{Tv, TvStore};
 use serde_json::{Value, json};
@@ -223,7 +224,7 @@ fn key_only() -> TvConfig {
     }
 }
 
-/// A test client that waits longer than the 3 s of a start without a connection.
+/// A test client that waits longer than the 1.5 s of a start without a connection.
 async fn connect(running: &Running) -> TestRemote {
     TestRemote::builder(running.driver.addr)
         .timeout(Duration::from_secs(10))
@@ -537,7 +538,7 @@ async fn a_tv_that_does_not_grant_voice_is_unavailable_at_once() {
 }
 
 #[tokio::test]
-async fn without_a_connection_the_session_is_unavailable_after_3_s() {
+async fn without_a_connection_the_session_is_unavailable_after_1_5_s() {
     let tv = SimulatedTv::start(full()).await;
     let mut stored = record(&tv, false);
     // Nobody answers at this address.
@@ -571,7 +572,8 @@ async fn without_a_connection_the_session_is_unavailable_after_3_s() {
     let waited = started.elapsed();
     assert_eq!(kind(&end), "error SERVICE_UNAVAILABLE");
     assert!(
-        waited >= Duration::from_millis(2900) && waited < Duration::from_millis(4500),
+        waited >= CONNECT_LIMIT - Duration::from_millis(100)
+            && waited < CONNECT_LIMIT + Duration::from_millis(1500),
         "{waited:?}"
     );
     running.stop().await;
