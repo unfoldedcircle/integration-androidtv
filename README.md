@@ -11,7 +11,8 @@ optionally, Google Cast for media information.
 
 Button control and ON/OFF states are supported. With the optional Google Cast support, media playing information can be
 retrieved from supported apps.
-The application source list is limited to a predefined list, as retrieving the installed apps is not possible.
+The application source list is limited to a predefined list, as retrieving the installed apps is not possible, except
+on an NVIDIA SHIELD, whose own service lists its installed apps (preview of the Rust rewrite, see below).
 
 This integration is included in the Remote Two and Remote 3 firmware, and no external service must be run to connect
 with Android TV devices.
@@ -36,6 +37,9 @@ development.
   in the Web Configurator. See [Google voice commands](docs/settings.md#google-voice-commands).
 - Device profiles allow device-specific support and custom key bindings, for example, double-click or long-press actions.  
   See [command mappings](docs/command_mapping.md) for more information.
+- The installed apps of an NVIDIA SHIELD as its source list, started directly by the SHIELD, in the preview of the Rust
+  rewrite. The setup pairs them with a second code the SHIELD shows; a SHIELD configured before gets them with the
+  menu action *Pair the apps of a SHIELD*. See [Installed apps of an NVIDIA SHIELD](docs/settings.md#installed-apps-of-an-nvidia-shield).
 
 Preview features:
 - Optional external metadata lookup using the Google Play Store for friendly application name and icon.

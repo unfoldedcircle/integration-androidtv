@@ -1,5 +1,6 @@
 //! The settings page of a TV (design D7 of the change setup-flow): the options, only in the
-//! advanced setup, and their values. Pure: no I/O.
+//! advanced setup, and their values; for a SHIELD paired for its apps also the apps and the option
+//! for the Play Store (design D8 of the change shield-apps). Pure: no I/O.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -28,6 +29,12 @@ pub mod field {
     pub const VOICE: &str = "voice";
     /// The long-press duration in milliseconds (design D15 of the change remote-entity).
     pub const LONG_PRESS: &str = "long_press";
+    /// The installed apps of a SHIELD: cleared, the SHIELD pairing is removed (design D8 of the
+    /// change shield-apps).
+    pub const SHIELD_APPS: &str = "shield_apps";
+    /// A SHIELD app opens through the Play Store while the SHIELD's app service is not connected
+    /// (design D8 of the change shield-apps).
+    pub const STORE_FALLBACK: &str = "store_fallback";
 }
 
 /// The value of an option on the settings page.
@@ -51,7 +58,8 @@ pub struct Setting {
 }
 
 /// The options of `tv` in the order of the page (design D7). `voice_supported` is `false` for a
-/// TV that reported no voice support: its voice option is left out.
+/// TV that reported no voice support: its voice option is left out. A TV paired for its SHIELD
+/// apps has two more at the end: the apps, checked, and the option for the Play Store.
 #[must_use]
 pub fn settings(tv: &Tv, voice_supported: bool) -> Vec<Setting> {
     let options = tv.options();
@@ -98,6 +106,18 @@ pub fn settings(tv: &Tv, voice_supported: bool) -> Vec<Setting> {
             *LONG_PRESS_MS.end(),
         ),
     ));
+    if tv.shield().is_some() {
+        settings.push(setting(
+            field::SHIELD_APPS,
+            keys::SETTINGS_SHIELD_APPS,
+            Value::Checkbox(true),
+        ));
+        settings.push(setting(
+            field::STORE_FALLBACK,
+            keys::SETTINGS_STORE_FALLBACK,
+            Value::Checkbox(options.store_fallback),
+        ));
+    }
     settings
 }
 
@@ -149,7 +169,9 @@ pub fn form(
 
 /// The TV with the values of its settings page. A checkbox that is not ticked is off; the voice
 /// option keeps its value when the page did not show it (`voice_supported` is `false`), and so
-/// does the long-press duration when the page sent none.
+/// does the long-press duration when the page sent none. For a TV paired for its SHIELD apps, the
+/// option for the Play Store is stored, and the SHIELD pairing is removed when its checkbox is
+/// cleared (design D8 of the change shield-apps); the registry then removes it on the SHIELD.
 ///
 /// # Errors
 ///
@@ -179,6 +201,12 @@ pub fn apply(
     }
     options.set_volume_step(volume_step);
     options.set_long_press_ms(long_press);
+    if tv.shield().is_some() {
+        tv.options_mut().store_fallback = input.checked(field::STORE_FALLBACK);
+        if !input.checked(field::SHIELD_APPS) {
+            tv.set_shield(None);
+        }
+    }
     Ok(tv)
 }
 
@@ -417,6 +445,102 @@ mod tests {
             .iter()
             .position(|id| *id == field::LONG_PRESS);
         assert!(field.is_some(), "{:?}", shown[0].fields());
+    }
+
+    /// A TV paired for its SHIELD apps; the values of the pairing do not matter here.
+    fn shield() -> Tv {
+        let mut tv = Tv::new("AABBCCDDEEFF");
+        let fingerprint = "00".repeat(32).parse().expect("a fingerprint");
+        let pairing =
+            crate::store::ShieldPairing::new("0123456789abcdef", "certificate", "key", fingerprint);
+        tv.set_shield(Some(pairing));
+        tv
+    }
+
+    /// Design D8 of the change shield-apps: the two options only with a SHIELD pairing, at the
+    /// end, the apps checked.
+    #[test]
+    fn a_shield_paired_for_its_apps_has_their_options_at_the_end() {
+        assert_eq!(
+            value(&Tv::new("AABBCCDDEEFF"), true, field::SHIELD_APPS),
+            None
+        );
+        assert_eq!(
+            value(&Tv::new("AABBCCDDEEFF"), true, field::STORE_FALLBACK),
+            None
+        );
+        let mut tv = shield();
+        let ids: Vec<&str> = settings(&tv, true).iter().map(|s| s.id).collect();
+        assert_eq!(
+            ids[ids.len() - 2..],
+            [field::SHIELD_APPS, field::STORE_FALLBACK]
+        );
+        assert_eq!(
+            value(&tv, true, field::SHIELD_APPS),
+            Some(Value::Checkbox(true))
+        );
+        assert_eq!(
+            value(&tv, true, field::STORE_FALLBACK),
+            Some(Value::Checkbox(true)),
+            "on by default"
+        );
+        tv.options_mut().store_fallback = false;
+        assert_eq!(
+            value(&tv, false, field::STORE_FALLBACK),
+            Some(Value::Checkbox(false))
+        );
+    }
+
+    #[test]
+    fn the_option_for_the_play_store_is_stored_off_and_on() {
+        let texts = catalog().expect("a catalog");
+        let off = values(&[
+            (field::VOLUME_STEP, "10"),
+            (field::SHIELD_APPS, "true"),
+            (field::STORE_FALLBACK, "false"),
+        ]);
+        let tv = apply(&texts, shield(), &off, true).expect("valid");
+        assert!(tv.shield().is_some());
+        assert!(!tv.options().store_fallback);
+        let on = values(&[
+            (field::VOLUME_STEP, "10"),
+            (field::SHIELD_APPS, "true"),
+            (field::STORE_FALLBACK, "true"),
+        ]);
+        let tv = apply(&texts, tv, &on, true).expect("valid");
+        assert!(tv.options().store_fallback);
+    }
+
+    #[test]
+    fn clearing_the_apps_removes_the_shield_pairing() {
+        let texts = catalog().expect("a catalog");
+        let cleared = values(&[
+            (field::VOLUME_STEP, "10"),
+            (field::SHIELD_APPS, "false"),
+            (field::STORE_FALLBACK, "true"),
+        ]);
+        let tv = apply(&texts, shield(), &cleared, true).expect("valid");
+        assert!(tv.shield().is_none());
+        // A box without a value is cleared.
+        let tv = apply(
+            &texts,
+            shield(),
+            &values(&[(field::VOLUME_STEP, "10")]),
+            true,
+        )
+        .expect("valid");
+        assert!(tv.shield().is_none());
+    }
+
+    #[test]
+    fn a_tv_without_a_shield_pairing_keeps_the_option_for_the_play_store() {
+        let texts = catalog().expect("a catalog");
+        let mut tv = Tv::new("AABBCCDDEEFF");
+        tv.options_mut().store_fallback = false;
+        let input = values(&[(field::VOLUME_STEP, "10"), (field::STORE_FALLBACK, "true")]);
+        let tv = apply(&texts, tv, &input, true).expect("valid");
+        assert!(!tv.options().store_fallback);
+        assert!(tv.shield().is_none());
     }
 
     #[test]

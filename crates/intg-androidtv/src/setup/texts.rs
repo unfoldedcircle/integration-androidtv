@@ -39,6 +39,9 @@ pub mod keys {
     pub const ATTENTION_NOT_PAIRED: &str = "attention.not_paired";
     /// The reason of a TV that rejected its pairing on the device page.
     pub const ATTENTION_PAIR_AGAIN: &str = "attention.pair_again";
+    /// The reason of a SHIELD that no longer knows the pairing of its apps on the device page
+    /// (the change shield-apps).
+    pub const ATTENTION_SHIELD_PAIR_AGAIN: &str = "attention.shield_pair_again";
     /// The name of the remote entity of a TV: `{name}` (the change remote-entity).
     pub const ENTITY_REMOTE: &str = "entity.remote";
     /// The name of the voice-assistant entity of a TV: `{name}` (the change voice-assistant).
@@ -51,6 +54,9 @@ pub mod keys {
     pub const ERROR_NOT_FOUND: &str = "error.not_found";
     /// Another TV answered at the address of the chosen one.
     pub const ERROR_OTHER_TV: &str = "error.other_tv";
+    /// The TV chosen for "pair the apps of a SHIELD" is not a SHIELD that offers its apps:
+    /// `{name}`.
+    pub const ERROR_NOT_SHIELD: &str = "error.not_shield";
     /// The TV refused the pairing or the code.
     pub const ERROR_REFUSED: &str = "error.refused";
     /// The TV did not answer in time.
@@ -59,6 +65,8 @@ pub mod keys {
     pub const ERROR_UNREACHABLE: &str = "error.unreachable";
     /// The menu entry "pair again".
     pub const MENU_PAIR_AGAIN: &str = "menu.pair_again";
+    /// The menu entry "pair the apps of a SHIELD".
+    pub const MENU_PAIR_SHIELD: &str = "menu.pair_shield";
     /// The label of the code field.
     pub const PAIR_CODE_LABEL: &str = "pair.code.label";
     /// The note of the code page: `{name}`.
@@ -107,6 +115,48 @@ pub mod keys {
     pub const SETTINGS_VOLUME_STEP: &str = "settings.volume_step";
     /// A volume step out of range.
     pub const SETTINGS_VOLUME_STEP_RANGE: &str = "settings.volume_step_range";
+    /// The option "installed apps of the SHIELD" (the change shield-apps).
+    pub const SETTINGS_SHIELD_APPS: &str = "settings.shield_apps";
+    /// The option "open an app through the Play Store" (the change shield-apps).
+    pub const SETTINGS_STORE_FALLBACK: &str = "settings.store_fallback";
+    /// The title of the page that offers the SHIELD's apps in the advanced setup.
+    pub const SHIELD_OFFER_TITLE: &str = "shield.offer.title";
+    /// The note of that page.
+    pub const SHIELD_OFFER_NOTE: &str = "shield.offer.note";
+    /// The label of its checkbox.
+    pub const SHIELD_OFFER_LABEL: &str = "shield.offer.label";
+    /// The title of the page while the SHIELD is asked for a code.
+    pub const SHIELD_CONNECTING_TITLE: &str = "shield.connecting.title";
+    /// The message of that page: `{name}`.
+    pub const SHIELD_CONNECTING_MESSAGE: &str = "shield.connecting.message";
+    /// The title of the page of the SHIELD's code.
+    pub const SHIELD_CODE_TITLE: &str = "shield.code.title";
+    /// The note of that page: `{name}`.
+    pub const SHIELD_CODE_NOTE: &str = "shield.code.note";
+    /// The label of the code field.
+    pub const SHIELD_CODE_LABEL: &str = "shield.code.label";
+    /// A wrong code; the SHIELD shows a new one: `{name}`.
+    pub const SHIELD_CODE_WRONG: &str = "shield.code.wrong";
+    /// An expired code; the SHIELD shows a new one: `{name}`.
+    pub const SHIELD_CODE_EXPIRED: &str = "shield.code.expired";
+    /// A code replaced by another device's request; the SHIELD shows a new one: `{name}`.
+    pub const SHIELD_CODE_REPLACED: &str = "shield.code.replaced";
+    /// The title of the page while the SHIELD's apps are read.
+    pub const SHIELD_READING_TITLE: &str = "shield.reading.title";
+    /// The message of that page: `{name}`.
+    pub const SHIELD_READING_MESSAGE: &str = "shield.reading.message";
+    /// The title of the page after a failed SHIELD pairing.
+    pub const SHIELD_FAILED_TITLE: &str = "shield.failed.title";
+    /// The message of that page: `{name}`, `{reason}` (one of the reasons below).
+    pub const SHIELD_FAILED_MESSAGE: &str = "shield.failed.message";
+    /// The SHIELD's service did not answer.
+    pub const SHIELD_REASON_UNREACHABLE: &str = "shield.reason.unreachable";
+    /// The SHIELD does not offer its apps.
+    pub const SHIELD_REASON_NO_APPS: &str = "shield.reason.no_apps";
+    /// The SHIELD refused the pairing.
+    pub const SHIELD_REASON_REFUSED: &str = "shield.reason.refused";
+    /// Too many wrong codes.
+    pub const SHIELD_REASON_TOO_MANY: &str = "shield.reason.too_many";
     /// The SDK's note of the address page, worded for Android TVs.
     pub const ADDRESS_NOTE: &str = "setup.devices.address.note";
     /// The SDK's note of the page "No device found", worded for Android TVs.
@@ -118,16 +168,19 @@ pub mod keys {
         ADDRESS_NO_ANSWER,
         ATTENTION_NOT_PAIRED,
         ATTENTION_PAIR_AGAIN,
+        ATTENTION_SHIELD_PAIR_AGAIN,
         ENTITY_REMOTE,
         ENTITY_VOICE,
         ERROR_CANCELLED,
         ERROR_CLIENT_NAME,
         ERROR_NOT_FOUND,
         ERROR_OTHER_TV,
+        ERROR_NOT_SHIELD,
         ERROR_REFUSED,
         ERROR_TIMEOUT,
         ERROR_UNREACHABLE,
         MENU_PAIR_AGAIN,
+        MENU_PAIR_SHIELD,
         PAIR_CODE_LABEL,
         PAIR_CODE_NOTE,
         PAIR_CODE_TITLE,
@@ -152,6 +205,27 @@ pub mod keys {
         SETTINGS_VOICE,
         SETTINGS_VOLUME_STEP,
         SETTINGS_VOLUME_STEP_RANGE,
+        SETTINGS_SHIELD_APPS,
+        SETTINGS_STORE_FALLBACK,
+        SHIELD_OFFER_TITLE,
+        SHIELD_OFFER_NOTE,
+        SHIELD_OFFER_LABEL,
+        SHIELD_CONNECTING_TITLE,
+        SHIELD_CONNECTING_MESSAGE,
+        SHIELD_CODE_TITLE,
+        SHIELD_CODE_NOTE,
+        SHIELD_CODE_LABEL,
+        SHIELD_CODE_WRONG,
+        SHIELD_CODE_EXPIRED,
+        SHIELD_CODE_REPLACED,
+        SHIELD_READING_TITLE,
+        SHIELD_READING_MESSAGE,
+        SHIELD_FAILED_TITLE,
+        SHIELD_FAILED_MESSAGE,
+        SHIELD_REASON_UNREACHABLE,
+        SHIELD_REASON_NO_APPS,
+        SHIELD_REASON_REFUSED,
+        SHIELD_REASON_TOO_MANY,
         ADDRESS_NOTE,
         NOT_FOUND_NOTE,
     ];
@@ -175,6 +249,7 @@ mod tests {
             .with("id", "AABBCCDDEEFF")
             .with("name", "Living room")
             .with("names", "Living room, Kitchen")
+            .with("reason", "The SHIELD did not answer.")
     }
 
     /// The keys of a document, flattened with dots.

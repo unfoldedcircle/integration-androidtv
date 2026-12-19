@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "nicht gekoppelt",
-    "pair_again": "erneut koppeln: Der Fernseher hat die Kopplung abgelehnt"
+    "pair_again": "erneut koppeln: Der Fernseher hat die Kopplung abgelehnt",
+    "shield_pair_again": "Apps des SHIELD erneut koppeln: Der SHIELD kennt die Kopplung nicht mehr"
   },
   "entity": {
     "remote": "{name} Fernbedienung",
@@ -15,13 +16,15 @@
     "cancelled": "Die Kopplung wurde am Fernseher abgebrochen.",
     "client_name": "Der Name der Remote kann nicht auf dem Fernseher angezeigt werden. UC_CLIENT_NAME auf einen Namen in einfachen lateinischen Buchstaben setzen.",
     "not_found": "Der Fernseher wurde nicht gefunden. Sicherstellen, dass er eingeschaltet und im selben Netzwerk wie die Remote ist.",
+    "not_shield": "{name} ist kein NVIDIA SHIELD, der seine installierten Apps anbietet.",
     "other_tv": "Unter dieser Adresse hat ein anderer Fernseher geantwortet. Erneut suchen.",
     "refused": "Der Fernseher hat die Kopplung abgelehnt.",
     "timeout": "Der Fernseher hat nicht geantwortet. Sicherstellen, dass er eingeschaltet ist und kein alter Kopplungsdialog darauf offen ist.",
     "unreachable": "Der Fernseher ist nicht erreichbar. Sicherstellen, dass er eingeschaltet und im selben Netzwerk wie die Remote ist."
   },
   "menu": {
-    "pair_again": "Einen Fernseher erneut koppeln"
+    "pair_again": "Einen Fernseher erneut koppeln",
+    "pair_shield": "Die Apps eines SHIELD koppeln"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Dauer eines langen Tastendrucks in Millisekunden",
     "long_press_range": "Die Dauer eines langen Tastendrucks ist eine ganze Zahl von 500 bis 3000.",
     "preview": "Mit „Vorschau“ markierte Optionen sind neu und können sich in einer späteren Version ändern.",
+    "shield_apps": "Installierte Apps des SHIELD (abwählen, um die Kopplung zu entfernen)",
+    "store_fallback": "Eine App über den Play Store öffnen, wenn der App-Dienst des SHIELD nicht verbunden ist (der Play Store zeigt eventuell zuerst die Seite der App)",
     "title": "Optionen des Fernsehers",
     "voice": "Google-Sprachbefehle",
     "volume_step": "Lautstärkeschritt in Prozent (nur Lautstärke über Google Cast)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Den Fernseher einschalten und sicherstellen, dass er im selben Netzwerk wie die Remote ist. Gefunden werden nur Fernseher mit dem Android TV Remote Service. Weiter wählen, um erneut zu suchen."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "Der Code ist abgelaufen: {name} zeigt einen neuen an.",
+      "label": "Code",
+      "note": "Den auf {name} angezeigten Code für die installierten Apps eingeben.",
+      "replaced": "Ein anderes Gerät hat einen Code angefordert: {name} zeigt einen neuen an.",
+      "title": "SHIELD-Code",
+      "wrong": "Das war nicht der Code: {name} zeigt einen neuen an."
+    },
+    "connecting": {
+      "message": "{name} wird um einen Code für seine installierten Apps gebeten.",
+      "title": "Verbindung mit dem SHIELD"
+    },
+    "failed": {
+      "message": "Die installierten Apps von {name} konnten nicht eingerichtet werden: {reason} Weiter wählen, um den Fernseher mit der eingebauten App-Liste zu verwenden. Die Apps können später mit „Die Apps eines SHIELD koppeln“ gekoppelt werden.",
+      "title": "Installierte Apps nicht verfügbar"
+    },
+    "offer": {
+      "label": "Die installierten Apps des SHIELD verwenden",
+      "note": "Dieser NVIDIA SHIELD kann seine installierten Apps auflisten und direkt starten. Dafür zeigt er einen zweiten Code auf dem Fernseher an.",
+      "title": "Installierte Apps des SHIELD"
+    },
+    "reading": {
+      "message": "Die installierten Apps von {name} werden abgefragt.",
+      "title": "Apps werden abgefragt"
+    },
+    "reason": {
+      "no_apps": "Der SHIELD bietet seine Apps nicht an.",
+      "refused": "Der SHIELD hat die Kopplung abgelehnt.",
+      "too_many": "Zu viele falsche Codes.",
+      "unreachable": "Der SHIELD hat nicht geantwortet."
     }
   }
 }

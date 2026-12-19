@@ -43,6 +43,41 @@ Remote's standard setup flow and is shown in the language of the Remote.
     pairing. A backup whose pairing cannot be read is refused and nothing changes;
   - change the log level of the driver, for finding errors.
 
+## Installed apps of an NVIDIA SHIELD
+
+An NVIDIA SHIELD has a service of its own that lists its installed apps and starts them. The preview uses it next to
+the Android TV Remote Service, only for the apps; the remote control does not depend on it.
+
+- **Setup.** After the pairing, a TV that reports the manufacturer NVIDIA shows a second code, a six-digit *SHIELD
+  code*, for its installed apps. A wrong or expired code, or one replaced by another device's request, is followed by a
+  new code on the TV; after five codes the setup stops asking. In the advanced setup a page before the second code
+  offers the installed apps with a checkbox; clear it to keep the built-in app list.
+- **When it fails.** If the SHIELD does not answer, does not offer its apps, refuses the pairing, or five codes did not
+  pair it, the setup says why and offers to continue without the installed apps: the TV is stored with its Android TV
+  pairing and the built-in app list.
+- **SHIELDs configured before.** While a SHIELD is configured, a later setup offers *Pair the apps of a SHIELD*, also
+  outside the advanced setup. It pairs the installed apps of the chosen TV without pairing the TV again; its entities,
+  options and buttons stay. Choosing another TV ends with a message that it is not a SHIELD with installed apps. The
+  same action pairs the apps again when the SHIELD no longer knows the pairing, for example after a factory reset: the
+  TV is then listed as `! <name> (<identifier>): pair the apps of the SHIELD again: the SHIELD no longer knows the
+  pairing` and preselected.
+- **The source list** of a paired SHIELD is its apps screen: the enabled apps with a TV launcher entry, by the names
+  the SHIELD gives them, sorted by name. It is read at every connection and follows the SHIELD's reports of installed,
+  updated and removed apps while a Remote uses it; the last list is kept, so it is there right after a restart. Until
+  the first list is read, the built-in list is shown. Buttons and activities made with built-in app names keep working.
+- **Starting an app** goes through the SHIELD, which answers whether it started the app. While the SHIELD's app service
+  is not connected, an app opens by the link of the built-in app list, or else through the Play Store, which may show
+  the app's page with *Open* first. The advanced option *Open an app through the Play Store when the SHIELD's app
+  service is not connected* is on by default; turned off, such a command fails instead.
+- **Turning them off.** In the advanced setup, *Configure a device* shows *Installed apps of the SHIELD* for a paired
+  SHIELD; clear it to remove the pairing. The driver also asks the SHIELD to forget it and deletes the kept list.
+  Removing the TV does the same.
+- **What is stored.** With the TV: the key and certificate the SHIELD issued, a client identifier of the pairing (one
+  per TV and Remote, so that another Remote's pairing stays), the fingerprint of the SHIELD's certificate, the mark that
+  the SHIELD forgot the pairing, and the option for the Play Store. ‼️ A backup holds the SHIELD's pairing as well as
+  the Android TV pairing. The kept list is in the driver's data directory and not in a backup; it is read again from
+  the SHIELD.
+
 ## Google voice commands
 
 With the option *Google voice commands* of a TV, the Remote's microphone button opens the voice search of the TV. The
@@ -79,7 +114,8 @@ misses the first key after connecting can get a longer settle time in its
   - If these don't work, neither will this integration.
 - Not every app will work or supports all keycodes.
   - For example, some IP-TV apps don't support channel-up & down commands.  
-- Retrieving the installed applications is not supported.
+- Retrieving the installed applications is not supported, except on an NVIDIA SHIELD paired for its apps in the
+  preview (see [Installed apps of an NVIDIA SHIELD](#installed-apps-of-an-nvidia-shield)).
   - The shown apps in the input selection list are a pre-defined list of common applications.
 - Some devices, like TCL, become unavailable after they are turned off, unless you activate the `Screenless service`.  
   - Activate it under: Settings, System, Power and energy: Screenless service

@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "nid kopplet",
-    "pair_again": "nomal kopple: Dr Fernseh het d Kopplig abglehnt"
+    "pair_again": "nomal kopple: Dr Fernseh het d Kopplig abglehnt",
+    "shield_pair_again": "Apps vom SHIELD nomal kopple: Dr SHIELD kennt d Kopplig nümm"
   },
   "entity": {
     "remote": "{name} Fernbedienung",
@@ -15,13 +16,15 @@
     "cancelled": "D Kopplig isch am Fernseh abbroche worde.",
     "client_name": "Dr Name vo dr Remote cha nid uf em Fernseh azeigt wärde. Setz UC_CLIENT_NAME uf e Name mit eifache lateinische Buechstabe.",
     "not_found": "Dr Fernseh isch nid gfunde worde. Lueg, dass er iigschaltet und im glyche Netzwerk wie d Remote isch.",
+    "not_shield": "{name} isch kei NVIDIA SHIELD, wo sini installierte Apps abietet.",
     "other_tv": "Under dere Adrässe het en andere Fernseh gantwortet. Suech nomal.",
     "refused": "Dr Fernseh het d Kopplig abglehnt.",
     "timeout": "Dr Fernseh het nid gantwortet. Lueg, dass er iigschaltet isch und kei alte Kopplungsdialog druf offe isch.",
     "unreachable": "Dr Fernseh isch nid erreichbar. Lueg, dass er iigschaltet und im glyche Netzwerk wie d Remote isch."
   },
   "menu": {
-    "pair_again": "En Fernseh nomal kopple"
+    "pair_again": "En Fernseh nomal kopple",
+    "pair_shield": "D Apps vomene SHIELD kopple"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Duur vom e lange Tastedruck in Millisekunde",
     "long_press_range": "D Duur vom e lange Tastedruck isch e ganzi Zahl vo 500 bis 3000.",
     "preview": "Optione mit «Vorschau» sind nöi und chönd sich in ere spätere Version ändere.",
+    "shield_apps": "Installierti Apps vom SHIELD (abwähle, zum d Kopplig z entferne)",
+    "store_fallback": "En App über dr Play Store öffne, wenn dr App-Dienst vom SHIELD nid verbunde isch (dr Play Store zeigt villicht zerscht d Siite vo dr App)",
     "title": "Optione vom Fernseh",
     "voice": "Google-Sprachbefähl",
     "volume_step": "Lutstärchi-Schritt in Prozent (nur Lutstärchi über Google Cast)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Schalt dr Fernseh ii und lueg, dass er im glyche Netzwerk wie d Remote isch. Es wärde nur Fernseh mit em Android TV Remote Service gfunde. Wähl Wiiter, zum nomal z sueche."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "Dr Code isch abgloffe: {name} zeigt en nöie a.",
+      "label": "Code",
+      "note": "Gib dr Code für d installierte Apps ii, wo uf {name} azeigt wird.",
+      "replaced": "Es anders Gerät het en Code aagforderet: {name} zeigt en nöie a.",
+      "title": "SHIELD-Code",
+      "wrong": "Das isch nid dr Code gsi: {name} zeigt en nöie a."
+    },
+    "connecting": {
+      "message": "{name} wird um en Code für sini installierte Apps bätte.",
+      "title": "Verbindig mit em SHIELD"
+    },
+    "failed": {
+      "message": "D installierte Apps vo {name} hend nid chönne iigrichtet wärde: {reason} Wähl Wiiter, zum dr Fernseh mit dr iibaute App-Lischte z bruuche. D Apps chasch spöter mit «D Apps vomene SHIELD kopple» kopple.",
+      "title": "Installierti Apps nid verfüegbar"
+    },
+    "offer": {
+      "label": "D installierte Apps vom SHIELD bruuche",
+      "note": "Dä NVIDIA SHIELD cha sini installierte Apps uflischte und direkt starte. Defür zeigt er en zweite Code uf em Fernseh a.",
+      "title": "Installierti Apps vom SHIELD"
+    },
+    "reading": {
+      "message": "D installierte Apps vo {name} wärde abgfragt.",
+      "title": "D Apps wärde abgfragt"
+    },
+    "reason": {
+      "no_apps": "Dr SHIELD bietet sini Apps nid a.",
+      "refused": "Dr SHIELD het d Kopplig abglehnt.",
+      "too_many": "Z vill falschi Codes.",
+      "unreachable": "Dr SHIELD het nid gantwortet."
     }
   }
 }

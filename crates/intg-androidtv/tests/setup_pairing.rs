@@ -24,13 +24,14 @@ const A: &str = "192.0.2.1";
 const B: &str = "192.0.2.2";
 const SOON: Duration = Duration::from_secs(5);
 
-/// A simulated TV that pairs.
+/// A simulated TV that pairs. Not an NVIDIA SHIELD: the pairing of a SHIELD's apps after the
+/// pairing has its tests in `setup_shield.rs`.
 async fn pairing_tv(name: &str, mac: &str) -> SimulatedTv {
     let tv = SimulatedTv::start(TvConfig {
         name: name.to_owned(),
         mac: mac.to_owned(),
-        manufacturer: "NVIDIA".to_owned(),
-        model: "SHIELD Android TV".to_owned(),
+        manufacturer: "Philips".to_owned(),
+        model: "Android TV 4K".to_owned(),
         ..TvConfig::default()
     })
     .await;
@@ -143,8 +144,8 @@ async fn the_network_identifies_pairs_and_reads_a_simulated_tv() {
         .read_device(tv.address().to_owned(), Arc::clone(&identity))
         .await
         .expect("read");
-    assert_eq!(read.manufacturer, "NVIDIA");
-    assert_eq!(read.model, "SHIELD Android TV");
+    assert_eq!(read.manufacturer, "Philips");
+    assert_eq!(read.model, "Android TV 4K");
     assert!(read.voice);
     assert!(read.push_to_talk);
 }
@@ -357,8 +358,8 @@ async fn a_pairing_with_the_shown_code_returns_the_paired_tv() {
     assert_eq!(paired.id(), "0A1B2C3D4E01");
     assert_eq!(paired.name(), "Living room");
     assert_eq!(paired.address(), A);
-    assert_eq!(paired.manufacturer(), "NVIDIA");
-    assert_eq!(paired.model(), "SHIELD Android TV");
+    assert_eq!(paired.manufacturer(), "Philips");
+    assert_eq!(paired.model(), "Android TV 4K");
     // The simulated TV offers push-to-talk.
     assert!(paired.supports_push_to_talk());
     assert!(!paired.needs_pairing());

@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "sin emparejar",
-    "pair_again": "emparejar de nuevo: el televisor ha rechazado el emparejamiento"
+    "pair_again": "emparejar de nuevo: el televisor ha rechazado el emparejamiento",
+    "shield_pair_again": "emparejar de nuevo las apps del SHIELD: el SHIELD ya no reconoce el emparejamiento"
   },
   "entity": {
     "remote": "Mando de {name}",
@@ -15,13 +16,15 @@
     "cancelled": "El emparejamiento se ha cancelado en el televisor.",
     "client_name": "El nombre del Remote no se puede mostrar en el televisor. Define UC_CLIENT_NAME con un nombre en letras latinas simples.",
     "not_found": "No se ha encontrado el televisor. Asegúrate de que está encendido y en la misma red que el Remote.",
+    "not_shield": "{name} no es un NVIDIA SHIELD que ofrezca sus apps instaladas.",
     "other_tv": "Ha respondido otro televisor en esta dirección. Busca de nuevo.",
     "refused": "El televisor ha rechazado el emparejamiento.",
     "timeout": "El televisor no ha respondido. Asegúrate de que está encendido y de que no tiene abierto ningún diálogo de emparejamiento antiguo.",
     "unreachable": "No se puede conectar con el televisor. Asegúrate de que está encendido y en la misma red que el Remote."
   },
   "menu": {
-    "pair_again": "Emparejar de nuevo un televisor"
+    "pair_again": "Emparejar de nuevo un televisor",
+    "pair_shield": "Emparejar las apps de un SHIELD"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Duración de una pulsación larga en milisegundos",
     "long_press_range": "La duración de una pulsación larga es un número entero de 500 a 3000.",
     "preview": "Las opciones marcadas como «Vista previa» son nuevas y pueden cambiar en una versión posterior.",
+    "shield_apps": "Apps instaladas del SHIELD (desmarcar para eliminar el emparejamiento)",
+    "store_fallback": "Abrir una app a través de Play Store cuando el servicio de apps del SHIELD no está conectado (Play Store puede mostrar primero la página de la app)",
     "title": "Opciones del televisor",
     "voice": "Comandos de voz de Google",
     "volume_step": "Paso de volumen en porcentaje (solo volumen de Google Cast)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Enciende el televisor y asegúrate de que está en la misma red que el Remote. Solo se encuentran televisores con Android TV Remote Service. Selecciona Siguiente para buscar de nuevo."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "El código ha caducado: {name} muestra uno nuevo.",
+      "label": "Código",
+      "note": "Introduce el código que aparece en {name} para sus apps instaladas.",
+      "replaced": "Otro dispositivo ha pedido un código: {name} muestra uno nuevo.",
+      "title": "Código del SHIELD",
+      "wrong": "Ese no era el código: {name} muestra uno nuevo."
+    },
+    "connecting": {
+      "message": "Pidiendo a {name} un código para sus apps instaladas.",
+      "title": "Conectando con el SHIELD"
+    },
+    "failed": {
+      "message": "No se han podido configurar las apps instaladas de {name}: {reason} Continúa para usar el televisor con la lista de apps integrada. Puedes emparejar las apps más tarde con «Emparejar las apps de un SHIELD».",
+      "title": "Apps instaladas no disponibles"
+    },
+    "offer": {
+      "label": "Usar las apps instaladas del SHIELD",
+      "note": "Este NVIDIA SHIELD puede mostrar sus apps instaladas y abrirlas directamente. Para ello muestra un segundo código en el televisor.",
+      "title": "Apps instaladas del SHIELD"
+    },
+    "reading": {
+      "message": "Leyendo las apps instaladas de {name}.",
+      "title": "Leyendo las apps"
+    },
+    "reason": {
+      "no_apps": "El SHIELD no ofrece sus apps.",
+      "refused": "El SHIELD ha rechazado el emparejamiento.",
+      "too_many": "Demasiados códigos incorrectos.",
+      "unreachable": "El SHIELD no ha respondido."
     }
   }
 }

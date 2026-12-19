@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "nespárované",
-    "pair_again": "spárujte znova: televízor odmietol párovanie"
+    "pair_again": "spárujte znova: televízor odmietol párovanie",
+    "shield_pair_again": "spárujte znova aplikácie zariadenia SHIELD: SHIELD už nepozná párovanie"
   },
   "entity": {
     "remote": "Diaľkový ovládač {name}",
@@ -15,13 +16,15 @@
     "cancelled": "Párovanie bolo na televízore zrušené.",
     "client_name": "Názov zariadenia Remote nemožno zobraziť na televízore. Nastavte UC_CLIENT_NAME na názov z bežných latinských písmen.",
     "not_found": "Televízor sa nenašiel. Uistite sa, že je zapnutý a v rovnakej sieti ako Remote.",
+    "not_shield": "{name} nie je zariadenie NVIDIA SHIELD, ktoré ponúka svoje nainštalované aplikácie.",
     "other_tv": "Na tejto adrese odpovedal iný televízor. Vyhľadajte znova.",
     "refused": "Televízor odmietol párovanie.",
     "timeout": "Televízor neodpovedal. Uistite sa, že je zapnutý a nie je na ňom otvorené staré okno párovania.",
     "unreachable": "Televízor je nedostupný. Uistite sa, že je zapnutý a v rovnakej sieti ako Remote."
   },
   "menu": {
-    "pair_again": "Znova spárovať televízor"
+    "pair_again": "Znova spárovať televízor",
+    "pair_shield": "Spárovať aplikácie zariadenia SHIELD"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Trvanie dlhého stlačenia v milisekundách",
     "long_press_range": "Trvanie dlhého stlačenia je celé číslo od 500 do 3000.",
     "preview": "Možnosti označené „Predbežná verzia“ sú nové a v neskoršej verzii sa môžu zmeniť.",
+    "shield_apps": "Nainštalované aplikácie zariadenia SHIELD (zrušte označenie na odstránenie párovania)",
+    "store_fallback": "Otvoriť aplikáciu cez Obchod Play, keď služba aplikácií zariadenia SHIELD nie je pripojená (Obchod Play môže najprv zobraziť stránku aplikácie)",
     "title": "Možnosti televízora",
     "voice": "Hlasové príkazy Google",
     "volume_step": "Krok hlasitosti v percentách (len hlasitosť cez Google Cast)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Zapnite televízor a skontrolujte, či je v rovnakej sieti ako Remote. Nájdu sa len televízory so službou Android TV Remote Service. Vyberte Ďalej a vyhľadajte znova."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "Platnosť kódu vypršala: zariadenie {name} zobrazuje nový.",
+      "label": "Kód",
+      "note": "Zadajte kód pre nainštalované aplikácie zobrazený na zariadení {name}.",
+      "replaced": "Iné zariadenie požiadalo o kód: zariadenie {name} zobrazuje nový.",
+      "title": "Kód SHIELD",
+      "wrong": "Toto nebol ten kód: zariadenie {name} zobrazuje nový."
+    },
+    "connecting": {
+      "message": "Žiada sa kód pre nainštalované aplikácie od zariadenia {name}.",
+      "title": "Pripája sa k zariadeniu SHIELD"
+    },
+    "failed": {
+      "message": "Nainštalované aplikácie zariadenia {name} sa nepodarilo nastaviť: {reason} Pokračujte a používajte televízor so vstavaným zoznamom aplikácií. Aplikácie môžete spárovať neskôr pomocou „Spárovať aplikácie zariadenia SHIELD“.",
+      "title": "Nainštalované aplikácie nie sú k dispozícii"
+    },
+    "offer": {
+      "label": "Používať nainštalované aplikácie zariadenia SHIELD",
+      "note": "Toto zariadenie NVIDIA SHIELD dokáže zobraziť zoznam nainštalovaných aplikácií a priamo ich spúšťať. Na to zobrazí na televízore druhý kód.",
+      "title": "Nainštalované aplikácie zariadenia SHIELD"
+    },
+    "reading": {
+      "message": "Načítavajú sa nainštalované aplikácie zariadenia {name}.",
+      "title": "Načítavajú sa aplikácie"
+    },
+    "reason": {
+      "no_apps": "Zariadenie SHIELD neponúka svoje aplikácie.",
+      "refused": "Zariadenie SHIELD odmietlo párovanie.",
+      "too_many": "Príliš veľa nesprávnych kódov.",
+      "unreachable": "Zariadenie SHIELD neodpovedalo."
     }
   }
 }

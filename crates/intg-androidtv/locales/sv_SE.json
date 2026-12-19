@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "inte parkopplad",
-    "pair_again": "parkoppla igen: tv:n avvisade parkopplingen"
+    "pair_again": "parkoppla igen: tv:n avvisade parkopplingen",
+    "shield_pair_again": "parkoppla apparna på SHIELD igen: SHIELD känner inte längre till parkopplingen"
   },
   "entity": {
     "remote": "{name} fjärrkontroll",
@@ -15,13 +16,15 @@
     "cancelled": "Parkopplingen avbröts på tv:n.",
     "client_name": "Namnet på Remote kan inte visas på tv:n. Ställ in UC_CLIENT_NAME på ett namn med vanliga latinska bokstäver.",
     "not_found": "Tv:n hittades inte. Se till att den är på och i samma nätverk som Remote.",
+    "not_shield": "{name} är ingen NVIDIA SHIELD som erbjuder sina installerade appar.",
     "other_tv": "En annan tv svarade på den här adressen. Sök igen.",
     "refused": "Tv:n avvisade parkopplingen.",
     "timeout": "Tv:n svarade inte. Se till att den är på och att ingen gammal parkopplingsdialog är öppen på den.",
     "unreachable": "Det gick inte att nå tv:n. Se till att den är på och i samma nätverk som Remote."
   },
   "menu": {
-    "pair_again": "Parkoppla en tv igen"
+    "pair_again": "Parkoppla en tv igen",
+    "pair_shield": "Parkoppla apparna på en SHIELD"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Varaktighet för långt tryck i millisekunder",
     "long_press_range": "Varaktigheten för ett långt tryck är ett heltal från 500 till 3000.",
     "preview": "Alternativ markerade med ”Förhandsversion” är nya och kan ändras i en senare version.",
+    "shield_apps": "Installerade appar på SHIELD (avmarkera för att ta bort parkopplingen)",
+    "store_fallback": "Öppna en app via Play Butik när apptjänsten på SHIELD inte är ansluten (Play Butik kan visa appens sida först)",
     "title": "Tv-alternativ",
     "voice": "Google-röstkommandon",
     "volume_step": "Volymsteg i procent (endast volym via Google Cast)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Slå på tv:n och se till att den är i samma nätverk som Remote. Endast tv-apparater med Android TV Remote Service hittas. Välj Nästa för att söka igen."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "Koden har gått ut: {name} visar en ny.",
+      "label": "Kod",
+      "note": "Ange koden som visas på {name} för dess installerade appar.",
+      "replaced": "En annan enhet bad om en kod: {name} visar en ny.",
+      "title": "SHIELD-kod",
+      "wrong": "Det var inte koden: {name} visar en ny."
+    },
+    "connecting": {
+      "message": "Ber {name} om en kod för dess installerade appar.",
+      "title": "Ansluter till SHIELD"
+    },
+    "failed": {
+      "message": "De installerade apparna på {name} kunde inte konfigureras: {reason} Fortsätt för att använda tv:n med den inbyggda applistan. Du kan parkoppla apparna senare med ”Parkoppla apparna på en SHIELD”.",
+      "title": "Installerade appar är inte tillgängliga"
+    },
+    "offer": {
+      "label": "Använd de installerade apparna på SHIELD",
+      "note": "Den här NVIDIA SHIELD kan lista sina installerade appar och starta dem direkt. För det visar den en andra kod på tv:n.",
+      "title": "Installerade appar på SHIELD"
+    },
+    "reading": {
+      "message": "Hämtar de installerade apparna på {name}.",
+      "title": "Hämtar apparna"
+    },
+    "reason": {
+      "no_apps": "SHIELD erbjuder inte sina appar.",
+      "refused": "SHIELD avvisade parkopplingen.",
+      "too_many": "För många felaktiga koder.",
+      "unreachable": "SHIELD svarade inte."
     }
   }
 }

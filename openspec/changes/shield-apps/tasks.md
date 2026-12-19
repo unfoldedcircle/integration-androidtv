@@ -98,34 +98,34 @@ Needs phases 2 and 4.
 
 Needs phases 1, 2 and 4.
 
-- [ ] 6.1 The SHIELD pairing after the reading for a TV that reports NVIDIA: the advanced offer
+- [x] 6.1 The SHIELD pairing after the reading for a TV that reports NVIDIA: the advanced offer
   page, connect and code request, the code page with `^[0-9]{6}$`, a new code after a wrong,
   expired or replaced one, at most 5 codes, the reading of the list and banners within 30 s, the
   confirmation to continue without the apps, the list written to the data directory (design D7);
   tests with the SDK's test client and the
   simulated SHIELD for each path, an abort at each page, and a TV of another manufacturer that is
   never connected on port 8987
-- [ ] 6.2 The menu action `pair_shield`, not advanced, returned by `menu_actions` only while a
+- [x] 6.2 The menu action `pair_shield`, not advanced, returned by `menu_actions` only while a
   configured TV reports `NVIDIA`; for the chosen TV its client identifier reused, the mark removed,
   `error.not_shield` (design D8); tests with the test client: no SHIELD configured (not offered),
   a SHIELD paired before, a SHIELD paired again, another TV next to a SHIELD
-- [ ] 6.3 The settings fields `shield_apps` and `store_fallback`, shown only with a member;
+- [x] 6.3 The settings fields `shield_apps` and `store_fallback`, shown only with a member;
   `shield_apps` cleared → the member removed; `store_fallback` stored (design D8); tests: the
   fields' presence, the store without the member, the unpair of 4.5, the option off and on
-- [ ] 6.4 The mark on the device page (design D8); a test with a stored mark
-- [ ] 6.5 The texts of design D11 in all 15 catalogs of `locales/`, German and French with care,
+- [x] 6.4 The mark on the device page (design D8); a test with a stored mark
+- [x] 6.5 The texts of design D11 in all 15 catalogs of `locales/`, German and French with care,
   the other 13 as initial translations listed in the PR for review; "SHIELD" and "Android TV" not
   translated; verify the catalogs load in the existing catalog test (no count of languages or keys)
-- [ ] 6.6 A log test of a setup with a SHIELD pairing at trace level: no code, key, certificate or
+- [x] 6.6 A log test of a setup with a SHIELD pairing at trace level: no code, key, certificate or
   client identifier
-- [ ] 6.7 `CHANGELOG.md` under `## Unreleased`: the installed apps of a SHIELD as sources, the
+- [x] 6.7 `CHANGELOG.md` under `## Unreleased`: the installed apps of a SHIELD as sources, the
   second pairing in the setup, the menu action for configured SHIELDs and the option for the Play
   Store
-- [ ] 6.8 The driver's README: the SHIELD's installed apps, the second code, the menu action, what
+- [x] 6.8 The driver's README: the SHIELD's installed apps, the second code, the menu action, what
   is stored and that a backup holds the SHIELD's pairing; verify the menu texts against `en_US`
-- [ ] 6.9 `docs/specs/rust-migration/PLAN.md`: the M9b row and the §10 progress of `shield-apps`;
+- [x] 6.9 `docs/specs/rust-migration/PLAN.md`: the M9b row and the §10 progress of `shield-apps`;
   verify `npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive`
-- [ ] 6.10 `THIRD-PARTY-LICENSES.md`: regenerate with `cargo about`; verify it is unchanged, since
+- [x] 6.10 `THIRD-PARTY-LICENSES.md`: regenerate with `cargo about`; verify it is unchanged, since
   no dependency is new
 
 ## 7. Banners (PR 4, after unfoldedcircle/integration-rust-sdk#193)

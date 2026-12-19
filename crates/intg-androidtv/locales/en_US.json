@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "not paired",
-    "pair_again": "pair again: the TV rejected the pairing"
+    "pair_again": "pair again: the TV rejected the pairing",
+    "shield_pair_again": "pair the apps of the SHIELD again: the SHIELD no longer knows the pairing"
   },
   "entity": {
     "remote": "{name} Remote",
@@ -15,13 +16,15 @@
     "cancelled": "The pairing was cancelled on the TV.",
     "client_name": "The name of the Remote cannot be shown on the TV. Set UC_CLIENT_NAME to a name in plain Latin letters.",
     "not_found": "The TV was not found. Make sure it is on and in the same network as the Remote.",
+    "not_shield": "{name} is not an NVIDIA SHIELD that offers its installed apps.",
     "other_tv": "Another TV answered at this address. Search again.",
     "refused": "The TV refused the pairing.",
     "timeout": "The TV did not answer. Make sure it is on and no old pairing dialog is open on it.",
     "unreachable": "The TV could not be reached. Make sure it is on and in the same network as the Remote."
   },
   "menu": {
-    "pair_again": "Pair a TV again"
+    "pair_again": "Pair a TV again",
+    "pair_shield": "Pair the apps of a SHIELD"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Long-press duration in milliseconds",
     "long_press_range": "The long-press duration is a whole number from 500 to 3000.",
     "preview": "Options marked Preview are new and may change in a later version.",
+    "shield_apps": "Installed apps of the SHIELD (clear to remove the pairing)",
+    "store_fallback": "Open an app through the Play Store when the SHIELD's app service is not connected (the Play Store may show the app's page first)",
     "title": "TV options",
     "voice": "Google voice commands",
     "volume_step": "Volume step in percent (Google Cast volume only)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Turn the TV on and make sure it is in the same network as the Remote. Only TVs with the Android TV Remote Service are found. Select Next to search again."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "The code expired: {name} shows a new one.",
+      "label": "Code",
+      "note": "Enter the code shown on {name} for its installed apps.",
+      "replaced": "Another device asked for a code: {name} shows a new one.",
+      "title": "SHIELD code",
+      "wrong": "This was not the code: {name} shows a new one."
+    },
+    "connecting": {
+      "message": "Asking {name} for a code for its installed apps.",
+      "title": "Connecting to the SHIELD"
+    },
+    "failed": {
+      "message": "The installed apps of {name} could not be set up: {reason} Continue to use the TV with the built-in app list. You can pair the apps later with \"Pair the apps of a SHIELD\".",
+      "title": "Installed apps not available"
+    },
+    "offer": {
+      "label": "Use the installed apps of the SHIELD",
+      "note": "This NVIDIA SHIELD can list its installed apps and start them directly. It shows a second code on the TV for this.",
+      "title": "Installed apps of the SHIELD"
+    },
+    "reading": {
+      "message": "Reading the installed apps of {name}.",
+      "title": "Reading the apps"
+    },
+    "reason": {
+      "no_apps": "The SHIELD does not offer its apps.",
+      "refused": "The SHIELD refused the pairing.",
+      "too_many": "Too many wrong codes.",
+      "unreachable": "The SHIELD did not answer."
     }
   }
 }

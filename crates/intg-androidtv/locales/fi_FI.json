@@ -5,7 +5,8 @@
   },
   "attention": {
     "not_paired": "ei pariliitetty",
-    "pair_again": "muodosta pariliitos uudelleen: televisio hylkäsi pariliitoksen"
+    "pair_again": "muodosta pariliitos uudelleen: televisio hylkäsi pariliitoksen",
+    "shield_pair_again": "muodosta SHIELDin sovellusten pariliitos uudelleen: SHIELD ei enää tunne pariliitosta"
   },
   "entity": {
     "remote": "{name} kaukosäädin",
@@ -15,13 +16,15 @@
     "cancelled": "Pariliitos peruttiin televisiossa.",
     "client_name": "Remoten nimeä ei voi näyttää televisiossa. Aseta UC_CLIENT_NAME nimeksi, jossa on vain tavallisia latinalaisia kirjaimia.",
     "not_found": "Televisiota ei löytynyt. Varmista, että se on päällä ja samassa verkossa kuin Remote.",
+    "not_shield": "{name} ei ole NVIDIA SHIELD, joka tarjoaa asennetut sovelluksensa.",
     "other_tv": "Tähän osoitteeseen vastasi toinen televisio. Hae uudelleen.",
     "refused": "Televisio hylkäsi pariliitoksen.",
     "timeout": "Televisio ei vastannut. Varmista, että se on päällä eikä siinä ole auki vanhaa pariliitosikkunaa.",
     "unreachable": "Televisioon ei saatu yhteyttä. Varmista, että se on päällä ja samassa verkossa kuin Remote."
   },
   "menu": {
-    "pair_again": "Muodosta television pariliitos uudelleen"
+    "pair_again": "Muodosta television pariliitos uudelleen",
+    "pair_shield": "Muodosta SHIELDin sovellusten pariliitos"
   },
   "pair": {
     "code": {
@@ -58,6 +61,8 @@
     "long_press": "Pitkän painalluksen kesto millisekunteina",
     "long_press_range": "Pitkän painalluksen kesto on kokonaisluku väliltä 500–3000.",
     "preview": "Merkinnällä ”Esiversio” merkityt asetukset ovat uusia, ja ne voivat muuttua myöhemmässä versiossa.",
+    "shield_apps": "SHIELDin asennetut sovellukset (poista valinta poistaaksesi pariliitoksen)",
+    "store_fallback": "Avaa sovellus Play Kaupan kautta, kun SHIELDin sovelluspalvelu ei ole yhdistetty (Play Kauppa voi näyttää ensin sovelluksen sivun)",
     "title": "Television asetukset",
     "voice": "Googlen äänikomennot",
     "volume_step": "Äänenvoimakkuuden askel prosentteina (vain Google Castin äänenvoimakkuus)",
@@ -71,6 +76,39 @@
       "not_found": {
         "note": "Kytke televisio päälle ja varmista, että se on samassa verkossa kuin Remote. Vain televisiot, joissa on Android TV Remote Service, löytyvät. Valitse Seuraava hakeaksesi uudelleen."
       }
+    }
+  },
+  "shield": {
+    "code": {
+      "expired": "Koodi vanheni: {name} näyttää uuden.",
+      "label": "Koodi",
+      "note": "Syötä koodi, joka näkyy laitteessa {name}, sen asennettuja sovelluksia varten.",
+      "replaced": "Toinen laite pyysi koodia: {name} näyttää uuden.",
+      "title": "SHIELD-koodi",
+      "wrong": "Tämä ei ollut koodi: {name} näyttää uuden."
+    },
+    "connecting": {
+      "message": "Pyydetään laitteelta {name} koodia sen asennettuja sovelluksia varten.",
+      "title": "Yhdistetään SHIELDiin"
+    },
+    "failed": {
+      "message": "Laitteen {name} asennettuja sovelluksia ei voitu ottaa käyttöön: {reason} Jatka käyttääksesi televisiota sisäänrakennetulla sovellusluettelolla. Voit muodostaa sovellusten pariliitoksen myöhemmin toiminnolla ”Muodosta SHIELDin sovellusten pariliitos”.",
+      "title": "Asennetut sovellukset eivät ole käytettävissä"
+    },
+    "offer": {
+      "label": "Käytä SHIELDin asennettuja sovelluksia",
+      "note": "Tämä NVIDIA SHIELD voi luetella asennetut sovelluksensa ja käynnistää ne suoraan. Sitä varten se näyttää televisiossa toisen koodin.",
+      "title": "SHIELDin asennetut sovellukset"
+    },
+    "reading": {
+      "message": "Luetaan laitteen {name} asennettuja sovelluksia.",
+      "title": "Luetaan sovelluksia"
+    },
+    "reason": {
+      "no_apps": "SHIELD ei tarjoa sovelluksiaan.",
+      "refused": "SHIELD hylkäsi pariliitoksen.",
+      "too_many": "Liian monta väärää koodia.",
+      "unreachable": "SHIELD ei vastannut."
     }
   }
 }
