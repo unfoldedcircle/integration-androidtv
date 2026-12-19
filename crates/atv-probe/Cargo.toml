@@ -1,7 +1,7 @@
 [package]
 name = "atv-probe"
-version = "0.7.0"
-description = "Tests whether an Android TV works with the protocol and Google Cast clients of the driver"
+version = "0.8.0"
+description = "Tests whether an Android TV works with the protocol and Google Cast clients of the driver, and a SHIELD with its own remote service"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -14,8 +14,12 @@ clap = { workspace = true }
 crossterm = { workspace = true, features = ["events", "windows"] }
 google-cast = { workspace = true }
 mdns-sd = { workspace = true }
+# The banners of `shield apps --banners`: rustls without a crypto provider of its own; the probe
+# installs aws-lc-rs as the process's provider (ADR 0006).
+reqwest = { workspace = true, features = ["rustls-no-provider"] }
 # The crypto provider comes with the configuration of `androidtv-remote` (ADR 0006).
-rustls = { workspace = true, features = ["std"] }
+rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
+shield-remote = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros", "io-std", "io-util", "time", "fs", "net", "sync"] }
 tokio-rustls = { workspace = true }

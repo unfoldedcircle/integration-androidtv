@@ -91,42 +91,56 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 6. `atv-probe shield`
 
-- [ ] 6.1 The commands of design D13 with their options and help texts; the identity, client
+- [x] 6.1 The commands of design D13 with their options and help texts; the identity, client
   identifier and server fingerprint in private files next to the Android TV Remote identity;
   the warning on a changed fingerprint; tests of argument parsing and file handling
-- [ ] 6.2 README: a SHIELD section with working examples first, then what each command prints and
+- [x] 6.2 README: a SHIELD section with working examples first, then what each command prints and
   what to report; verify every example command against `--help`
-- [ ] 6.3 Version 0.8.0 in `crates/atv-probe/Cargo.toml` and its changelog section; verify
+- [x] 6.3 Version 0.8.0 in `crates/atv-probe/Cargo.toml` and its changelog section; verify
   `cargo build -p atv-probe` and `atv-probe --version`
+- [x] 6.4 `shield apps --banners <dir>` (design D13): the banners downloaded right after the list,
+  safe file names, the extension from the type, the time, size and redirect limits, a summary of
+  saved, skipped and failed; tests of the option, the names and extensions, and end to end with a
+  test HTTP server (saved files, a 404, an oversized body); verify the README example against
+  `--help`
 
 ## 7. Records
 
-- [ ] 7.1 `CHANGELOG.md`: the new crate and `atv-probe shield` under `## Unreleased` (the crate:
-  done; `atv-probe shield` follows with group 6)
-- [ ] 7.2 `THIRD-PARTY-LICENSES.md`: regenerate with `cargo about`; verify it is unchanged, since
-  no dependency is new (unchanged with the crate; checked again with group 6)
-- [ ] 7.3 `docs/specs/rust-migration/PLAN.md`: progress of `shield-protocol`; verify
-  `npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict` (the crate part: done;
-  updated again with group 6)
+- [x] 7.1 `CHANGELOG.md`: the new crate and `atv-probe shield` under `## Unreleased`
+- [x] 7.2 `THIRD-PARTY-LICENSES.md`: regenerate with `cargo about`; verify it is unchanged, since
+  no dependency is new
+- [x] 7.3 `docs/specs/rust-migration/PLAN.md`: progress of `shield-protocol`; verify
+  `npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict`
 
 ## 8. Device checks (maintainers, `atv-probe shield`)
 
 Each on a SHIELD TV (2015, 2017 or 2019 model; name the model and firmware), unless stated.
 
-- [ ] 8.1 `discover` and `info`: the SHIELD is found, host information and the offered services
+- [x] 8.1 `discover` and `info`: the SHIELD is found, host information and the offered services
   are printed; note whether the media service (bit 32) is offered
-- [ ] 8.2 `pair`: the code shows on the TV, the pairing succeeds; a wrong code is reported and a
+  *(2026-12-19: passed, the maintainers' report. All checks of group 8 on a SHIELD TV 2019
+  (P3430), Android 11, SHIELD software 9.2.2 (33.2.0.382). Services 81623: host information,
+  framing, code expiry, round trip and apps, plus bits 0x11817 the crate does not name; media (32)
+  not offered. TLS 1.3 with AES-256-GCM; host information with ABIs armeabi-v7a and armeabi.)*
+- [x] 8.2 `pair`: the code shows on the TV, the pairing succeeds; a wrong code is reported and a
   new code works on the same run; after a SHIELD reboot `info` reports a full access level
-- [ ] 8.3 `apps`: the list is complete compared with the SHIELD's apps screen, duplicates are
+  *(2026-12-19: passed, the maintainers' report.)*
+- [x] 8.3 `apps`: the list is complete compared with the SHIELD's apps screen, duplicates are
   removed, names are in the SHIELD's language; the list was announced
-- [ ] 8.4 `watch` while an app is installed, updated and removed on the SHIELD: each is reported;
+  *(2026-12-19: passed, the maintainers' report; also `--banners`.)*
+- [x] 8.4 `watch` while an app is installed, updated and removed on the SHIELD: each is reported;
   the round-trip times are printed and the connection stays for 10 minutes
-- [ ] 8.5 `launch`: YouTube, Netflix and an app that is not installed; Kodi if installed; once with
+  *(2026-12-19: passed, the maintainers' report; an update is reported as removed, then installed,
+  as design D6 expects.)*
+- [x] 8.5 `launch`: YouTube, Netflix and an app that is not installed; Kodi if installed; once with
   the SHIELD asleep. Note each result, and whether the app started from sleep
+  *(2026-12-19: passed, the maintainers' report.)*
 - [ ] 8.6 Two clients: pair `atv-probe` from two computers; both stay paired
-- [ ] 8.7 The Android TV Remote session (`atv-probe connect`) and `shield watch` run at the same
+- [x] 8.7 The Android TV Remote session (`atv-probe connect`) and `shield watch` run at the same
   time without affecting each other
-- [ ] 8.8 `unpair`, then `info`: access level none
+  *(2026-12-19: passed, the maintainers' report.)*
+- [x] 8.8 `unpair`, then `info`: access level none
+  *(2026-12-19: passed, the maintainers' report.)*
 
 ## Workflow follow-up
 
