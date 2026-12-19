@@ -2,15 +2,19 @@
 //!
 //! The tool is meant for devices the maintainers do not have. It prints a report that can be
 //! pasted into an issue: it contains no keys and no pairing code, and shortens the MAC address.
+//! `atv-probe shield` checks the NVIDIA SHIELD's own remote service with the client
+//! `shield-remote`.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
 mod app;
+mod banners;
 mod cast;
 mod commands;
 mod files;
 mod keys;
+mod shield;
 mod text;
 mod voice;
 mod volume;
@@ -24,7 +28,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 /// Tests an Android TV with the Android TV Remote v2 protocol client.
 ///
 /// Typical order: `discover`, `tls <host>`, `pair <host>`, `connect <host>`, `key <host> HOME`.
-/// `cast <host>` tests the Google Cast receiver of the device and needs no pairing.
+/// `cast <host>` tests the Google Cast receiver of the device and needs no pairing. `shield …`
+/// checks the NVIDIA SHIELD's own remote service.
 #[derive(Debug, Parser)]
 #[command(version, about)]
 struct Cli {
@@ -249,6 +254,12 @@ enum Command {
         #[arg(long)]
         mute: Option<Switch>,
     },
+    /// Check the NVIDIA SHIELD's own remote service (port 8987): discover, info, pair, apps,
+    /// launch, watch, unpair. It has a pairing and an identity of its own.
+    Shield {
+        #[command(subcommand)]
+        command: shield::Command,
+    },
 }
 
 /// On or off.
@@ -413,6 +424,9 @@ enum Error {
     Input(String),
     #[error("{0} (kind {kind:?})", kind = .0.kind())]
     Cast(#[from] google_cast::Error),
+    /// A failed `shield` command, in one line with the kind of the error.
+    #[error("{0}")]
+    Shield(String),
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -535,6 +549,7 @@ async fn main() -> ExitCode {
             };
             cast::cast(&host, &plan).await
         }
+        Command::Shield { command } => shield::run(command).await,
     };
 
     match result {
@@ -547,7 +562,10 @@ async fn main() -> ExitCode {
                 eprintln!("  caused by: {cause}");
                 source = cause.source();
             }
-            eprintln!("  detail: {error:?}");
+            // A `shield` error is one line that says it all.
+            if !matches!(error, Error::Shield(_)) {
+                eprintln!("  detail: {error:?}");
+            }
             ExitCode::FAILURE
         }
     }
@@ -565,6 +583,155 @@ mod tests {
     fn every_command_is_defined_consistently() {
         use clap::CommandFactory;
         Cli::command().debug_assert();
+    }
+
+    fn shield(args: &[&str]) -> Result<shield::Command, clap::Error> {
+        let mut all = vec!["atv-probe", "shield"];
+        all.extend_from_slice(args);
+        Cli::try_parse_from(all).map(|cli| match cli.command {
+            Command::Shield { command } => command,
+            other => panic!("not a shield command: {other:?}"),
+        })
+    }
+
+    #[test]
+    fn every_shield_command_parses_with_its_defaults() {
+        use shield::Command as Shield;
+        let here = PathBuf::from(".");
+        assert!(matches!(
+            shield(&["discover"]),
+            Ok(Shield::Discover { seconds: 5 })
+        ));
+        let Ok(Shield::Info { host, files }) = shield(&["info", "192.0.2.1"]) else {
+            panic!("info");
+        };
+        assert_eq!((host.as_str(), &files.dir), ("192.0.2.1", &here));
+        let Ok(Shield::Pair { host, name, files }) = shield(&["pair", "192.0.2.1"]) else {
+            panic!("pair");
+        };
+        assert_eq!(
+            (host.as_str(), name.as_str(), &files.dir),
+            ("192.0.2.1", "atv-probe", &here)
+        );
+        assert!(matches!(
+            shield(&["apps", "192.0.2.1"]),
+            Ok(Shield::Apps { .. })
+        ));
+        let Ok(Shield::Launch { host, package, .. }) =
+            shield(&["launch", "192.0.2.1", "com.netflix.ninja"])
+        else {
+            panic!("launch");
+        };
+        assert_eq!(
+            (host.as_str(), package.as_str()),
+            ("192.0.2.1", "com.netflix.ninja")
+        );
+        assert!(matches!(
+            shield(&["watch", "192.0.2.1"]),
+            Ok(Shield::Watch { seconds: 60, .. })
+        ));
+        assert!(matches!(
+            shield(&["unpair", "192.0.2.1"]),
+            Ok(Shield::Unpair { .. })
+        ));
+    }
+
+    #[test]
+    fn every_shield_option_parses() {
+        use shield::Command as Shield;
+        assert!(matches!(
+            shield(&["discover", "--seconds", "12"]),
+            Ok(Shield::Discover { seconds: 12 })
+        ));
+        let Ok(Shield::Pair { name, files, .. }) =
+            shield(&["pair", "192.0.2.1", "--name", "Living room", "--dir", "ids"])
+        else {
+            panic!("pair");
+        };
+        assert_eq!(
+            (name.as_str(), files.dir),
+            ("Living room", PathBuf::from("ids"))
+        );
+        for command in ["info", "apps", "watch", "unpair"] {
+            let Ok(parsed) = shield(&[command, "192.0.2.1", "--dir", "ids"]) else {
+                panic!("{command}");
+            };
+            let files = match parsed {
+                Shield::Info { files, .. }
+                | Shield::Apps { files, .. }
+                | Shield::Watch { files, .. }
+                | Shield::Unpair { files, .. } => files,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(files.dir, PathBuf::from("ids"), "{command}");
+        }
+        let Ok(Shield::Launch { files, .. }) =
+            shield(&["launch", "192.0.2.1", "org.example", "--dir", "ids"])
+        else {
+            panic!("launch");
+        };
+        assert_eq!(files.dir, PathBuf::from("ids"));
+        // `-v` is global.
+        assert!(
+            Cli::try_parse_from(["atv-probe", "shield", "info", "192.0.2.1", "-v"])
+                .is_ok_and(|cli| cli.verbose)
+        );
+    }
+
+    #[test]
+    fn shield_apps_banners_takes_a_directory() {
+        use shield::Command as Shield;
+        let Ok(Shield::Apps { banners, .. }) = shield(&["apps", "192.0.2.1"]) else {
+            panic!("apps");
+        };
+        assert_eq!(banners, None);
+        let Ok(Shield::Apps { banners, .. }) =
+            shield(&["apps", "192.0.2.1", "--banners", "banners"])
+        else {
+            panic!("apps --banners");
+        };
+        assert_eq!(banners, Some(PathBuf::from("banners")));
+        let refused = shield(&["apps", "192.0.2.1", "--banners"]).expect_err("no directory");
+        assert_eq!(refused.kind(), clap::error::ErrorKind::InvalidValue);
+    }
+
+    #[test]
+    fn shield_watch_lasts_1_s_to_a_day() {
+        use shield::Command as Shield;
+        for (ok, seconds) in [("1", 1), ("600", 600), ("86400", 86_400)] {
+            assert!(
+                matches!(
+                    shield(&["watch", "192.0.2.1", "--seconds", ok]),
+                    Ok(Shield::Watch { seconds: s, .. }) if s == seconds
+                ),
+                "{ok}"
+            );
+        }
+        for bad in ["0", "86401", "-1", "1.5"] {
+            assert!(
+                shield(&["watch", "192.0.2.1", "--seconds", bad]).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn shield_commands_need_their_arguments() {
+        for args in [
+            &["info"][..],
+            &["pair"],
+            &["apps"],
+            &["launch", "192.0.2.1"],
+            &["watch"],
+            &["unpair"],
+        ] {
+            let refused = shield(args).expect_err("refused");
+            assert_eq!(
+                refused.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "{args:?}"
+            );
+        }
     }
 
     #[test]

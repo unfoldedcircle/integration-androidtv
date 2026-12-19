@@ -8,6 +8,8 @@ config.json
 *.wav
 # Identities are secrets and never committed. The exception is test data.
 *.pem
+# The client identifier and the SHIELD's fingerprint that `atv-probe shield pair` stores.
+atv-probe-shield-*.txt
 !/crates/androidtv-remote/tests/data/*.pem
 # The invented configuration directories of the Python driver that the import is tested with.
 !/crates/intg-androidtv/tests/fixtures/python/*/config.json
