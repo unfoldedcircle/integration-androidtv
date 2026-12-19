@@ -4,8 +4,9 @@
 //! keeps the configured TVs ([`store`]), runs a task per TV that connects to it while a Remote
 //! uses it ([`device`]), offers a media-player entity per TV ([`entities`]) with the device
 //! profiles ([`profiles`]) and the app tables ([`apps`]), looks app names and icons up on the
-//! internet for TVs with that option ([`metadata`](mod@metadata)), and sets TVs up on the SDK's standard setup
-//! flow ([`setup`]).
+//! internet for TVs with that option ([`metadata`](mod@metadata)), keeps the installed apps of a
+//! SHIELD paired for them ([`shield`]), and sets TVs up on the SDK's standard setup flow
+//! ([`setup`]).
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -17,6 +18,7 @@ pub mod entities;
 pub mod metadata;
 pub mod profiles;
 pub mod setup;
+pub mod shield;
 pub mod store;
 pub mod version;
 

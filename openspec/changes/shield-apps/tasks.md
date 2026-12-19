@@ -31,18 +31,18 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 2. The list (`src/shield/list.rs`, pure)
 
-- [ ] 2.1 `ShieldApps` from the crate's `AppList`: `enabled` and `tv_app`, names trimmed and cut
+- [x] 2.1 `ShieldApps` from the crate's `AppList`: `enabled` and `tv_app`, names trimmed and cut
   at 100 characters, an empty name as the package, the order by lower-case name then package, the
   suffix for equal names (design D3); unit tests for each rule and for 1000 apps
-- [ ] 2.2 Lookups: by name ignoring case, by package, the name of a package, and the fallback of
+- [x] 2.2 Lookups: by name ignoring case, by package, the name of a package, and the fallback of
   design D5: the link from `apps.json` without `market://` and `https://play.google.com/`, else the
   package for the Play Store while `store_fallback` is on, else none; unit tests with the shipped
   `apps.json`: Netflix → `netflix://`, YouTube → `https://www.youtube.com`, Kodi and an unknown app
   → the package with the option on and none with it off
-- [ ] 2.3 `Pending`: reports applied 2 s after the last and at most 10 s after the first, removed
+- [x] 2.3 `Pending`: reports applied 2 s after the last and at most 10 s after the first, removed
   then added within that time kept in place as an update, time passed in (design D4); unit tests
   for each, including a removal that stays a removal
-- [ ] 2.4 Extend `tests/machine_has_no_io.rs` to `src/shield/list.rs`
+- [x] 2.4 Extend `tests/machine_has_no_io.rs` to `src/shield/list.rs`
 
 ## 3. The simulated SHIELD (`crates/fake-tv`)
 
