@@ -227,8 +227,16 @@ async fn a_silent_shield_makes_the_connection_lost() {
     let reason = client.closed().await;
     assert!(matches!(reason, Error::Idle(_)), "{reason:?}");
     assert_eq!(reason.kind(), ErrorKind::Lost);
-    // The round-trip messages went out meanwhile.
-    assert!(shield.record().round_trips >= 3);
+    // The round-trip messages went out meanwhile. The paused clock can reach the idle limit
+    // before the simulated SHIELD read the last one from its socket: it reads it before the end
+    // of the connection, on the running clock.
+    tokio::time::resume();
+    within(async {
+        while shield.record().round_trips < 3 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
