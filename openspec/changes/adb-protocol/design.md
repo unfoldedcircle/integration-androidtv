@@ -418,4 +418,21 @@ Nothing is migrated; the driver does not change. Verification:
 
 ## Deviations found while implementing
 
-None yet.
+Recorded with the crate (phase 1); none changes behaviour a user or a TV observes, so the spec
+delta stays as it is.
+
+- **The checksum before the TV's version is known (D2, task 1.2).** The TV's version arrives with
+  its `CNXN`, after the client's `CNXN` and after an `AUTH` exchange. AOSP's daemon starts every
+  connection at version `0x01000000`: a TV of that version verifies the checksum of the client's
+  `CNXN` and `AUTH`, a later TV ignores it. Until the TV's `CNXN` the client therefore sends a
+  checksum, and the decoder verifies a received checksum that is not 0 (a later TV sends 0, an
+  old one the sum). After it, the rule of D2 applies. The body of a skipped unknown command is not
+  verified.
+- **The system description has three parts (D2, task 1.3).** The body is
+  `<system type>:<serial>:<properties>`, as AOSP's `protocol.txt` describes; `device::` is the
+  form with an empty serial. The crate keeps the system type and the serial. Older systems
+  (Fire OS 5) end the properties with `;` and the body with a zero byte; both are accepted. A
+  property without `=` is kept as an unknown key with an empty value; empty features are dropped.
+- **A body longer than the connection allows is refused when the message is encoded (D2, D10).**
+  The rule that the client never sends more than the TV announced is checked in one place, as
+  "refused locally"; nothing is sent.

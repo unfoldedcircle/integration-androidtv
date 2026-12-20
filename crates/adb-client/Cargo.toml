@@ -1,0 +1,22 @@
+[package]
+name = "adb-client"
+version = "0.1.0"
+description = "Client of a TV's ADB service over TCP: authorisation, commands and their streams, without an ADB server"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "adb_client"
+
+[dependencies]
+bytes = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest = { workspace = true }

@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "adb-client"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "proptest",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

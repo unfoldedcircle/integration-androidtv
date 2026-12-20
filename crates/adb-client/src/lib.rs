@@ -1,0 +1,65 @@
+//! Client of a TV's ADB service over TCP (ADR 0011, change `adb-protocol`).
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+//!
+//! The Android Debug Bridge (ADB) of a TV runs commands on the TV as its shell user. The driver
+//! uses it in addition to the Android TV Remote protocol, never instead of it, for what that
+//! protocol lacks: the foreground app, installed apps, media information and inputs (ADR 0011).
+//! It is an optional mode: the user turns on debugging at the TV.
+//!
+//! # Scope
+//!
+//! The crate is the wire only (ADR 0005):
+//! - It talks to the TV directly, classic ADB on port [`PORT`]: no `adb` program, no ADB server,
+//!   no C library.
+//! - It never reconnects, retries or backs off; the owner of the TV's connections decides
+//!   (ADR 0003). A connection ends with an [`Error`] whose [`Error::kind`] tells the owner what
+//!   to do.
+//! - It does not depend on the SDK or on the other protocol crates, and does not interpret the
+//!   output of commands.
+//! - ADB over TLS with pairing, USB, the sync service, port forwarding and app installation are
+//!   left out (design D14).
+//!
+//! The crate is written from the protocol description of the Android Open Source Project
+//! (`packages/modules/adb`, Apache-2.0); no code of it or of another ADB client is copied.
+//!
+//! # Core
+//!
+//! The protocol decisions live in [`core`], without I/O and without a clock (design D1): the
+//! [`messages`](core::message) and the TV's [system description](core::description).
+//!
+//! # Bounds
+//!
+//! The bounds of design "Bounds" of the change `adb-protocol`. Those that belong to parts not
+//! built yet are listed so the crate states all of them in one place.
+//!
+//! | Bound | Value | When exceeded |
+//! |---|---|---|
+//! | TCP connect; the TV's first answer; the answer to a signature | 10 s each | connection failed |
+//! | The dialog on the TV | the caller's wait | not confirmed |
+//! | Largest body announced | 256 KiB ([`core::message::MAX_BODY`]) | protocol error |
+//! | Largest body the TV may announce at least | 4096 ([`core::message::MIN_PEER_BODY`]) | protocol error |
+//! | Open streams | 8 | busy |
+//! | Opening a stream | 10 s | no answer; the stream is closed |
+//! | A short command's time | the caller's, 10 s by default | no answer; the stream is closed |
+//! | A short command's output and error text | the caller's, 256 KiB by default, at most 4 MiB | cut; the stream is closed |
+//! | Data queued for one stream | 1 MiB | the write is refused as busy |
+//! | A file | 1 MiB | refused locally |
+//! | Requests queued in the Tokio layer | 16 | busy |
+//! | Silence before a round trip | 10 s | a round trip is sent |
+//! | Silence | 25 s | lost |
+//! | A write the TV does not take | 10 s | lost |
+//!
+//! Nothing secret is logged at any level: no private key, signature, token, input or output of a
+//! command, or file content (design D11).
+
+pub mod core;
+mod error;
+
+pub use core::description::SystemDescription;
+pub use core::message::{Command, Decoder, Message};
+pub use error::{Error, ErrorKind, ProtocolError};
+
+/// The TCP port of classic ADB on a TV.
+pub const PORT: u16 = 5555;

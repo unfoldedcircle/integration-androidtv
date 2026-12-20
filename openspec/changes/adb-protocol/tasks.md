@@ -11,18 +11,18 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 1. Crate and messages
 
-- [ ] 1.1 Add `crates/adb-client` to the workspace (`adb-client = { path = … }`, `rsa` and `sha1`
+- [x] 1.1 Add `crates/adb-client` to the workspace (`adb-client = { path = … }`, `rsa` and `sha1`
   in `[workspace.dependencies]` without default features), with workspace lints, MPL-2.0 headers
   and a crate doc that states its scope and its bounds table (design D1, Bounds, ADR 0011);
   verify `cargo build -p adb-client` and `cargo deny --locked check licenses sources bans`
-- [ ] 1.2 The message header and commands: encode, and a decoder that does not depend on how
+- [x] 1.2 The message header and commands: encode, and a decoder that does not depend on how
   reads are cut, with the `magic` check, the length limit, the checksum for version `0x01000000`
   and the skip of an unknown command (design D2); unit tests for each command with its exact
   bytes, each check, both protocol versions
-- [ ] 1.3 The system description: the client's, and parsing the TV's properties and features
+- [x] 1.3 The system description: the client's, and parsing the TV's properties and features
   (design D2); unit tests with descriptions of Android 9, 11 and Fire OS, an empty one, unknown
   keys
-- [ ] 1.4 A property test: any sequence of messages, split at any points, decodes to the same
+- [x] 1.4 A property test: any sequence of messages, split at any points, decodes to the same
   sequence; verify with `proptest` in `cargo test`
 
 ## 2. The key

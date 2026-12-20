@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/adb-client",
     "crates/androidtv-remote",
     "crates/atv-probe",
     "crates/fake-tv",
@@ -19,6 +20,7 @@ publish = false
 # Every version shared by the crates is named once. Crates with default features are taken
 # without them; each member asks for the features it needs.
 [workspace.dependencies]
+adb-client = { version = "0.1.0", path = "crates/adb-client" }
 androidtv-remote = { version = "0.1.0", path = "crates/androidtv-remote" }
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
@@ -36,10 +38,15 @@ rcgen = { version = "0.14.12", default-features = false }
 # The HTTP client of the SDK's artwork, also for the Google Play page (design D10 of the change
 # app-metadata): rustls without a crypto provider of its own (ADR 0006).
 reqwest = { version = "0.13", default-features = false }
+# The signature of ADB's authorisation, RSA PKCS#1 v1.5 with the SHA-1 prefix, which aws-lc-rs does
+# not create (ADR 0011, ADR 0006 item 5). Used for nothing else.
+rsa = { version = "0.10.0", default-features = false }
 rustls = { version = "0.23.49", default-features = false }
 rustls-pki-types = "1.16.0"
 serde = { version = "1.0.230", default-features = false }
 serde_json = "1"
+# Only the SHA-1 identifier of the ADB signature; nothing is hashed with it (ADR 0011).
+sha1 = { version = "0.11.0", default-features = false }
 sha2 = "0.11.3"
 shield-remote = { version = "0.1.0", path = "crates/shield-remote" }
 thiserror = "2.0.21"
