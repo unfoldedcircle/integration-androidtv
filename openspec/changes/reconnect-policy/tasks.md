@@ -47,7 +47,7 @@ Needs phases 1 and 2.
 
 ## 6. Verification
 
-- [ ] 6.1 Run `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` three times, `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace`, `tools/check-headers.sh`, `cargo deny --locked check licenses sources bans`, `python3 tools/parent-version.py`, `python3 tools/openspec-version.py`, the licence list check of 1.3 and `npx --yes @fission-ai/openspec@2.4.1 validate --all --strict --no-interactive`. Verify all pass and report any failure verbatim.
+- [x] 6.1 Run `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` three times, `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace`, `tools/check-headers.sh`, `cargo deny --locked check licenses sources bans`, `python3 tools/parent-version.py`, `python3 tools/openspec-version.py`, the licence list check of 1.3 and `npx --yes @fission-ai/openspec@2.4.1 validate --all --strict --no-interactive`. Verify all pass and report any failure verbatim.
 
 ## 7. Device checks
 
