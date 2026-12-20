@@ -5,9 +5,9 @@
 | **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-16                                                                          |
-| **Amended**    | 2026-12-19: the SDK's test client is named `TestRemote` (change `sdk-update-2`)      |
+| **Amended**    | 2026-12-19: the SDK's test client is named `TestRemote` (change `sdk-update-2`); 2026-12-20: item 4 and its cost, the machine applies the SDK's retry policy with the TV's initial delay, maximum delay and growth factor instead of the library's default (change `reconnect-policy`) |
 | **Deciders**   | integration-androidtv maintainers                                                   |
-| **Related**    | ADR 0002; [migration plan](../specs/rust-migration/PLAN.md) Q3, Q3c, Q3d, spike S2; baseline `connection-lifecycle`, disposition D-CL-16; SDK ADR 0010 and its `connection-supervisor` and `device-lifecycle` specs (`b4295f0`); `ucr-ws-client` (`5d44b6b`) |
+| **Related**    | ADR 0002; [migration plan](../specs/rust-migration/PLAN.md) Q3, Q3c, Q3d, spike S2; baseline `connection-lifecycle`, disposition D-CL-16; SDK ADR 0010 and its `connection-supervisor` and `device-lifecycle` specs (`b4295f0`); SDK change `retry-policy-settings`; `ucr-ws-client` (`5d44b6b`) |
 
 ## Context
 
@@ -60,13 +60,19 @@ The SDK offers two levels:
    - `wanted` and `woken` are events; `set_connection` is an effect.
    - The machine reports every phase, `Connecting` included (SDK ADR 0010), so Remotes see what
      they see with any other SDK driver.
-   - It implements the retry model of the `Supervisor`, which the baseline requires in its own
-     words:
-     - at once first, then the delays from the initial one, doubled up to the maximum, with
-       jitter;
+   - It follows the retry model of the `Supervisor`, which the baseline requires in its own
+     words, with the SDK's `RetryPolicy`:
+     - at once first, then the delays from the initial one, multiplied by the growth factor up
+       to the maximum, with the SDK's jitter;
      - at once after a wake, and after a connection that was stable;
-     - at least 50 ms between attempts;
+     - at least 50 ms between attempts, the SDK's floor;
      - no attempt after a rejected identity until a Remote starts to use the TV again.
+   - The initial delay, the maximum delay and the growth factor are the TV's options, 500 ms, 5 s
+     and 2 by default (the maintainers' decision of 2026-12-20). The machine builds the policy
+     from them instead of using the library's default, and builds it anew when they change; the
+     jitter and the time after which a connection counts as stable stay the SDK's. A driver that
+     makes its connections itself chooses its retry parameters; the SDK provides the formula and
+     the floor.
 5. **The protocol clients never reconnect.** The session of the remote service and the Google
    Cast client do the protocol work of one connection: handshake, answers to pings, idle timeout,
    framing limits. They report that the connection ended and why, and nothing else.
@@ -112,9 +118,10 @@ The SDK offers two levels:
 
 **Negative / costs**
 
-- The driver re-implements the retry model of the `Supervisor`, about 100 lines with tests, and
-  must follow it if the SDK changes it. If several drivers need this, the SDK could expose its
-  policy as a pure type; that would be an issue for the SDK, not a reason to wait.
+- The driver applies the retry model of the `Supervisor` itself: when to use a delay, from when
+  it counts, when the delays start over. The formula and the numbers come from the SDK's
+  `RetryPolicy`, a pure type, with the TV's values; a change of the SDK's formula is reviewed
+  against the spec `connection-lifecycle`.
 - More types than an async loop: events, effects, generations. Simple cases read longer.
 - Spike S2 asks to see this on a real Remote, together with the use of `avahi-browse` in the
   sandbox of a custom integration. That is verified in M3. A gap found there is an SDK issue or a
