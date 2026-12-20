@@ -36,8 +36,11 @@
 //! [`shield::SimulatedShield`] is a SHIELD's own remote service (crate `shield-remote`): it reads
 //! each received TLS record as one message as the SHIELD does, pairs and issues identities,
 //! answers host information, the app list and launches with a result chosen per package, and
-//! pushes app reports, an update also as a removal followed by an addition.
+//! pushes app reports, an update also as a removal followed by an addition. With
+//! [`ShieldConfig::banners`] it serves the banners of its apps from a [`banners`] server on a port
+//! of its own for each list and report, which stops 20 seconds after its last request.
 
+pub mod banners;
 mod cast;
 mod certificate;
 mod scripted;

@@ -8,7 +8,8 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use fake_tv::shield::{Closed, LaunchAnswer, ShieldConfig, SimulatedShield, app};
+use fake_tv::banners::Banner;
+use fake_tv::shield::{Closed, LaunchAnswer, OTHER_HOST, ShieldConfig, SimulatedShield, app};
 use prost::Message;
 use shield_remote::LaunchResult;
 use shield_remote::core::framing::{Decoder, Frame, announcement};
@@ -446,5 +447,97 @@ async fn the_apps_can_change_and_an_update_is_reported_as_removed_then_added() {
             shield_remote::Event::AppRemoved("com.plexapp.android".to_owned()),
             shield_remote::Event::AppAdded(shield_remote::App::from(plex)),
         ]
+    );
+    assert!(shield.record().banner_ports.is_empty(), "no banners served");
+}
+
+/// An HTTP GET of `url` (`http://127.0.0.1:<port>/<path>`): the status line and the body.
+async fn get(url: &str) -> (String, Vec<u8>) {
+    let rest = url.strip_prefix("http://").expect("an HTTP address");
+    let (authority, path) = rest.split_once('/').expect("a path");
+    let mut tcp = TcpStream::connect(authority)
+        .await
+        .expect("the banner server");
+    let request = format!("GET /{path} HTTP/1.1\r\nHost: {authority}\r\n\r\n");
+    tcp.write_all(request.as_bytes()).await.expect("sent");
+    let mut response = Vec::new();
+    tcp.read_to_end(&mut response).await.expect("read");
+    let end = response
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("a head");
+    let head = String::from_utf8_lossy(&response[..end]).into_owned();
+    let status = head.lines().next().unwrap_or_default().to_owned();
+    (status, response[end + 4..].to_vec())
+}
+
+/// Task 7.2 of the change shield-apps: each list names the banners on a server of its own, which
+/// serves the banner each app has: an image, one over 5 MiB, none, or one at another host.
+#[tokio::test]
+async fn each_list_and_report_names_its_banners_on_a_port_of_its_own() {
+    let shield = SimulatedShield::start(ShieldConfig {
+        banners: true,
+        ..ShieldConfig::default()
+    })
+    .await;
+    let client = authorised(&shield, "0123456789abcdef").await;
+    let mut events = client.events();
+    shield.set_banner("com.netflix.ninja", Banner::Image(7));
+    shield.set_banner("org.xbmc.kodi", Banner::TooLarge);
+    shield.set_banner("com.google.android.youtube.tv", Banner::Missing);
+    let first = client.apps().await.expect("the list");
+    let second = client.apps().await.expect("the list");
+    let ports = shield.record().banner_ports;
+    assert_eq!(ports.len(), 2);
+    assert_ne!(ports[0], ports[1], "a port per list");
+    let url = |list: &shield_remote::AppList, package: &str| {
+        let app = list.apps.iter().find(|app| app.package == package);
+        app.expect("listed").banner_url.clone()
+    };
+    assert_eq!(
+        url(&second, "com.netflix.ninja"),
+        format!("http://127.0.0.1:{}/com.netflix.ninja", ports[1])
+    );
+    let (status, body) = get(&url(&second, "com.netflix.ninja")).await;
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    assert_eq!(Some(body), Banner::Image(7).body());
+    // The server of the first list still runs.
+    let (status, body) = get(&url(&first, "org.xbmc.kodi")).await;
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    assert!(body.len() > 5 * 1024 * 1024, "{}", body.len());
+    let (status, _) = get(&url(&first, "com.google.android.youtube.tv")).await;
+    assert!(status.starts_with("HTTP/1.1 404"), "{status}");
+    assert_eq!(
+        shield.record().banner_requests,
+        [
+            "com.netflix.ninja",
+            "org.xbmc.kodi",
+            "com.google.android.youtube.tv"
+        ]
+    );
+
+    shield.set_banner("com.netflix.ninja", Banner::OtherHost);
+    let third = client.apps().await.expect("the list");
+    let port = shield.record().banner_ports[2];
+    assert_eq!(
+        url(&third, "com.netflix.ninja"),
+        format!("http://{OTHER_HOST}:{port}/com.netflix.ninja")
+    );
+
+    // A report names the banner on a server of its own as well.
+    shield.report_app_updated(app("org.xbmc.kodi", "Kodi"));
+    let reported = loop {
+        let event = tokio::time::timeout(TIMEOUT, events.recv())
+            .await
+            .expect("in time")
+            .expect("an event");
+        if let shield_remote::Event::AppUpdated(app) = event {
+            break app;
+        }
+    };
+    let port = shield.record().banner_ports[3];
+    assert_eq!(
+        reported.banner_url,
+        format!("http://127.0.0.1:{port}/org.xbmc.kodi")
     );
 }

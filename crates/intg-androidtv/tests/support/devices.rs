@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -1120,12 +1121,26 @@ impl Driver {
     /// A driver on a free local port. Its heartbeat is long, so that a test may let time pass
     /// without the SDK's test client answering pings.
     pub async fn start() -> Self {
+        // Artwork in memory and nothing kept: no test writes a cache into the working directory.
+        Self::with_artwork(ArtworkConfig::new().cache_size_mb(0).kept_size_mb(0)).await
+    }
+
+    /// A driver that keeps images, the banners of SHIELD apps, in `dir`, as the driver does (16
+    /// MB), with its cache in memory.
+    pub async fn keeping(dir: &Path) -> Self {
+        let config = ArtworkConfig::new()
+            .cache_size_mb(0)
+            .cache_dir(dir)
+            .kept_size_mb(16);
+        Self::with_artwork(config).await
+    }
+
+    async fn with_artwork(artwork: ArtworkConfig) -> Self {
         let integration = Integration::builder(metadata().expect("metadata"))
             .listen(([127, 0, 0, 1], 0))
             .mdns(false)
             .heartbeat(Duration::from_secs(3600), Duration::from_secs(7200))
-            // Artwork in memory: no test writes a cache into the working directory.
-            .artwork(ArtworkConfig::new().cache_size_mb(0))
+            .artwork(artwork)
             .bind()
             .await
             .expect("bind");

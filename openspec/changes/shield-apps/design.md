@@ -256,9 +256,9 @@ phase 7). Everything else of this change does not wait for it.
   Android TV image. `artwork_source` gives the source of the kept key in the TV's scope, `.or(next)`
   with the rest of the chain, as #193 provides it. A key that is not kept falls through to the next
   picture.
-- **Until #193 is in the pinned SDK**, a SHIELD app shows the existing picture chain of
-  `app-metadata` D8: the media image, then the store icon (with the option), then the Android TV
-  image; no banner is downloaded.
+- **Until #193 was in the pinned SDK** (phases 1 to 6), a SHIELD app showed the existing picture
+  chain of `app-metadata` D8: the media image, then the store icon (with the option), then the
+  Android TV image; no banner was downloaded.
 - **Without an option and without the internet:** the banner is the SHIELD's.
 
 ### D7 The SHIELD pairing in the setup
@@ -421,9 +421,26 @@ address (it carries the SHIELD's port only, but is not needed).
 - **Images a driver cannot download again.** The SDK's cache can hold bytes under a stable key
   but evicts any image no entity shows, cannot replace a key, and cannot remove one key (analysis
   B). Resolved by the maintainers: unfoldedcircle/integration-rust-sdk#193 (`keep(source)`,
-  `remove(key)`), filed 2026-12-19. The banner part of this change (D6, tasks phase 7) waits for
-  it and for a pin that contains it; until then a SHIELD app shows the `app-metadata` picture
-  chain. Nothing else waits for it.
+  `remove(key)`), filed 2026-12-19. **Adopted:** the SDK at `c2158c2` (change `sdk-update-2`) has
+  `ArtworkStore::keep`, `remove`, `cached` and `clear` of a scope, and
+  `ArtworkConfig::kept_size_mb` (10 MB by default, 0 keeps none) for the kept images in
+  `<cache dir>/kept`. Phase 7 keeps the banners with it (D6), with the limit at 16 MB.
+- **A source that only names a kept image** (found in phase 7). An `ArtworkSource` names an
+  image by the key of a URL or of bytes; there is no source of a key alone, which would load only
+  what is kept under it. The driver gives the banner's place in the picture chain an empty source
+  of bytes with the package as its key: the SDK looks for the kept image of the key first and,
+  without one, the empty bytes fail and the next picture is shown. Raised as an open point for the
+  SDK in the implementing pull request.
+- **A download that stays at its host** (found in phase 7). `ArtworkStore::fetch` follows up to 5
+  redirects to any host; the driver checks the banner address before the download, not where a
+  redirect leads. A SHIELD's banner server does not redirect; a device that answers at the
+  SHIELD's address and redirects a download elsewhere is bounded by the SDK's 8 MiB and 10 s,
+  the image check and the driver's 5 MiB. Raised as an open point for the SDK.
+- **The driver's handle in a device setup's conversation** (found in phase 7). `SetupUi` gives
+  `DeviceSetup::pair` no access to the driver's handle, and so none to its artwork store, which
+  exists only once the integration is bound, after the setup flow was given to the builder. The
+  setup therefore cannot keep banners (D7 step 5, see the deviations of phase 7). Raised as an
+  open point for the SDK.
 - **An own action for some of the devices.** The device page of an own action listed every
   configured device; only the library's `configure` was filtered. The maintainers filed
   unfoldedcircle/integration-rust-sdk#194 on 2026-12-19, "DeviceSetup: an own menu action for some
@@ -433,8 +450,8 @@ address (it carries the SHIELD's port only, but is not needed).
   `sdk-update-2` moved the pin there, and the driver answers `action_applies` for `pair_shield` with
   "is a SHIELD" (D8). `error.not_shield` stays as the answer for a choice that should not happen.
 
-- Nothing else: the setup's conversation, the menu action, the attention mark, `fetch` and the
-  bytes source exist at `a27ce7a`.
+- Nothing else: the menu action, the attention mark, `fetch` and the bytes source exist at
+  `a27ce7a`.
 
 ## Analysis A: keeping the app list up to date
 
@@ -651,6 +668,7 @@ unfoldedcircle/integration-rust-sdk#194, is resolved and adopted ("What the SDK 
   directories of configured TVs without a member too removes such a leftover at the next start.
 - **The artwork scope of a removed TV is not cleared yet** (D10). It holds the banners, which come
   with phase 7 (D6, #193); until then the removal job unpairs and deletes the kept list only.
+  Phase 7 clears it (below).
 
 **Decided while implementing phase 6, within the design:**
 
@@ -672,7 +690,8 @@ unfoldedcircle/integration-rust-sdk#194, is resolved and adopted ("What the SDK 
   registry then asks the SHIELD to forget the earlier pairing (D10). The menu action instead ends
   without a change after a failure (D8).
 - **The reading in the setup takes the list only** (D7 step 5): the banners come with the change's
-  last pull request, which waits for unfoldedcircle/integration-rust-sdk#193.
+  last pull request, which waits for unfoldedcircle/integration-rust-sdk#193. Phase 7 keeps it so
+  (below).
 - **The log level "debug for this driver only"** includes the target `shield_remote`, as it
   includes the Android TV and Google Cast clients.
 - **The log of the WebSocket library** (D12): at trace level for all targets, `tungstenite` writes
@@ -680,3 +699,49 @@ unfoldedcircle/integration-rust-sdk#194, is resolved and adopted ("What the SDK 
   among them; the SDK's own message trace leaves them out. This is the transport's log, not the
   driver's, and applies to the Android TV code as well; the log test of task 6.6 checks every other
   line. Raised as an open point for the SDK in the implementing pull request.
+
+**Decided while implementing phase 7, within the design unless stated:**
+
+- **The media player shows its picture through the TV's artwork scope** (D6). A source names the
+  image of a key in the scope of the store that shows it, so the kept banner in the TV's scope can
+  only be in the chain of a player of that scope; the updater uses `artwork.scoped(<tv id>)`. The
+  media image and the icon are therefore loaded into the TV's scope as well: an icon the lookup
+  service loaded into the driver's scope to check it (`app-metadata` D3) is loaded once more for
+  each TV that shows it, and an image shown by two TVs is cached twice. Within the limit of the
+  cache; in exchange a removed TV leaves no image behind (D10).
+- **A banner is in the chain only once it is kept** (D6). The keeper's worker publishes which
+  packages have a kept banner; the keeper marks them in the published list (`ShieldApps`), whose
+  file is unchanged, so `present` stays pure: `Picture::Banner(package)` after the media image and
+  before the icon, `Presented::banner` as the fallback of a media image. A banner kept or removed
+  while its app is in front changes the picture at once. The kept image is named by an empty
+  source of bytes with the package as its key ("What the SDK does not provide").
+- **The worker of the banners** (D6). A task of the keeper takes its jobs in order (at most 16
+  waiting; a further one is dropped and the next list read makes up for it): at a list, the
+  banners of packages no longer listed are removed and those of listed apps without a kept banner
+  loaded; at a batch of reports, an app installed or updated and listed has its banner loaded
+  again and replaced, any other app of the batch has it removed; at the start, the packages of the
+  kept list with a kept banner are found with `cached`. Downloads run 4 at a time with
+  `ArtworkStore::fetch`; each one is kept as it comes, unless it is over 5 MiB. A stop ends the
+  worker within a second, after the banner it is keeping.
+- **The SHIELD's address is the address the connection was opened to** (D6; `shield-apps`
+  "Banners are loaded only from the SHIELD"): the TV's address of the attempt, carried with the
+  list and each report to the keeper. A banner address is loaded only with the scheme `http`, no
+  user information, and that host: an IP address compared as an address (IPv6 with or without
+  brackets), a name regardless of case; any port. A list that arrives after its connection ended
+  has no address, and its banners are loaded at the next list.
+- **Turned off: the banners are removed one by one, not the scope cleared** (D6, D10). `clear()`
+  also removes the images an entity shows now; the TV and its media player stay, and the scope
+  now holds its picture too. The task stops the keeper with `Keeper::forget`, which ends the
+  worker and removes the banners of the listed apps and every kept one. The TV removed: the
+  registry clears the scope once its task has ended and its entities are removed. At the start,
+  before any TV is added, the scope of each TV whose kept list is deleted (D10) is cleared as
+  well, so that banners of a pairing that went while the driver did not run do not stay.
+- **The setup keeps no banners** (D7 step 5; deviates from the design). The setup's conversation
+  has no access to the driver's artwork store ("What the SDK does not provide"). The setup reads
+  and keeps the list as in phase 6; the keeper loads the banners after the list read of the
+  connection that follows the setup, seconds later. A setup that keeps them waits for the SDK.
+- **The simulated SHIELD serves banners only when asked** (task 7.2): with `ShieldConfig::banners`
+  it starts a banner server (`fake_tv::banners`) for each list and each report, on a port of its
+  own that stops 20 s after its last request, and names each app's banner there: a PNG of one
+  colour per number, one over 5 MiB, a 404, or an address at another host. Without it the apps
+  keep the banner addresses they were given, as the tests of `atv-probe` need.

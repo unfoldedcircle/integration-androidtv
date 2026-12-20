@@ -133,24 +133,28 @@ Needs phases 1, 2 and 4.
 
 Needs phases 5 and 6 and #193 in a released SDK revision.
 
-- [ ] 7.1 Move the SDK pin to a revision with #193 (`ucr-integration` and
+- [x] 7.1 Move the SDK pin to a revision with #193 (`ucr-integration` and
   `ucr-integration-testing` in `Cargo.toml`), and adapt to what changed between the pins; verify
   the full verification line and that `THIRD-PARTY-LICENSES.md` regenerated with `cargo about`
-  shows only the expected changes
-- [ ] 7.2 A banner HTTP server in `fake-tv` for the simulated SHIELD's apps, with a port that
+  shows only the expected changes (done by the change `sdk-update-2`: the pin at `c2158c2`, the
+  licence list unchanged)
+- [x] 7.2 A banner HTTP server in `fake-tv` for the simulated SHIELD's apps, with a port that
   changes per list and a stop 20 s after the last request, as the SHIELD's (design D6;
-  `shield-protocol` D6); serves PNG and a body over 5 MiB on request; unit tests
-- [ ] 7.3 The keeper downloads banners with `ArtworkStore::fetch` four at a time, only from the
+  `shield-protocol` D6); serves PNG and a body over 5 MiB on request; unit tests (only with
+  `ShieldConfig::banners`, see the deviations of phase 7)
+- [x] 7.3 The keeper downloads banners with `ArtworkStore::fetch` four at a time, only from the
   connection's address, at most 5 MiB, and keeps them with #193's `keep` under the package in the
   TV's scope; `remove` for a removed app; the limit of kept images set to 16 MB (design D6); tests
   against the simulated SHIELD and its banner server: a list with banners, a banner at another
   host, an oversized banner, an update that replaces a banner, a removal
-- [ ] 7.4 `Picture::Banner` between the media image and the icon, `artwork_source` with the kept
+- [x] 7.4 `Picture::Banner` between the media image and the icon, `artwork_source` with the kept
   key and its fallback (design D6; `app-metadata` MODIFIED); unit tests of the order and a test with
   the test client that the banner's URL is the same after a restart of the driver
-- [ ] 7.5 The setup reads the banners after the list within 30 s (design D7), and the registry
-  clears the TV's artwork scope with the removal of D10; tests with the test client
-- [ ] 7.6 `CHANGELOG.md`: the banners of a SHIELD's apps as their image
+- [x] 7.5 The setup reads the banners after the list within 30 s (design D7), and the registry
+  clears the TV's artwork scope with the removal of D10; tests with the test client (the
+  registry part; the setup keeps no banners, which the keeper loads at the connection that
+  follows: a deviation of phase 7)
+- [x] 7.6 `CHANGELOG.md`: the banners of a SHIELD's apps as their image
 
 ## 8. Device checks (maintainers)
 
@@ -160,6 +164,9 @@ Remote 3 (name it) and the preview archive of PR 3; the banner part of 8.5 with 
 - [ ] 8.1 New setup of a SHIELD: the second code shows, the source list equals the SHIELD's apps
   screen (enabled TV apps), names in the SHIELD's language; the advanced setup with the checkbox
   cleared stores the TV with the built-in list
+  Partial result (2026-12-20, the maintainers, SHIELD TV 2019 (P3430), Android 11, SHIELD software
+  9.2.2 (33.2.0.382), with PR 4): the setup read the apps; the advanced setup with the checkbox
+  cleared is still to be checked
 - [ ] 8.2 In the setup: a wrong code, then a code left to expire; each time a new code shows and
   the page says why
 - [ ] 8.3 While a Remote uses the SHIELD: install, update and remove an app; the source list
@@ -170,6 +177,10 @@ Remote 3 (name it) and the preview archive of PR 3; the banner part of 8.5 with 
 - [ ] 8.5 Launch from the source list: YouTube, Netflix, Kodi; once with the SHIELD in standby;
   note the time until the app shows. Banners: the image of each app in front; note the number and
   total size of `shield/<tv id>/banners/`
+  Partial result (2026-12-20, the maintainers, SHIELD TV 2019 (P3430), Android 11, SHIELD software
+  9.2.2 (33.2.0.382), with PR 4): the banners were loaded and show on the Remote; launching an app
+  works, and Kodi opens directly. YouTube, Netflix, the launch from standby, the times and the
+  banner folder are still to be checked
 - [ ] 8.6 A SHIELD configured before this version: an activity's buttons keep working; the menu
   action "Pair the apps of a SHIELD" is offered (and is not offered on a Remote with no SHIELD
   configured), lists only the SHIELDs when another TV is configured, pairs the apps; the source list changes and the buttons still work
