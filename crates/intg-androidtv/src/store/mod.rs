@@ -26,8 +26,10 @@ use ucr_integration::config::{ConfigError, ConfigStore, DeviceChanges, DeviceSto
 
 pub use checks::{Attention, BackupProblem, BackupRefused, check_backup};
 pub use record::{
-    CONNECT_WAIT_MS, Changed, DEFAULT_CONNECT_WAIT_MS, DEFAULT_LONG_PRESS_MS, DEFAULT_VOLUME_STEP,
-    IdentityError, LONG_PRESS_MS, MAX_SHIELD_CLIENT_ID, Options, ShieldIdentityError,
+    CONNECT_WAIT_MS, Changed, DEFAULT_CONNECT_WAIT_MS, DEFAULT_LONG_PRESS_MS,
+    DEFAULT_RECONNECT_FACTOR_TENTHS, DEFAULT_RECONNECT_INITIAL_MS, DEFAULT_RECONNECT_MAX_MS,
+    DEFAULT_VOLUME_STEP, IdentityError, LONG_PRESS_MS, MAX_SHIELD_CLIENT_ID, Options,
+    RECONNECT_FACTOR_TENTHS, RECONNECT_INITIAL_MS, RECONNECT_MAX_MS, ShieldIdentityError,
     ShieldPairing, StoredIdentity, Tv, VOLUME_STEPS,
 };
 

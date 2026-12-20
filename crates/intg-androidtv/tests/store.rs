@@ -113,6 +113,10 @@ fn tv(members: Value, identity: Option<(Value, Value)>) -> Value {
         "long_press_ms": 800,
         // And the default connection wait (design D3 of the change connect-wait).
         "connect_wait_ms": 1500,
+        // And the default reconnection settings (design D4 of the change reconnect-policy).
+        "reconnect_initial_ms": 500,
+        "reconnect_max_ms": 5000,
+        "reconnect_factor": 2.0,
     });
     let object = tv.as_object_mut().expect("an object");
     for (name, value) in members.as_object().expect("an object") {
@@ -513,14 +517,19 @@ fn own_fixture() -> String {
 
 /// Spec `device-configuration` "Upgrade" and "Restore": both records are read with every value,
 /// and written back unchanged by a change that does not touch them, but for the connection wait
-/// they did not have, which is added as 1500 (spec "Configuration of an earlier version").
+/// and the reconnection settings they did not have, which are added as their defaults (spec
+/// "Configuration of an earlier version").
 #[tokio::test]
 async fn an_older_record_and_a_shield_record_round_trip_unchanged() {
     let fixture = own_fixture();
     let mut expected: Value = serde_json::from_str(&fixture).expect("JSON");
     for tv in expected.as_array_mut().expect("a list") {
         assert!(tv.get("connect_wait_ms").is_none(), "an older record");
+        assert!(tv.get("reconnect_initial_ms").is_none(), "an older record");
         tv["connect_wait_ms"] = json!(1500);
+        tv["reconnect_initial_ms"] = json!(500);
+        tv["reconnect_max_ms"] = json!(5000);
+        tv["reconnect_factor"] = json!(2.0);
     }
     let dir = TestDir::new();
     dir.write(FILE_NAME, &fixture);

@@ -454,6 +454,51 @@ async fn the_connection_wait_is_kept_through_a_backup_and_a_restore() {
     }
 }
 
+/// The reconnection settings of a TV (design D4 of the change reconnect-policy): kept through a
+/// backup and a restore; out of range they are restored as their defaults, a maximum below the
+/// initial delay as the initial delay, and the restore is not refused. Spec
+/// `device-configuration` "Backup and restore", "A value out of range in a backup", "A maximum
+/// below the initial delay in a backup".
+#[tokio::test]
+async fn the_reconnection_settings_are_kept_through_a_backup_and_a_restore() {
+    let dir = TestDir::new();
+    let (store, mut remote) = driver(&dir).await;
+    let mut tvs = two_tvs();
+    tvs[0].options_mut().set_reconnect(2000, 60_000, 15);
+    store.devices().replace(tvs.clone()).await.expect("stored");
+    let stored: Value = serde_json::from_str(&dir.read(FILE_NAME)).expect("JSON");
+    assert_eq!(stored[0]["reconnect_initial_ms"], 2000);
+    assert_eq!(stored[0]["reconnect_max_ms"], 60_000);
+    assert_eq!(stored[0]["reconnect_factor"], 1.5);
+
+    let backup = take_backup(&mut remote).await;
+    let parsed: Value = serde_json::from_str(&backup).expect("JSON");
+    assert_eq!(parsed[0]["reconnect_factor"], 1.5);
+    store.devices().clear().await.expect("cleared");
+    restore(&mut remote, &backup).await.expect("restored");
+    let reconnect = |id: &str| {
+        let options = *store.get(id).expect("restored").options();
+        (
+            options.reconnect_initial_ms(),
+            options.reconnect_max_ms(),
+            options.reconnect_factor_tenths(),
+        )
+    };
+    assert_eq!(reconnect("AABBCCDDEEFF"), (2000, 60_000, 15));
+    assert_eq!(reconnect("0A1B2C3D4E07"), (500, 5000, 20));
+
+    let mut edited = parsed;
+    edited[0]["reconnect_max_ms"] = json!(900_000);
+    edited[0]["reconnect_factor"] = json!(8);
+    edited[1]["reconnect_initial_ms"] = json!(3000);
+    edited[1]["reconnect_max_ms"] = json!(2000);
+    restore(&mut remote, &edited.to_string())
+        .await
+        .expect("restored");
+    assert_eq!(reconnect("AABBCCDDEEFF"), (2000, 5000, 20));
+    assert_eq!(reconnect("0A1B2C3D4E07"), (3000, 3000, 20));
+}
+
 /// The push-to-talk support of a TV is kept through a backup and a restore (design D17 of the
 /// change voice-assistant).
 #[tokio::test]
