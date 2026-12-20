@@ -1,0 +1,421 @@
+# Design
+
+## Context
+
+See proposal.md for why. Constraints:
+- ADR 0003: the owner of a TV's connections decides everything that is policy; protocol clients
+  never reconnect.
+- ADR 0005: the pattern of a protocol crate. A workspace crate without the SDK, the wire only, a
+  core without I/O, stated bounds, typed errors, no secrets in the log.
+- ADR 0006: `aws-lc-rs` is the only crypto provider; `ring` and OpenSSL are not built.
+- ADR 0010: a vendor's or a further service is an optional connection next to the Android TV
+  Remote protocol, in a crate of its own.
+- ADR 0011 (new with this change): ADB is such a connection; what it is used for, and what
+  running commands on a TV requires of the driver.
+
+**Decisions of the maintainers (2026-12-20).**
+- ADB is worth adding, as an optional mode for experienced users: off by default, offered in
+  expert mode only.
+- Pure Rust: no `adb` program, no ADB server, no C library for the protocol.
+- The first version speaks classic ADB over TCP (port 5555, RSA authorisation). The design leaves
+  the place for TLS (D5); pairing for wireless debugging is a later change.
+- `rsa` 0.10 is accepted as a dependency for the authorisation signature (D4).
+- A helper program on the TV (change `adb-helper`) reports app names, banners and media sessions.
+- Inputs become sources, device profiles get ADB commands, and the remote entity accepts a shell
+  command (change `adb-features`).
+
+**Sources of the facts.**
+- **AOSP**: the ADB module of the Android Open Source Project, `packages/modules/adb`
+  (Apache-2.0): `protocol.txt`, `adb.h`, `adb.cpp`, `client/auth.cpp`, `daemon/auth.cpp`,
+  `shell_protocol.h`, and `libcrypto_utils/android_pubkey.cpp` of `system/core`. The crate is
+  written from these descriptions; no code is copied.
+- **Reference clients**, read only: the crates `adb_client` 4.0.1 and `libadb` 0.9.0 (MIT), the
+  Python library `adb_shell` 0.4.4 (Apache-2.0) that Home Assistant uses, and
+  `unfoldedcircle-adbtv` with its library `Theodicean.SharpAdb` (MIT).
+- **Reports of users** in #49 and #59 and of the Home Assistant community.
+
+Nothing here has been tested by us on a TV. Everything this design states about TVs is checked by
+the device checks of tasks group 8.
+
+### Current State Analysis
+
+Measured against `rust` at `8b7fd19` (#288).
+
+**ADB is not used anywhere.** No crate of the workspace names ADB or port 5555. The Python driver
+(`main` at `7a498bb`) has no ADB either; PR 77 was a proof of concept in a fork. The migration
+plan lists ADB as backlog after the cutover (`docs/specs/rust-migration/PLAN.md:274`), acceptable
+"only as a pure implementation without adb server" (`docs/specs/rust-migration/research.md:171`).
+
+**What the driver has instead.**
+- The foreground app comes from the Android TV Remote session and is known only while the input
+  method feature is active (`crates/androidtv-remote/src/session.rs:68`).
+- Inputs are 14 fixed key codes (`crates/intg-androidtv/src/apps.rs:36`), which most Philips and
+  Sony sets ignore (`docs/command_mapping.md`).
+- A profile's command is a key code and an action only
+  (`crates/intg-androidtv/src/profiles.rs:109`).
+- Media information comes from Google Cast only.
+
+None of it changes here.
+
+**What this change can reuse.**
+
+| Area | Where | Use |
+|---|---|---|
+| Core without I/O | `crates/shield-remote/src/core/session.rs:216`, `:270` (`handle`), `:301` (`deadline`) | The pattern of inputs, time and outputs |
+| Errors classified for the owner | `crates/shield-remote/src/error.rs:139`, `:161` | The pattern (D10) |
+| RSA key generation with `aws-lc-rs` | `crates/androidtv-remote/src/identity.rs:76-80` (`rcgen`, 2048 bits) | The same call; the new crate has no dependency on `androidtv-remote` (D1) |
+| Tests of a crate | `crates/shield-remote/tests/` (`core_has_no_io.rs`, `log.rs`, `session_core.rs`, `simulated_shield.rs`) | The same set |
+| Test servers | `crates/fake-tv/src/shield.rs:85`, `:325` | The simulated ADB device is a new module of this crate (D12) |
+| Probe | `crates/atv-probe/src/main.rs:257-262` (command group), `src/shield.rs`, `src/files.rs:50-60` (private files) | An `adb` command group (D13) |
+
+**The SDK.** Not used by the crate, and nothing is needed from it.
+
+## Goals / Non-Goals
+
+**Goals:**
+- A tested client for everything the changes `adb-helper` and `adb-features` need: authorisation,
+  short commands, long-running commands with input, writing the helper's file.
+- Facts about real TVs from the probe before the next changes depend on them (D13).
+- A place for TLS that needs no change to the core's users.
+
+**Non-Goals:**
+- Anything in the driver, the setup or the entities (`adb-features`).
+- Interpreting the output of commands, and the helper program (`adb-helper`).
+- Reconnecting, retries and backoff: the owner of the connection decides (ADR 0003).
+- ADB over TLS and its pairing, ADB over USB, the sync service, port forwarding, app
+  installation, screen capture, keys (D14).
+
+## Decisions
+
+### D1 A crate of its own: `adb-client`, written from the protocol description
+
+Two layers, as in `shield-remote` (ADR 0005, ADR 0011):
+- a core without I/O: the connection, authorisation, the streams and liveness are state machines.
+  Received bytes, a request of the caller or the current time go in. Bytes to send, events,
+  results and the end of the connection come out;
+- a thin Tokio layer that owns the TCP stream and the timers and only executes.
+
+The crate depends on neither the other protocol crates nor the SDK. It has no generated
+definitions: ADB is a binary protocol of fixed headers, written by hand.
+
+*Alternatives.*
+- **`adb_client` 4.0.1 (MIT).** Rejected: blocking I/O on `std::net`, and `rustls` and `rcgen`
+  fixed to `ring`, which ADR 0006 bans.
+- **`libadb` 0.9.0 (MIT).** The closest: Tokio, TLS and pairing. Rejected: `rustls` fixed to
+  `ring`, `rsa` 0.9 (RUSTSEC-2023-0071), one author, four months old.
+- **`mozdevice`, `forensic-adb`, `radb` and others.** Rejected: they talk to an ADB server and
+  need the `adb` program.
+- **A rebuild of `adb_shell` under ADR 0008.** Rejected: unmaintained since 2024 and without the
+  separated-output protocol or TLS. The protocol description of AOSP is the better source, so
+  the crate has no parent.
+
+### D2 Messages
+
+Every message is a header of 24 bytes, six little-endian `u32`, and a body:
+
+| Field | Meaning |
+|---|---|
+| `command` | four ASCII letters |
+| `arg0`, `arg1` | per command |
+| `length` | of the body |
+| `checksum` | the sum of the body's bytes; 0 from protocol version `0x01000001` on |
+| `magic` | `command` with all bits inverted |
+
+| Command | Value | `arg0`, `arg1`, body |
+|---|---|---|
+| `CNXN` | `0x4e584e43` | version, largest body, the system description |
+| `AUTH` | `0x48545541` | type (1 token, 2 signature, 3 public key), 0, the data |
+| `STLS` | `0x534c5453` | version, 0; a request for TLS (D5) |
+| `OPEN` | `0x4e45504f` | the sender's stream number, 0, the destination with a closing zero byte |
+| `OKAY` | `0x59414b4f` | the sender's stream number, the receiver's stream number |
+| `WRTE` | `0x45545257` | the same, with data |
+| `CLSE` | `0x45534c43` | the same; the stream is closed |
+
+- The client announces version `0x01000001`, a largest body of 256 KiB and the description
+  `host::features=shell_v2,cmd`. It does not announce `delayed_ack` or the sync features.
+- The TV's description is `device::` followed by `key=value;` pairs (`ro.product.name`,
+  `ro.product.model`, `ro.product.device`, `features`). The core reports them; unknown keys are
+  kept as text.
+- The largest body of the connection is the smaller of both announcements. A TV that announces
+  less than 4096 is a protocol error.
+- With a TV of version `0x01000000` both sides send and verify the checksum.
+- A header whose `magic` does not fit, or whose `length` is over the limit, is a protocol error:
+  the stream cannot be resynchronised. An unknown command with a valid header is skipped with its
+  body.
+- The decoder does not depend on how reads are cut.
+
+### D3 The client's key
+
+- An RSA key of 2048 bits, generated with `rcgen` on `aws-lc-rs`, as the Android TV Remote
+  identity is. Stored as PKCS#8 PEM. PKCS#1 PEM is read as well: it is the form of the `adb`
+  program's `adbkey`, so a user can bring a key the TV already knows.
+- The public form is the one a TV stores in its `adb_keys`: Base64 of Android's RSA public key
+  structure, a space, and a name.
+
+  | Field | Size | Content |
+  |---|---|---|
+  | modulus size | `u32` | 64 (words of 32 bits) |
+  | `n0inv` | `u32` | −1/n mod 2³² |
+  | modulus | 256 bytes | little-endian |
+  | `rr` | 256 bytes | 2⁴⁰⁹⁶ mod n, little-endian |
+  | exponent | `u32` | 65537 |
+
+  All little-endian, 524 bytes. `n0inv` and `rr` are calculated with the integer type `rsa`
+  brings; no further dependency.
+- The name is the caller's, limited to printable ASCII without spaces, 64 characters.
+- The key type prints as `Key { .. }`.
+
+### D4 Authorisation
+
+1. The client sends `CNXN`.
+2. A TV without authorisation answers `CNXN`: open.
+3. Otherwise the TV sends `AUTH` with a token of 20 bytes. The client answers `AUTH` with the
+   signature: RSA PKCS#1 v1.5 with the SHA-1 `DigestInfo` prefix, the token taken as the digest
+   and not hashed.
+4. The TV answers `CNXN` (open), or a new token: it does not know the key.
+5. Only if the caller asked to offer the key for this connection, the client then sends `AUTH`
+   with the public form (D3) and a closing zero byte. The TV shows "Allow USB debugging?" with
+   the option "Always allow from this computer". When the user allows it, the TV answers `CNXN`.
+6. Without that request the attempt ends as **not authorised**. With it, and no answer within the
+   caller's wait, it ends as **not confirmed**.
+
+A further token after a signature is answered once with the public key (step 5) and never with a
+second signature: the client has one key.
+
+**The signature.** `aws-lc-rs` 1.20 signs a digest passed in (`RsaKeyPair::sign_digest`), but has
+no PKCS#1 encoding with SHA-1 for signing; SHA-1 is for verifying only. `ring` has neither. The
+crate therefore signs with `rsa` 0.10 (`Pkcs1v15Sign` with the SHA-1 prefix), loaded from the
+same PKCS#8 key. The TV chooses the token and can measure the time of the signature, so the
+timing fix of 0.10 (RUSTSEC-2023-0071) matters; 0.9 is not acceptable.
+
+*Alternatives.*
+- **Our own modular exponentiation.** Rejected: private key arithmetic written by hand.
+- **Generate the key with `rsa` too.** Rejected: slow on the Remote, needs a random number crate,
+  and `rcgen` is needed for the TLS certificate of D5 anyway.
+- **Always offer the key.** Rejected: every reconnect to a TV that forgot the key would put a
+  dialog on the screen.
+
+### D5 The place for TLS
+
+A TV with wireless debugging answers `CNXN` with `STLS`. The client would answer `STLS`, do a
+TLS 1.3 handshake with a certificate made from the same key, and continue with `CNXN` inside TLS;
+`AUTH` is not used. Such a TV accepts the key only after a pairing on another port (a six-digit
+code, SPAKE2), and its ports change with every start.
+
+In this change the core ends the attempt as **TLS required** and sends nothing more. The core's
+input is bytes and its output is bytes, so the later change adds TLS in the Tokio layer and the
+pairing as a module of its own; callers of the crate do not change.
+
+AOSP's classic listener on port 5555 does not ask for TLS on any Android version. Whether a
+vendor's build does is device check 8.1.
+
+### D6 Streams and flow control
+
+- A stream is opened with `OPEN` and the client's stream number: a counter from 1, never reused
+  on a connection. The TV answers `OKAY` with its number, or `CLSE`: **refused**.
+- After a `WRTE` the sender waits for `OKAY` before the next `WRTE` on that stream. The core
+  keeps at most one unacknowledged `WRTE` per stream and queues the rest of a write, bounded.
+- A received `WRTE` is acknowledged when the caller has taken its data. A caller that does not
+  read therefore stops the TV on that stream only. A short command's output is collected by the
+  crate itself, up to the caller's limit.
+- At most 8 streams are open. A further one is refused as **busy** without a message.
+- `CLSE` from either side ends the stream. A message for a stream that is not open is answered
+  with `CLSE`, except a `CLSE`.
+- When the connection ends, every stream ends with the connection's error.
+
+### D7 Commands
+
+| Destination | Used for |
+|---|---|
+| `shell,v2,raw:<command>` | the default, when the TV has the feature `shell_v2` |
+| `shell:<command>` | a TV without `shell_v2` (Android 6 and older, Fire OS 5) |
+
+With `shell_v2` the stream carries packets: one byte for the kind, a little-endian `u32` length,
+the data. Kinds: 0 standard input, 1 standard output, 2 standard error, 3 exit (one byte, the
+code), 4 close standard input. Packets are found regardless of how `WRTE` bodies are cut.
+
+- **A short command**: output and error text are collected separately up to the caller's limit,
+  the exit code is returned. Over the limit the stream is closed and the result says **cut**;
+  after the caller's time, **no answer**. The connection stays in both cases.
+- **A long-running command**: the caller gets an end to read events from (output, error text,
+  exit) and an end to write standard input and to close it.
+- **Without `shell_v2`**: one combined output through a terminal of the TV (line ends as `\r\n`,
+  not changed by the crate), no exit code, no way to close standard input; the result says so.
+- The command is passed as the caller wrote it. The crate offers a function that quotes one
+  argument for the TV's shell (single quotes); what is run is the caller's responsibility.
+- A command is limited to the connection's largest body less the destination's prefix.
+
+### D8 Writing a file
+
+For the helper of `adb-helper`: a few KiB, written rarely. One stream with `shell_v2`:
+
+`cat > '<path>.tmp' && [ "$(wc -c < '<path>.tmp')" -eq <size> ] && chmod <mode> '<path>.tmp' && mv '<path>.tmp' '<path>' || { rm -f '<path>.tmp'; exit 1; }`
+
+The content goes to standard input as it is, then standard input is closed. Exit code 0 is the
+confirmation. The size check keeps a part of the content from being moved into place when the
+connection breaks. The path may hold only letters, digits, `.`, `_`, `-` and `/`; the content is
+at most 1 MiB. A TV without `shell_v2` gets **not supported**.
+
+*Alternatives.*
+- **The sync service.** Rejected for now: a further protocol of about 250 lines for one small
+  file. It follows if a device check shows the need.
+- **Base64 through `printf`**, as `unfoldedcircle-adbtv` does. Rejected: the command length limits
+  the file, and standard input carries any byte.
+
+### D9 Liveness
+
+ADB has no ping, and a TV that loses Wi-Fi in standby leaves the TCP connection half open.
+- After 10 s without a received message, the core opens a stream to the destination `ping:`,
+  which no TV has. The TV answers `CLSE` without starting a process. The round-trip time is an
+  event.
+- 25 s without any received message: **lost**.
+- A write the TV does not take for 10 s: **lost**.
+
+Whether every TV answers an unknown destination with `CLSE` is device check 8.6. The fallback is
+the command `:` of the shell, which starts a process on the TV for each round trip.
+
+### D10 Errors classified by what the owner does
+
+| Kind | When | The owner |
+|---|---|---|
+| connection failed | TCP refused or no answer in 10 s; no `CNXN` or `AUTH` in 10 s | retries with backoff; debugging may be off |
+| not authorised | the signature was rejected and the key was not offered | stops and asks the user |
+| not confirmed | the key was offered, no answer in the caller's wait | lets the user try again |
+| TLS required | `STLS` | stops; says wireless debugging is not supported |
+| lost | closed by the TV, silence, a stalled write | reconnects |
+| protocol | a header or a state that cannot be | reconnects with backoff, logs |
+| refused locally | busy, a path or name that is not allowed, no `shell_v2` for a file | — |
+| per command: refused, no answer, cut | D6, D7 | the connection stays |
+
+### D11 Nothing secret in the log
+
+Never logged at any level: the private key, signatures, tokens, the input and output of commands,
+file content. Logged at debug: the program name of a command (its first word), sizes, durations,
+exit codes, stream numbers, the TV's properties and features. A test runs a session at trace
+level and searches the log.
+
+A command's arguments are not logged: a command of a user may hold what they consider private.
+
+### D12 The simulated ADB device in `fake-tv`
+
+`fake_tv::adb::SimulatedAdb`, configured with:
+- authorisation: none, a list of allowed public keys, the dialog's answer (allow, deny, none) and
+  its delay; or "asks for TLS";
+- the protocol version (with or without checksums), the largest body, the features (with or
+  without `shell_v2`);
+- commands: scripted answers by command text (output, error text, exit code, delay), a command
+  that echoes its input, one that writes lines with pauses, one that never ends;
+- a small file store behind the command line of D8;
+- faults: cuts and joins of writes, a wrong `magic`, an oversized `length`, no `OKAY`, a silent
+  connection, an early close.
+
+It verifies signatures with `rsa` and records what it received. It reuses the crate's message
+types and nothing of its core, so the two sides are written twice.
+
+### D13 `atv-probe adb`
+
+| Command | Does |
+|---|---|
+| `adb info <host> [--port]` | Connects without offering the key. Prints the TV's version, largest body, properties and features, whether authorisation was asked, and the result kind |
+| `adb authorise <host> [--wait]` | Generates the key if there is none, offers it, and waits for the dialog (60 s by default). Prints what to do on the TV |
+| `adb shell <host> <command>` | Runs a command; prints output, error text, exit code and the time |
+| `adb push <host> <file> <path>` | Writes a file and reads its size back |
+| `adb watch <host> [--seconds]` | Stays connected and prints the round-trip times and the end of the connection; for standby and wake |
+| `adb report <host> --out <dir>` | Runs a fixed list of read-only commands and saves each output to a file |
+
+The key is stored in the probe's directory as a private file, next to the other identities.
+`--key <file>` takes a key of the `adb` program.
+
+`report` collects what `adb-helper` and `adb-features` are designed from, per TV:
+- `getprop` for the Android version, SDK level, manufacturer and model;
+- the foreground app: `dumpsys activity activities` and `dumpsys window`, each reduced on the TV
+  with `grep` to the lines about the focused or resumed activity;
+- media sessions: `dumpsys media_session`, and `cmd media_session list-sessions`;
+- inputs: `dumpsys tv_input`;
+- apps: `cmd package query-activities --brief` for the Leanback launcher category, and
+  `pm list packages -3`;
+- power: `dumpsys power` reduced to the wakefulness line;
+- whether `app_process` is there, and what the shell user may write in `/data/local/tmp`.
+
+The README says the files can hold names of installed apps and titles of what is playing, so a
+user reads them before attaching them to an issue. The probe's version becomes 0.9.0.
+
+### D14 What the crate leaves out, and why
+
+| Left out | Why |
+|---|---|
+| TLS and pairing for wireless debugging | A later change (D5): about 700 lines, a further dependency for SPAKE2, and ports that change. Google's own devices on Android 14 need it and turn debugging off at every start |
+| USB | The Remote reaches a TV over the network only |
+| Sync service, port forwarding, app installation, screen capture | Not needed; installation and screen capture do not belong in a remote |
+| Keys (`input keyevent`) as a function | Up to Android 11 every key starts a Java process on the TV, 0.5 to 1.5 s. The Android TV Remote protocol sends keys. A caller can still run the command |
+| An ADB server for other programs | The crate is a client |
+
+### Bounds
+
+| Bound | Value | When exceeded |
+|---|---|---|
+| TCP connect; the TV's first answer; the answer to a signature | 10 s each | connection failed |
+| The dialog on the TV | the caller's wait | not confirmed |
+| Largest body announced | 256 KiB | protocol error |
+| Largest body the TV may announce at least | 4096 | protocol error |
+| Open streams | 8 | busy |
+| Opening a stream | 10 s | no answer; the stream is closed |
+| A short command's time | the caller's, 10 s by default | no answer; the stream is closed |
+| A short command's output and error text | the caller's, 256 KiB by default, at most 4 MiB | cut; the stream is closed |
+| Data queued for one stream | 1 MiB | the write is refused as busy |
+| A file | 1 MiB | refused locally |
+| Requests queued in the Tokio layer | 16 | busy |
+| Silence before a round trip | 10 s | a round trip is sent |
+| Silence | 25 s | lost |
+| A write the TV does not take | 10 s | lost |
+
+## Risks / Trade-offs
+
+- [The dialog appears on the TV without the user expecting it] → The key is offered only on
+  request (D4); the driver will ask for it only in the setup.
+- [The TV forgets the key: "Always allow" not ticked, a factory reset, the key expiry of
+  Android 11 and later] → "Not authorised" is its own kind (D10); the owner stops and asks the
+  user instead of retrying.
+- [A TV drops Wi-Fi in standby and the connection hangs] → Liveness (D9); lost after 25 s.
+- [The liveness round trip is not answered as expected by a vendor's build] → Device check 8.6;
+  the shell command as the fallback (D9).
+- [A TV allows only one ADB connection] → The owner opens one. Device check 8.7 runs the probe
+  next to another ADB client.
+- [An open ADB connection keeps a TV from standby] → Not expected from AOSP; device check 8.8
+  watches a TV go to standby and wake with the connection open.
+- [A command's output floods the Remote's memory] → Bounded output (D7), acknowledgement only
+  after the caller read (D6).
+- [A command of the caller damages the TV] → The crate runs what it is given. What the driver
+  offers and how a user's own command is entered is decided in `adb-features`; ADR 0011 names the
+  rule.
+- [ADB on port 5555 is not encrypted and does not authenticate the TV] → Stated in ADR 0011 and
+  in the probe's README; the mode is optional. Nothing the client sends is a secret apart from
+  what a user's command holds.
+- [The signature leaks the key through timing] → `rsa` 0.10 (D4).
+- [The stream cannot be resynchronised after a bad header] → Protocol error, the owner reconnects.
+- [Secrets in the log] → D11 and its test.
+
+## Migration Plan
+
+Nothing is migrated; the driver does not change. Verification:
+- unit tests of the messages, the key forms and the core, with time passed in; property tests of
+  the decoders against any split of the byte stream;
+- the public key form and a signature compared with those of the `adb` program for a fixed test
+  key;
+- end-to-end tests of the Tokio layer against the simulated ADB device;
+- the log test of D11;
+- device checks with `atv-probe adb` (tasks group 8) on a Philips TV, a SHIELD, a Fire TV, a
+  Chromecast with Google TV and what the community reports.
+
+## Open Questions
+
+- Which TVs answer port 5555 with a request for TLS, or do not listen there at all? Device
+  check 8.1; it decides how urgent the TLS change is.
+- Does the TV's dialog show a fingerprint the setup should show too? It is the MD5 of the public
+  key on AOSP; the crate has no MD5 today.
+- One key per TV or one per installation, in the driver? Decided in `adb-features`; the crate
+  takes the key from its caller either way.
+
+## Deviations found while implementing
+
+None yet.
