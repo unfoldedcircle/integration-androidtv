@@ -68,9 +68,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tvs.devices().clone(),
     )
     .with_data_dir(data_dir.clone());
-    // The SDK's `connect_wait` stays at its default of 1.5 s: a key press that wakes the Remote
-    // waits while the TV connects (#108, design D1 of the change sdk-update-2), and voice waits as
-    // long (`entities::voice::CONNECT_LIMIT`).
+    // The builder keeps the SDK's `connect_wait`, which applies to no TV: the registry sets each
+    // TV's own connection wait on its device before the TV's task starts, and voice waits as long
+    // (#108, design D1 of the change connect-wait).
     let integration = Integration::builder(metadata()?)
         .setup(flow(tv_setup, log))
         .artwork(

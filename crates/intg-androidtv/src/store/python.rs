@@ -625,6 +625,9 @@ mod tests {
         options.voice = true;
         options.set_volume_step(5);
         assert_eq!(*tv.options(), options);
+        // The Python driver has no connection wait: the default (design D3 of the change
+        // connect-wait).
+        assert_eq!(tv.options().connect_wait_ms(), 1500);
         assert_eq!(tv.identity(), Some(&identity()));
         assert_eq!(
             tv.python_files(),

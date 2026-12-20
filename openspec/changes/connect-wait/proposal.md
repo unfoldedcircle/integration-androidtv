@@ -17,9 +17,9 @@ TV longer too. The maintainers decided on 2026-12-20 to make the wait an option 
   refused on the same page. A changed value applies at once, without a restart.
 - **The SDK holds the commands of each TV by that TV's wait.** The driver gives the SDK the value
   of each TV with `DeviceHandle::set_connect_wait` when the TV is added, at the start and when the
-  option changes. The SDK does not offer a wait per device yet: the maintainers asked for it in
-  unfoldedcircle/integration-rust-sdk#208 (2026-12-20). **The implementation waits for #208**; its
-  first step pins the SDK revision that resolves it. The driver does not wait on its own meanwhile
+  option changes. The SDK did not offer a wait per device: the maintainers asked for it in
+  unfoldedcircle/integration-rust-sdk#208 (2026-12-20), resolved by its PR #210; the
+  implementation pins the SDK at `3c871f4`, which has it. The driver does not wait on its own
   (ADR 0002).
 - **A voice command waits as long as a key press** for the TV's connection: the TV's connection
   wait instead of the fixed 1.5 seconds; with 0 it does not wait.
@@ -45,8 +45,8 @@ served is rejected"), which is edited in place before the first release, as the 
 
 ## Impact
 
-- **Integration API.** Unchanged: the SDK at `c2158c2` speaks the Integration API 0.20.1; the pin
-  of #208 is checked for the same version (tasks 1.1). The messages the driver uses do not change:
+- **Integration API.** Unchanged: the SDK at `c2158c2` speaks the Integration API 0.20.1, and so
+  does the SDK at `3c871f4`, which resolves #208 (`INTEGRATION_API_VERSION`, tasks 1.1). The messages the driver uses do not change:
   `setup_driver`, `set_driver_user_data` and `driver_setup_change` carry the new field of the
   settings page; an `entity_command` sent in standby is answered after the TV's wait instead of
   after 1.5 seconds; `voice_start` as before.

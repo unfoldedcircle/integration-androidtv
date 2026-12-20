@@ -570,10 +570,12 @@ async fn the_simulated_tv_that_rejects_the_identity_is_marked() {
 }
 
 // A key press that wakes the Remote (#108, `connection-lifecycle` "A key press that wakes the
-// Remote reaches the TV"): the SDK holds the command while the TV connects, at most its
-// `connect_wait` of 1.5 s, which the driver keeps (design D1 of the change sdk-update-2).
+// Remote reaches the TV"): the SDK holds the command while the TV connects, at most 1.5 s, the
+// default of a TV's connection wait (design D2 of the change connect-wait). These tests add the
+// devices without the registry, so the SDK's own default of the same 1.5 s applies; the waits of
+// single TVs are tested with the registry in `tests/registry.rs`.
 
-/// The SDK's wait for a connection, its default.
+/// The SDK's wait for a connection, the default of a TV's connection wait.
 const CONNECT_WAIT: Duration = Duration::from_millis(1500);
 
 /// A test client that waits longer for an answer than the SDK holds a command.

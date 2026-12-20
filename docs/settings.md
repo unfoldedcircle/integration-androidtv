@@ -38,6 +38,10 @@ Remote's standard setup flow and is shown in the language of the Remote.
     for a long press whose length it decides (a `LONG` action of a device profile, a `_LONG` command of the
     [remote entity](command_mapping.md#remote-entity)). Raise it in steps of 200 ms for a TV that does not recognise a
     long press, for example of OK; it applies at once;
+  - set the *connection wait* of a TV, 0 to 5000 milliseconds, 1500 by default, 0 for none: how long a key press that
+    wakes the Remote waits for the TV's connection. Raise it for a TV that misses the key press that wakes the Remote,
+    for example a SHIELD. Over 1500 the Remote may show a timeout while the key still reaches the TV. It applies at
+    once;
   - back up the configured TVs and restore a backup. ‼️ A backup holds the pairing keys of the TVs: keep it private
     and use it only for the Remotes of your household. A restore replaces all configured TVs; they connect without
     pairing. A backup whose pairing cannot be read is refused and nothing changes;
@@ -99,7 +103,8 @@ on which push-to-talk opens the Google Assistant instead of the voice search, or
 rejects push-to-talk ends that voice command with an error, and the driver uses the search key for the rest of the
 connection.
 
-A voice command waits up to 1.5 seconds for the TV's connection, for example right after the Remote wakes up. A TV that
+A voice command waits for the TV's connection as long as a key press does, up to the TV's connection wait (1.5 seconds
+by default), for example right after the Remote wakes up. A TV that
 misses the first key after connecting can get a longer settle time in its
 [device profile](command_mapping.md#settle-time-after-connecting).
 

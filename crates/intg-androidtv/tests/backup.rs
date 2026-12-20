@@ -400,6 +400,60 @@ async fn the_long_press_duration_is_kept_through_a_backup_and_a_restore() {
     }
 }
 
+/// The connection wait of a TV (design D3 of the change connect-wait): kept through a backup and
+/// a restore; outside 0 to 5000, or missing, it is restored as 1500, and the restore is not
+/// refused. Spec `device-configuration` "Backup and restore", "A value out of range in a backup".
+#[tokio::test]
+async fn the_connection_wait_is_kept_through_a_backup_and_a_restore() {
+    let dir = TestDir::new();
+    let (store, mut remote) = driver(&dir).await;
+    let mut tvs = two_tvs();
+    tvs[0].options_mut().set_connect_wait_ms(3000);
+    store.devices().replace(tvs.clone()).await.expect("stored");
+    let stored: Value = serde_json::from_str(&dir.read(FILE_NAME)).expect("JSON");
+    assert_eq!(stored[0]["connect_wait_ms"], 3000);
+
+    let backup = take_backup(&mut remote).await;
+    let parsed: Value = serde_json::from_str(&backup).expect("JSON");
+    assert_eq!(parsed[0]["connect_wait_ms"], 3000);
+    store.devices().clear().await.expect("cleared");
+    restore(&mut remote, &backup).await.expect("restored");
+    let restored = store.get("AABBCCDDEEFF").expect("restored");
+    assert_eq!(restored.options().connect_wait_ms(), 3000);
+    assert_eq!(
+        store
+            .get("0A1B2C3D4E07")
+            .expect("restored")
+            .options()
+            .connect_wait_ms(),
+        1500
+    );
+
+    let mut edited = parsed;
+    edited[0]["connect_wait_ms"] = json!(9000);
+    edited[1]["connect_wait_ms"] = json!(-5);
+    restore(&mut remote, &edited.to_string())
+        .await
+        .expect("restored");
+    for tv in store.all() {
+        assert_eq!(tv.options().connect_wait_ms(), 1500, "{}", tv.id());
+    }
+
+    // A backup of an earlier version without the member.
+    let mut older: Value = serde_json::from_str(&backup).expect("JSON");
+    for tv in older.as_array_mut().expect("a list") {
+        tv.as_object_mut()
+            .expect("an object")
+            .remove("connect_wait_ms");
+    }
+    restore(&mut remote, &older.to_string())
+        .await
+        .expect("restored");
+    for tv in store.all() {
+        assert_eq!(tv.options().connect_wait_ms(), 1500, "{}", tv.id());
+    }
+}
+
 /// The push-to-talk support of a TV is kept through a backup and a restore (design D17 of the
 /// change voice-assistant).
 #[tokio::test]

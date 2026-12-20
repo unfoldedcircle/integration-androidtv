@@ -56,6 +56,8 @@
   "settings": {
     "cast_media_info": "Predbežná verzia: informácie o médiách z Google Cast",
     "cast_volume": "Predbežná verzia: hlasitosť cez Google Cast",
+    "connect_wait": "Čakanie na pripojenie k televízoru po prebudení zariadenia Remote, v milisekundách (0: bez čakania)",
+    "connect_wait_range": "Čakanie na pripojenie k televízoru je celé číslo od 0 do 5000.",
     "internet_metadata": "Predbežná verzia: názvy a ikony aplikácií z internetu",
     "internet_metadata_note": "S touto možnosťou sa integrácia pýta obchodu Google Play na názov a ikonu každej aplikácie, ktorá sa otvorí na tomto televízore. Google dostane názov balíka aplikácie a internetovú adresu vašej siete. Názvy a ikony sa ukladajú v Remote.",
     "long_press": "Trvanie dlhého stlačenia v milisekundách",

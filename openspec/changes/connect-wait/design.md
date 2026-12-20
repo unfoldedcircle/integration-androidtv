@@ -196,7 +196,7 @@ two numbers for one property of the TV).
 ### D6 Texts
 
 Two keys in all 15 catalogs. "Android TV" is never translated. German and French are written
-with care, the other 13 are initial translations listed in the implementing pull request for
+with care, the other 12 are initial translations listed in the implementing pull request for
 review; no test counts languages or keys.
 
 | Key | English | German | French |
@@ -224,12 +224,12 @@ commands of the device behind it (#192, unchanged by #208).
 
 - **A wait per device.** `IntegrationBuilder::connect_wait` is one value for every device, set
   before the start (CSA). Resolved by the maintainers: unfoldedcircle/integration-rust-sdk#208, "A
-  connect wait per device", filed 2026-12-20, open: `DeviceHandle::set_connect_wait(Option<Duration>)`,
-  overriding the builder's value for the device, `None` for the builder's value, zero for no wait,
-  applied to the commands that arrive after it. **The implementation waits for it**: tasks
-  phase 1 pins the SDK revision that resolves it. If #208 is resolved in another shape (a value at
-  `add_device`, a setter without `async`), D1 is amended in place in the implementing pull request;
-  the specs do not change. Nothing of this change is built on a workaround meanwhile.
+  connect wait per device", filed 2026-12-20, resolved by its PR #210 (`c5fae44`) in the shape of
+  D1: `DeviceHandle::set_connect_wait(Option<Duration>)`, async, overriding the builder's value for
+  the device, `None` for the builder's value, zero for no wait, applied to the commands that arrive
+  after it, nothing for a removed device, `Error::Stopped` only. The implementation pins the SDK at
+  `3c871f4` (its `main` after #210; besides it only tooling, its MIT licence text and archived
+  documents). Nothing of this change is built on a workaround.
 - Nothing else: a voice start keeps the driver's own wait (D5, `voice-assistant` D6), since the
   SDK's wait is for entity commands.
 
@@ -296,6 +296,19 @@ Verification target:
   OpenSpec version checks, `openspec validate`, and the licence list unchanged.
 - **Device checks** (tasks group 8): a SHIELD TV 2019 (P3430) with 3000 ms; the Chromecast of
   `sdk-update-2` 7.1 with the default; a TV with 0.
+
+## Deviations
+
+Recorded by the implementing pull request.
+
+- **The tests of a TV that wakes up slowly and of "Only that TV" are separate** (tasks 4.2). The
+  registry follows one network, and the simulated TV over TLS and the scripted TVs are two: the TV
+  with 3000 ms that is ready 2.5 s after its start is the simulated TV behind the production
+  network, which starts each connection 2.5 s later; "Only that TV" runs two scripted TVs, one
+  with 3000 ms and one with the default, that both hang after the wake, and the default one is
+  answered after 1.5 s, the other after 3 s.
+- **Twelve initial translations, not thirteen** (tasks 3.2, D6): 15 catalogs less English, German
+  and French. Swiss German (`de_CH`) is one of the twelve.
 
 ## Open Questions
 

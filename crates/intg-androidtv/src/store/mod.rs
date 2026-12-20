@@ -26,9 +26,9 @@ use ucr_integration::config::{ConfigError, ConfigStore, DeviceChanges, DeviceSto
 
 pub use checks::{Attention, BackupProblem, BackupRefused, check_backup};
 pub use record::{
-    Changed, DEFAULT_LONG_PRESS_MS, DEFAULT_VOLUME_STEP, IdentityError, LONG_PRESS_MS,
-    MAX_SHIELD_CLIENT_ID, Options, ShieldIdentityError, ShieldPairing, StoredIdentity, Tv,
-    VOLUME_STEPS,
+    CONNECT_WAIT_MS, Changed, DEFAULT_CONNECT_WAIT_MS, DEFAULT_LONG_PRESS_MS, DEFAULT_VOLUME_STEP,
+    IdentityError, LONG_PRESS_MS, MAX_SHIELD_CLIENT_ID, Options, ShieldIdentityError,
+    ShieldPairing, StoredIdentity, Tv, VOLUME_STEPS,
 };
 
 /// The driver's own file in the configuration directory.

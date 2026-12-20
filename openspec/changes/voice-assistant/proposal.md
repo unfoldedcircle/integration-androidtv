@@ -36,8 +36,9 @@ rules for M5 on 2026-12-18 (design, Context). This change plans them.
   nothing.
 - **The TV may end a session** before the Remote does: the Remote is told "finished".
 - **A start right after a wake works:** a start while the driver connects to the TV waits for
-  the connection, up to 1.5 seconds (the maintainers' decision of 2026-12-19, as long as the SDK
-  holds a command while its device connects).
+  the connection, up to the TV's connection wait, 1.5 seconds by default (the maintainers'
+  decision of 2026-12-19, as long as the SDK holds a command while its device connects; per TV
+  since the change `connect-wait`, 2026-12-20).
 - **The voice start keeps the order of the TV's commands** (ADR 0009): it never overtakes a key
   that waits, and the driver, not the handler, ends the TV's voice session.
 - **No preview mark for voice.** The setup text "Preview: Google voice commands" loses
@@ -61,7 +62,7 @@ None.
 
 - `voice-assistant`: MODIFIED "The entity states the audio it takes" (16 kHz), "Starting a
   session opens the voice search on the TV" (ready after the TV asked), "A start that cannot be
-  served is rejected" (waits up to 1.5 s for a connection), "A TV that does not get ready ends the
+  served is rejected" (waits up to the TV's connection wait, 1.5 s by default, for a connection), "A TV that does not get ready ends the
   session with an error" (voice not granted), "Audio in another format is refused" (only 16
   kHz), "The audio is passed to the TV" (as it arrives); ADDED "The entity offers the voice modes
   of the TV as profiles", "A session uses the profile the Remote chose", "Push-to-talk begins at

@@ -30,6 +30,13 @@ pub const DEFAULT_LONG_PRESS_MS: u16 = 800;
 /// The long-press durations a TV can have, in milliseconds.
 pub const LONG_PRESS_MS: RangeInclusive<u16> = 500..=3000;
 
+/// The connection wait of a TV that has none, or one outside [`CONNECT_WAIT_MS`], in
+/// milliseconds: the SDK's default wait (design D2 of the change connect-wait).
+pub const DEFAULT_CONNECT_WAIT_MS: u16 = 1500;
+
+/// The connection waits a TV can have, in milliseconds; 0 for no wait.
+pub const CONNECT_WAIT_MS: RangeInclusive<u16> = 0..=5000;
+
 /// Why a stored identity cannot be used: the error of the protocol crate, which names the part
 /// that failed and never quotes the PEM text.
 pub type IdentityError = androidtv_remote::Error;
@@ -233,6 +240,7 @@ pub struct Options {
     /// Voice commands.
     pub voice: bool,
     long_press_ms: u16,
+    connect_wait_ms: u16,
     /// A SHIELD app opens through its Play Store link while the SHIELD's app service is not
     /// connected and the app has no link of its own (design D5, D8 of the change shield-apps).
     /// The one option that is on by default.
@@ -248,6 +256,7 @@ impl Default for Options {
             internet_metadata: false,
             voice: false,
             long_press_ms: DEFAULT_LONG_PRESS_MS,
+            connect_wait_ms: DEFAULT_CONNECT_WAIT_MS,
             store_fallback: true,
         }
     }
@@ -282,6 +291,22 @@ impl Options {
             millis
         } else {
             DEFAULT_LONG_PRESS_MS
+        };
+    }
+
+    /// How long a command that wakes the Remote waits for the TV's connection, in milliseconds,
+    /// from 0 to 5000; 0 for no wait (design D1 of the change connect-wait).
+    #[must_use]
+    pub fn connect_wait_ms(&self) -> u16 {
+        self.connect_wait_ms
+    }
+
+    /// Sets the connection wait. One outside 0 to 5000 becomes [`DEFAULT_CONNECT_WAIT_MS`].
+    pub fn set_connect_wait_ms(&mut self, millis: u16) {
+        self.connect_wait_ms = if CONNECT_WAIT_MS.contains(&millis) {
+            millis
+        } else {
+            DEFAULT_CONNECT_WAIT_MS
         };
     }
 }
@@ -707,9 +732,14 @@ pub(crate) fn take_volume_step(object: &mut Map<String, Value>, name: &str) -> M
     })
 }
 
-/// Takes a long-press duration: a whole number from 500 to 3000, also written as a decimal number
-/// such as `800.0`. Another number or another type is invalid.
-pub(crate) fn take_long_press_ms(object: &mut Map<String, Value>, name: &str) -> Member<u16> {
+/// Takes a number of milliseconds in `range`, such as a long-press duration or a connection wait:
+/// a whole number, also written as a decimal number such as `800.0`. Another number, a number
+/// outside `range` or another type is invalid.
+pub(crate) fn take_millis(
+    object: &mut Map<String, Value>,
+    name: &str,
+    range: &RangeInclusive<u16>,
+) -> Member<u16> {
     take(object, name, |value| {
         let number = value.as_number()?;
         let whole = match number.as_u64() {
@@ -727,7 +757,7 @@ pub(crate) fn take_long_press_ms(object: &mut Map<String, Value>, name: &str) ->
         };
         u16::try_from(whole)
             .ok()
-            .filter(|millis| LONG_PRESS_MS.contains(millis))
+            .filter(|millis| range.contains(millis))
     })
 }
 
@@ -746,6 +776,7 @@ mod member {
     pub const INTERNET_METADATA: &str = "internet_metadata";
     pub const VOICE: &str = "voice";
     pub const LONG_PRESS_MS: &str = "long_press_ms";
+    pub const CONNECT_WAIT_MS: &str = "connect_wait_ms";
     pub const STORE_FALLBACK: &str = "store_fallback";
     pub const IDENTITY: &str = "identity";
     pub const SHIELD: &str = "shield";
@@ -768,6 +799,7 @@ struct StoredForm<'a> {
     internet_metadata: bool,
     voice: bool,
     long_press_ms: u16,
+    connect_wait_ms: u16,
     /// Written only when it is off, so that the record of a TV that never turned it off stays
     /// as an earlier version wrote it.
     #[serde(skip_serializing_if = "is_true")]
@@ -803,6 +835,7 @@ impl Serialize for Tv {
             internet_metadata: self.options.internet_metadata,
             voice: self.options.voice,
             long_press_ms: self.options.long_press_ms,
+            connect_wait_ms: self.options.connect_wait_ms,
             store_fallback: self.options.store_fallback,
             identity: self.identity.as_ref(),
             shield: self.shield.as_ref(),
@@ -842,8 +875,10 @@ impl Tv {
             volume_step: take_volume_step(object, member::VOLUME_STEP).or(DEFAULT_VOLUME_STEP),
             internet_metadata: take_bool(object, member::INTERNET_METADATA).or(false),
             voice: take_bool(object, member::VOICE).or(false),
-            long_press_ms: take_long_press_ms(object, member::LONG_PRESS_MS)
+            long_press_ms: take_millis(object, member::LONG_PRESS_MS, &LONG_PRESS_MS)
                 .or(DEFAULT_LONG_PRESS_MS),
+            connect_wait_ms: take_millis(object, member::CONNECT_WAIT_MS, &CONNECT_WAIT_MS)
+                .or(DEFAULT_CONNECT_WAIT_MS),
             // On for a record without it (design D8 of the change shield-apps).
             store_fallback: take_bool(object, member::STORE_FALLBACK).or(true),
         };
@@ -922,6 +957,7 @@ mod tests {
             "internet_metadata": true,
             "voice": true,
             "long_press_ms": 1500,
+            "connect_wait_ms": 3000,
             "identity": { "certificate": PKCS1_CERTIFICATE, "key": PKCS1_KEY },
             "python_files": ["androidtv_AABBCCDDEEFF_remote_cert.pem"]
         })
@@ -1057,6 +1093,62 @@ mod tests {
         assert_eq!(written["later_option"], true);
         let again = read(written);
         assert_eq!(again.options().long_press_ms(), 1500);
+    }
+
+    #[test]
+    fn a_record_without_a_connection_wait_reads_1500_and_writes_it() {
+        let tv = read(json!({ "id": "A", "long_press_ms": 1200 }));
+        assert_eq!(tv.options().connect_wait_ms(), 1500);
+        assert_eq!(
+            Options::default().connect_wait_ms(),
+            DEFAULT_CONNECT_WAIT_MS
+        );
+        let written = serde_json::to_value(&tv).expect("JSON");
+        assert_eq!(written["connect_wait_ms"], 1500);
+        // Written right after the long-press duration.
+        let text = serde_json::to_string(&tv).expect("JSON");
+        assert!(
+            text.contains(r#""long_press_ms":1200,"connect_wait_ms":1500"#),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_connection_wait_outside_0_to_5000_reads_as_1500() {
+        for (millis, expected) in [
+            (json!(0), 0),
+            (json!(5000), 5000),
+            (json!(3000), 3000),
+            (json!(3000.0), 3000),
+            (json!(5001), 1500),
+            (json!(-1), 1500),
+            (json!(1.5), 1500),
+            (json!(1e9), 1500),
+            (json!("3000"), 1500),
+            (json!(null), 1500),
+            (json!(true), 1500),
+        ] {
+            let tv = read(json!({ "id": "A", "connect_wait_ms": millis }));
+            assert_eq!(tv.options().connect_wait_ms(), expected, "{millis}");
+        }
+        let mut options = Options::default();
+        options.set_connect_wait_ms(0);
+        assert_eq!(options.connect_wait_ms(), 0);
+        options.set_connect_wait_ms(5000);
+        assert_eq!(options.connect_wait_ms(), 5000);
+        options.set_connect_wait_ms(5001);
+        assert_eq!(options.connect_wait_ms(), 1500);
+    }
+
+    #[test]
+    fn a_connection_wait_is_kept_next_to_an_unknown_member_of_an_older_record() {
+        let mut tv = read(json!({ "id": "A", "later_option": true }));
+        tv.options_mut().set_connect_wait_ms(3000);
+        let written = serde_json::to_value(&tv).expect("JSON");
+        assert_eq!(written["connect_wait_ms"], 3000);
+        assert_eq!(written["later_option"], true);
+        let again = read(written);
+        assert_eq!(again.options().connect_wait_ms(), 3000);
     }
 
     /// A record or a backup written before push-to-talk support was stored reads `false`; one
@@ -1465,6 +1557,12 @@ mod tests {
         assert_eq!(merged.name(), "Living room");
         assert!(merged.options().voice);
 
+        // The connection wait comes from the setup too.
+        let mut edited = before.clone();
+        edited.options_mut().set_connect_wait_ms(3000);
+        let merged = Tv::merge(Some(&before), &stored, edited);
+        assert_eq!(merged.options().connect_wait_ms(), 3000);
+
         // An address changed by the setup wins.
         let mut edited = before.clone();
         edited.set_address("192.0.2.3");
@@ -1579,6 +1677,7 @@ mod tests {
         check(|tv| tv.options_mut().cast_media_info = true, entities);
         check(|tv| tv.options_mut().set_volume_step(3), entities);
         check(|tv| tv.options_mut().set_long_press_ms(1500), entities);
+        check(|tv| tv.options_mut().set_connect_wait_ms(3000), entities);
         check(|tv| tv.set_supports_push_to_talk(true), entities);
         // The option "voice" is asked of the TV when connecting, and shown by an entity.
         check(

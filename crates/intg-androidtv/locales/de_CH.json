@@ -56,6 +56,8 @@
   "settings": {
     "cast_media_info": "Vorschau: Mediainformatione vo Google Cast",
     "cast_volume": "Vorschau: Lutstärchi über Google Cast",
+    "connect_wait": "Wartezyt uf d Verbindig zum Fernseh, wenn d Remote ufwacht, in Millisekunde (0: nid warte)",
+    "connect_wait_range": "D Wartezyt uf d Verbindig zum Fernseh isch e ganzi Zahl vo 0 bis 5000.",
     "internet_metadata": "Vorschau: App-Näme und -Symbol us em Internet",
     "internet_metadata_note": "Mit dere Option fragt dr Treiber dr Google Play Store nach Name und Symbol vo jedere App, wo uf dem Fernseh ufgoht. Google überchunnt dr Paketname vo dr App und d Internetadrässe vo dim Netzwerk. Näme und Symbol wärde uf dr Remote gspicheret.",
     "long_press": "Duur vom e lange Tastedruck in Millisekunde",

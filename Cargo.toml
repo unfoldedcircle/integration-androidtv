@@ -50,8 +50,8 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false }
 # The SDK, pinned to a revision while it is unreleased (ADR 0002). Bump on purpose, one change at a
 # time, and both crates together.
-ucr-integration = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "c2158c2feb392fba31bab51d3c9fc446db17302e" }
-ucr-integration-testing = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "c2158c2feb392fba31bab51d3c9fc446db17302e" }
+ucr-integration = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "3c871f4953493d9f062382730b7c53a112c42aa6" }
+ucr-integration-testing = { git = "https://github.com/unfoldedcircle/integration-rust-sdk", rev = "3c871f4953493d9f062382730b7c53a112c42aa6" }
 x509-parser = "0.18.1"
 
 [workspace.lints.rust]

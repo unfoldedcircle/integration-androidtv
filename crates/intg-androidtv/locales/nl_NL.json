@@ -56,6 +56,8 @@
   "settings": {
     "cast_media_info": "Preview: media-informatie van Google Cast",
     "cast_volume": "Preview: volume via Google Cast",
+    "connect_wait": "Wachttijd op de verbinding met de tv wanneer de Remote ontwaakt, in milliseconden (0: niet wachten)",
+    "connect_wait_range": "De wachttijd op de verbinding met de tv is een geheel getal van 0 tot 5000.",
     "internet_metadata": "Preview: app-namen en -pictogrammen van internet",
     "internet_metadata_note": "Met deze optie vraagt de driver de Google Play Store om de naam en het pictogram van elke app die op deze tv wordt geopend. Google ontvangt de pakketnaam van de app en het internetadres van je netwerk. Namen en pictogrammen worden op de Remote bewaard.",
     "long_press": "Duur van lang indrukken in milliseconden",

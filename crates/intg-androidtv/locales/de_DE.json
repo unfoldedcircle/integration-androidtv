@@ -56,6 +56,8 @@
   "settings": {
     "cast_media_info": "Vorschau: Medieninformationen von Google Cast",
     "cast_volume": "Vorschau: Lautstärke über Google Cast",
+    "connect_wait": "Wartezeit auf die Verbindung zum Fernseher, wenn die Remote aufwacht, in Millisekunden (0: nicht warten)",
+    "connect_wait_range": "Die Wartezeit auf die Verbindung zum Fernseher ist eine ganze Zahl von 0 bis 5000.",
     "internet_metadata": "Vorschau: App-Namen und -Symbole aus dem Internet",
     "internet_metadata_note": "Mit dieser Option fragt der Treiber den Google Play Store nach Name und Symbol jeder App, die auf diesem Fernseher geöffnet wird. Google erhält den Paketnamen der App und die Internetadresse deines Netzwerks. Namen und Symbole werden auf der Remote gespeichert.",
     "long_press": "Dauer eines langen Tastendrucks in Millisekunden",

@@ -283,6 +283,8 @@ async fn a_first_setup_pairs_a_tv_with_the_defaults_and_no_settings_page() {
     assert_eq!(stored.address(), A);
     assert_eq!(stored.manufacturer(), "Philips");
     assert_eq!(*stored.options(), *Tv::new(LIVING).options());
+    // The default connection wait (spec `driver-setup` "Default").
+    assert_eq!(stored.options().connect_wait_ms(), 1500);
     assert!(stored.identity().is_some());
     running.stop().await;
 }
@@ -322,9 +324,16 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
             "internet_metadata",
             "internet_metadata_note",
             "voice",
-            "long_press"
+            "long_press",
+            "connect_wait"
         ]
     );
+    // The connection wait of a new TV, a whole number from 0 to 5000 (the change connect-wait).
+    let number = &settings.field("connect_wait").expect("the field")["field"]["number"];
+    assert_eq!(number["value"].as_f64(), Some(1500.0), "{number}");
+    assert_eq!(number["min"].as_f64(), Some(0.0), "{number}");
+    assert_eq!(number["max"].as_f64(), Some(5000.0), "{number}");
+    assert_eq!(number["decimals"], 0, "{number}");
     // Voice is no longer a preview (task 7.1 of the change voice-assistant).
     let voice = settings.field("voice").expect("the voice field");
     let label = &voice["label"];
@@ -359,7 +368,8 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
             "cast_volume": "true",
             "volume_step": "5",
             "voice": "true",
-            "long_press": "1500"
+            "long_press": "1500",
+            "connect_wait": "3000"
         }))
         .await
         .expect("answered");
@@ -369,6 +379,43 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
     assert!(options.cast_volume && options.voice && !options.cast_media_info);
     assert_eq!(options.volume_step(), 5);
     assert_eq!(options.long_press_ms(), 1500);
+    assert_eq!(options.connect_wait_ms(), 3000);
+    running.stop().await;
+}
+
+/// Spec `driver-setup` "Out of range" and "A longer wait": a connection wait of 6000 shows the
+/// page again with the message and changes nothing; 3000 is stored.
+#[tokio::test]
+async fn the_connection_wait_is_refused_out_of_range_and_stored_in_range() {
+    let network = Routed::new();
+    let running = Running::start(vec![paired(LIVING, "Living room", A, 0)], &network).await;
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, advanced()).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "configure" }))
+        .await
+        .expect("configure");
+    let settings = page(&mut setup, "TV options").await;
+    let number = &settings.field("connect_wait").expect("the field")["field"]["number"];
+    assert_eq!(number["value"].as_f64(), Some(1500.0), "{number}");
+
+    setup
+        .answer(json!({ "volume_step": "10", "connect_wait": "6000" }))
+        .await
+        .expect("answered");
+    let again = page(&mut setup, "TV options").await;
+    assert_eq!(
+        again.error_message(),
+        Some("The wait for the TV's connection is a whole number from 0 to 5000.")
+    );
+    assert_eq!(running.get(LIVING).options().connect_wait_ms(), 1500);
+    setup
+        .answer(json!({ "volume_step": "10", "connect_wait": "3000" }))
+        .await
+        .expect("answered");
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert_eq!(running.get(LIVING).options().connect_wait_ms(), 3000);
     running.stop().await;
 }
 
