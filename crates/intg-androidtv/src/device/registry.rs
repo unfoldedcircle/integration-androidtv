@@ -1,8 +1,8 @@
 //! The tasks of all configured TVs (design D12 of the change device-connection).
 //!
 //! [`Devices`] follows the changes of the configured TVs: a TV that is added gets a device of
-//! the SDK, its entities through the [`DeviceHooks`], and a task; a TV that changes passes its
-//! new record to its task; a TV that is removed has its task ended, its connections closed and
+//! the SDK with the TV's connection wait, its entities through the [`DeviceHooks`], and a task; a
+//! TV that changes passes its new record to its task, and a changed connection wait to the SDK; a TV that is removed has its task ended, its connections closed and
 //! its device removed. A task that ends by a panic is started again with a fresh machine, at
 //! most [`RESTARTS`] times in [`RESTART_WINDOW`]; after that the TV is left unreachable until
 //! its record changes or the driver starts again. [`Devices::stop`] ends every task.
@@ -197,6 +197,9 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
                 return;
             }
         };
+        // Before the task starts, and so before the device reports a connection: no command of
+        // the TV waits by the builder's value (design D1 of the change connect-wait).
+        set_connect_wait(&device, &tv).await;
         let (commands, queues) = commands::channel();
         let entities = self.hooks.added(&device, &tv, commands).await;
         let (target, _) = watch::channel(tv.clone());
@@ -218,6 +221,9 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
         let Some(entry) = self.entries.get_mut(new.id()) else {
             return;
         };
+        if new.options().connect_wait_ms() != old.options().connect_wait_ms() {
+            set_connect_wait(&entry.device, &new).await;
+        }
         entry.tv = new.clone();
         entry.target.send_replace(new.clone());
         self.hooks
@@ -451,6 +457,25 @@ async fn remove_unpaired_lists(
 
 /// Clears the artwork scope of the TV `tv` (design D6, D10 of the change shield-apps); what
 /// cannot be removed is logged.
+/// Gives the SDK the connection wait of `tv` for its device: how long a command that wakes the
+/// Remote waits for the TV's connection (design D1, D7 of the change connect-wait). Always the
+/// TV's own value, also the default, so that the builder's value applies to no TV.
+async fn set_connect_wait(device: &DeviceHandle, tv: &Tv) {
+    let millis = tv.options().connect_wait_ms();
+    let wait = Duration::from_millis(u64::from(millis));
+    match device.set_connect_wait(Some(wait)).await {
+        Ok(()) => debug!(
+            tv = tv.id(),
+            wait_ms = millis,
+            "the connection wait of the TV is set"
+        ),
+        // Only when the driver stops.
+        Err(failed) => {
+            debug!(tv = tv.id(), error = %failed, "the connection wait of the TV cannot be set");
+        }
+    }
+}
+
 async fn clear_artwork(integration: &IntegrationHandle, tv: &str) {
     if let Err(failed) = integration.artwork().scoped(tv).clear().await {
         debug!(tv, error = %failed, "the artwork of the TV cannot be removed");

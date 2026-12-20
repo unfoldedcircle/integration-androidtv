@@ -20,7 +20,7 @@ use google_cast::api::{CastConnector, CastSession, CastState};
 use intg_androidtv::device::commands::{Command, DeviceCommands};
 use intg_androidtv::device::machine::{Report, TvInfo};
 use intg_androidtv::device::network::{
-    Connection, Network, ShieldConnector, TvRequests, TvSession,
+    Connection, Network, ShieldConnector, TvNetwork, TvRequests, TvSession,
 };
 use intg_androidtv::device::view::{DeviceHooks, TvView};
 use intg_androidtv::metadata;
@@ -1106,6 +1106,62 @@ impl DeviceHooks for TestHooks {
             id: id.clone(),
             viewed: self.viewed.clone(),
         }
+    }
+}
+
+/// How long after the start of an attempt a [`Slow`] TV is ready for commands: longer than the
+/// default connection wait of 1.5 s, within a wait of 3 s (the change connect-wait).
+pub const WAKE_UP: Duration = Duration::from_millis(2500);
+
+/// The production network, with each connection to a TV starting [`WAKE_UP`] later: a TV that
+/// takes longer to wake up, such as a SHIELD.
+#[derive(Clone)]
+pub struct Slow(TvNetwork);
+
+impl Slow {
+    pub fn new(network: TvNetwork) -> Self {
+        Self(network)
+    }
+}
+
+impl Network for Slow {
+    type Requests = <TvNetwork as Network>::Requests;
+    type Session = <TvNetwork as Network>::Session;
+    type Cast = <TvNetwork as Network>::Cast;
+    type Shield = <TvNetwork as Network>::Shield;
+
+    fn connect(
+        &self,
+        address: String,
+        identity: Arc<Identity>,
+        options: Options,
+    ) -> impl Future<Output = Result<Connection<Self::Requests, Self::Session>, Error>> + Send + 'static
+    {
+        let connecting = self.0.connect(address, identity, options);
+        async move {
+            tokio::time::sleep(WAKE_UP).await;
+            connecting.await
+        }
+    }
+
+    fn identify(
+        &self,
+        address: String,
+        identity: Arc<Identity>,
+    ) -> impl Future<Output = Result<String, Error>> + Send + 'static {
+        self.0.identify(address, identity)
+    }
+
+    fn search(&self) -> impl Future<Output = Vec<String>> + Send + 'static {
+        self.0.search()
+    }
+
+    fn cast(&self) -> &Self::Cast {
+        self.0.cast()
+    }
+
+    fn shield(&self) -> &Self::Shield {
+        self.0.shield()
     }
 }
 

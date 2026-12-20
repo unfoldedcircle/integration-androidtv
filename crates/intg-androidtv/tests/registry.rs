@@ -6,7 +6,7 @@
 
 mod support;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fake_tv::{SimulatedTv, TvConfig};
 use intg_androidtv::device::network::{Network, TvNetwork};
@@ -14,7 +14,8 @@ use intg_androidtv::device::registry::{Devices, RESTARTS};
 use intg_androidtv::store::{Tv, TvStore};
 use support::TestDir;
 use support::devices::{
-    Answer, Driver, SOON, ScriptedNetwork, TestHooks, current, identity, pass, push, remote, tv,
+    Answer, Driver, SOON, ScriptedNetwork, Slow, TestHooks, WAKE_UP, current, identity, pass,
+    patient_remote, push, remote, tv,
 };
 use ucr_integration_testing::TestRemote;
 
@@ -302,4 +303,210 @@ async fn the_driver_starts_and_stops_with_two_stored_tvs_and_no_network() {
     assert!(status.success(), "{status}");
     // Nothing connected, nothing stored.
     assert_eq!(dir.read("devices.json"), stored);
+}
+
+// The connection wait of each TV (the change connect-wait): the registry gives the SDK each TV's
+// value, so a key press that wakes the Remote waits as long as that TV's option says
+// (`connection-lifecycle` "A key press that wakes the Remote reaches the TV").
+
+/// The registry with the simulated TV, stored with `connect_wait_ms`, behind the slow network.
+async fn slow_tv(simulated: &SimulatedTv, connect_wait_ms: u16) -> Running {
+    let mut record = Tv::new(simulated.device_id());
+    record.set_address(simulated.address());
+    record.set_identity(Some(identity()));
+    record.options_mut().set_connect_wait_ms(connect_wait_ms);
+    let (remote_port, pairing_port) = (simulated.remote_port(), simulated.pairing_port());
+    Running::start(vec![record], |driver| {
+        Slow::new(TvNetwork::new(driver.handle.discovery()).with_ports(remote_port, pairing_port))
+    })
+    .await
+}
+
+/// A test client that waits longer for an answer than the SDK holds a command.
+async fn patient(running: &Running, ids: &[&str]) -> TestRemote {
+    patient_remote(&running.driver, ids, Duration::from_secs(10)).await
+}
+
+/// Waits until the task of `id` told its view `times` times that the TV is connected.
+async fn wait_connected(running: &Running, id: &str, times: usize) {
+    let line = format!("{id} connected");
+    let connected = || {
+        let lines = running.hooks.viewed.lines();
+        lines.iter().filter(|l| l.starts_with(&line)).count() >= times
+    };
+    support::eventually("the TV is connected", connected).await;
+}
+
+/// Waits until the registry passed a change of `id` on.
+async fn wait_updated(running: &Running, id: &str) {
+    let updated = || {
+        let updated = running.hooks.updated.lock().expect("updated");
+        updated.contains(&id.to_owned())
+    };
+    support::eventually("the change reached the registry", updated).await;
+}
+
+/// The Remote enters standby, and the simulated TV's connection is closed.
+async fn standby(remote: &mut TestRemote, simulated: &SimulatedTv) {
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    tokio::time::timeout(SOON, simulated.wait_for(|r| r.open == 0))
+        .await
+        .expect("closed in standby");
+}
+
+/// A key press that wakes the Remote: its answer and how long it took.
+async fn waking_press(remote: &mut TestRemote, id: &str) -> (serde_json::Value, Duration) {
+    let started = Instant::now();
+    let code = push(remote, id).await;
+    (code, started.elapsed())
+}
+
+/// Spec `connection-lifecycle` "A TV that wakes up slowly": with a wait of 3000 ms the key press
+/// that wakes the Remote waits for the TV, which is ready 2.5 s later, and reaches it.
+#[tokio::test]
+async fn a_tv_that_wakes_up_slowly_gets_the_waking_key_within_its_longer_wait() {
+    let simulated = SimulatedTv::start(TvConfig::default()).await;
+    let id = simulated.device_id();
+    let running = slow_tv(&simulated, 3000).await;
+    let mut remote = patient(&running, &[&id]).await;
+    wait_connected(&running, &id, 1).await;
+    standby(&mut remote, &simulated).await;
+
+    let (code, waited) = waking_press(&mut remote, &id).await;
+    assert_eq!(code, 200, "after {waited:?}");
+    assert!(waited >= WAKE_UP, "{waited:?}");
+    let record = tokio::time::timeout(SOON, simulated.wait_for(|r| r.keys.len() == 1))
+        .await
+        .expect("the key arrives");
+    assert_eq!(record.sessions, 2, "{record:?}");
+    running.stop().await;
+}
+
+/// Spec `driver-setup` "Only that TV": a TV with the default wait next to one with 3000 ms is
+/// answered "service unavailable" after its own 1.5 s; the other after its 3 s.
+#[tokio::test]
+async fn each_tv_holds_the_waking_key_press_by_its_own_wait() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Accept);
+    net.answer(B, Answer::Accept);
+    let mut longer = tv(TV, A);
+    longer.options_mut().set_connect_wait_ms(3000);
+    let running = Running::scripted(vec![longer, tv(OTHER, B)], &net).await;
+    let mut remote = patient(&running, &[TV, OTHER]).await;
+    wait_connected(&running, TV, 1).await;
+    wait_connected(&running, OTHER, 1).await;
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    net.wait_for(|r| r.open == 0).await;
+
+    // Neither TV answers after the wake.
+    net.answer(A, Answer::Hang);
+    net.answer(B, Answer::Hang);
+    let (code, waited) = waking_press(&mut remote, OTHER).await;
+    assert_eq!(code, 503);
+    let default = Duration::from_millis(1500);
+    let margin = Duration::from_millis(100);
+    assert!(
+        waited >= default - margin && waited < Duration::from_millis(2500),
+        "{waited:?}"
+    );
+    let (code, waited) = waking_press(&mut remote, TV).await;
+    assert_eq!(code, 503);
+    let longer = Duration::from_millis(3000);
+    assert!(
+        waited >= longer - margin && waited < Duration::from_secs(5),
+        "{waited:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(net.record().keys.is_empty());
+    running.stop().await;
+}
+
+/// Spec `connection-lifecycle` "No wait": a TV with a wait of 0 answers the key press that wakes
+/// the Remote "service unavailable" at once, and the key is not sent later.
+#[tokio::test]
+async fn a_tv_without_a_wait_answers_the_waking_key_press_at_once() {
+    let net = ScriptedNetwork::default();
+    net.answer(A, Answer::Accept);
+    let mut none = tv(TV, A);
+    none.options_mut().set_connect_wait_ms(0);
+    let running = Running::scripted(vec![none], &net).await;
+    let mut remote = patient(&running, &[TV]).await;
+    wait_connected(&running, TV, 1).await;
+    remote
+        .send_event("enter_standby", None)
+        .await
+        .expect("sent");
+    net.wait_for(|r| r.open == 0).await;
+
+    net.answer(A, Answer::Hang);
+    let (code, waited) = waking_press(&mut remote, TV).await;
+    assert_eq!(code, 503);
+    assert!(waited < Duration::from_millis(500), "{waited:?}");
+    // Not later either, also after the default wait would have run out.
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    assert!(net.record().keys.is_empty());
+    running.stop().await;
+}
+
+/// Spec `driver-setup` "A longer wait": a wait changed in the store applies to the next key press
+/// that wakes the Remote, without a restart.
+#[tokio::test]
+async fn a_changed_wait_applies_to_the_next_waking_key_press_without_a_restart() {
+    let simulated = SimulatedTv::start(TvConfig::default()).await;
+    let id = simulated.device_id();
+    let running = slow_tv(&simulated, 1500).await;
+    let mut remote = patient(&running, &[&id]).await;
+    wait_connected(&running, &id, 1).await;
+
+    running
+        .store
+        .devices()
+        .update(&id, |tv| tv.options_mut().set_connect_wait_ms(3000))
+        .await
+        .expect("stored");
+    wait_updated(&running, &id).await;
+    standby(&mut remote, &simulated).await;
+    let (code, waited) = waking_press(&mut remote, &id).await;
+    assert_eq!(code, 200, "after {waited:?}");
+    assert!(waited >= WAKE_UP, "{waited:?}");
+    tokio::time::timeout(SOON, simulated.wait_for(|r| r.keys.len() == 1))
+        .await
+        .expect("the key arrives");
+    running.stop().await;
+}
+
+/// A restore that sets a wait of 3000 ms for a configured TV applies it the same way
+/// (`device-configuration` "Backup and restore").
+#[tokio::test]
+async fn a_restored_wait_applies_to_the_next_waking_key_press_without_a_restart() {
+    let simulated = SimulatedTv::start(TvConfig::default()).await;
+    let id = simulated.device_id();
+    let running = slow_tv(&simulated, 1500).await;
+    let mut remote = patient(&running, &[&id]).await;
+    wait_connected(&running, &id, 1).await;
+
+    // The SDK's restore replaces the stored TVs.
+    let mut restored = running.store.get(&id).expect("stored");
+    restored.options_mut().set_connect_wait_ms(3000);
+    running
+        .store
+        .devices()
+        .replace(vec![restored])
+        .await
+        .expect("restored");
+    wait_updated(&running, &id).await;
+    standby(&mut remote, &simulated).await;
+    let (code, waited) = waking_press(&mut remote, &id).await;
+    assert_eq!(code, 200, "after {waited:?}");
+    assert!(waited >= WAKE_UP, "{waited:?}");
+    tokio::time::timeout(SOON, simulated.wait_for(|r| r.keys.len() == 1))
+        .await
+        .expect("the key arrives");
+    running.stop().await;
 }
