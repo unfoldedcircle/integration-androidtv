@@ -164,6 +164,8 @@ Remote 3 (name it) and the preview archive of PR 3; the banner part of 8.5 with 
 - [ ] 8.1 New setup of a SHIELD: the second code shows, the source list equals the SHIELD's apps
   screen (enabled TV apps), names in the SHIELD's language; the advanced setup with the checkbox
   cleared stores the TV with the built-in list
+  Partial result (2026-12-20, the maintainers, with PR 4): the setup read the apps; the advanced
+  setup with the checkbox cleared is still to be checked
 - [ ] 8.2 In the setup: a wrong code, then a code left to expire; each time a new code shows and
   the page says why
 - [ ] 8.3 While a Remote uses the SHIELD: install, update and remove an app; the source list
@@ -174,6 +176,9 @@ Remote 3 (name it) and the preview archive of PR 3; the banner part of 8.5 with 
 - [ ] 8.5 Launch from the source list: YouTube, Netflix, Kodi; once with the SHIELD in standby;
   note the time until the app shows. Banners: the image of each app in front; note the number and
   total size of `shield/<tv id>/banners/`
+  Partial result (2026-12-20, the maintainers, with PR 4): the banners were loaded and show on
+  the Remote; launching an app works, and Kodi opens directly. YouTube, Netflix, the launch from
+  standby, the times and the banner folder are still to be checked
 - [ ] 8.6 A SHIELD configured before this version: an activity's buttons keep working; the menu
   action "Pair the apps of a SHIELD" is offered (and is not offered on a Remote with no SHIELD
   configured), lists only the SHIELDs when another TV is configured, pairs the apps; the source list changes and the buttons still work
