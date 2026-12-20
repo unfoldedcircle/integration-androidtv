@@ -28,7 +28,7 @@ use support::setup::{Routed, pooled, tv_setup};
 use tokio::sync::oneshot;
 use ucr_integration::Integration;
 use ucr_integration::logging::LogHandle;
-use ucr_integration_testing::{RemoteSimulator, SetupPage, SetupResult, SetupSession, SetupStep};
+use ucr_integration_testing::{SetupPage, SetupResult, SetupSession, SetupStep, TestRemote};
 
 const A: &str = "192.0.2.1";
 const B: &str = "192.0.2.2";
@@ -139,8 +139,8 @@ impl<H: DeviceHooks + Clone> Running<H> {
         }
     }
 
-    async fn remote(&self) -> RemoteSimulator {
-        RemoteSimulator::connect(self.addr).await.expect("connect")
+    async fn remote(&self) -> TestRemote {
+        TestRemote::connect(self.addr).await.expect("connect")
     }
 
     fn ids(&self) -> Vec<String> {
@@ -248,7 +248,7 @@ fn paired(id: &str, name: &str, address: &str, n: usize) -> Tv {
 }
 
 /// A Remote that subscribes to the entities of the TV, so that its task connects.
-async fn subscribe(running: &Running, id: &str) -> RemoteSimulator {
+async fn subscribe(running: &Running, id: &str) -> TestRemote {
     let mut remote = running.remote().await;
     let subscribe = json!({ "entity_ids": [sensor(id), button(id)] });
     let response = remote
@@ -757,7 +757,7 @@ async fn a_restored_tv_without_a_pairing_is_marked_not_paired() {
 
 /// The media player of `id` as a Remote gets it, once `condition` holds for it.
 async fn media_player(
-    remote: &mut RemoteSimulator,
+    remote: &mut TestRemote,
     id: &str,
     condition: impl Fn(&Value) -> bool,
 ) -> Value {
@@ -790,7 +790,7 @@ fn has(entity: &Value, feature: &str) -> bool {
 }
 
 /// A Remote that uses the media player of the TV, so that its task connects.
-async fn use_media_player<H>(running: &Running<H>, id: &str) -> RemoteSimulator
+async fn use_media_player<H>(running: &Running<H>, id: &str) -> TestRemote
 where
     H: DeviceHooks + Clone,
 {
@@ -806,7 +806,7 @@ where
 }
 
 /// Waits until the state of the media player is `state`, as a Remote that uses it gets it.
-async fn wait_state(remote: &mut RemoteSimulator, id: &str, state: &str) {
+async fn wait_state(remote: &mut TestRemote, id: &str, state: &str) {
     let mut last = Value::Null;
     for _ in 0..250 {
         let response = remote

@@ -16,12 +16,13 @@ use intg_androidtv::apps::Apps;
 use intg_androidtv::device::network::TvNetwork;
 use intg_androidtv::device::registry::Devices;
 use intg_androidtv::entities::MediaPlayers;
+use intg_androidtv::entities::voice::CONNECT_LIMIT;
 use intg_androidtv::profiles::{self, Profiles};
 use intg_androidtv::store::{Tv, TvStore};
 use serde_json::{Value, json};
 use support::TestDir;
 use support::devices::{Driver, SILENCE, identity};
-use ucr_integration_testing::RemoteSimulator;
+use ucr_integration_testing::TestRemote;
 
 /// How long a test waits for something that happens soon.
 const SOON: Duration = Duration::from_secs(5);
@@ -89,7 +90,7 @@ impl Running {
     }
 
     /// A Remote that uses the TV: it subscribes to the voice entity and the media player.
-    async fn remote(&self) -> RemoteSimulator {
+    async fn remote(&self) -> TestRemote {
         let mut remote = connect(self).await;
         let ids = [self.voice_id(), self.id.clone()];
         let response = remote
@@ -101,12 +102,7 @@ impl Running {
     }
 
     /// Sends `voice_start` for the session; the status of the response.
-    async fn start_session(
-        &self,
-        remote: &mut RemoteSimulator,
-        session: u32,
-        params: Value,
-    ) -> i64 {
+    async fn start_session(&self, remote: &mut TestRemote, session: u32, params: Value) -> i64 {
         let mut params = params;
         params["session_id"] = json!(session);
         let data = json!({
@@ -129,7 +125,7 @@ impl Running {
 }
 
 /// The data of the next `assistant_event`, at most `limit`.
-async fn event_within(remote: &mut RemoteSimulator, limit: Duration) -> Value {
+async fn event_within(remote: &mut TestRemote, limit: Duration) -> Value {
     let event = tokio::time::timeout(limit, remote.expect_event("assistant_event"))
         .await
         .expect("an assistant event in time")
@@ -137,7 +133,7 @@ async fn event_within(remote: &mut RemoteSimulator, limit: Duration) -> Value {
     event["msg_data"].clone()
 }
 
-async fn event(remote: &mut RemoteSimulator) -> Value {
+async fn event(remote: &mut TestRemote) -> Value {
     event_within(remote, SOON).await
 }
 
@@ -151,7 +147,7 @@ fn kind(event: &Value) -> String {
 }
 
 /// The entity `id` in the available entities; `null` when it is not there.
-async fn available(remote: &mut RemoteSimulator, id: &str) -> Value {
+async fn available(remote: &mut TestRemote, id: &str) -> Value {
     let response = remote
         .request("get_available_entities", None)
         .await
@@ -166,7 +162,7 @@ async fn available(remote: &mut RemoteSimulator, id: &str) -> Value {
 }
 
 /// The state of an entity now.
-async fn state(remote: &mut RemoteSimulator, id: &str) -> Value {
+async fn state(remote: &mut TestRemote, id: &str) -> Value {
     let response = remote
         .request("get_entity_states", None)
         .await
@@ -181,7 +177,7 @@ async fn state(remote: &mut RemoteSimulator, id: &str) -> Value {
 }
 
 /// Waits until the state of an entity is `expected`.
-async fn wait_state(remote: &mut RemoteSimulator, id: &str, expected: &str) {
+async fn wait_state(remote: &mut TestRemote, id: &str, expected: &str) {
     for _ in 0..250 {
         if state(remote, id).await == expected {
             return;
@@ -228,9 +224,9 @@ fn key_only() -> TvConfig {
     }
 }
 
-/// A test client that waits longer than the 3 s of a start without a connection.
-async fn connect(running: &Running) -> RemoteSimulator {
-    RemoteSimulator::builder(running.driver.addr)
+/// A test client that waits longer than the 1.5 s of a start without a connection.
+async fn connect(running: &Running) -> TestRemote {
+    TestRemote::builder(running.driver.addr)
         .timeout(Duration::from_secs(10))
         .connect()
         .await
@@ -243,7 +239,7 @@ async fn connect(running: &Running) -> RemoteSimulator {
 async fn the_entity_has_the_audio_and_the_profiles_of_the_tv() {
     let tv = SimulatedTv::start(full()).await;
     let running = Running::start(&tv, true).await;
-    let mut remote = RemoteSimulator::connect(running.driver.addr)
+    let mut remote = TestRemote::connect(running.driver.addr)
         .await
         .expect("connect");
     let entity = available(&mut remote, &running.voice_id()).await;
@@ -317,7 +313,7 @@ async fn a_tv_without_voice_has_no_entity() {
     let mut stored = record(&tv, false);
     stored.options_mut().voice = false;
     let running = Running::with(stored, &tv, Profiles::built_in()).await;
-    let mut remote = RemoteSimulator::connect(running.driver.addr)
+    let mut remote = TestRemote::connect(running.driver.addr)
         .await
         .expect("connect");
     assert_eq!(
@@ -542,7 +538,7 @@ async fn a_tv_that_does_not_grant_voice_is_unavailable_at_once() {
 }
 
 #[tokio::test]
-async fn without_a_connection_the_session_is_unavailable_after_3_s() {
+async fn without_a_connection_the_session_is_unavailable_after_1_5_s() {
     let tv = SimulatedTv::start(full()).await;
     let mut stored = record(&tv, false);
     // Nobody answers at this address.
@@ -576,7 +572,8 @@ async fn without_a_connection_the_session_is_unavailable_after_3_s() {
     let waited = started.elapsed();
     assert_eq!(kind(&end), "error SERVICE_UNAVAILABLE");
     assert!(
-        waited >= Duration::from_millis(2900) && waited < Duration::from_millis(4500),
+        waited >= CONNECT_LIMIT - Duration::from_millis(100)
+            && waited < CONNECT_LIMIT + Duration::from_millis(1500),
         "{waited:?}"
     );
     running.stop().await;

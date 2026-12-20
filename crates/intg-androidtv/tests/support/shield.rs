@@ -12,7 +12,7 @@ use intg_androidtv::device::commands::{Command, CommandError};
 use intg_androidtv::device::registry::Devices;
 use intg_androidtv::shield::keeper;
 use intg_androidtv::store::{Tv, TvStore};
-use ucr_integration_testing::RemoteSimulator;
+use ucr_integration_testing::TestRemote;
 
 use super::devices::{Answer, Driver, ScriptedNetwork, TestHooks, remote, shield_pairing, tv};
 use super::{TestDir, eventually};
@@ -73,7 +73,7 @@ impl Running {
     }
 
     /// A Remote that uses the TV.
-    pub async fn use_tv(&self) -> RemoteSimulator {
+    pub async fn use_tv(&self) -> TestRemote {
         remote(&self.driver, &[TV]).await
     }
 

@@ -1,5 +1,5 @@
 //! The media player of an NVIDIA SHIELD paired for its apps (tasks 5.1 to 5.4 of the change
-//! shield-apps), with the SDK's test client `RemoteSimulator`, a simulated TV and the simulated
+//! shield-apps), with the SDK's test client `TestRemote`, a simulated TV and the simulated
 //! SHIELD over TLS: the source list from the SHIELD's apps, `select_source` through the SHIELD
 //! with its results and the fallbacks, the name of the app in front, and its picture.
 //!
@@ -30,7 +30,7 @@ use support::TestDir;
 use support::devices::{Driver, SILENCE, identity, shield_pairing};
 use support::http::{Answer, FakeHttp, PNG};
 use tokio::time::Instant;
-use ucr_integration_testing::RemoteSimulator;
+use ucr_integration_testing::TestRemote;
 
 /// How long a test waits for something that happens soon.
 const SOON: Duration = Duration::from_secs(5);
@@ -88,7 +88,7 @@ struct Running {
     devices: Devices,
     service: Option<Service>,
     store: TvStore,
-    remote: RemoteSimulator,
+    remote: TestRemote,
     id: String,
     _data: TestDir,
     _dir: TestDir,
@@ -150,7 +150,7 @@ impl Running {
             Some(data.path().to_path_buf()),
         );
         // Longer than the SHIELD's limit of a launch, so that a "timeout" arrives.
-        let remote = RemoteSimulator::builder(driver.addr)
+        let remote = TestRemote::builder(driver.addr)
             .timeout(SHIELD_COMMAND_LIMIT * 2)
             .connect()
             .await

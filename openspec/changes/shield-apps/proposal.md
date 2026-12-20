@@ -17,7 +17,7 @@ the static list.
   the TV. This is the default; the advanced setup can leave it out. A failure of this second
   pairing never costs the user the TV: the setup offers to continue without the installed apps.
   Configured SHIELDs get it through a new menu action, "Pair the apps of a SHIELD", offered to
-  every user while a SHIELD is configured, which also pairs again a SHIELD that has forgotten the
+  every user while a SHIELD is configured and listing only SHIELDs, which also pairs again a SHIELD that has forgotten the
   pairing. The settings page of a paired SHIELD can
   turn the installed apps off again (the pairing is forgotten and removed from the SHIELD).
 - **The source list of a SHIELD** is the SHIELD's enabled apps that have a TV launcher entry,

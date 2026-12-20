@@ -1,4 +1,4 @@
-//! The media-player entity of a TV with the SDK's test client `RemoteSimulator` and the simulated TV over TLS
+//! The media-player entity of a TV with the SDK's test client `TestRemote` and the simulated TV over TLS
 //! (design D2, D8 to D11 of the change media-player): the entity a Remote gets, the state that
 //! follows the TV, and the commands with their results and what reaches the TV.
 //!
@@ -22,7 +22,7 @@ use intg_androidtv::store::{Tv, TvStore};
 use serde_json::{Value, json};
 use support::TestDir;
 use support::devices::{Driver, SILENCE, identity};
-use ucr_integration_testing::RemoteSimulator;
+use ucr_integration_testing::TestRemote;
 
 /// How long a test waits for something that happens soon.
 const SOON: Duration = Duration::from_secs(5);
@@ -69,8 +69,8 @@ impl Running {
         }
     }
 
-    async fn remote(&self) -> RemoteSimulator {
-        RemoteSimulator::connect(self.driver.addr)
+    async fn remote(&self) -> TestRemote {
+        TestRemote::connect(self.driver.addr)
             .await
             .expect("connect")
     }
@@ -82,7 +82,7 @@ impl Running {
 }
 
 /// The media player of `id` in the available entities, once it is there.
-async fn available(remote: &mut RemoteSimulator, id: &str) -> Value {
+async fn available(remote: &mut TestRemote, id: &str) -> Value {
     for _ in 0..100 {
         let response = remote
             .request("get_available_entities", None)
@@ -104,7 +104,7 @@ async fn available(remote: &mut RemoteSimulator, id: &str) -> Value {
 
 /// The attributes of the media player now, as a JSON object; `null` when the Remote does not
 /// subscribe to it.
-async fn attributes(remote: &mut RemoteSimulator, id: &str) -> Value {
+async fn attributes(remote: &mut TestRemote, id: &str) -> Value {
     let response = remote
         .request("get_entity_states", None)
         .await
@@ -119,7 +119,7 @@ async fn attributes(remote: &mut RemoteSimulator, id: &str) -> Value {
 }
 
 /// Subscribes to the media player: the TV is used and connected.
-async fn subscribe(remote: &mut RemoteSimulator, id: &str) {
+async fn subscribe(remote: &mut TestRemote, id: &str) {
     let response = remote
         .request("subscribe_events", Some(json!({ "entity_ids": [id] })))
         .await
@@ -128,7 +128,7 @@ async fn subscribe(remote: &mut RemoteSimulator, id: &str) {
 }
 
 /// The attributes of the `entity_change` events until the driver is silent.
-async fn changes(remote: &mut RemoteSimulator) -> Vec<Value> {
+async fn changes(remote: &mut TestRemote) -> Vec<Value> {
     let mut changes = Vec::new();
     while let Ok(message) = tokio::time::timeout(SILENCE, remote.next_message()).await {
         let message = message.expect("a message");
@@ -141,7 +141,7 @@ async fn changes(remote: &mut RemoteSimulator) -> Vec<Value> {
 
 /// Waits until the attributes of the media player satisfy `condition`.
 async fn wait_attributes(
-    remote: &mut RemoteSimulator,
+    remote: &mut TestRemote,
     id: &str,
     condition: impl Fn(&Value) -> bool,
 ) -> Value {
@@ -156,7 +156,7 @@ async fn wait_attributes(
 }
 
 /// Sends a command to the media player; the status of the response.
-async fn command(remote: &mut RemoteSimulator, id: &str, cmd: &str, params: Option<Value>) -> i64 {
+async fn command(remote: &mut TestRemote, id: &str, cmd: &str, params: Option<Value>) -> i64 {
     let mut data = json!({ "entity_type": "media_player", "entity_id": id, "cmd_id": cmd });
     if let Some(params) = params {
         data["params"] = params;
@@ -187,7 +187,7 @@ const START: i32 = Direction::StartLong as i32;
 const END: i32 = Direction::EndLong as i32;
 
 /// A simulated Chromecast and its driver, used by a Remote and connected.
-async fn chromecast() -> (SimulatedTv, Running, RemoteSimulator) {
+async fn chromecast() -> (SimulatedTv, Running, TestRemote) {
     let tv = SimulatedTv::start(TvConfig {
         manufacturer: "Google".to_owned(),
         model: "Chromecast HD".to_owned(),

@@ -1,11 +1,11 @@
-//! The driver as a Remote sees it, with the SDK's test client `RemoteSimulator`.
+//! The driver as a Remote sees it, with the SDK's test client `TestRemote`.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use intg_androidtv::{VERSION, metadata};
 use ucr_integration::Integration;
-use ucr_integration_testing::RemoteSimulator;
+use ucr_integration_testing::TestRemote;
 
 #[tokio::test]
 async fn a_remote_reads_the_version_and_the_metadata() {
@@ -18,7 +18,7 @@ async fn a_remote_reads_the_version_and_the_metadata() {
     let address = integration.local_addr();
     let driver = tokio::spawn(integration.run_until(std::future::pending::<()>()));
 
-    let mut remote = RemoteSimulator::connect(address).await.expect("connect");
+    let mut remote = TestRemote::connect(address).await.expect("connect");
     let version = remote
         .request("get_driver_version", None)
         .await

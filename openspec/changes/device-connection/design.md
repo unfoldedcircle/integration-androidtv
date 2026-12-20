@@ -543,10 +543,15 @@ identifier and address are logged, as the Python driver does.
   calls `Discovery::find`. Whether `avahi-browse` works in the sandbox of a custom integration is
   an open question of the SDK, which provides a fallback if it does not; M3a neither checks nor
   chooses the mechanism.
+- **A command that ends standby before the TV is connected** (D-CL-1, #108, "Fix, in the SDK").
+  The SDK makes the device wanted, so the driver connects; since `c2158c2`
+  (integration-rust-sdk#192, adopted by the change `sdk-update-2`) it also holds the command while
+  the TV connects, up to its `connect_wait` of 1.5 s, which the driver keeps. The command is carried
+  out once the TV is connected, and answered 503 when the attempt fails or the wait runs out
+  (`connection-lifecycle` "A key press that wakes the Remote reaches the TV"). The machine still
+  answers a command it gets while not connected at once (D9); the SDK waits before it hands it over.
 - Nothing else: `wanted`/`woken`, `set_connection`, the device store with in-place updates,
-  discovery with a test provider, and the SDK's test client cover the rest. D-CL-1 (a command that
-  ends standby before the TV is connected) is answered 503 by the spec; the SDK makes the device
-  wanted, so the driver connects.
+  discovery with a test provider, and the SDK's test client cover the rest.
 
 ## Risks / Trade-offs
 

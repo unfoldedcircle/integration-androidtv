@@ -28,7 +28,7 @@ use support::devices::{Driver, SILENCE, identity, pass};
 use support::http::{Answer, FakeHttp, Gate, PNG};
 use support::{CapturedLog, TestDir, eventually};
 use ucr_integration::artwork::ArtworkStore;
-use ucr_integration_testing::RemoteSimulator;
+use ucr_integration_testing::TestRemote;
 
 /// How long a test waits for something that happens soon.
 const SOON: Duration = Duration::from_secs(5);
@@ -445,7 +445,7 @@ struct Running {
     service: Service,
     store: TvStore,
     record: Tv,
-    remote: RemoteSimulator,
+    remote: TestRemote,
     id: String,
     _dir: TestDir,
 }
@@ -483,9 +483,7 @@ impl Running {
         let network = TvNetwork::new(driver.handle.discovery())
             .with_ports(tv.remote_port(), tv.pairing_port());
         let devices = Devices::start(driver.handle.clone(), tvs.clone(), hooks, network);
-        let mut remote = RemoteSimulator::connect(driver.addr)
-            .await
-            .expect("connect");
+        let mut remote = TestRemote::connect(driver.addr).await.expect("connect");
         subscribe(&mut remote, &id).await;
         Self {
             tv,
@@ -562,7 +560,7 @@ async fn image(attributes: &Value) -> Vec<u8> {
 }
 
 /// Subscribes to the media player: the TV is used and connected.
-async fn subscribe(remote: &mut RemoteSimulator, id: &str) {
+async fn subscribe(remote: &mut TestRemote, id: &str) {
     for _ in 0..100 {
         let response = remote
             .request("subscribe_events", Some(json!({ "entity_ids": [id] })))

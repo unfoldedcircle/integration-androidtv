@@ -16,7 +16,7 @@ use ucr_integration::Integration;
 use ucr_integration::setup::{
     Candidate, DeviceSetup, DeviceSetupFlow, Search, SetupError, SetupUi,
 };
-use ucr_integration_testing::{RemoteSimulator, SetupResult, SetupStep};
+use ucr_integration_testing::{SetupResult, SetupStep, TestRemote};
 
 /// The fixture with two imported TVs, each with its own identity files.
 const FIXTURE: &str = "v0.5-profiles";
@@ -167,7 +167,7 @@ async fn a_reset_leaves_no_file_of_the_python_driver() {
         .expect("bound");
     let address = integration.local_addr();
     tokio::spawn(integration.run_until(std::future::pending::<()>()));
-    let mut remote = RemoteSimulator::connect(address).await.expect("connected");
+    let mut remote = TestRemote::connect(address).await.expect("connected");
 
     let mut setup = remote
         .start_setup(true, json!({ "uc.expert": "false" }))

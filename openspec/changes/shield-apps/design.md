@@ -297,19 +297,17 @@ D6) and so reuses its client identifier.
 ### D8 Reconfiguration: the menu action, the option, the mark
 
 - **Menu action** `pair_shield`, "Pair the apps of a SHIELD", `MenuAction::for_device`, not
-  advanced, so every user of a configured SHIELD finds it (decision 8). **Offered only while a
-  configured TV is a SHIELD** (its stored manufacturer is `NVIDIA`): `TvSetup` holds the
-  `DeviceStore` (`src/setup/mod.rs:41-48`), and the SDK reads `menu_actions()` each time it builds
-  the menu, together with the configured devices (`setup/devices/runner.rs:237-258`; the trait's
-documentation does not promise it, which unfoldedcircle/integration-rust-sdk#194 asks to add), so the driver
-  returns the action only when `devices.all()` holds a SHIELD (`config/devices.rs:197`, no I/O).
-  The SDK's device page of an own action lists every configured TV (`runner.rs:319-330`; only
-  `configure` is filtered, by `settings_form`): with a SHIELD and another TV configured, the other
-  TV is listed too, and choosing it ends with `error.not_shield`. A filter per action is missing in
-  the SDK ("What the SDK does not provide"). For the chosen TV: steps 3–6 of D7 at
+  advanced, so every user of a configured SHIELD finds it (decision 8). **It applies only to the
+  configured TVs that are SHIELDs** (their stored manufacturer is `NVIDIA`): the driver answers the
+  SDK's `DeviceSetup::action_applies` (unfoldedcircle/integration-rust-sdk#194, in the SDK since
+  `c2158c2`, adopted with the change `sdk-update-2`) for `pair_shield` with "is a SHIELD", without
+  I/O. The SDK then lists only the SHIELDs on the action's device page, shows no device page when
+  there is one SHIELD, and leaves the action out of the menu while no SHIELD is configured;
+  `menu_actions` returns the action always. For the chosen TV: steps 3–6 of D7 at
   its stored address, without the Android TV pairing and the offer page; the TV returned with the
-  new SHIELD member and the mark removed, stored through `merge`. A TV that does not report
-  `NVIDIA` or whose service does not offer the apps → `SetupError::other` with `error.not_shield`.
+  new SHIELD member and the mark removed, stored through `merge`. A SHIELD whose service does not
+  offer the apps → `SetupError::other` with `error.not_shield`; a TV that does not report `NVIDIA`,
+  a choice the SDK no longer offers, is answered the same way.
   For a failure the confirmation of step 6 ends the action without a change.
 - **The option on the settings page** (advanced, setup-flow D7): the checkbox `shield_apps`,
   shown only for a TV with a SHIELD member, checked. Cleared → `apply_settings` removes the member;
@@ -426,17 +424,14 @@ address (it carries the SHIELD's port only, but is not needed).
   `remove(key)`), filed 2026-12-19. The banner part of this change (D6, tasks phase 7) waits for
   it and for a pin that contains it; until then a SHIELD app shows the `app-metadata` picture
   chain. Nothing else waits for it.
-- **An own action for some of the devices.** The device page of an own action lists every
-  configured device; only the library's `configure` is filtered (`runner.rs:319-330`). The driver
-  answers a TV that is not a SHIELD with `error.not_shield` (D8), which is correct but offers a
-  choice that cannot succeed. The maintainers filed unfoldedcircle/integration-rust-sdk#194 on
-  2026-12-19, "DeviceSetup: an own menu action for some of the configured devices": a
-  `DeviceSetup::action_applies(&self, action: &str, device: &Self::Device) -> bool` (default
-  `true`, without I/O, like `attention`) that lists only the devices an own action applies to and
-  leaves the action out of the menu when none applies, and documentation that `menu_actions` is
-  read each time the menu is shown. This change does not wait for it; once the SDK pin has it, the
-  driver answers `action_applies` for `pair_shield` with "is a SHIELD", and `error.not_shield`
-  stays as the answer for a choice that should not have been offered.
+- **An own action for some of the devices.** The device page of an own action listed every
+  configured device; only the library's `configure` was filtered. The maintainers filed
+  unfoldedcircle/integration-rust-sdk#194 on 2026-12-19, "DeviceSetup: an own menu action for some
+  of the configured devices". **Adopted:** the SDK at `c2158c2` has
+  `DeviceSetup::action_applies(&self, action, device) -> bool` (default `true`, without I/O, like
+  `attention`) and documents that `menu_actions` is read each time the menu is shown; the change
+  `sdk-update-2` moved the pin there, and the driver answers `action_applies` for `pair_shield` with
+  "is a SHIELD" (D8). `error.not_shield` stays as the answer for a choice that should not happen.
 
 - Nothing else: the setup's conversation, the menu action, the attention mark, `fetch` and the
   bytes source exist at `a27ce7a`.
@@ -574,9 +569,9 @@ wake, files in the data directory, the setup):
   both removed with the TV (D6, D10).
 - [#193 is late or changes shape] → Only the banners wait (tasks phase 7); the app-metadata
   picture chain is shown meanwhile (D6).
-- [The menu offers "Pair the apps of a SHIELD" for a TV that is not one] → Offered only with a
-  SHIELD configured; the device page still lists every TV, and another TV ends with
-  `error.not_shield` (D8; unfoldedcircle/integration-rust-sdk#194 in "What the SDK does not provide").
+- [The menu offers "Pair the apps of a SHIELD" for a TV that is not one] → The SDK lists only the
+  SHIELDs and leaves the action out without one (`action_applies`, unfoldedcircle/integration-rust-sdk#194,
+  D8); a TV given anyway ends with `error.not_shield`.
 - [A damaged `apps.json`] → Ignored with a `warn`, read again from the SHIELD (D4).
 - [The second pairing fails in the setup] → The user continues without it; the TV is stored (D7).
 - [A pairing of a second Remote or of the probe replaces this one] → A client identifier per TV
@@ -606,9 +601,10 @@ Verification:
 - the task and the keeper against the simulated SHIELD of `fake-tv` (list at connect, reports
   with the quiet time, launch results and the 5 s limit, the fallbacks with and without
   `store_fallback`, a lost connection, "not paired"; after #193, banners from its HTTP server);
-- the setup with the SDK's test client (`ucr_integration_testing::RemoteSimulator`): a new SHIELD,
+- the setup with the SDK's test client (`ucr_integration_testing::TestRemote`): a new SHIELD,
   the advanced page, a wrong and an expired code, a failure and "continue", the menu action with
-  and without a configured SHIELD, the checkbox, the option, the mark;
+  and without a configured SHIELD, its device page with SHIELDs only, the checkbox, the option,
+  the mark;
 - the media player with the test client: source list, `select_source` with each result and the
   fallback, name and picture;
 - device checks on a SHIELD TV (tasks group 8), with the model and firmware named.
@@ -616,9 +612,8 @@ Verification:
 ## Open Questions
 
 None. The questions of the first version of this plan were answered by the maintainers on #274
-(decisions 5 to 8). The SDK issue for an own action limited to some devices was filed as
-unfoldedcircle/integration-rust-sdk#194 ("What the SDK does not provide"); nothing in this change
-waits for it.
+(decisions 5 to 8). The SDK issue for an own action limited to some devices,
+unfoldedcircle/integration-rust-sdk#194, is resolved and adopted ("What the SDK does not provide").
 
 ## Deviations found while implementing
 

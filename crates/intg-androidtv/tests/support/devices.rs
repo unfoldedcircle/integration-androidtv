@@ -1,6 +1,6 @@
 //! Helpers of the tests of the device task and the registry: a network scripted in memory with a
 //! fake Google Cast, test entities through the hooks (design D15 of the change device-connection),
-//! and a driver with the SDK's test client `RemoteSimulator`.
+//! and a driver with the SDK's test client `TestRemote`.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -34,7 +34,7 @@ use ucr_integration::entity::{
     SensorState, SensorUpdate,
 };
 use ucr_integration::{DeviceHandle, Integration, IntegrationHandle};
-use ucr_integration_testing::RemoteSimulator;
+use ucr_integration_testing::TestRemote;
 
 /// How long a test waits for something that happens at once.
 pub const SOON: Duration = Duration::from_secs(5);
@@ -1153,10 +1153,26 @@ impl Driver {
 }
 
 /// A Remote that subscribes to the entities of the TVs and reads what the driver sent then.
-pub async fn remote(driver: &Driver, ids: &[&str]) -> RemoteSimulator {
-    let mut remote = RemoteSimulator::connect(driver.addr)
+pub async fn remote(driver: &Driver, ids: &[&str]) -> TestRemote {
+    subscribed(
+        TestRemote::connect(driver.addr).await.expect("connect"),
+        ids,
+    )
+    .await
+}
+
+/// As [`remote`], with a test client that waits `timeout` for an answer: longer than the 2 s of
+/// its default, for a command that the SDK holds while its device connects.
+pub async fn patient_remote(driver: &Driver, ids: &[&str], timeout: Duration) -> TestRemote {
+    let remote = TestRemote::builder(driver.addr)
+        .timeout(timeout)
+        .connect()
         .await
         .expect("connect");
+    subscribed(remote, ids).await
+}
+
+async fn subscribed(mut remote: TestRemote, ids: &[&str]) -> TestRemote {
     // Read before the subscription, so that the states come as events after it.
     remote
         .request("get_entity_states", None)
@@ -1175,7 +1191,7 @@ pub async fn remote(driver: &Driver, ids: &[&str]) -> RemoteSimulator {
 
 /// The states of the sensors in the `entity_change` events until the driver is silent, as
 /// `(id of the TV, state)`.
-pub async fn states(remote: &mut RemoteSimulator) -> Vec<(String, String)> {
+pub async fn states(remote: &mut TestRemote) -> Vec<(String, String)> {
     let mut states = Vec::new();
     while let Ok(message) = tokio::time::timeout(SILENCE, remote.next_message()).await {
         let message = message.expect("a message");
@@ -1193,7 +1209,7 @@ pub async fn states(remote: &mut RemoteSimulator) -> Vec<(String, String)> {
 }
 
 /// The state of the sensor of a TV now, as the Remote reads it.
-pub async fn current(remote: &mut RemoteSimulator, id: &str) -> String {
+pub async fn current(remote: &mut TestRemote, id: &str) -> String {
     let response = remote
         .request("get_entity_states", None)
         .await
@@ -1212,7 +1228,7 @@ pub async fn current(remote: &mut RemoteSimulator, id: &str) -> String {
 }
 
 /// Pushes the button of a TV and returns the status of the response.
-pub async fn push(remote: &mut RemoteSimulator, id: &str) -> Value {
+pub async fn push(remote: &mut TestRemote, id: &str) -> Value {
     let push = json!({ "entity_type": "button", "entity_id": button(id), "cmd_id": "push" });
     let response = remote
         .request("entity_command", Some(push))

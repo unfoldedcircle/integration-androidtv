@@ -44,7 +44,7 @@ context: |
   Rust (`rust` branch): `cargo fmt --all -- --check`; `cargo clippy --all-targets -- -D warnings`;
   `cargo test`; `cargo deny check licenses sources`. Behaviour is verified with unit tests, with
   a fake TV for the protocol, and with the SDK's test client for the driver
-  (`ucr_integration_testing::RemoteSimulator`: a scripted WebSocket client in the place of the
+  (`ucr_integration_testing::TestRemote`: a scripted WebSocket client in the place of the
   Remote; it is not Unfolded Circle's Core Simulator); what can only
   be verified on a physical device is listed as a device check with the device it was run on.
 

@@ -46,7 +46,7 @@ remote service (2026-12-18) are the sources `shield-protocol` cites.
 | A SHIELD is paired for its installed apps in the setup | decision 1; the profile `NVIDIA_SHIELD.json` (manufacturer `NVIDIA`) | new (design D7); device check 8.1 |
 | The advanced setup can leave a SHIELD's apps out | decision 1 | new (design D7); device check 8.1 |
 | A failed SHIELD pairing does not lose the TV | ADR 0010 (optional service) | new (design D7) |
-| A configured SHIELD can be paired for its apps | decisions 1 and 8; the SDK reads `menu_actions` at each menu (`setup/devices/runner.rs:237-258` at `a27ce7a`) | new; offered only while a SHIELD is configured (design D8); device check 8.6 |
+| A configured SHIELD can be paired for its apps | decisions 1 and 8; the SDK's `DeviceSetup::action_applies` (unfoldedcircle/integration-rust-sdk#194, at `c2158c2` since the change `sdk-update-2`) | new; applies to the configured SHIELDs only, offered while one is configured (design D8); device check 8.6 |
 | A SHIELD's apps can be turned off | decision 1 | new (design D8) |
 | Options are off unless the user enables them (MODIFIED) | decision 6 (the option on by default) | the Play Store option of a SHIELD as the one exception |
 | A SHIELD with apps has the option for the Play Store | decision 6 | new (design D8); device check 8.7 |

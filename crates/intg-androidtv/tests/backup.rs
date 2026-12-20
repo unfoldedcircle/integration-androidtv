@@ -18,7 +18,7 @@ use ucr_integration::setup::{
     Candidate, DeviceSetup, DeviceSetupFlow, Search, SetupError, SetupUi,
 };
 use ucr_integration::{Integration, Text};
-use ucr_integration_testing::{RemoteSimulator, SetupResult, SetupSession, SetupStep};
+use ucr_integration_testing::{SetupResult, SetupSession, SetupStep, TestRemote};
 
 /// A setup that finds and pairs nothing: these tests only back up and restore, with the store's
 /// check of a backup and its reason why a TV needs the user.
@@ -60,7 +60,7 @@ impl DeviceSetup for OnlyStores {
 }
 
 /// The driver with the store of `dir` and the standard setup, and a Remote connected to it.
-async fn driver(dir: &TestDir) -> (TvStore, RemoteSimulator) {
+async fn driver(dir: &TestDir) -> (TvStore, TestRemote) {
     let (store, _) = TvStore::open(dir.path()).await.expect("opened");
     let flow = DeviceSetupFlow::new(OnlyStores, store.devices().clone());
     let integration = Integration::builder(metadata().expect("metadata"))
@@ -72,7 +72,7 @@ async fn driver(dir: &TestDir) -> (TvStore, RemoteSimulator) {
         .expect("bound");
     let address = integration.local_addr();
     tokio::spawn(integration.run_until(std::future::pending::<()>()));
-    let remote = RemoteSimulator::connect(address).await.expect("connected");
+    let remote = TestRemote::connect(address).await.expect("connected");
     (store, remote)
 }
 
@@ -115,7 +115,7 @@ fn two_tvs() -> Vec<Tv> {
 /// Opens the backup or the restore page from the menu of the advanced setup: the setup and
 /// the text of the page.
 async fn open<'a>(
-    remote: &'a mut RemoteSimulator,
+    remote: &'a mut TestRemote,
     action: &str,
     title: &str,
 ) -> (SetupSession<'a>, String) {
@@ -140,7 +140,7 @@ async fn open<'a>(
 }
 
 /// The text of the backup page; the setup ends without a change.
-async fn take_backup(remote: &mut RemoteSimulator) -> String {
+async fn take_backup(remote: &mut TestRemote) -> String {
     let (mut setup, text) = open(remote, "backup", "Backup").await;
     setup
         .answer(json!({ "uc.config": "" }))
@@ -154,7 +154,7 @@ async fn take_backup(remote: &mut RemoteSimulator) -> String {
 }
 
 /// Restores `backup` on the restore page. The error message if the page was shown again.
-async fn restore(remote: &mut RemoteSimulator, backup: &str) -> Result<(), String> {
+async fn restore(remote: &mut TestRemote, backup: &str) -> Result<(), String> {
     let (mut setup, text) = open(remote, "restore", "Restore a backup").await;
     assert_eq!(text, "");
     setup
