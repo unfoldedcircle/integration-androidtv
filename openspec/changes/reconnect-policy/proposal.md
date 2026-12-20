@@ -27,8 +27,8 @@ its own.
   `reconnect_factor`, part of a backup.
 - **The machine builds the SDK's `RetryPolicy` from the TV's values** instead of using the
   library's default. The SDK gets the setters for this in its change `retry-policy-settings`
-  (unfoldedcircle/integration-rust-sdk, planned by the maintainers); this change is implemented
-  after that change is merged and pins the SDK revision that contains it.
+  (unfoldedcircle/integration-rust-sdk#212, implemented in #213); this change is implemented
+  after that change is merged and pins the SDK revision that contains it, `4889755`.
 - **ADR 0003 is amended in place** (before the first release): the machine applies the SDK's
   retry policy with the TV's values, not the SDK's default.
 - New texts for the settings page in all 15 languages of the driver.
@@ -56,8 +56,8 @@ found is tried at once"); its delta is amended in place by the implementation (t
 
 ## Impact
 
-- **Integration API.** Unchanged: the SDK at `3c871f4` speaks the Integration API 0.20.1; the
-  revision with `retry-policy-settings` is checked for the version (tasks 1.1). The messages the
+- **Integration API.** Unchanged: the SDK at `4889755`, with `retry-policy-settings`, still
+  speaks the Integration API 0.20.1 (tasks 1.1). The messages the
   driver uses do not change: `setup_driver`, `set_driver_user_data` and `driver_setup_change`
   carry the three new fields of the settings page; `device_state` and the entity states follow
   the connection as before, only with other delays between attempts.

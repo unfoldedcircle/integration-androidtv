@@ -16,7 +16,7 @@ settings page, texts, backup, tests).
 | # | Decision | Where |
 |---|---|---|
 | 1 | **A driver that makes its connections itself chooses its retry parameters.** The SDK's policy stays the default; a driver can override, each on its own, the initial delay, the maximum delay, the growth factor, the jitter and the stable uptime. The 50 ms between two attempts stays a fixed floor of the SDK. The API stays simple. | "What the SDK does not provide" |
-| 2 | **The SDK first.** The SDK change `retry-policy-settings` is planned (unfoldedcircle/integration-rust-sdk#212) and implemented (a later pull request) in integration-rust-sdk; this change is implemented after it is merged. | tasks group 1 |
+| 2 | **The SDK first.** The SDK change `retry-policy-settings` is planned (unfoldedcircle/integration-rust-sdk#212) and implemented (unfoldedcircle/integration-rust-sdk#213) in integration-rust-sdk; this change is implemented after it is merged. | tasks group 1 |
 | 3 | **Three options per TV in the advanced setup**, next to the connection wait, for expert users: initial delay, maximum delay and growth factor. **500 ms, 5000 ms and 2 by default.** The jitter and the stable uptime stay the SDK's. | D3 to D5 |
 | 4 | **The specs and ADRs that fix the policy are changed**; ADRs are amended in place before the first release. | spec deltas, ADR 0003, tasks 5.1 |
 
@@ -268,17 +268,20 @@ time, and the delays only change in length.
 
 - **A retry policy a driver can set.** `RetryPolicy` has no setters, its doubling is fixed, and
   only the `Supervisor` can set the delays (CSA). Resolved by the maintainers (decisions 1 and 2):
-  the SDK change `retry-policy-settings` in unfoldedcircle/integration-rust-sdk, planned and then
-  implemented by the maintainers; planned in unfoldedcircle/integration-rust-sdk#212, the
-  implementation pull request is linked here when it exists (tasks 1.2). The API this design relies on, as agreed for both plans:
+  the SDK change `retry-policy-settings` in unfoldedcircle/integration-rust-sdk, planned in
+  unfoldedcircle/integration-rust-sdk#212 and implemented in unfoldedcircle/integration-rust-sdk#213
+  (`4889755`, pinned by this change). The API this design relies on, as agreed for both plans and
+  as merged (tasks 1.2: no amendment of D1 needed):
   `RetryPolicy::factor()` (2.0 by default); `with_backoff(initial, max)` (initial below 50 ms taken
   as 50 ms, max below initial taken as initial), `with_factor(f64)`, `with_jitter(f64)`,
   `with_stable_after(Duration)`, each returning the policy and leaving the other values at the
   library's default; `delay(failed, sample)` = `initial × factor^(failed−1)`, at most `max`,
   shortened by `sample × jitter`; the 50 ms floor not settable; `Supervisor::policy(RetryPolicy)`.
   The driver uses `with_backoff` and `with_factor` only, always with values in the ranges of D3,
-  so the SDK's handling of a factor below 1.0 or not finite does not reach it. Nothing of this
-  change is built on a workaround: until the SDK change is merged, nothing is implemented.
+  so the SDK's handling of a factor below 1.0 or not finite does not reach it. As merged, a
+  factor below 1.0 is taken as 1.0, `NaN` keeps the factor, and `delay` is never less than 50 ms,
+  also with a jitter of 1.0. Nothing of this change is built on a workaround: until the SDK change
+  was merged, nothing was implemented.
 - Nothing else.
 
 ## Risks / Trade-offs
