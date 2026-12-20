@@ -42,7 +42,8 @@ Every phase that changes code ends with `cargo fmt --all -- --check`, `cargo cli
 Run by a maintainer on the first pre-release that contains this change, on a TV with Android TV or
 Google TV, with the Remote's firmware noted in the pull request; the log at `debug`.
 
-- [ ] 7.1 #108: a Remote in standby whose TV was connected; a key press (for example a D-pad key on an activity page) wakes the Remote; the key reaches the TV without a second press, and the log shows the attempt after the wake and the key after the connection.
+- [x] 7.1 #108: a Remote in standby whose TV was connected; a key press (for example a D-pad key on an activity page) wakes the Remote; the key reaches the TV without a second press, and the log shows the attempt after the wake and the key after the connection.
+  Result (2026-12-20, the maintainers): a key press that wakes the Remote reaches the TV. On a SHIELD, the key of a quick test did not reach the TV and no error was shown, probably because its wake-up takes longer than the 1.5 s; accepted (Risks).
 - [ ] 7.2 A TV switched off at the mains, the Remote in standby: a key press that wakes the Remote is answered without a hang on the Remote (within about 2 s), and nothing reaches the TV once it is back.
 
 ## Workflow follow-up

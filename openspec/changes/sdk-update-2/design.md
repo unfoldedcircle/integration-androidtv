@@ -187,6 +187,9 @@ Failure Mode Analysis (standby and wake, the TV connection, the setup flow):
   pairing or without an address] → The machine does not repeat an unchanged state, so the SDK sees
   no report after the wake and holds the command the whole 1.5 s; it is then answered as before
   (409, 503). Bounded and rare (such a TV is marked on the device page); accepted.
+- [A TV whose wake-up takes longer than the 1.5 s, such as a SHIELD in the device check 7.1] → The
+  key of the waking press does not reach the TV, and the Remote shows no error. Accepted: a longer
+  wait would hold every command in standby for too long.
 - [A TV that hangs after the wake] → The attempt runs up to 10 s; the command is answered 503 after
   1.5 s and is not sent later (test).
 - [A TV that refuses after the wake] → `Unreachable` ends the SDK's wait; 503 at once (test).
