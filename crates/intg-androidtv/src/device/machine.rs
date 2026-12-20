@@ -121,6 +121,43 @@ pub struct Target {
     pub shield: Option<Fingerprint>,
     /// The stored mark of the SHIELD pairing: the SHIELD no longer knows it.
     pub shield_needs_pairing: bool,
+    /// The reconnection settings of the TV: the delays of all its connections (design D1 of the
+    /// change reconnect-policy).
+    pub reconnect: Reconnect,
+}
+
+/// The reconnection settings of a TV as plain values, from which the machine builds the SDK's
+/// [`RetryPolicy`] (design D1 of the change reconnect-policy). The factor is kept in tenths so
+/// that a [`Target`] can be compared exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reconnect {
+    /// The delay before the second attempt.
+    pub initial: Duration,
+    /// The longest delay between two attempts.
+    pub max: Duration,
+    /// How much a delay grows after each further failed attempt, in tenths: 20 is twice as long.
+    pub factor_tenths: u8,
+}
+
+impl Reconnect {
+    /// The settings of whole milliseconds and tenths, as the record of a TV holds them.
+    #[must_use]
+    pub fn from_millis(initial_ms: u16, max_ms: u32, factor_tenths: u8) -> Self {
+        Self {
+            initial: Duration::from_millis(initial_ms.into()),
+            max: Duration::from_millis(max_ms.into()),
+            factor_tenths,
+        }
+    }
+
+    /// The SDK's retry policy with these delays and this factor; the jitter, the stable uptime
+    /// and the least gap between two attempts stay the SDK's.
+    #[must_use]
+    pub fn policy(&self) -> RetryPolicy {
+        RetryPolicy::default()
+            .with_backoff(self.initial, self.max)
+            .with_factor(f64::from(self.factor_tenths) / 10.0)
+    }
 }
 
 /// What a ready session tells about the TV.
@@ -683,7 +720,8 @@ impl Default for Cast {
 /// The connection state machine of one TV. See the [module](self).
 pub struct Machine {
     target: Target,
-    /// The SDK's retry policy: the delays, the gap between attempts, a stable connection.
+    /// The SDK's retry policy with the TV's reconnection settings: the delays, the gap between
+    /// attempts, a stable connection. Built anew when the settings change.
     policy: RetryPolicy,
     /// The source of the `sample` of [`RetryPolicy::delay`].
     jitter: Box<dyn FnMut() -> f64 + Send>,
@@ -737,8 +775,8 @@ impl Machine {
         Self {
             marked: target.needs_pairing,
             shield: Shield::new(&target),
+            policy: target.reconnect.policy(),
             target,
-            policy: RetryPolicy::default(),
             jitter: Box::new(jitter),
             generations: 0,
             wanted: false,
@@ -1028,6 +1066,11 @@ impl Machine {
 
     fn on_configured(&mut self, target: Target, now: Instant, out: &mut Vec<Effect>) {
         let old = std::mem::replace(&mut self.target, target);
+        // Other reconnection settings apply from the next delay: a wait that runs keeps its end,
+        // and nothing else follows (design D2 of the change reconnect-policy).
+        if old.reconnect != self.target.reconnect {
+            self.policy = self.target.reconnect.policy();
+        }
         let identity_changed = old.identity != self.target.identity;
         let address_changed = old.address != self.target.address;
         // Another option "voice" asks the TV for other features (design D9 of the change
@@ -1973,9 +2016,27 @@ mod tests {
         Duration::from_secs(secs)
     }
 
-    /// The SDK's retry policy, which the machine uses.
+    /// The reconnection settings of a TV with the default options (design D3 of the change
+    /// reconnect-policy).
+    fn defaults() -> Reconnect {
+        let options = crate::store::Options::default();
+        Reconnect::from_millis(
+            options.reconnect_initial_ms(),
+            options.reconnect_max_ms(),
+            options.reconnect_factor_tenths(),
+        )
+    }
+
+    /// The SDK's retry policy with the default options, which the machine uses for
+    /// [`target`].
     fn policy() -> RetryPolicy {
-        RetryPolicy::default()
+        defaults().policy()
+    }
+
+    /// Other reconnection settings: 2000 ms, 60000 ms and 1.5 (spec `connection-lifecycle`
+    /// "Other reconnection settings").
+    fn other() -> Reconnect {
+        Reconnect::from_millis(2000, 60_000, 15)
     }
 
     fn target() -> Target {
@@ -1990,7 +2051,19 @@ mod tests {
             push_to_talk: false,
             shield: None,
             shield_needs_pairing: false,
+            reconnect: defaults(),
         }
+    }
+
+    /// The gaps between the attempts from the start: the first at once, then each attempt's
+    /// distance to the one before.
+    fn gaps(times: &[Duration]) -> Vec<u128> {
+        std::iter::once(Duration::ZERO)
+            .chain(times.iter().copied())
+            .collect::<Vec<_>>()
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).as_millis())
+            .collect()
     }
 
     fn info() -> TvInfo {
@@ -2551,24 +2624,37 @@ mod tests {
         assert_eq!(tv.fail(first, ErrorKind::Unreachable), []);
     }
 
-    /// "The TV is switched off at the mains": at once, then after about 0.5, 1, 2 and 4 seconds,
-    /// and from the delay of 30 s on, about every 30 s.
+    /// "The TV is switched off at the mains": with the default reconnection settings at once,
+    /// then after about 0.5, 1, 2 and 4 seconds, and from the delay of 5 s on, about every 5 s.
     #[test]
     fn the_tv_is_switched_off_at_the_mains() {
         let mut tv = Tv::new(target());
         let generation = connect_of(&tv.wake()).expect("an attempt at once");
         assert_eq!(tv.at(), Duration::ZERO);
         tv.fail(generation, ErrorKind::Unreachable);
-        let times = tv.attempt_times(secs(130));
-        let gaps: Vec<u128> = std::iter::once(Duration::ZERO)
-            .chain(times.iter().copied())
-            .collect::<Vec<_>>()
-            .windows(2)
-            .map(|pair| (pair[1] - pair[0]).as_millis())
-            .collect();
+        let times = tv.attempt_times(secs(28));
         assert_eq!(
-            gaps,
-            [500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]
+            gaps(&times),
+            [500, 1000, 2000, 4000, 5000, 5000, 5000, 5000]
+        );
+    }
+
+    /// "Other reconnection settings": with 2000 ms, 60000 ms and 1.5 at once, then after about
+    /// 2, 3, 4.5 and 6.75 seconds, and so on, and from the delay of 60 s on, about every 60 s.
+    #[test]
+    fn other_reconnection_settings() {
+        let mut tv = Tv::new(Target {
+            reconnect: other(),
+            ..target()
+        });
+        let generation = connect_of(&tv.wake()).expect("an attempt at once");
+        tv.fail(generation, ErrorKind::Unreachable);
+        let times = tv.attempt_times(secs(330));
+        assert_eq!(
+            gaps(&times),
+            [
+                2000, 3000, 4500, 6750, 10125, 15187, 22781, 34171, 51257, 60000, 60000, 60000
+            ]
         );
     }
 
@@ -2578,16 +2664,10 @@ mod tests {
         let mut tv = Tv::with_jitter(target(), 1.0);
         let generation = connect_of(&tv.wake()).expect("an attempt at once");
         tv.fail(generation, ErrorKind::Unreachable);
-        let times = tv.attempt_times(secs(100));
-        let gaps: Vec<u128> = std::iter::once(Duration::ZERO)
-            .chain(times.iter().copied())
-            .collect::<Vec<_>>()
-            .windows(2)
-            .map(|pair| (pair[1] - pair[0]).as_millis())
-            .collect();
+        let times = tv.attempt_times(secs(23));
         assert_eq!(
-            gaps,
-            [400, 800, 1600, 3200, 6400, 12800, 24000, 24000, 24000]
+            gaps(&times),
+            [400, 800, 1600, 3200, 4000, 4000, 4000, 4000, 4000]
         );
     }
 
@@ -2603,10 +2683,14 @@ mod tests {
         assert_eq!(times.get(1), Some(&ms(1500)));
     }
 
-    /// "An attempt that timed out": a delay of 16 s after an attempt of 10 s is 6 s.
+    /// "An attempt that timed out": with a maximum delay of 30 s, a delay of 16 s after an
+    /// attempt of 10 s is 6 s.
     #[test]
     fn an_attempt_that_timed_out() {
-        let mut tv = Tv::new(target());
+        let mut tv = Tv::new(Target {
+            reconnect: Reconnect::from_millis(500, 30_000, 20),
+            ..target()
+        });
         tv.failing(5);
         let generation = tv.next_attempt();
         let started = tv.at();
@@ -2633,6 +2717,8 @@ mod tests {
     fn wake_up_while_waiting() {
         let mut tv = Tv::new(target());
         tv.failing(8);
+        // The TV's maximum delay.
+        assert_eq!(tv.attempt_in(), Some(secs(5)));
         assert_eq!(tv.attempt_in(), Some(policy().max()));
         tv.wait(secs(1));
         let generation = connect_of(&tv.wake()).expect("an attempt at once");
@@ -2640,7 +2726,44 @@ mod tests {
         assert_eq!(tv.until_deadline(), Some(policy().initial()));
     }
 
-    /// "Recovered at once": a connection up for 30 s or more is retried at once, and the Remote
+    /// The machine applies the policy of the TV's settings from the start (design D1 of the
+    /// change reconnect-policy).
+    #[test]
+    fn the_machine_applies_the_tvs_policy() {
+        assert_eq!(Tv::new(target()).m.policy, policy());
+        assert_eq!(policy().initial(), ms(500));
+        assert_eq!(policy().max(), secs(5));
+        assert!((policy().factor() - 2.0).abs() < f64::EPSILON);
+        let tv = Tv::new(Target {
+            reconnect: other(),
+            ..target()
+        });
+        assert_eq!(tv.m.policy, other().policy());
+    }
+
+    /// Spec `driver-setup` "A changed reconnection setting applies without a restart" (design D2
+    /// of the change reconnect-policy): a wait that runs keeps its end, nothing follows, and the
+    /// next delay is the new policy's for the same count of failed attempts.
+    #[test]
+    fn other_reconnection_settings_apply_from_the_next_delay() {
+        let mut tv = Tv::new(target());
+        tv.failing(4);
+        assert_eq!(tv.attempt_in(), Some(secs(4)));
+        tv.wait(secs(1));
+        let changed = Target {
+            reconnect: other(),
+            ..target()
+        };
+        let effects = tv.m.on_event(Event::Configured(changed), tv.now);
+        assert_eq!(effects, [], "no effect, not even a notice");
+        assert_eq!(tv.attempt_in(), Some(secs(3)), "the wait keeps its end");
+        let generation = tv.next_attempt();
+        tv.fail(generation, ErrorKind::Unreachable);
+        // The fifth failed attempt: 2 s × 1.5⁴.
+        assert_eq!(tv.attempt_in(), Some(ms(10_125)));
+        assert_eq!(tv.attempt_in(), Some(other().policy().delay(5, 0.0)));
+    }
+
     /// never sees the entity as unavailable.
     #[test]
     fn recovered_at_once() {
@@ -2684,7 +2807,7 @@ mod tests {
     }
 
     /// "A TV that drops every connection at once": the pauses grow as for failed attempts, up
-    /// to 30 s, and the entities are unavailable between the connections.
+    /// to the TV's maximum delay, and the entities are unavailable between the connections.
     #[test]
     fn a_tv_that_drops_every_connection_at_once() {
         let mut tv = Tv::new(target());
@@ -2702,7 +2825,7 @@ mod tests {
         }
         assert_eq!(
             pauses,
-            [500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]
+            [500, 1000, 2000, 4000, 5000, 5000, 5000, 5000, 5000]
         );
     }
 
@@ -3037,9 +3160,10 @@ mod tests {
             identify[0].0
         }
 
-        /// The search that is due next; returns its generation.
+        /// The search that is due next; returns its generation. With the default delays about
+        /// ten attempts come before the first search.
         fn next_search(&mut self) -> Generation {
-            for _ in 0..8 {
+            for _ in 0..32 {
                 let effects = self.next();
                 if let Some(generation) = search_of(&effects) {
                     return generation;
@@ -3401,7 +3525,11 @@ mod tests {
     /// delay, and the delays start over.
     #[test]
     fn found_while_waiting() {
-        let mut tv = Tv::new(target());
+        // A maximum delay of 30 s, so that the search runs during a long wait.
+        let mut tv = Tv::new(Target {
+            reconnect: Reconnect::from_millis(500, 30_000, 20),
+            ..target()
+        });
         tv.failing(8);
         // The search runs while the machine waits 30 s.
         let search = tv.m.search.running.as_ref().map(|run| run.generation);
@@ -3807,8 +3935,45 @@ mod tests {
             );
             cast = open_cast_of(&tv.next()).expect("the next Google Cast attempt");
         }
-        assert_eq!(waits, [500, 1000, 2000, 4000, 8000, 16000]);
+        assert_eq!(waits, [500, 1000, 2000, 4000, 5000, 5000]);
         assert_eq!(tv.m.link, Some(Link::Connected));
+    }
+
+    /// "Google Cast follows the same delays", with other reconnection settings: 2, 3, 4.5 and
+    /// 6.75 s (design D1 of the change reconnect-policy).
+    #[test]
+    fn google_cast_waits_the_delays_of_the_tvs_settings() {
+        let mut tv = Tv::new(Target {
+            reconnect: other(),
+            ..with_cast()
+        });
+        let (_, mut cast) = tv.connected_with_cast();
+        let mut waits = Vec::new();
+        for _ in 0..4 {
+            tv.on(Event::CastEnded { generation: cast });
+            waits.push(tv.cast_waits().expect("a delay").as_millis());
+            cast = open_cast_of(&tv.next()).expect("the next Google Cast attempt");
+        }
+        assert_eq!(waits, [2000, 3000, 4500, 6750]);
+    }
+
+    /// A change of the reconnection settings while Google Cast waits: the wait keeps its end,
+    /// and the next delay is the new policy's (design D2 of the change reconnect-policy).
+    #[test]
+    fn google_cast_takes_other_reconnection_settings_from_the_next_delay() {
+        let mut tv = Tv::new(with_cast());
+        let (_, cast) = tv.connected_with_cast();
+        tv.on(Event::CastEnded { generation: cast });
+        assert_eq!(tv.cast_waits(), Some(ms(500)));
+        let changed = Target {
+            reconnect: other(),
+            ..with_cast()
+        };
+        assert_eq!(tv.m.on_event(Event::Configured(changed), tv.now), []);
+        assert_eq!(tv.cast_waits(), Some(ms(500)), "the wait keeps its end");
+        let again = open_cast_of(&tv.next()).expect("the next Google Cast attempt");
+        tv.on(Event::CastEnded { generation: again });
+        assert_eq!(tv.cast_waits(), Some(ms(3000)));
     }
 
     /// "Attempt limited in time".
@@ -4315,6 +4480,43 @@ mod tests {
         assert_eq!(tv.shield_waits(), Some(policy().delay(2, 0.0)));
     }
 
+    /// The SHIELD's app service with other reconnection settings: 2, 3, 4.5 and 6.75 s (design D1
+    /// of the change reconnect-policy).
+    #[test]
+    fn the_shield_waits_the_delays_of_the_tvs_settings() {
+        let mut tv = Tv::new(Target {
+            reconnect: other(),
+            ..with_shield()
+        });
+        let (_, mut shield) = tv.connected_with_shield();
+        let mut waits = Vec::new();
+        for _ in 0..4 {
+            tv.on(shield_ended(shield, ShieldErrorKind::ConnectionFailed));
+            waits.push(tv.shield_waits().expect("a delay").as_millis());
+            shield = open_shield_of(&tv.next()).expect("the next attempt");
+        }
+        assert_eq!(waits, [2000, 3000, 4500, 6750]);
+    }
+
+    /// A change of the reconnection settings while the SHIELD's app service waits: the wait keeps
+    /// its end, and the next delay is the new policy's (design D2 of the change reconnect-policy).
+    #[test]
+    fn the_shield_takes_other_reconnection_settings_from_the_next_delay() {
+        let mut tv = Tv::new(with_shield());
+        let (_, shield) = tv.connected_with_shield();
+        tv.on(shield_ended(shield, ShieldErrorKind::ConnectionFailed));
+        assert_eq!(tv.shield_waits(), Some(ms(500)));
+        let changed = Target {
+            reconnect: other(),
+            ..with_shield()
+        };
+        assert_eq!(tv.m.on_event(Event::Configured(changed), tv.now), []);
+        assert_eq!(tv.shield_waits(), Some(ms(500)), "the wait keeps its end");
+        let again = open_shield_of(&tv.next()).expect("the next attempt");
+        tv.on(shield_ended(again, ShieldErrorKind::ConnectionFailed));
+        assert_eq!(tv.shield_waits(), Some(ms(3000)));
+    }
+
     #[test]
     fn a_shield_attempt_is_limited_in_time() {
         let mut tv = Tv::new(with_shield());
@@ -4608,6 +4810,7 @@ mod tests {
                 known: bool,
                 shield: u8,
                 shield_marked: bool,
+                reconnect: u8,
             },
             Succeed(usize),
             Fail(usize, usize),
@@ -4633,19 +4836,25 @@ mod tests {
                     .prop_map(|(wanted, woken)| Step::Use { wanted, woken }),
                 1 => (
                     (0..4u8, 0..3u8, any::<bool>(), any::<bool>(), any::<bool>()),
-                    (0..3u8, proptest::bool::weighted(0.2)),
+                    (0..3u8, proptest::bool::weighted(0.2), 0..3u8),
                 )
-                    .prop_map(|((identity, address, cast, marked, known), (shield, shield_marked))| {
-                        Step::Configure {
-                            identity,
-                            address,
-                            cast,
-                            marked,
-                            known,
-                            shield,
-                            shield_marked,
-                        }
-                    }),
+                    .prop_map(
+                        |(
+                            (identity, address, cast, marked, known),
+                            (shield, shield_marked, reconnect),
+                        )| {
+                            Step::Configure {
+                                identity,
+                                address,
+                                cast,
+                                marked,
+                                known,
+                                shield,
+                                shield_marked,
+                                reconnect,
+                            }
+                        },
+                    ),
                 3 => any::<usize>().prop_map(Step::Succeed),
                 4 => (any::<usize>(), 0..KINDS.len()).prop_map(|(i, k)| Step::Fail(i, k)),
                 2 => (any::<usize>(), 0..KINDS.len()).prop_map(|(i, k)| Step::End(i, k)),
@@ -4970,6 +5179,17 @@ mod tests {
                     _ => Some(SHIELD),
                 },
                 shield_needs_pairing: shield_marked,
+                reconnect: defaults(),
+            }
+        }
+
+        /// The defaults, the shortest settings a user can choose (never two attempts less than
+        /// 50 ms apart, also with them), and other ones.
+        fn reconnect_of(choice: u8) -> Reconnect {
+            match choice {
+                0 => defaults(),
+                1 => Reconnect::from_millis(50, 50, 10),
+                _ => other(),
             }
         }
 
@@ -4999,16 +5219,20 @@ mod tests {
                     known,
                     shield,
                     shield_marked,
+                    reconnect,
                 } => {
-                    let target = target_of(
-                        identity,
-                        address,
-                        cast,
-                        marked,
-                        known,
-                        shield,
-                        shield_marked,
-                    );
+                    let target = Target {
+                        reconnect: reconnect_of(reconnect),
+                        ..target_of(
+                            identity,
+                            address,
+                            cast,
+                            marked,
+                            known,
+                            shield,
+                            shield_marked,
+                        )
+                    };
                     if target.identity != m.target.identity {
                         world.blocked = false;
                     }
@@ -5236,10 +5460,14 @@ mod tests {
                 marked in proptest::bool::weighted(0.2),
                 shield in 0..3u8,
                 shield_marked in proptest::bool::weighted(0.2),
+                reconnect in 0..3u8,
                 steps in proptest::collection::vec(step(), 0..100),
             ) {
                 let mut now = Instant::now();
-                let first = target_of(2, 1, cast, marked, true, shield, shield_marked);
+                let first = Target {
+                    reconnect: reconnect_of(reconnect),
+                    ..target_of(2, 1, cast, marked, true, shield, shield_marked)
+                };
                 let mut world = World {
                     shield_target: first.shield.map(|fp| (fp, shield_marked)),
                     ..World::default()

@@ -253,6 +253,40 @@ async fn a_connection_that_ends_soon_is_a_failure() {
     tvs.driver.stop().await;
 }
 
+/// The delays between the attempts to `address`, in order.
+fn delays_to(attempts: &[(Instant, String)], address: &str) -> Vec<Duration> {
+    let times: Vec<Instant> = attempts
+        .iter()
+        .filter(|(_, to)| to == address)
+        .map(|(at, _)| *at)
+        .collect();
+    times.windows(2).map(|pair| pair[1] - pair[0]).collect()
+}
+
+/// Whether each delay after the first is `expected`, give or take Tokio's rounding; the first
+/// counts from a moment before the clock was paused (see
+/// [`an_unreachable_tv_is_tried_with_growing_delays`]).
+fn delays_are(delays: &[Duration], first: u64, expected: &[u64]) -> bool {
+    let first = Duration::from_millis(first);
+    delays.len() > expected.len()
+        && delays[0] <= first + Duration::from_millis(2)
+        && delays[0] > first.mul_f64(0.8)
+        && delays[1..]
+            .iter()
+            .zip(expected)
+            .all(|(delay, expected)| about(*delay, Duration::from_millis(*expected)))
+}
+
+/// A TV with these reconnection settings.
+fn tv_reconnecting(id: &str, address: &str, initial: u16, max: u32, factor_tenths: u8) -> Tv {
+    let mut tv = tv(id, address);
+    tv.options_mut().set_reconnect(initial, max, factor_tenths);
+    tv
+}
+
+/// Spec `connection-lifecycle` "The TV is switched off at the mains": with the default
+/// reconnection settings at once, then after 0.5, 1, 2 and 4 s, then every 5 s; the search
+/// after 30 s and every 30 s.
 #[tokio::test]
 async fn an_unreachable_tv_is_tried_with_growing_delays() {
     let net = ScriptedNetwork::default();
@@ -262,7 +296,9 @@ async fn an_unreachable_tv_is_tried_with_growing_delays() {
 
     tokio::time::pause();
     let record = net
-        .wait_within(Duration::from_secs(300), |r| r.attempts.len() >= 10)
+        .wait_within(Duration::from_secs(300), |r| {
+            r.attempts.len() >= 16 && r.searches.len() >= 2
+        })
         .await;
     tokio::time::resume();
     let delays: Vec<Duration> = record
@@ -278,7 +314,10 @@ async fn an_unreachable_tv_is_tried_with_growing_delays() {
         first <= Duration::from_millis(502) && first > Duration::from_millis(400),
         "{delays:?}"
     );
-    let expected = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000];
+    let expected = [
+        1_000, 2_000, 4_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000,
+    ];
+    assert!(delays.len() > expected.len(), "{delays:?}");
     for (delay, expected) in delays[1..].iter().zip(expected) {
         assert!(about(*delay, Duration::from_millis(expected)), "{delays:?}");
     }
@@ -296,6 +335,111 @@ async fn an_unreachable_tv_is_tried_with_growing_delays() {
     assert!(about(searches[0], Duration::from_secs(30)), "{searches:?}");
     assert_eq!(current(&mut remote, TV).await, "UNAVAILABLE");
     assert_eq!(push(&mut remote, TV).await, 503);
+    tvs.driver.stop().await;
+}
+
+/// Spec `connection-lifecycle` "Other reconnection settings": a TV stored with 2000 ms, 60000 ms
+/// and 1.5 is tried after 2, 3, 4.5 and 6.75 s, and so on.
+#[tokio::test]
+async fn a_tv_with_other_reconnection_settings_is_tried_with_its_delays() {
+    let net = ScriptedNetwork::default();
+    let tvs = Tvs::start(vec![tv_reconnecting(TV, A, 2000, 60_000, 15)], &net).await;
+    let _remote = tvs.remote(&[TV]).await;
+    net.attempts(1).await;
+
+    tokio::time::pause();
+    let record = net
+        .wait_within(Duration::from_secs(600), |r| r.attempts.len() >= 12)
+        .await;
+    tokio::time::resume();
+    let delays = delays_to(&record.attempts, A);
+    assert!(
+        delays_are(
+            &delays,
+            2_000,
+            &[
+                3_000, 4_500, 6_750, 10_125, 15_187, 22_781, 34_171, 51_257, 60_000, 60_000
+            ]
+        ),
+        "{delays:?}"
+    );
+    tvs.driver.stop().await;
+}
+
+/// Spec `driver-setup` "A longer maximum": the maximum of a TV that cannot be reached changes from
+/// 5000 to 60000 while it waits; the wait keeps its end, no attempt of its own follows, and the
+/// delays after the next failed attempt grow up to 60 s, without a restart.
+#[tokio::test]
+async fn a_longer_maximum_applies_from_the_next_delay_without_a_restart() {
+    let net = ScriptedNetwork::default();
+    let tvs = Tvs::start(vec![tv(TV, A)], &net).await;
+    let _remote = tvs.remote(&[TV]).await;
+    net.attempts(1).await;
+
+    tokio::time::pause();
+    // Attempts at 0, 0.5, 1.5, 3.5, 7.5 and 12.5 s; the next is due at 17.5 s.
+    let record = net
+        .wait_within(Duration::from_secs(60), |r| r.attempts.len() >= 6)
+        .await;
+    let sixth = record.attempts[5].0;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let longer = tv_reconnecting(TV, A, 500, 60_000, 20);
+    tvs.targets[TV].send_replace(longer);
+    let record = net
+        .wait_within(Duration::from_secs(200), |r| r.attempts.len() >= 9)
+        .await;
+    tokio::time::resume();
+    let after: Vec<Duration> = record.attempts[5..]
+        .windows(2)
+        .map(|pair| pair[1].0 - pair[0].0)
+        .collect();
+    // The running wait of 5 s ends as planned: no attempt of its own for the change.
+    assert!(
+        about(record.attempts[6].0 - sixth, Duration::from_secs(5)),
+        "{after:?}"
+    );
+    // Then 0.5 s × 2⁶ = 32 s, and 64 s capped at 60 s.
+    assert!(about(after[1], Duration::from_secs(32)), "{after:?}");
+    assert!(about(after[2], Duration::from_secs(60)), "{after:?}");
+    tvs.driver.stop().await;
+}
+
+/// Spec `driver-setup` "Only that TV": two TVs that cannot be reached, one with a maximum of
+/// 60000 ms and one with the default, each tried with its own delays.
+#[tokio::test]
+async fn each_tv_is_tried_with_its_own_delays() {
+    let net = ScriptedNetwork::default();
+    let tvs = Tvs::start(
+        vec![tv_reconnecting(TV, A, 500, 60_000, 20), tv(OTHER, B)],
+        &net,
+    )
+    .await;
+    let _remote = tvs.remote(&[TV, OTHER]).await;
+    net.wait_for(|r| r.attempts.len() >= 2).await;
+
+    tokio::time::pause();
+    // A minute of the second TV: 0, 0.5, 1.5, 3.5, 7.5, then every 5 s up to 57.5 s.
+    let record = net
+        .wait_within(Duration::from_secs(120), |r| {
+            r.attempts.iter().filter(|(_, to)| to == B).count() >= 15
+        })
+        .await;
+    tokio::time::resume();
+    let default = delays_to(&record.attempts, B);
+    assert!(
+        delays_are(
+            &default,
+            500,
+            &[1_000, 2_000, 4_000, 5_000, 5_000, 5_000, 5_000]
+        ),
+        "{default:?}"
+    );
+    // The first TV meanwhile waited 8 s, 16 s and 32 s.
+    let longer = delays_to(&record.attempts, A);
+    assert!(
+        delays_are(&longer, 500, &[1_000, 2_000, 4_000, 8_000, 16_000]),
+        "{longer:?}"
+    );
     tvs.driver.stop().await;
 }
 

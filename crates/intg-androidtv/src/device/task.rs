@@ -46,7 +46,7 @@ use super::commands::{
 };
 use super::machine::{
     CommandId, Effect, Event, Fingerprint, Generation, Link, Machine, Notice, Present, Reason,
-    Rejection, Report, Route, Store, Target,
+    Reconnect, Rejection, Report, Route, Store, Target,
 };
 use super::network::{Connection, Network, ShieldConnector, TvRequests, TvSession};
 use super::retry;
@@ -192,6 +192,7 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
         let tv = target.borrow_and_update().clone();
         let mut identities = Identities::default();
         let first = identities.target(&tv);
+        log_reconnect(&id, first.reconnect);
         let shield_dir = data_dir.as_deref().and_then(|dir| keeper::dir_of(dir, &id));
         let changed = device.wanted();
         let woken = device.wanted();
@@ -580,6 +581,13 @@ impl Identities {
             push_to_talk: tv.supports_push_to_talk(),
             shield,
             shield_needs_pairing: tv.shield().is_some_and(ShieldPairing::needs_pairing),
+            // The delays of all connections of the TV (design D1 of the change
+            // reconnect-policy).
+            reconnect: Reconnect::from_millis(
+                tv.options().reconnect_initial_ms(),
+                tv.options().reconnect_max_ms(),
+                tv.options().reconnect_factor_tenths(),
+            ),
         }
     }
 
@@ -597,6 +605,18 @@ impl Identities {
             .find(|(known, _)| *known == fingerprint)
             .map(|(_, stored)| stored)
     }
+}
+
+/// Logs the reconnection settings of a TV, when its task starts and when they change (design D7
+/// of the change reconnect-policy).
+fn log_reconnect(id: &str, reconnect: Reconnect) {
+    debug!(
+        tv = id,
+        initial = ?reconnect.initial,
+        max = ?reconnect.max,
+        factor = f64::from(reconnect.factor_tenths) / 10.0,
+        "the reconnection settings of the TV"
+    );
 }
 
 /// A hash of the identity, so that the machine sees a new pairing without holding it. The keys
@@ -914,6 +934,9 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 let target = self.identities.target(&tv);
                 if target == self.last_target {
                     return None;
+                }
+                if target.reconnect != self.last_target.reconnect {
+                    log_reconnect(&self.id, target.reconnect);
                 }
                 self.last_target = target.clone();
                 Some(Event::Configured(target))
