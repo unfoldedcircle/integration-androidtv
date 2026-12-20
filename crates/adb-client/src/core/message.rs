@@ -275,7 +275,6 @@ struct Header {
 /// message (a header and a body of the limit) and the bytes of one read.
 ///
 /// After an error the decoder is of no use: the stream cannot be resynchronised.
-#[derive(Debug)]
 pub struct Decoder {
     /// Received bytes that are not part of a message taken yet.
     buf: BytesMut,
@@ -283,6 +282,17 @@ pub struct Decoder {
     max_body: usize,
     /// When a checksum is verified.
     checksum: ChecksumRule,
+}
+
+/// Never prints the bytes it holds: they may be a token or the output of a command (design D11).
+impl fmt::Debug for Decoder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Decoder")
+            .field("buffered", &self.buf.len())
+            .field("max_body", &self.max_body)
+            .field("checksum", &self.checksum)
+            .finish()
+    }
 }
 
 impl Decoder {
@@ -569,6 +579,15 @@ mod tests {
         let text = format!("{message:?}");
         assert_eq!(text, "Message(AUTH, 0x1, 0x0, 20 bytes)");
         assert!(!text.contains("secret"));
+        // Nor does the decoder show what it holds of a message that is not complete.
+        let bytes = message.encode(MAX_BODY, false).expect("encodes");
+        let mut decoder = Decoder::new(MAX_BODY);
+        decoder.push(&bytes[..bytes.len() - 1]);
+        let text = format!("{decoder:?}");
+        assert_eq!(
+            text,
+            "Decoder { buffered: 43, max_body: 262144, checksum: Unknown }"
+        );
     }
 
     // --- The checks of the decoder (task 1.2) ---

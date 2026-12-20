@@ -39,15 +39,15 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 3. Core without I/O
 
-- [ ] 3.1 The core's inputs (received bytes, requests, time) and outputs (bytes to send, events,
+- [x] 3.1 The core's inputs (received bytes, requests, time) and outputs (bytes to send, events,
   results, end with its kind) in the style of `shield-remote`, and the error type with its kinds
   (design D1, D10); unit tests of each kind; `tests/core_has_no_io.rs`
-- [ ] 3.2 Connecting and authorisation: no authorisation, a known key, a rejected signature
+- [x] 3.2 Connecting and authorisation: no authorisation, a known key, a rejected signature
   without and with the offer, the wait for the dialog, a second token after the public key, the
   10 s limits (design D4); unit tests for each path with time passed in
-- [ ] 3.3 `STLS` ends the attempt as "TLS required" and nothing more is sent (design D5); unit
+- [x] 3.3 `STLS` ends the attempt as "TLS required" and nothing more is sent (design D5); unit
   test
-- [ ] 3.4 Streams: open, refused, the stream numbers, one unacknowledged `WRTE` per stream, the
+- [x] 3.4 Streams: open, refused, the stream numbers, one unacknowledged `WRTE` per stream, the
   queue and its bound, acknowledgement after the caller read, close from both sides, a message
   for a stream that is not open, the limit of 8, the end of all streams with the connection
   (design D6); unit tests for each

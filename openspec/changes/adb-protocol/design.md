@@ -419,7 +419,7 @@ Nothing is migrated; the driver does not change. Verification:
 
 ## Deviations found while implementing
 
-Recorded with the crate (phases 1 and 2); none changes behaviour a user or a TV observes, so the
+Recorded with the crate (phases 1 to 3); none changes behaviour a user or a TV observes, so the
 spec delta stays as it is.
 
 - **The checksum before the TV's version is known (D2, task 1.2).** The TV's version arrives with
@@ -480,3 +480,54 @@ spec delta stays as it is.
   (`pkeyutl -sign` with `digest:sha1`), the operation the `adb` program does with its library.
   A second test builds the encoded message of RFC 8017 by hand and raises it to the private
   exponent, without the signature code of `rsa`.
+- **The signature is made outside the core (D1, D4, task 3.2).** The core hands the TV's token
+  out (`Output::Sign`) and takes the signature back (`Input::Signature`); it never holds the
+  private key. Signing draws random numbers for its blinding and takes up to some tens of
+  milliseconds on the Remote: this way the core stays a function of its inputs, as ADR 0003 asks
+  of the jitter too, and the Tokio layer signs off its event loop. The layer has 10 s for it; a
+  signature that cannot be made ends the attempt with the key's error.
+- **The offer of the key belongs to the connection attempt (D4, task 3.2).** A connection is
+  created with or without a `KeyOffer`: the public form under the caller's name, and the wait for
+  the dialog. It is made from the key before connecting, so a name that is not allowed is refused
+  before anything is sent. Without an offer, a TV that does not know the key ends the attempt as
+  not authorised.
+- **What a token is answered with (D4, task 3.2).** The first token with the signature, a second
+  one with the public key or the end as not authorised. A further token after the public key is
+  not answered and the wait for the dialog goes on. A second token before the signature was sent
+  cannot be a rejection and is a protocol error.
+- **A message that cannot come in a phase is a protocol error (D10, task 3.2).** Before the
+  connection is open: `OPEN`, `OKAY`, `WRTE`, `CLSE`, an `AUTH` that is not a token, and `CNXN`
+  while the token is being signed. On an open connection: `CNXN`, `AUTH` and `STLS`; the TV
+  started over, and the streams cannot be trusted. `STLS` at any time before the connection is
+  open is "TLS required".
+- **The limits of connecting (Bounds, task 3.2).** The limit for the first answer counts from the
+  client's `CNXN`, the one for the answer to the signature from the signature. Until the TV's
+  `CNXN` the client sends bodies of at most 4096 bytes, the least a TV takes; its own are smaller.
+- **The end of the connection before it is open is a failed connection (D10, task 3.1).** Also
+  while the dialog waits: only the caller's wait that passed is "not confirmed". What a TV does
+  when the user denies the dialog is device check 8.3. Once the connection is open, every end
+  the layer reports is "lost", with the layer's error inside.
+- **The error kinds (D10, task 3.1).** As in the table of D10, "busy" has the kind "refused
+  locally". The kinds of a single stream are "refused" (the TV answered `OPEN` with `CLSE`, or
+  the stream of a request is closed) and "no answer". "Cut" is a result of a short command (task
+  3.6), not an error of the core. An I/O error is kept as its kind (`std::io::ErrorKind`), so
+  errors stay comparable and can be handed to every stream.
+- **Taking the TV's data is an input of the core (D6, task 3.4).** The core hands out the body
+  of a `WRTE` as an event and sends `OKAY` when it is told that the caller took it
+  (`Input::DataTaken`). One body per stream is outstanding at most: data of the TV before the
+  `OKAY` for the data before is a protocol error, so a TV that ignores the flow control cannot
+  fill the Remote's memory. A `WRTE` without data is acknowledged at once.
+- **A write is done when the TV acknowledged all of it (D6, task 3.4).** Its result comes with
+  the last `OKAY`, which is what lets a caller wait for the TV. The bound of 1 MiB counts the
+  bytes that wait behind the `WRTE` on its way; a write that does not fit is refused whole.
+  Writes that are not done when their stream is closed end as "the stream is closed".
+- **A stream that is not opened in time has nothing to close (D6, Bounds, task 3.4).** `CLSE`
+  needs the TV's number, which only its `OKAY` brings. After 10 s the stream is closed for the
+  client and nothing is sent; an `OKAY` that comes late is answered with `CLSE`, as for every
+  stream that is not open.
+- **What "a stream that is not open" covers (D6, task 3.4).** Also an `OKAY` or `WRTE` that
+  names an open stream of the client with another number of the TV; the open stream is not
+  touched. A message without a number of the TV (0) is not answered: there is nothing to close.
+  An `OPEN` of the TV is refused with `CLSE` from stream 0. A `CLSE` with 0 as the TV's number
+  closes an open stream too: older daemons send it, and AOSP's client accepts it.
+- **The decoder's debug print (D11).** It showed the bytes it holds; it shows their number now.

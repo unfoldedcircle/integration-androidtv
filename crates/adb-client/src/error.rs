@@ -5,14 +5,63 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use std::fmt;
+use std::time::Duration;
+
+use crate::core::message::Command;
 
 /// What can go wrong when talking to a TV's ADB service.
+///
+/// The same type is the reason a connection ended, the answer to a request that failed and the
+/// end of a stream; [`Error::kind`] tells the owner of the connection what to do. It is `Clone`
+/// and `Eq`, so a reason can be handed out more than once and compared in a test; an I/O error is
+/// kept as its [`std::io::ErrorKind`] for that.
 ///
 /// No variant carries a key, a signature, a token, or the input or output of a command (design
 /// D11).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// The TCP connection could not be made, or it broke.
+    #[error("connection failed: {0}")]
+    Io(std::io::ErrorKind),
+
+    /// Connecting, the TV's first answer or its answer to the signature took too long.
+    #[error("no answer from the TV within {0:?} while {1}")]
+    Timeout(Duration, &'static str),
+
+    /// The TV closed the connection before it was open.
+    #[error("the TV closed the connection")]
+    ConnectionClosed,
+
+    /// The TV rejected the signature, so it does not know the client's key, and the caller did
+    /// not ask to offer the key on this connection. Nothing appeared on the TV. The key has to
+    /// be offered and allowed on the TV (again).
+    #[error("the TV does not know the client's key")]
+    NotAuthorised,
+
+    /// The key was offered and the TV did not open the connection within the caller's wait: the
+    /// dialog on the TV was not confirmed.
+    #[error("the dialog on the TV was not confirmed within {0:?}")]
+    NotConfirmed(Duration),
+
+    /// The TV asked for TLS: it offers wireless debugging with pairing only, which the client
+    /// does not support (design D5). Nothing more was sent.
+    #[error("the TV asks for TLS (wireless debugging with pairing), which is not supported")]
+    TlsRequired,
+
+    /// A connection that was open ended; the error inside says why.
+    #[error("the connection to the TV was lost: {0}")]
+    Lost(Box<Error>),
+
+    /// Nothing was received for too long; the connection is considered dead (design D9).
+    #[error("nothing received from the TV for {0:?}")]
+    Idle(Duration),
+
+    /// The TV did not take a write within the limit; the connection is considered dead (design
+    /// D9).
+    #[error("the TV did not take a write within {0:?}")]
+    WriteStalled(Duration),
+
     /// The TV sent something that breaks the protocol. The stream cannot be resynchronised; the
     /// connection ends.
     #[error("protocol error: {0}")]
@@ -34,6 +83,34 @@ pub enum Error {
     /// The name for the public form of the key is not allowed (design D3).
     #[error("the name of the key: {0}")]
     Name(NameError),
+
+    /// A request before the connection is open. Nothing was sent.
+    #[error("the connection is not open yet")]
+    NotReady,
+
+    /// A limit of the client is reached: the open streams of the connection, or the data queued
+    /// for a stream. Nothing was sent; the connection stays open.
+    #[error("busy: {0}")]
+    Busy(&'static str),
+
+    /// A request that cannot be sent as it is. Nothing was sent.
+    #[error("invalid request: {0}")]
+    InvalidRequest(&'static str),
+
+    /// The TV answered the request to open a stream by closing it: it does not have the
+    /// destination, or does not allow it. The connection stays open.
+    #[error("the TV refused to open the stream")]
+    StreamRefused,
+
+    /// The stream is not open (any more): the TV or the caller closed it. A write that was not
+    /// acknowledged in full ends with this; how much of it the TV took is not known. The
+    /// connection stays open.
+    #[error("the stream is closed")]
+    StreamClosed,
+
+    /// The TV did not answer in time; the connection stays open. Treat the answer as unknown.
+    #[error("no answer from the TV within {0:?} to {1}")]
+    NoAnswer(Duration, &'static str),
 }
 
 /// Why the client's key cannot be created or used (design D3, D4).
@@ -140,6 +217,20 @@ pub enum ProtocolError {
         /// The length of the token.
         len: usize,
     },
+    /// A message that cannot come in the state of the connection: a stream message before the
+    /// connection is open, an `AUTH` that is not a token or comes while the first token is being
+    /// signed, or a `CNXN`, `AUTH` or `STLS` on an open connection.
+    Unexpected {
+        /// The command of the message.
+        command: Command,
+        /// The state of the connection, for a person.
+        state: &'static str,
+    },
+    /// The TV sent data on a stream before the data it sent before was acknowledged (design D6).
+    UnacknowledgedData {
+        /// The client's number of the stream.
+        stream: u32,
+    },
 }
 
 impl fmt::Display for ProtocolError {
@@ -169,6 +260,15 @@ impl fmt::Display for ProtocolError {
             Self::TokenLength { len } => {
                 write!(f, "an authorisation token of {len} bytes, not 20")
             }
+            Self::Unexpected { command, state } => {
+                write!(f, "{command} while {state}")
+            }
+            Self::UnacknowledgedData { stream } => {
+                write!(
+                    f,
+                    "data on stream {stream} before the data sent before was acknowledged"
+                )
+            }
         }
     }
 }
@@ -177,11 +277,31 @@ impl fmt::Display for ProtocolError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorKind {
+    /// TCP was refused or did not answer, the TV did not answer the connection message or the
+    /// signature in time, or it closed the connection before it was open: retry with backoff;
+    /// debugging may be off.
+    ConnectionFailed,
+    /// The TV does not know the key and it was not offered: stop and ask the user.
+    NotAuthorised,
+    /// The key was offered and the dialog on the TV was not confirmed in the caller's wait: let
+    /// the user try again.
+    NotConfirmed,
+    /// The TV asks for TLS: stop; wireless debugging is not supported.
+    TlsRequired,
+    /// An open connection ended: closed by the TV, silence, a stalled write. Reconnect.
+    Lost,
     /// The TV broke the protocol: reconnect with backoff, and log it.
     Protocol,
-    /// The request was refused without being sent, or the client's key cannot be created or
-    /// used, or the name for its public form is not allowed.
+    /// The request was refused without being sent (busy, not allowed, the connection not open
+    /// yet), or the client's key cannot be created or used, or the name for its public form is
+    /// not allowed. The connection stays open.
     RefusedLocally,
+    /// The TV refused to open a stream, or the stream of the request is closed. The connection
+    /// stays open.
+    Refused,
+    /// The TV did not answer a request in time. The connection stays open; treat the answer as
+    /// unknown.
+    NoAnswer,
 }
 
 impl Error {
@@ -189,8 +309,20 @@ impl Error {
     #[must_use]
     pub fn kind(&self) -> ErrorKind {
         match self {
+            Self::Io(_) | Self::Timeout(..) | Self::ConnectionClosed => ErrorKind::ConnectionFailed,
+            Self::NotAuthorised => ErrorKind::NotAuthorised,
+            Self::NotConfirmed(_) => ErrorKind::NotConfirmed,
+            Self::TlsRequired => ErrorKind::TlsRequired,
+            Self::Lost(_) | Self::Idle(_) | Self::WriteStalled(_) => ErrorKind::Lost,
             Self::Protocol(_) => ErrorKind::Protocol,
-            Self::BodyTooLong { .. } | Self::Key(_) | Self::Name(_) => ErrorKind::RefusedLocally,
+            Self::BodyTooLong { .. }
+            | Self::Key(_)
+            | Self::Name(_)
+            | Self::NotReady
+            | Self::Busy(_)
+            | Self::InvalidRequest(_) => ErrorKind::RefusedLocally,
+            Self::StreamRefused | Self::StreamClosed => ErrorKind::Refused,
+            Self::NoAnswer(..) => ErrorKind::NoAnswer,
         }
     }
 }
@@ -215,11 +347,61 @@ impl From<NameError> for Error {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+    use std::time::Duration;
+
     use super::{Error, ErrorKind, KeyError, NameError, ProtocolError};
+    use crate::core::message::Command;
+
+    const LIMIT: Duration = Duration::from_secs(10);
 
     #[test]
     fn each_error_has_the_kind_of_the_design() {
         let cases = [
+            (
+                Error::Io(std::io::ErrorKind::ConnectionRefused),
+                ErrorKind::ConnectionFailed,
+            ),
+            (
+                Error::Timeout(LIMIT, "connecting"),
+                ErrorKind::ConnectionFailed,
+            ),
+            (Error::ConnectionClosed, ErrorKind::ConnectionFailed),
+            (Error::NotAuthorised, ErrorKind::NotAuthorised),
+            (
+                Error::NotConfirmed(Duration::from_secs(60)),
+                ErrorKind::NotConfirmed,
+            ),
+            (Error::TlsRequired, ErrorKind::TlsRequired),
+            (
+                Error::Lost(Box::new(Error::ConnectionClosed)),
+                ErrorKind::Lost,
+            ),
+            (Error::Idle(Duration::from_secs(25)), ErrorKind::Lost),
+            (Error::WriteStalled(LIMIT), ErrorKind::Lost),
+            (
+                Error::Protocol(ProtocolError::Unexpected {
+                    command: Command::Okay,
+                    state: "connecting",
+                }),
+                ErrorKind::Protocol,
+            ),
+            (
+                Error::Protocol(ProtocolError::UnacknowledgedData { stream: 1 }),
+                ErrorKind::Protocol,
+            ),
+            (Error::NotReady, ErrorKind::RefusedLocally),
+            (
+                Error::Busy("the most streams are open"),
+                ErrorKind::RefusedLocally,
+            ),
+            (Error::InvalidRequest("x"), ErrorKind::RefusedLocally),
+            (Error::StreamRefused, ErrorKind::Refused),
+            (Error::StreamClosed, ErrorKind::Refused),
+            (
+                Error::NoAnswer(LIMIT, "the request to open a stream"),
+                ErrorKind::NoAnswer,
+            ),
             (
                 Error::Protocol(ProtocolError::BadMagic {
                     command: 1,
@@ -282,5 +464,53 @@ mod tests {
         for (error, kind) in cases {
             assert_eq!(error.kind(), kind, "{error}");
         }
+    }
+
+    #[test]
+    fn every_kind_of_the_design_has_an_error() {
+        // The rows of design D10, and what ends a connection or only a request.
+        let ends_the_connection = [
+            (Error::ConnectionClosed, ErrorKind::ConnectionFailed),
+            (Error::NotAuthorised, ErrorKind::NotAuthorised),
+            (Error::NotConfirmed(LIMIT), ErrorKind::NotConfirmed),
+            (Error::TlsRequired, ErrorKind::TlsRequired),
+            (Error::Idle(LIMIT), ErrorKind::Lost),
+            (
+                Error::Protocol(ProtocolError::BadChecksum { command: 1 }),
+                ErrorKind::Protocol,
+            ),
+        ];
+        let the_connection_stays = [
+            (Error::Busy("x"), ErrorKind::RefusedLocally),
+            (Error::StreamRefused, ErrorKind::Refused),
+            (Error::NoAnswer(LIMIT, "x"), ErrorKind::NoAnswer),
+        ];
+        let kinds: HashSet<ErrorKind> = ends_the_connection
+            .iter()
+            .chain(&the_connection_stays)
+            .map(|(error, kind)| {
+                assert_eq!(error.kind(), *kind, "{error}");
+                *kind
+            })
+            .collect();
+        assert_eq!(kinds.len(), 9);
+    }
+
+    #[test]
+    fn a_lost_connection_tells_why() {
+        let error = Error::Lost(Box::new(Error::Io(std::io::ErrorKind::ConnectionReset)));
+        assert_eq!(
+            error.to_string(),
+            "the connection to the TV was lost: connection failed: connection reset"
+        );
+        assert_eq!(error.kind(), ErrorKind::Lost);
+        let error = Error::Protocol(ProtocolError::Unexpected {
+            command: Command::Wrte,
+            state: "waiting for the TV's first answer",
+        });
+        assert_eq!(
+            error.to_string(),
+            "protocol error: WRTE while waiting for the TV's first answer"
+        );
     }
 }
