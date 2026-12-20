@@ -45,8 +45,10 @@ Google TV, with the Remote's firmware noted in the pull request; the log at `deb
 - [x] 7.1 #108: a Remote in standby whose TV was connected; a key press (for example a D-pad key on an activity page) wakes the Remote; the key reaches the TV without a second press, and the log shows the attempt after the wake and the key after the connection.
   Result (2026-12-20, the maintainers): a key press that wakes the Remote reaches the TV. On a SHIELD TV 2019 (P3430), Android 11, SHIELD software 9.2.2 (33.2.0.382), the key of a quick test did not reach the TV and no error was shown, probably because its wake-up takes longer than the 1.5 s; accepted (Risks).
 - [ ] 7.2 A TV switched off at the mains, the Remote in standby: a key press that wakes the Remote is answered without a hang on the Remote (within about 2 s), and nothing reaches the TV once it is back.
+  Open at the archive (2026-12-20): carried over to the open tasks of `docs/specs/rust-migration/PLAN.md` §10.
 
 ## Workflow follow-up
 
 - Archive the change after the implementing pull request has merged, naming that pull request.
+  Done on 2026-12-20, after #279 (and #280, which builds on it) merged.
 - Close androidtv #108 after the device check 7.1 (the maintainers).
