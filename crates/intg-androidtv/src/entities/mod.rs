@@ -220,6 +220,7 @@ impl MediaPlayers {
             commands: entities.commands.clone(),
             offered: entities.offered.subscribe(),
             connection: entities.granted.subscribe(),
+            config: entities.config.subscribe(),
         };
         match device.add_voice_assistant(entity, handler).await {
             Ok(entity) => {

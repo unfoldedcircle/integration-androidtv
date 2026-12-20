@@ -12,6 +12,7 @@
 
 pub mod plan;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use androidtv_remote::ErrorKind;
@@ -25,13 +26,9 @@ use ucr_integration::entity::{Entity, EntityHandle, VoiceAssistant, VoiceAssista
 use ucr_integration::voice::{VoiceError, VoiceHandler, VoiceProfile, VoiceSession};
 
 use self::plan::{KeyInstead, Note, Offered};
+use super::media_player::EntityConfig;
 use super::state::{PlayerState, State};
 use crate::device::commands::{CommandError, DeviceCommands, VoiceEnd, VoiceLink};
-
-/// How long a start waits for the TV's connection, from `voice_start` (design D6): as long as
-/// the SDK holds a command while its device connects (`IntegrationBuilder::connect_wait`), whose
-/// wait does not cover a voice start, which is not an entity command.
-pub const CONNECT_LIMIT: Duration = Duration::from_millis(1500);
 
 /// How long the handler waits for the task to tell how a session ended whose audio the TV
 /// refused.
@@ -114,6 +111,9 @@ pub struct VoiceSessions {
     pub(crate) offered: watch::Receiver<Offered>,
     /// What the ready connection granted; `None` without one.
     pub(crate) connection: watch::Receiver<Option<Granted>>,
+    /// The configuration of the TV's entities, with the TV's options: how long a start waits for
+    /// the connection.
+    pub(crate) config: watch::Receiver<Arc<EntityConfig>>,
 }
 
 impl VoiceHandler for VoiceSessions {
@@ -127,9 +127,10 @@ impl VoiceHandler for VoiceSessions {
             }
         };
         let mut connection = self.connection.clone();
+        let wait = connect_wait(&self.config.borrow());
         let granted = tokio::select! {
             () = session.aborted() => return Err(VoiceError::aborted()),
-            granted = connected(&mut connection) => granted,
+            granted = connected(&mut connection, wait) => granted,
         };
         let Some(granted) = granted else {
             info!(tv, "a voice session: the TV is not connected");
@@ -189,9 +190,24 @@ impl VoiceHandler for VoiceSessions {
     }
 }
 
-/// Waits for a ready connection, at most [`CONNECT_LIMIT`]; `None` without one.
-async fn connected(connection: &mut watch::Receiver<Option<Granted>>) -> Option<Granted> {
-    let ready = tokio::time::timeout(CONNECT_LIMIT, connection.wait_for(Option::is_some)).await;
+/// How long a start waits for the TV's connection, from `voice_start`: the TV's connection wait,
+/// as long as the SDK holds a command of the TV while it connects (design D6 of the change
+/// voice-assistant, D5 of the change connect-wait). The SDK's wait does not cover a voice start,
+/// which is not an entity command.
+fn connect_wait(config: &EntityConfig) -> Duration {
+    Duration::from_millis(u64::from(config.options.connect_wait_ms()))
+}
+
+/// Waits for a ready connection, at most `wait`; `None` without one. With a wait of zero, only
+/// a connection that is ready now counts.
+async fn connected(
+    connection: &mut watch::Receiver<Option<Granted>>,
+    wait: Duration,
+) -> Option<Granted> {
+    if wait.is_zero() {
+        return *connection.borrow();
+    }
+    let ready = tokio::time::timeout(wait, connection.wait_for(Option::is_some)).await;
     match ready {
         Ok(Ok(granted)) => *granted,
         _ => None,

@@ -13,15 +13,14 @@ use std::time::{Duration, Instant};
 
 use fake_tv::{SimulatedTv, TV_FEATURES, TvConfig};
 use intg_androidtv::apps::Apps;
-use intg_androidtv::device::network::TvNetwork;
+use intg_androidtv::device::network::{Network, TvNetwork};
 use intg_androidtv::device::registry::Devices;
 use intg_androidtv::entities::MediaPlayers;
-use intg_androidtv::entities::voice::CONNECT_LIMIT;
 use intg_androidtv::profiles::{self, Profiles};
 use intg_androidtv::store::{Tv, TvStore};
 use serde_json::{Value, json};
 use support::TestDir;
-use support::devices::{Driver, SILENCE, identity};
+use support::devices::{Driver, SILENCE, Slow, WAKE_UP, identity};
 use ucr_integration_testing::TestRemote;
 
 /// How long a test waits for something that happens soon.
@@ -65,6 +64,16 @@ impl Running {
     }
 
     async fn with(record: Tv, tv: &SimulatedTv, profiles: Profiles) -> Self {
+        let ports = (tv.remote_port(), tv.pairing_port());
+        Self::on(record, profiles, |driver| network(driver, ports)).await
+    }
+
+    /// The driver for the TV of `record`, on the network made for the driver.
+    async fn on<N: Network + Clone>(
+        record: Tv,
+        profiles: Profiles,
+        network: impl FnOnce(&Driver) -> N,
+    ) -> Self {
         let dir = TestDir::new();
         let (store, _) = TvStore::open(dir.path()).await.expect("a store");
         let id = record.id().to_owned();
@@ -72,8 +81,7 @@ impl Running {
         let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config");
         let hooks = MediaPlayers::new(profiles, Apps::load(&config));
         let driver = Driver::start().await;
-        let network = TvNetwork::new(driver.handle.discovery())
-            .with_ports(tv.remote_port(), tv.pairing_port());
+        let network = network(&driver);
         let devices = Devices::start(driver.handle.clone(), store.clone(), hooks, network);
         Self {
             driver,
@@ -122,6 +130,11 @@ impl Running {
         self.devices.stop().await;
         self.driver.stop().await;
     }
+}
+
+/// The production network with the ports `(remote, pairing)`.
+fn network(driver: &Driver, (remote, pairing): (u16, u16)) -> TvNetwork {
+    TvNetwork::new(driver.handle.discovery()).with_ports(remote, pairing)
 }
 
 /// The data of the next `assistant_event`, at most `limit`.
@@ -537,45 +550,115 @@ async fn a_tv_that_does_not_grant_voice_is_unavailable_at_once() {
     running.stop().await;
 }
 
-#[tokio::test]
-async fn without_a_connection_the_session_is_unavailable_after_1_5_s() {
+/// The driver for a TV with voice that nobody answers, stored with `connect_wait_ms`.
+async fn unreachable(connect_wait_ms: u16) -> Running {
     let tv = SimulatedTv::start(full()).await;
     let mut stored = record(&tv, false);
+    stored.options_mut().set_connect_wait_ms(connect_wait_ms);
     // Nobody answers at this address.
     stored.set_address("127.0.0.1");
     let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = closed.local_addr().expect("an address").port();
     drop(closed);
-    let dir = TestDir::new();
-    let (store, _) = TvStore::open(dir.path()).await.expect("a store");
-    store
+    Running::on(stored, Profiles::built_in(), |driver| {
+        network(driver, (port, port))
+    })
+    .await
+}
+
+/// A voice start without a connection: the type of the end and how long it took.
+async fn unavailable_start(running: &Running, remote: &mut TestRemote, session: u32) -> Duration {
+    let started = Instant::now();
+    assert_eq!(running.start_session(remote, session, json!({})).await, 200);
+    let end = event(remote).await;
+    let waited = started.elapsed();
+    assert_eq!(kind(&end), "error SERVICE_UNAVAILABLE");
+    waited
+}
+
+/// A TV with the default connection wait (the change connect-wait).
+#[tokio::test]
+async fn without_a_connection_the_session_is_unavailable_after_1_5_s() {
+    let running = unreachable(1500).await;
+    let mut remote = running.remote().await;
+    let waited = unavailable_start(&running, &mut remote, 8).await;
+    let wait = Duration::from_millis(1500);
+    assert!(
+        waited >= wait - Duration::from_millis(100) && waited < wait + Duration::from_millis(1500),
+        "{waited:?}"
+    );
+    running.stop().await;
+}
+
+/// A TV with a connection wait of 0 does not wait (design D5 of the change connect-wait).
+#[tokio::test]
+async fn without_a_connection_and_a_wait_of_0_the_session_is_unavailable_at_once() {
+    let running = unreachable(0).await;
+    let mut remote = running.remote().await;
+    let waited = unavailable_start(&running, &mut remote, 8).await;
+    assert!(waited < Duration::from_millis(500), "{waited:?}");
+    running.stop().await;
+}
+
+/// A changed connection wait applies to the next start, without a restart (design D5 of the
+/// change connect-wait).
+#[tokio::test]
+async fn a_changed_connection_wait_applies_to_the_next_start() {
+    let running = unreachable(0).await;
+    let mut remote = running.remote().await;
+    let waited = unavailable_start(&running, &mut remote, 8).await;
+    assert!(waited < Duration::from_millis(500), "{waited:?}");
+
+    // A new name too, to see when the entities have the change.
+    running
+        .store
         .devices()
-        .replace(vec![stored.clone()])
+        .update(&running.id, |tv| {
+            tv.options_mut().set_connect_wait_ms(3000);
+            tv.set_name("Bedroom");
+        })
         .await
         .expect("stored");
-    let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config");
-    let hooks = MediaPlayers::new(Profiles::built_in(), Apps::load(&config));
-    let driver = Driver::start().await;
-    let network = TvNetwork::new(driver.handle.discovery()).with_ports(port, port);
-    let devices = Devices::start(driver.handle.clone(), store.clone(), hooks, network);
-    let running = Running {
-        driver,
-        store,
-        devices,
-        id: stored.id().to_owned(),
-        _dir: dir,
-    };
+    let mut renamed = false;
+    for _ in 0..250 {
+        let player = available(&mut remote, &running.id).await;
+        renamed = player["name"]["en"] == "Bedroom";
+        if renamed {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(renamed, "the entities have the change");
+    let waited = unavailable_start(&running, &mut remote, 9).await;
+    let wait = Duration::from_millis(3000);
+    assert!(
+        waited >= wait - Duration::from_millis(100) && waited < wait + Duration::from_millis(1500),
+        "{waited:?}"
+    );
+    running.stop().await;
+}
+
+/// A TV with a connection wait of 3000 ms whose connection is ready 2.5 s after the start: the
+/// session waits for it and starts (design D5 of the change connect-wait).
+#[tokio::test]
+async fn a_start_waits_up_to_the_tvs_connection_wait() {
+    let tv = SimulatedTv::start(key_only()).await;
+    let mut stored = record(&tv, false);
+    stored.options_mut().set_connect_wait_ms(3000);
+    let ports = (tv.remote_port(), tv.pairing_port());
+    let running = Running::on(stored, Profiles::built_in(), |driver| {
+        Slow::new(network(driver, ports))
+    })
+    .await;
+    // The Remote's subscription makes the driver connect; the connection is ready 2.5 s later.
     let mut remote = running.remote().await;
     let started = Instant::now();
     assert_eq!(running.start_session(&mut remote, 8, json!({})).await, 200);
-    let end = event(&mut remote).await;
-    let waited = started.elapsed();
-    assert_eq!(kind(&end), "error SERVICE_UNAVAILABLE");
-    assert!(
-        waited >= CONNECT_LIMIT - Duration::from_millis(100)
-            && waited < CONNECT_LIMIT + Duration::from_millis(1500),
-        "{waited:?}"
-    );
+    assert_eq!(kind(&event(&mut remote).await), "ready");
+    assert!(started.elapsed() >= WAKE_UP - Duration::from_millis(200));
+    remote.voice_end(8).await.expect("sent");
+    assert_eq!(kind(&event(&mut remote).await), "finished");
+    assert_eq!(keys(&tv), [SEARCH]);
     running.stop().await;
 }
 
