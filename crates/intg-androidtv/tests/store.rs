@@ -111,6 +111,8 @@ fn tv(members: Value, identity: Option<(Value, Value)>) -> Value {
         // An imported TV has the default long-press duration (design D15 of the change
         // remote-entity).
         "long_press_ms": 800,
+        // And the default connection wait (design D3 of the change connect-wait).
+        "connect_wait_ms": 1500,
     });
     let object = tv.as_object_mut().expect("an object");
     for (name, value) in members.as_object().expect("an object") {
@@ -510,11 +512,16 @@ fn own_fixture() -> String {
 }
 
 /// Spec `device-configuration` "Upgrade" and "Restore": both records are read with every value,
-/// and written back unchanged by a change that does not touch them.
+/// and written back unchanged by a change that does not touch them, but for the connection wait
+/// they did not have, which is added as 1500 (spec "Configuration of an earlier version").
 #[tokio::test]
 async fn an_older_record_and_a_shield_record_round_trip_unchanged() {
     let fixture = own_fixture();
-    let expected: Value = serde_json::from_str(&fixture).expect("JSON");
+    let mut expected: Value = serde_json::from_str(&fixture).expect("JSON");
+    for tv in expected.as_array_mut().expect("a list") {
+        assert!(tv.get("connect_wait_ms").is_none(), "an older record");
+        tv["connect_wait_ms"] = json!(1500);
+    }
     let dir = TestDir::new();
     dir.write(FILE_NAME, &fixture);
     let (store, opened) = TvStore::open(dir.path()).await.expect("opened");
