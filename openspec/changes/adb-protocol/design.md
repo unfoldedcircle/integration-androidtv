@@ -391,7 +391,8 @@ user reads them before attaching them to an issue. The probe's version becomes 0
 - [ADB on port 5555 is not encrypted and does not authenticate the TV] → Stated in ADR 0011 and
   in the probe's README; the mode is optional. Nothing the client sends is a secret apart from
   what a user's command holds.
-- [The signature leaks the key through timing] → `rsa` 0.10 (D4).
+- [The signature leaks the key through timing] → `rsa` 0.10, and every signature blinded (D4,
+  Deviations).
 - [The stream cannot be resynchronised after a bad header] → Protocol error, the owner reconnects.
 - [Secrets in the log] → D11 and its test.
 
@@ -445,3 +446,37 @@ spec delta stays as it is.
 - **`rsa` also reads the key (D3, D4, task 2.1).** Its `encoding` feature decodes PKCS#1 and
   PKCS#8 and encodes PKCS#1 as PKCS#8; no ASN.1 is written by hand. `aws-lc-rs` still generates
   the key. The PEM section is found with `rustls-pki-types`, which skips text around it.
+- **The public form is compared with AOSP's own test data (D3, task 2.2).** There is no `adb`
+  program where the crate is built, and none is installed for it. The fixed key is the encoded
+  RSA key of 2048 bits of AOSP's `libcrypto_utils/tests/android_pubkey_test.cpp` (Apache-2.0),
+  which AOSP's encoder is tested against and whose Base64 text is what the `adb` program writes
+  to `adbkey.pub`. It is a public key only: the test takes its modulus and compares all 524
+  bytes. A second test key with its private part has a public form calculated outside the crate
+  with Python integers. `tests/data/README.md` names the origin of each file. A comparison with
+  a key pair the `adb` program wrote is left to device check 8.2, where a TV accepts the form.
+- **`rr` and `n0inv` (D3).** `rr` is 1 doubled 4096 times modulo n with the integer type `rsa`
+  re-exports; `n0inv` is Newton's iteration on the lowest 32-bit word. No further dependency.
+- **The name has 1 to 64 characters (D3).** An empty name is refused too: the form would end with
+  the space. A refused name is a `NameError` (empty, a character that is not allowed, too long)
+  of the kind "refused locally" (D10); it does not carry the name.
+- **The signature is blinded (D4, task 2.3).** `rsa` 0.10 calculates with integers of constant
+  time, and without a source of random numbers it signs unblinded. Its own default is to blind
+  every private key operation (the base, the exponents and the primes of both halves), and its
+  authors still list constant-time hardening as work in progress. The token is chosen by
+  whoever answers at the TV's address on a connection that is not authenticated, so the crate
+  does not run `rsa` with less protection than its default: every signature is blinded. The
+  random numbers are those of `aws-lc-rs` (ADR 0006), passed to `rsa` through the random number
+  traits it re-exports; `aws-lc-rs` becomes a direct dependency of the crate for this, and no
+  crate is added to the tree (no `getrandom` feature, no `rand`). Blinding does not change the
+  signature. Measured on an Apple M1 in a release build: 1.8 ms for a signature
+  instead of 0.9 ms. A signature that cannot be made (no random numbers, or the check of the
+  result fails) is `KeyError::Signing`, of the kind "refused locally".
+- **A token that is not 20 bytes is a protocol error (D4, task 2.3).** `Key::sign_token` takes
+  the token as the TV sent it and refuses another length as `ProtocolError::TokenLength`, so
+  the core passes the error on. The function is public: the simulated device's own tests (5.1)
+  need signatures before the Tokio layer exists.
+- **The signature is compared with OpenSSL's (D4, task 2.3).** For the same reason as the public
+  form, the fixed signature of the test key and a fixed token is the one OpenSSL 3.6.0 creates
+  (`pkeyutl -sign` with `digest:sha1`), the operation the `adb` program does with its library.
+  A second test builds the encoded message of RFC 8017 by hand and raises it to the private
+  exponent, without the signature code of `rsa`.

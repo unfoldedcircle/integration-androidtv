@@ -30,10 +30,10 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 - [x] 2.1 The key type: generate (2048 bits, `rcgen` with `aws-lc-rs`), PKCS#8 PEM out, PKCS#8 and
   PKCS#1 PEM in, `Debug` without the key (design D3); unit tests for the round trip and for a
   PEM that is not an RSA key of 2048 bits
-- [ ] 2.2 The public form: Android's structure with `n0inv` and `rr`, Base64, the name and its
+- [x] 2.2 The public form: Android's structure with `n0inv` and `rr`, Base64, the name and its
   limits (design D3); unit test against a fixed test key whose public form was written by the
   `adb` program, committed as test data with its origin
-- [ ] 2.3 The signature of a token with `rsa` (design D4); unit tests: it verifies with the public
+- [x] 2.3 The signature of a token with `rsa` (design D4); unit tests: it verifies with the public
   key as PKCS#1 v1.5 with the SHA-1 prefix over the token as digest, and it equals the signature
   the `adb` program's library creates for the test key and a fixed token
 

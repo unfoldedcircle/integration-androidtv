@@ -27,12 +27,16 @@ pub enum Error {
         limit: usize,
     },
 
-    /// The client's key cannot be created or used (design D3).
+    /// The client's key cannot be created or used (design D3, D4).
     #[error("the client's key: {0}")]
     Key(KeyError),
+
+    /// The name for the public form of the key is not allowed (design D3).
+    #[error("the name of the key: {0}")]
+    Name(NameError),
 }
 
-/// Why the client's key cannot be created or used (design D3).
+/// Why the client's key cannot be created or used (design D3, D4).
 ///
 /// No variant carries any part of the key; the size of the modulus is the only number told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +58,8 @@ pub enum KeyError {
     Malformed,
     /// Generating a key failed.
     Generation,
+    /// Signing a token failed: no random numbers for the blinding, or a fault in the calculation.
+    Signing,
 }
 
 impl fmt::Display for KeyError {
@@ -65,6 +71,36 @@ impl fmt::Display for KeyError {
             Self::WrongExponent => f.write_str("an RSA key whose public exponent is not 65537"),
             Self::Malformed => f.write_str("an RSA private key that cannot be read"),
             Self::Generation => f.write_str("a key cannot be generated"),
+            Self::Signing => f.write_str("a token cannot be signed"),
+        }
+    }
+}
+
+/// Why a name for the public form of the key is refused (design D3).
+///
+/// No variant carries the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NameError {
+    /// No name.
+    Empty,
+    /// A character that is not printable ASCII, or a space.
+    NotAllowed,
+    /// More characters than a name may have.
+    TooLong {
+        /// The characters of the name.
+        len: usize,
+        /// The most characters of a name.
+        limit: usize,
+    },
+}
+
+impl fmt::Display for NameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("it is empty"),
+            Self::NotAllowed => f.write_str("a character that is not printable ASCII, or a space"),
+            Self::TooLong { len, limit } => write!(f, "{len} characters, more than {limit}"),
         }
     }
 }
@@ -99,6 +135,11 @@ pub enum ProtocolError {
         /// The least a TV must announce.
         minimum: usize,
     },
+    /// The TV asked for authorisation with a token that is not 20 bytes; it is not signed.
+    TokenLength {
+        /// The length of the token.
+        len: usize,
+    },
 }
 
 impl fmt::Display for ProtocolError {
@@ -125,6 +166,9 @@ impl fmt::Display for ProtocolError {
                     "the TV announced a largest body of {announced} bytes, less than {minimum}"
                 )
             }
+            Self::TokenLength { len } => {
+                write!(f, "an authorisation token of {len} bytes, not 20")
+            }
         }
     }
 }
@@ -136,7 +180,7 @@ pub enum ErrorKind {
     /// The TV broke the protocol: reconnect with backoff, and log it.
     Protocol,
     /// The request was refused without being sent, or the client's key cannot be created or
-    /// used.
+    /// used, or the name for its public form is not allowed.
     RefusedLocally,
 }
 
@@ -146,7 +190,7 @@ impl Error {
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::Protocol(_) => ErrorKind::Protocol,
-            Self::BodyTooLong { .. } | Self::Key(_) => ErrorKind::RefusedLocally,
+            Self::BodyTooLong { .. } | Self::Key(_) | Self::Name(_) => ErrorKind::RefusedLocally,
         }
     }
 }
@@ -163,9 +207,15 @@ impl From<KeyError> for Error {
     }
 }
 
+impl From<NameError> for Error {
+    fn from(error: NameError) -> Self {
+        Self::Name(error)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Error, ErrorKind, KeyError, ProtocolError};
+    use super::{Error, ErrorKind, KeyError, NameError, ProtocolError};
 
     #[test]
     fn each_error_has_the_kind_of_the_design() {
@@ -196,6 +246,10 @@ mod tests {
                 ErrorKind::Protocol,
             ),
             (
+                Error::Protocol(ProtocolError::TokenLength { len: 19 }),
+                ErrorKind::Protocol,
+            ),
+            (
                 Error::BodyTooLong {
                     len: 5000,
                     limit: 4096,
@@ -214,6 +268,16 @@ mod tests {
             ),
             (Error::Key(KeyError::Malformed), ErrorKind::RefusedLocally),
             (Error::Key(KeyError::Generation), ErrorKind::RefusedLocally),
+            (Error::Key(KeyError::Signing), ErrorKind::RefusedLocally),
+            (Error::Name(NameError::Empty), ErrorKind::RefusedLocally),
+            (
+                Error::Name(NameError::NotAllowed),
+                ErrorKind::RefusedLocally,
+            ),
+            (
+                Error::Name(NameError::TooLong { len: 65, limit: 64 }),
+                ErrorKind::RefusedLocally,
+            ),
         ];
         for (error, kind) in cases {
             assert_eq!(error.kind(), kind, "{error}");

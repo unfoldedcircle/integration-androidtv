@@ -6,11 +6,13 @@ version = 4
 name = "adb-client"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "bytes",
  "proptest",
  "rcgen",
  "rsa",
  "rustls-pki-types",
+ "sha1",
  "thiserror",
  "tracing",
 ]

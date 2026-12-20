@@ -33,6 +33,8 @@
 //!
 //! The client is recognised by its [`Key`], an RSA key of 2048 bits (design D3). The crate
 //! generates it and reads and writes it as PEM; where it is stored is the caller's choice.
+//! [`Key::public_form`] is what a TV stores of a key it allows, and [`Key::sign_token`] the
+//! signature a TV that knows the key asks for (design D4).
 //!
 //! # Bounds
 //!
@@ -65,8 +67,8 @@ mod key;
 
 pub use core::description::SystemDescription;
 pub use core::message::{Command, Decoder, Message};
-pub use error::{Error, ErrorKind, KeyError, ProtocolError};
-pub use key::{KEY_BITS, Key};
+pub use error::{Error, ErrorKind, KeyError, NameError, ProtocolError};
+pub use key::{KEY_BITS, Key, NAME_MAX_LEN, TOKEN_LEN};
 
 /// The TCP port of classic ADB on a TV.
 pub const PORT: u16 = 5555;

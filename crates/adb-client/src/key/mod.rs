@@ -5,6 +5,9 @@
 //! `aws-lc-rs` (ADR 0006), stored as PKCS#8 PEM, and read from PKCS#8 or PKCS#1 PEM; PKCS#1 is
 //! the form of the `adb` program's `adbkey`, so a user can bring a key the TV already knows.
 //!
+//! The TV gets to know the key by its public form ([`Key::public_form`]) and recognises the
+//! client by the signature of a token ([`Key::sign_token`]).
+//!
 //! The key is a secret: its `Debug` shows nothing of it, no error carries any part of it, and
 //! the only way to get it out is [`Key::to_pkcs8_pem`].
 //!
@@ -20,6 +23,12 @@ use rustls_pki_types::PrivateKeyDer;
 use rustls_pki_types::pem::PemObject as _;
 
 use crate::error::{Error, KeyError};
+
+mod public_form;
+mod signature;
+
+pub use public_form::NAME_MAX_LEN;
+pub use signature::TOKEN_LEN;
 
 /// The bits of the modulus of a key: what the `adb` program generates, and what Android's public
 /// key structure holds (design D3).
@@ -105,13 +114,6 @@ impl Key {
     }
 
     /// The key for its RSA arithmetic: the signature of a token and the public form.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used by the public form (task 2.2) and the signature (task 2.3)"
-        )
-    )]
     pub(crate) fn rsa(&self) -> &rsa::PrivateKey {
         &self.rsa
     }
@@ -186,12 +188,12 @@ mod tests {
     use super::*;
 
     /// A test key of 1024 bits, PKCS#1; see `tests/data/README.md`.
-    const KEY_1024: &str = include_str!("../tests/data/rsa-1024-test-key.pem");
+    const KEY_1024: &str = include_str!("../../tests/data/rsa-1024-test-key.pem");
     /// A test key of 2048 bits with the public exponent 3, PKCS#1; see `tests/data/README.md`.
-    const KEY_EXPONENT_3: &str = include_str!("../tests/data/rsa-2048-exponent-3-test-key.pem");
+    const KEY_EXPONENT_3: &str = include_str!("../../tests/data/rsa-2048-exponent-3-test-key.pem");
 
     /// One generated key for the tests that only read it: generating takes a while.
-    fn generated() -> &'static Key {
+    pub(super) fn generated() -> &'static Key {
         static KEY: OnceLock<Key> = OnceLock::new();
         KEY.get_or_init(|| Key::generate().expect("generates"))
     }

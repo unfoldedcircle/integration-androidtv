@@ -22,6 +22,9 @@ publish = false
 [workspace.dependencies]
 adb-client = { version = "0.1.0", path = "crates/adb-client" }
 androidtv-remote = { version = "0.1.0", path = "crates/androidtv-remote" }
+# The random numbers that blind the ADB signature (design D4 of the change adb-protocol). Everything
+# else of the provider is used through rustls and rcgen (ADR 0006).
+aws-lc-rs = { version = "1.20.0", default-features = false }
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive"] }
 # The terminal of `atv-probe keys`: raw mode and key events on Linux, macOS and Windows.
