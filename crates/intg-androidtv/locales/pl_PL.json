@@ -56,6 +56,8 @@
   "settings": {
     "cast_media_info": "Wersja zapoznawcza: informacje o multimediach z Google Cast",
     "cast_volume": "Wersja zapoznawcza: głośność przez Google Cast",
+    "connect_wait": "Czas oczekiwania na połączenie z telewizorem po wybudzeniu urządzenia Remote, w milisekundach (0: bez oczekiwania)",
+    "connect_wait_range": "Czas oczekiwania na połączenie z telewizorem to liczba całkowita od 0 do 5000.",
     "internet_metadata": "Wersja zapoznawcza: nazwy i ikony aplikacji z internetu",
     "internet_metadata_note": "Przy tej opcji sterownik pyta sklep Google Play o nazwę i ikonę każdej aplikacji otwieranej na tym telewizorze. Google otrzymuje nazwę pakietu aplikacji oraz adres internetowy Twojej sieci. Nazwy i ikony są przechowywane na Remote.",
     "long_press": "Czas długiego naciśnięcia w milisekundach",

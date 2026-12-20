@@ -56,6 +56,8 @@
   "settings": {
     "cast_media_info": "Anteprima: informazioni multimediali da Google Cast",
     "cast_volume": "Anteprima: volume tramite Google Cast",
+    "connect_wait": "Attesa della connessione al televisore al risveglio del Remote, in millisecondi (0: nessuna attesa)",
+    "connect_wait_range": "L'attesa della connessione al televisore è un numero intero da 0 a 5000.",
     "internet_metadata": "Anteprima: nomi e icone delle app da Internet",
     "internet_metadata_note": "Con questa opzione il driver chiede al Google Play Store il nome e l'icona di ogni app che si apre su questo televisore. Google riceve il nome del pacchetto dell'app e l'indirizzo Internet della tua rete. Nomi e icone vengono conservati sul Remote.",
     "long_press": "Durata della pressione prolungata in millisecondi",

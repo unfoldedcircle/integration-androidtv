@@ -101,6 +101,10 @@ pub mod keys {
     pub const SETTINGS_INTERNET_METADATA: &str = "settings.internet_metadata";
     /// The note next to it: what the option sends to whom (the change app-metadata, design D9).
     pub const SETTINGS_INTERNET_METADATA_NOTE: &str = "settings.internet_metadata_note";
+    /// The connection wait (design D6 of the change connect-wait).
+    pub const SETTINGS_CONNECT_WAIT: &str = "settings.connect_wait";
+    /// A connection wait out of range (design D6 of the change connect-wait).
+    pub const SETTINGS_CONNECT_WAIT_RANGE: &str = "settings.connect_wait_range";
     /// The long-press duration (M3d).
     pub const SETTINGS_LONG_PRESS: &str = "settings.long_press";
     /// A long-press duration out of range (M3d).
@@ -196,6 +200,8 @@ pub mod keys {
         SEARCH_NO_ANSWER,
         SETTINGS_CAST_MEDIA_INFO,
         SETTINGS_CAST_VOLUME,
+        SETTINGS_CONNECT_WAIT,
+        SETTINGS_CONNECT_WAIT_RANGE,
         SETTINGS_INTERNET_METADATA,
         SETTINGS_INTERNET_METADATA_NOTE,
         SETTINGS_LONG_PRESS,

@@ -56,6 +56,8 @@
   "settings": {
     "cast_media_info": "Esiversio: mediatiedot Google Castista",
     "cast_volume": "Esiversio: äänenvoimakkuus Google Castin kautta",
+    "connect_wait": "Televisioyhteyden odotusaika Remoten herätessä millisekunteina (0: ei odotusta)",
+    "connect_wait_range": "Televisioyhteyden odotusaika on kokonaisluku väliltä 0–5000.",
     "internet_metadata": "Esiversio: sovellusten nimet ja kuvakkeet internetistä",
     "internet_metadata_note": "Tällä asetuksella ajuri kysyy Google Play Kaupasta jokaisen tässä televisiossa avattavan sovelluksen nimen ja kuvakkeen. Google saa sovelluksen paketin nimen ja verkkosi internetosoitteen. Nimet ja kuvakkeet tallennetaan Remoteen.",
     "long_press": "Pitkän painalluksen kesto millisekunteina",

@@ -9,7 +9,7 @@ use ucr_integration::i18n::Catalog;
 use ucr_integration::setup::{Field, Form, InputValues, SettingsContext, SetupError};
 
 use super::texts::keys;
-use crate::store::{LONG_PRESS_MS, Tv, VOLUME_STEPS};
+use crate::store::{CONNECT_WAIT_MS, LONG_PRESS_MS, Tv, VOLUME_STEPS};
 
 /// The ids of the fields of the settings page.
 pub mod field {
@@ -29,6 +29,9 @@ pub mod field {
     pub const VOICE: &str = "voice";
     /// The long-press duration in milliseconds (design D15 of the change remote-entity).
     pub const LONG_PRESS: &str = "long_press";
+    /// How long a command that wakes the Remote waits for the TV's connection, in milliseconds
+    /// (design D4 of the change connect-wait).
+    pub const CONNECT_WAIT: &str = "connect_wait";
     /// The installed apps of a SHIELD: cleared, the SHIELD pairing is removed (design D8 of the
     /// change shield-apps).
     pub const SHIELD_APPS: &str = "shield_apps";
@@ -106,6 +109,15 @@ pub fn settings(tv: &Tv, voice_supported: bool) -> Vec<Setting> {
             *LONG_PRESS_MS.end(),
         ),
     ));
+    settings.push(setting(
+        field::CONNECT_WAIT,
+        keys::SETTINGS_CONNECT_WAIT,
+        Value::Number(
+            options.connect_wait_ms(),
+            *CONNECT_WAIT_MS.start(),
+            *CONNECT_WAIT_MS.end(),
+        ),
+    ));
     if tv.shield().is_some() {
         settings.push(setting(
             field::SHIELD_APPS,
@@ -169,15 +181,16 @@ pub fn form(
 
 /// The TV with the values of its settings page. A checkbox that is not ticked is off; the voice
 /// option keeps its value when the page did not show it (`voice_supported` is `false`), and so
-/// does the long-press duration when the page sent none. For a TV paired for its SHIELD apps, the
+/// do the long-press duration and the connection wait when the page sent none. For a TV paired for its SHIELD apps, the
 /// option for the Play Store is stored, and the SHIELD pairing is removed when its checkbox is
 /// cleared (design D8 of the change shield-apps); the registry then removes it on the SHIELD.
 ///
 /// # Errors
 ///
 /// [`SetupError`] of the kind `InvalidInput` that names the field for a volume step that is
-/// missing, not a whole number, or outside 1 to 50, and for a long-press duration that is not a
-/// whole number or outside 500 to 3000: the SDK shows the page again and stores nothing.
+/// missing, not a whole number, or outside 1 to 50, for a long-press duration that is not a
+/// whole number or outside 500 to 3000, and for a connection wait that is not a whole number or
+/// outside 0 to 5000: the SDK shows the page again and stores nothing.
 pub fn apply(
     texts: &Catalog,
     mut tv: Tv,
@@ -188,8 +201,14 @@ pub fn apply(
         .ok_or_else(|| SetupError::invalid_input(texts.text(keys::SETTINGS_VOLUME_STEP_RANGE)))?;
     let long_press = match input.get(field::LONG_PRESS) {
         None => tv.options().long_press_ms(),
-        Some(value) => long_press_ms(value).ok_or_else(|| {
+        Some(value) => millis(value, &LONG_PRESS_MS).ok_or_else(|| {
             SetupError::invalid_input(texts.text(keys::SETTINGS_LONG_PRESS_RANGE))
+        })?,
+    };
+    let connect_wait = match input.get(field::CONNECT_WAIT) {
+        None => tv.options().connect_wait_ms(),
+        Some(value) => millis(value, &CONNECT_WAIT_MS).ok_or_else(|| {
+            SetupError::invalid_input(texts.text(keys::SETTINGS_CONNECT_WAIT_RANGE))
         })?,
     };
     let options = tv.options_mut();
@@ -201,6 +220,7 @@ pub fn apply(
     }
     options.set_volume_step(volume_step);
     options.set_long_press_ms(long_press);
+    options.set_connect_wait_ms(connect_wait);
     if tv.shield().is_some() {
         tv.options_mut().store_fallback = input.checked(field::STORE_FALLBACK);
         if !input.checked(field::SHIELD_APPS) {
@@ -210,8 +230,9 @@ pub fn apply(
     Ok(tv)
 }
 
-/// A long-press duration of the page: a whole number from 500 to 3000, also written as `800.0`.
-fn long_press_ms(value: &str) -> Option<u16> {
+/// A number of milliseconds of the page, such as the long-press duration or the connection wait: a
+/// whole number in `range`, also written as `800.0`.
+fn millis(value: &str, range: &std::ops::RangeInclusive<u16>) -> Option<u16> {
     let value: f64 = value.trim().parse().ok()?;
     if value.fract() != 0.0 || !(0.0..=65_535.0).contains(&value) {
         return None;
@@ -219,7 +240,7 @@ fn long_press_ms(value: &str) -> Option<u16> {
     // A whole number from 0 to 65535, checked above.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let millis = value as u16;
-    LONG_PRESS_MS.contains(&millis).then_some(millis)
+    range.contains(&millis).then_some(millis)
 }
 
 /// The volume step of the page: a whole number from 1 to 50, also written as `10.0`.
@@ -280,7 +301,8 @@ mod tests {
                 field::INTERNET_METADATA,
                 field::INTERNET_METADATA_NOTE,
                 field::VOICE,
-                field::LONG_PRESS
+                field::LONG_PRESS,
+                field::CONNECT_WAIT
             ]
         );
     }
@@ -334,6 +356,10 @@ mod tests {
         assert_eq!(
             value(&tv, true, field::LONG_PRESS),
             Some(Value::Number(800, 500, 3000))
+        );
+        assert_eq!(
+            value(&tv, true, field::CONNECT_WAIT),
+            Some(Value::Number(1500, 0, 5000))
         );
     }
 
@@ -445,6 +471,57 @@ mod tests {
             .iter()
             .position(|id| *id == field::LONG_PRESS);
         assert!(field.is_some(), "{:?}", shown[0].fields());
+    }
+
+    /// Design D4 of the change connect-wait.
+    #[test]
+    fn the_connection_wait_is_stored_and_refused_out_of_range() {
+        let texts = catalog().expect("a catalog");
+        let mut tv = Tv::new("AABBCCDDEEFF");
+        tv.options_mut().set_connect_wait_ms(2500);
+        assert_eq!(
+            value(&tv, false, field::CONNECT_WAIT),
+            Some(Value::Number(2500, 0, 5000))
+        );
+        for (entered, stored) in [("0", 0), ("1500", 1500), ("5000", 5000), ("3000.0", 3000)] {
+            let input = values(&[(field::VOLUME_STEP, "10"), (field::CONNECT_WAIT, entered)]);
+            let tv = apply(&texts, tv.clone(), &input, true).expect("valid");
+            assert_eq!(tv.options().connect_wait_ms(), stored, "{entered}");
+        }
+        for entered in ["5001", "-1", "abc", "1.5", ""] {
+            let input = values(&[(field::VOLUME_STEP, "10"), (field::CONNECT_WAIT, entered)]);
+            let error = apply(&texts, tv.clone(), &input, true).expect_err("out of range");
+            assert_eq!(error.kind(), SetupErrorKind::InvalidInput, "{entered}");
+            let message = error
+                .message()
+                .and_then(|m| m.get("en"))
+                .unwrap_or_default();
+            assert!(
+                message.contains("wait for the TV's connection"),
+                "{message}"
+            );
+        }
+        assert_eq!(tv.options().connect_wait_ms(), 2500, "unchanged");
+        // A page without the field keeps the value.
+        let input = values(&[(field::VOLUME_STEP, "10")]);
+        let kept = apply(&texts, tv, &input, true).expect("valid");
+        assert_eq!(kept.options().connect_wait_ms(), 2500);
+    }
+
+    /// The field is a whole number from 0 to 5000, after the long-press duration and before the
+    /// fields of a SHIELD (design D4 of the change connect-wait).
+    #[tokio::test]
+    async fn the_connection_wait_follows_the_long_press_duration_and_precedes_the_shield() {
+        let texts = catalog().expect("a catalog");
+        let form = form(&texts, &shield(), true, &expert()).expect("a form");
+        let script = SetupScript::new().answer("TV options", [(field::VOLUME_STEP, "10")]);
+        script.ui().ask(form).await.expect("answered");
+        let shown = script.shown();
+        let fields = shown[0].fields();
+        let at = |id| fields.iter().position(|field| *field == id);
+        let wait = at(field::CONNECT_WAIT).expect("the field");
+        assert_eq!(at(field::LONG_PRESS), Some(wait - 1), "{fields:?}");
+        assert_eq!(at(field::SHIELD_APPS), Some(wait + 1), "{fields:?}");
     }
 
     /// A TV paired for its SHIELD apps; the values of the pairing do not matter here.

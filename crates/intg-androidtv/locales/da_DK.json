@@ -56,6 +56,8 @@
   "settings": {
     "cast_media_info": "Forhåndsversion: medieoplysninger fra Google Cast",
     "cast_volume": "Forhåndsversion: lydstyrke via Google Cast",
+    "connect_wait": "Ventetid på forbindelsen til tv'et, når Remote vågner, i millisekunder (0: ingen ventetid)",
+    "connect_wait_range": "Ventetiden på forbindelsen til tv'et er et helt tal fra 0 til 5000.",
     "internet_metadata": "Forhåndsversion: appnavne og -ikoner fra internettet",
     "internet_metadata_note": "Med denne indstilling spørger driveren Google Play Butik om navn og ikon for hver app, der åbnes på dette tv. Google modtager appens pakkenavn og internetadressen på dit netværk. Navne og ikoner gemmes på Remote.",
     "long_press": "Varighed af et langt tryk i millisekunder",

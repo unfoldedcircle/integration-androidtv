@@ -56,6 +56,8 @@
   "settings": {
     "cast_media_info": "Előzetes: médiainformációk a Google Castból",
     "cast_volume": "Előzetes: hangerő a Google Caston keresztül",
+    "connect_wait": "Várakozás a tévé kapcsolatára a Remote felébredésekor, ezredmásodpercben (0: nincs várakozás)",
+    "connect_wait_range": "A tévé kapcsolatára való várakozás 0 és 5000 közötti egész szám.",
     "internet_metadata": "Előzetes: alkalmazásnevek és -ikonok az internetről",
     "internet_metadata_note": "Ezzel a beállítással az illesztőprogram lekéri a Google Play Áruháztól minden, ezen a tévén megnyitott alkalmazás nevét és ikonját. A Google megkapja az alkalmazás csomagnevét és a hálózatod internetes címét. A neveket és az ikonokat a Remote tárolja.",
     "long_press": "A hosszú gombnyomás időtartama ezredmásodpercben",
