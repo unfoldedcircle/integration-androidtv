@@ -364,6 +364,7 @@ user reads them before attaching them to an issue. The probe's version becomes 0
 | A short command's output and error text | the caller's, 256 KiB by default, at most 4 MiB | cut; the stream is closed |
 | Data queued for one stream | 1 MiB | the write is refused as busy |
 | A file | 1 MiB | refused locally |
+| Writing a file, to the TV's confirmation | 30 s | no answer; the stream is closed |
 | Requests queued in the Tokio layer | 16 | busy |
 | Silence before a round trip | 10 s | a round trip is sent |
 | Silence | 25 s | lost |
@@ -531,3 +532,62 @@ spec delta stays as it is.
   An `OPEN` of the TV is refused with `CLSE` from stream 0. A `CLSE` with 0 as the TV's number
   closes an open stream too: older daemons send it, and AOSP's client accepts it.
 - **The decoder's debug print (D11).** It showed the bytes it holds; it shows their number now.
+- **The packets of `shell_v2` are not held whole (D7, task 3.5).** Output is handed out in the
+  pieces it arrives in, as parts of the received body without a copy; only the five bytes of a
+  header are kept across bodies. A packet's length therefore needs no bound of its own: what the
+  TV sends at once is bounded by the largest body and the flow control (D6), what a command may
+  write by its caller. AOSP's reader does the same with a packet longer than its buffer. The exit
+  code is the first byte of its packet (AOSP sends one); an exit packet without data is a
+  protocol error (`ProtocolError::EmptyExit`) and ends the connection, as a state that cannot be
+  (D10). Packets of other kinds, the window size among them, are skipped with their data; the
+  client never sends one. Standard input is cut into packets of at most the largest body less
+  the header.
+- **What a short command returns (D7, task 3.6).** `Reply::CommandOutput` with the output, the
+  error text, the exit code, whether it was cut, and whether the TV has `shell_v2`. The limit
+  counts output and error text together, and a cut keeps exactly the limit. The command is done
+  at its exit packet: the core closes the stream then and does not wait for the TV's `CLSE`. A
+  TV with `shell_v2` that closes the stream without an exit packet gives the output without an
+  exit code, not an error. The caller's time counts from the request, so it covers the opening
+  of the stream too. A limit over 4 MiB is refused as an invalid request. The core takes the
+  data of the stream itself; a `DataTaken`, `Close` or `Write` of the caller for its number
+  changes nothing.
+- **"Not supported" and the TV's answer to a file are errors of their own (D7, D8, D10).**
+  `Error::NotSupported`, of the kind "refused locally": a file, or closing standard input, on a
+  TV without `shell_v2`. `Error::FileNotWritten` with the exit code, of the kind "refused": the
+  command that writes the file ended with another code than 0, or without one.
+- **A long-running command (D7, task 3.7).** Its output comes as `Event::Output` with the
+  channel, its end as `Event::Exit` and then `Event::Closed`. One `DataTaken` covers all the
+  output of one received body; a body without output (an exit only, a window size) is
+  acknowledged by the core. `Request::Write` on its stream writes standard input (as packets
+  with `shell_v2`), `Request::CloseInput` closes it and is answered when the TV acknowledged it.
+  Without `shell_v2` the command runs as a raw stream: combined output as standard output, input
+  as it is, no exit event, and `CloseInput` is not supported; `Reply::CommandStarted` says so
+  with `separated: false`. Refusing it would leave Fire OS 5 without commands such as `logcat`,
+  and D7 already describes the combined output.
+- **The file write (D8, task 3.8).** The size is compared as `[ $(wc -c < '<path>.tmp') -eq
+  <size> ]`, without the quotes of the design: some `wc` put spaces before the number, which the
+  shell's word splitting removes and a quoted operand of `-eq` may not take; when `wc` fails,
+  `[` fails, and the temporary file is removed. Device check 8.5 confirms it. The path may in
+  addition not be empty, start with `-` (an option for `chmod` and `mv`) or end with `/`; the
+  permission bits are at most `0o7777` and written in octal. The write has a limit of 30 s from
+  the request, a new row of Bounds: liveness ends a TV that is gone, not one whose command
+  hangs; after it, the stream is closed and the result is "no answer". The content and the close
+  of standard input go as one write as soon as the TV opened the stream; with the packet headers
+  it fits the queue of a stream (D6) for every largest body. Output and error text of the
+  command are read and not kept. The path is logged at debug: it is limited to the characters of
+  the rule and chosen by the driver, not typed by a user.
+- **Liveness has a slot of its own (D9, task 3.9).** The round trip opens its stream beyond the 8
+  streams of the caller. Without the slot, eight quiet long-running commands would leave no room
+  for it, and a healthy connection would end as lost after 25 s; the caller never gets "busy"
+  because of the round trip. Bytes on any stream count as an answer, so a connection with
+  traffic needs no round trip. An `OKAY` to `ping:` answers too, and the stream is closed at
+  once. A round trip without an answer is given up after the limit for opening a stream (10 s);
+  the next one follows 10 s after the last was sent, so a silent TV gets round trips at 10 s and
+  20 s and is lost at 25 s. As every limit, the silence is checked before the input: bytes that
+  arrive after 25 s of silence come too late. The end is `Error::Idle` itself, of the kind
+  "lost". A write the TV does not take for 10 s is the Tokio layer's to see (task 4.1). An open
+  connection now always has a deadline.
+- **The tests of the core share their helpers (tasks 3.5 to 3.9).** `tests/common/mod.rs` holds
+  the machine with its time and the readers of its outputs, for `connection_core.rs` and
+  `commands_core.rs`. Four tests of tasks 3.2 and 3.4 waited 10 s or more on an open connection;
+  with liveness they now wait less or expect the round trip.

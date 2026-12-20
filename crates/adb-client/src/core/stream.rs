@@ -141,6 +141,8 @@ struct Stream {
     waiting: usize,
     /// Whether a `WRTE` of the TV was handed out and not taken yet.
     unacknowledged: bool,
+    /// Whether the stream counts for [`MAX_STREAMS`]; not the reserved one.
+    counted: bool,
 }
 
 impl Stream {
@@ -240,9 +242,38 @@ impl Streams {
         now: Instant,
         out: &mut Vec<Message>,
     ) -> Result<StreamId, Error> {
-        if self.streams.len() >= MAX_STREAMS {
+        if self.streams.iter().filter(|s| s.counted).count() >= MAX_STREAMS {
             return Err(Error::Busy("the most streams of a connection are open"));
         }
+        self.start(destination, true, now, out)
+    }
+
+    /// As [`Streams::open`], in the one slot beyond [`MAX_STREAMS`] that the core keeps for the
+    /// liveness round trip (design D9): it does not count for the limit, and is busy while a
+    /// stream opened this way is open or opening.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Streams::open`]; [`Error::Busy`] if the slot is taken.
+    pub fn open_reserved(
+        &mut self,
+        destination: &str,
+        now: Instant,
+        out: &mut Vec<Message>,
+    ) -> Result<StreamId, Error> {
+        if self.streams.iter().any(|s| !s.counted) {
+            return Err(Error::Busy("the reserved stream is open"));
+        }
+        self.start(destination, false, now, out)
+    }
+
+    fn start(
+        &mut self,
+        destination: &str,
+        counted: bool,
+        now: Instant,
+        out: &mut Vec<Message>,
+    ) -> Result<StreamId, Error> {
         if destination.as_bytes().contains(&0) {
             return Err(Error::InvalidRequest("a destination with a zero byte"));
         }
@@ -265,6 +296,7 @@ impl Streams {
             in_flight: false,
             waiting: 0,
             unacknowledged: false,
+            counted,
         });
         let mut body = Vec::with_capacity(len);
         body.extend_from_slice(destination.as_bytes());
@@ -594,6 +626,37 @@ mod tests {
             out.iter().map(|m| m.command).collect::<Vec<_>>(),
             [Command::Open, Command::Clse]
         );
+    }
+
+    #[test]
+    fn the_reserved_slot_is_one_beyond_the_limit() {
+        let now = Instant::now();
+        let mut streams = Streams::new(4096);
+        let mut out = Vec::new();
+        for _ in 0..MAX_STREAMS {
+            streams.open("shell:x", now, &mut out).expect("opens");
+        }
+        assert!(matches!(
+            streams.open("shell:x", now, &mut out),
+            Err(Error::Busy(_))
+        ));
+        let reserved = streams
+            .open_reserved("ping:", now, &mut out)
+            .expect("opens beyond the limit");
+        assert_eq!(streams.len(), MAX_STREAMS + 1);
+        // One at a time.
+        assert_eq!(
+            streams.open_reserved("ping:", now, &mut out),
+            Err(Error::Busy("the reserved stream is open"))
+        );
+        // It does not count for the limit: with one of the others closed, there is room.
+        let first = StreamId(1);
+        streams.close(first, &mut out);
+        streams.open("shell:x", now, &mut out).expect("opens");
+        streams.close(reserved, &mut out);
+        streams
+            .open_reserved("ping:", now, &mut out)
+            .expect("opens again");
     }
 
     #[test]

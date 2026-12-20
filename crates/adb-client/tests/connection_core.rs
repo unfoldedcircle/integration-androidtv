@@ -1,5 +1,5 @@
 //! The core of a connection without I/O (tasks 3.1 to 3.4 of the change adb-protocol): inputs,
-//! outputs and time passed in.
+//! outputs and time passed in. Commands, files and liveness are in `commands_core.rs`.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -7,251 +7,19 @@
 use std::time::{Duration, Instant};
 
 use adb_client::core::connection::{
-    ANSWER_TIMEOUT, AdbMachine, Event, Input, Options, Output, Reply, Request, Token,
+    ANSWER_TIMEOUT, AdbMachine, Event, Input, Options, Output, Reply, Request,
 };
 use adb_client::core::message::{
     AUTH_PUBLIC_KEY, AUTH_SIGNATURE, AUTH_TOKEN, MAX_BODY, VERSION, VERSION_WITH_CHECKSUM, checksum,
 };
 use adb_client::core::stream::{MAX_STREAMS, OPEN_TIMEOUT, STREAM_QUEUE_MAX};
 use adb_client::{
-    Authorisation, Command, Decoder, Error, ErrorKind, Key, KeyError, KeyOffer, Message,
-    ProtocolError, StreamId,
+    Authorisation, Command, Error, ErrorKind, KeyError, Message, ProtocolError, StreamId,
 };
 use bytes::Bytes;
 
-/// The test key; see `tests/data/README.md`.
-const KEY: &str = include_str!("data/rsa-2048-test-key.pem");
-const NAME: &str = "remote@test";
-const TOKEN: Token = [
-    10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
-];
-const OTHER_TOKEN: Token = [0xa5; 20];
-/// The description of a TV with Android 11.
-const DEVICE: &[u8] = b"device::ro.product.name=sabrina;ro.product.model=Chromecast;\
-ro.product.device=sabrina;features=shell_v2,cmd,stat_v2";
-const WAIT: Duration = Duration::from_secs(60);
-const MS: Duration = Duration::from_millis(1);
-/// The TV's number of the stream with the client's number `n`.
-const fn remote(n: u32) -> u32 {
-    n + 100
-}
-
-// --- Helpers ---
-
-fn key() -> Key {
-    Key::from_pem(KEY).expect("the test key")
-}
-
-fn offer() -> Options {
-    Options {
-        offer: Some(KeyOffer::new(&key(), NAME, WAIT).expect("a name that is allowed")),
-    }
-}
-
-struct Core {
-    machine: AdbMachine,
-    now: Instant,
-    /// Whether the TV sends checksums.
-    tv_checksum: bool,
-    next_request: u64,
-}
-
-impl Core {
-    /// A machine that has sent its connection message; returns the outputs of the first tick
-    /// too.
-    fn new(options: Options) -> (Self, Vec<Output>) {
-        let now = Instant::now();
-        let mut machine = AdbMachine::new(options, now);
-        let out = machine.handle(Input::Tick, now);
-        let core = Self {
-            machine,
-            now,
-            tv_checksum: false,
-            next_request: 1,
-        };
-        (core, out)
-    }
-
-    /// A connection a TV of `version` with the largest body `max_body` opened without
-    /// authorisation.
-    fn open_with(version: u32, max_body: u32) -> Self {
-        let (mut core, _) = Self::new(Options::default());
-        core.tv_checksum = version == VERSION_WITH_CHECKSUM;
-        let out = core.tv(Command::Cnxn, version, max_body, DEVICE);
-        assert!(matches!(out[..], [Output::Ready(_)]), "{out:?}");
-        core
-    }
-
-    fn open() -> Self {
-        Self::open_with(VERSION, 1024 * 1024)
-    }
-
-    fn receive(&mut self, bytes: &[u8]) -> Vec<Output> {
-        self.machine.handle(Input::Received(bytes), self.now)
-    }
-
-    /// A message of the TV.
-    fn tv(&mut self, command: Command, arg0: u32, arg1: u32, body: &[u8]) -> Vec<Output> {
-        let bytes = Message::new(command, arg0, arg1, body.to_vec())
-            .encode(MAX_BODY, self.tv_checksum)
-            .expect("encodes");
-        self.receive(&bytes)
-    }
-
-    fn token(&mut self, token: Token) -> Vec<Output> {
-        self.tv(Command::Auth, AUTH_TOKEN, 0, &token)
-    }
-
-    /// The layer's part: signs the token of [`Output::Sign`] and gives the signature back.
-    fn sign(&mut self, out: &[Output]) -> Vec<Output> {
-        let token = out
-            .iter()
-            .find_map(|o| match o {
-                Output::Sign(token) => Some(*token),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("no token to sign in {out:?}"));
-        let signature = key().sign_token(&token);
-        self.machine.handle(Input::Signature(signature), self.now)
-    }
-
-    /// Up to the signature sent for [`TOKEN`].
-    fn signature_sent(options: Options) -> Self {
-        let (mut core, _) = Self::new(options);
-        let out = core.token(TOKEN);
-        let out = core.sign(&out);
-        assert_eq!(commands(&out), [Command::Auth], "{out:?}");
-        core
-    }
-
-    fn request(&mut self, request: Request) -> (u64, Vec<Output>) {
-        let id = self.next_request;
-        self.next_request += 1;
-        let out = self.machine.handle(Input::Request(id, request), self.now);
-        (id, out)
-    }
-
-    fn request_open(&mut self, destination: &str) -> (u64, Vec<Output>) {
-        self.request(Request::Open {
-            destination: destination.into(),
-        })
-    }
-
-    /// Opens a stream the TV accepts under the number [`remote`].
-    fn stream(&mut self) -> StreamId {
-        let (id, out) = self.request_open("shell:ls");
-        let number = sent(&out)[0].arg0;
-        let out = self.tv(Command::Okay, remote(number), number, b"");
-        match result(&out, id) {
-            Some(Ok(Reply::Opened(stream))) => *stream,
-            other => panic!("not opened: {other:?} in {out:?}"),
-        }
-    }
-
-    fn write(&mut self, stream: StreamId, data: impl Into<Bytes>) -> (u64, Vec<Output>) {
-        self.request(Request::Write {
-            stream,
-            data: data.into(),
-        })
-    }
-
-    /// The TV acknowledges the data sent on `stream`.
-    fn okay(&mut self, stream: StreamId) -> Vec<Output> {
-        let n = stream.number();
-        self.tv(Command::Okay, remote(n), n, b"")
-    }
-
-    /// The TV sends data on `stream`.
-    fn data(&mut self, stream: StreamId, data: &[u8]) -> Vec<Output> {
-        let n = stream.number();
-        self.tv(Command::Wrte, remote(n), n, data)
-    }
-
-    fn taken(&mut self, stream: StreamId) -> Vec<Output> {
-        self.machine.handle(Input::DataTaken(stream), self.now)
-    }
-
-    fn after(&mut self, elapsed: Duration) -> Vec<Output> {
-        self.now += elapsed;
-        self.machine.handle(Input::Tick, self.now)
-    }
-}
-
-/// The messages written, decoded again.
-fn sent(out: &[Output]) -> Vec<Message> {
-    out.iter()
-        .filter_map(|o| match o {
-            Output::Send { kind, bytes } => {
-                let mut decoder = Decoder::new(MAX_BODY);
-                decoder.push(bytes);
-                let message = decoder.next_message().expect("decodes").expect("complete");
-                assert_eq!(decoder.buffered(), 0, "one message per write");
-                assert_eq!(*kind, message.command.name());
-                Some(message)
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-fn commands(out: &[Output]) -> Vec<Command> {
-    sent(out).iter().map(|message| message.command).collect()
-}
-
-/// The checksum field of the header of each message written.
-fn checksums(out: &[Output]) -> Vec<u32> {
-    out.iter()
-        .filter_map(|o| match o {
-            Output::Send { bytes, .. } => {
-                let field: [u8; 4] = bytes[16..20].try_into().expect("a header");
-                Some(u32::from_le_bytes(field))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-fn result(out: &[Output], id: u64) -> Option<&Result<Reply, Error>> {
-    out.iter().find_map(|o| match o {
-        Output::Result(rid, result) if *rid == id => Some(result),
-        _ => None,
-    })
-}
-
-fn error(out: &[Output], id: u64) -> &Error {
-    match result(out, id) {
-        Some(Err(error)) => error,
-        other => panic!("no error for {id}: {other:?} in {out:?}"),
-    }
-}
-
-/// The reason of the close, which has to be the last output.
-fn closed(out: &[Output]) -> &Error {
-    match out.last() {
-        Some(Output::Close(reason)) => reason,
-        other => panic!("not closed: {other:?} in {out:?}"),
-    }
-}
-
-fn ready(out: &[Output]) -> &adb_client::ConnectionInfo {
-    match out {
-        [Output::Ready(info)] => info,
-        other => panic!("not ready: {other:?}"),
-    }
-}
-
-fn events(out: &[Output]) -> Vec<&Event> {
-    out.iter()
-        .filter_map(|o| match o {
-            Output::Event(event) => Some(event),
-            _ => None,
-        })
-        .collect()
-}
-
-fn unexpected(command: Command, state: &'static str) -> Error {
-    Error::Protocol(ProtocolError::Unexpected { command, state })
-}
+mod common;
+use common::*;
 
 // --- Connecting (task 3.2) ---
 
@@ -296,8 +64,11 @@ fn a_tv_without_authorisation_is_open_after_its_connection_message() {
     assert!(info.description.has_feature("shell_v2"));
     assert_eq!(core.machine.info(), Some(info));
     assert!(core.machine.is_open());
-    // Nothing is awaited on an open connection without streams.
-    assert_eq!(core.machine.deadline(), None);
+    // On an open connection without streams only liveness waits: the round trip after silence.
+    assert_eq!(
+        core.machine.deadline(),
+        Some(core.now + Duration::from_secs(10))
+    );
 }
 
 #[test]
@@ -774,17 +545,19 @@ fn stream_numbers_count_from_1_and_are_never_used_again() {
     let mut core = Core::open();
     let first = core.stream();
     assert_eq!(first.number(), 1);
-    // Closed by the caller, refused, timed out, closed by the TV: each number is gone.
+    // Closed by the caller, refused, timed out, the round trip after the silence, closed by the
+    // TV: each number is gone.
     core.request(Request::Close { stream: first });
     core.request_open("nothing:");
     core.tv(Command::Clse, 0, 2, b"");
     core.request_open("silent:");
-    core.after(OPEN_TIMEOUT);
-    let fourth = core.stream();
-    assert_eq!(fourth.number(), 4);
-    core.tv(Command::Clse, remote(4), 4, b"");
+    let out = core.after(OPEN_TIMEOUT);
+    assert_eq!(sent(&out)[0].arg0, 4, "the round trip: {out:?}");
+    let fifth = core.stream();
+    assert_eq!(fifth.number(), 5);
+    core.tv(Command::Clse, remote(5), 5, b"");
     let (_, out) = core.request_open("shell:ls");
-    assert_eq!(sent(&out)[0].arg0, 5);
+    assert_eq!(sent(&out)[0].arg0, 6);
 }
 
 #[test]
@@ -912,7 +685,7 @@ fn data_of_the_tv_is_acknowledged_when_the_caller_has_taken_it() {
             data: Bytes::from_static(b"hello\n")
         })]
     );
-    assert!(core.after(Duration::from_secs(30)).is_empty());
+    assert!(core.after(Duration::from_secs(9)).is_empty());
     // The caller took it: now the TV may go on.
     let out = core.taken(stream);
     assert_eq!(
@@ -1128,17 +901,23 @@ fn opening_a_stream_times_out_after_10_seconds() {
     );
     assert!(core.after(Duration::from_secs(6) - MS).is_empty());
     let out = core.after(MS);
-    // No answer; nothing is sent, there is no number of the TV to close.
+    // No answer; nothing is sent for it, there is no number of the TV to close. Nothing was
+    // received for 10 s either, so the round trip of liveness goes out at the same time.
     assert_eq!(
-        out,
-        [Output::Result(
+        out[0],
+        Output::Result(
             first,
             Err(Error::NoAnswer(
                 OPEN_TIMEOUT,
                 "the request to open a stream"
             ))
-        )]
+        )
     );
+    assert_eq!(
+        sent(&out),
+        [Message::new(Command::Open, 3, 0, &b"ping:\0"[..])]
+    );
+    assert_eq!(out.len(), 2, "{out:?}");
     assert_eq!(error(&out, first).kind(), ErrorKind::NoAnswer);
     assert_eq!(
         core.machine.deadline(),
@@ -1154,8 +933,8 @@ fn opening_a_stream_times_out_after_10_seconds() {
     // The connection stays, and so does the other request.
     let out = core.tv(Command::Okay, 51, 2, b"");
     assert!(matches!(result(&out, second), Some(Ok(Reply::Opened(_)))));
-    assert_eq!(core.machine.deadline(), None);
-    assert!(core.after(OPEN_TIMEOUT).is_empty());
+    // Only the round trip is awaited now.
+    assert_eq!(core.machine.deadline(), Some(core.now + OPEN_TIMEOUT));
 }
 
 #[test]

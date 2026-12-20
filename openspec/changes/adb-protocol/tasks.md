@@ -51,16 +51,16 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
   queue and its bound, acknowledgement after the caller read, close from both sides, a message
   for a stream that is not open, the limit of 8, the end of all streams with the connection
   (design D6); unit tests for each
-- [ ] 3.5 The packets of `shell_v2` in both directions, found across `WRTE` bodies (design D7);
+- [x] 3.5 The packets of `shell_v2` in both directions, found across `WRTE` bodies (design D7);
   unit tests and a property test over any split
-- [ ] 3.6 A short command: collected output and error text, exit code, cut, no answer; the
+- [x] 3.6 A short command: collected output and error text, exit code, cut, no answer; the
   fallback without `shell_v2`; the quoting function (design D7); unit tests for each, and for
   quoting a text with quotes, spaces and line ends
-- [ ] 3.7 A long-running command: events as they arrive, standard input and its close, the end
+- [x] 3.7 A long-running command: events as they arrive, standard input and its close, the end
   with the exit code, close by the caller (design D7); unit tests
-- [ ] 3.8 Writing a file: the command line, the path rule, the size limit, the confirmation, "not
+- [x] 3.8 Writing a file: the command line, the path rule, the size limit, the confirmation, "not
   supported" without `shell_v2` (design D8); unit tests
-- [ ] 3.9 Liveness: the round trip after 10 s of silence, its time as an event, lost after 25 s
+- [x] 3.9 Liveness: the round trip after 10 s of silence, its time as an event, lost after 25 s
   (design D9); unit tests with time passed in
 
 ## 4. Tokio layer

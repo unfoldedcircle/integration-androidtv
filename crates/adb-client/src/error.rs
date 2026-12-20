@@ -111,6 +111,22 @@ pub enum Error {
     /// The TV did not answer in time; the connection stays open. Treat the answer as unknown.
     #[error("no answer from the TV within {0:?} to {1}")]
     NoAnswer(Duration, &'static str),
+
+    /// The TV lacks what the request needs, for example `shell_v2` for writing a file or for
+    /// closing a command's standard input (design D7, D8). Nothing was sent; the connection
+    /// stays open.
+    #[error("not supported by the TV: {0}")]
+    NotSupported(&'static str),
+
+    /// The TV did not confirm a file: the command that writes it ended with another exit code
+    /// than 0, or without one. The path holds the earlier file or none (design D8). The
+    /// connection stays open.
+    #[error("the TV did not write the file (exit code {exit_code:?})")]
+    FileNotWritten {
+        /// The exit code of the command that writes the file; `None` if the TV closed its stream
+        /// without one.
+        exit_code: Option<u8>,
+    },
 }
 
 /// Why the client's key cannot be created or used (design D3, D4).
@@ -231,6 +247,11 @@ pub enum ProtocolError {
         /// The client's number of the stream.
         stream: u32,
     },
+    /// The TV sent an exit packet of `shell_v2` without the exit code (design D7).
+    EmptyExit {
+        /// The client's number of the stream.
+        stream: u32,
+    },
 }
 
 impl fmt::Display for ProtocolError {
@@ -269,6 +290,9 @@ impl fmt::Display for ProtocolError {
                     "data on stream {stream} before the data sent before was acknowledged"
                 )
             }
+            Self::EmptyExit { stream } => {
+                write!(f, "an exit packet without its code on stream {stream}")
+            }
         }
     }
 }
@@ -292,12 +316,12 @@ pub enum ErrorKind {
     Lost,
     /// The TV broke the protocol: reconnect with backoff, and log it.
     Protocol,
-    /// The request was refused without being sent (busy, not allowed, the connection not open
-    /// yet), or the client's key cannot be created or used, or the name for its public form is
+    /// The request was refused without being sent (busy, not allowed, not supported by the TV,
+    /// the connection not open yet), or the client's key cannot be created or used, or the name for its public form is
     /// not allowed. The connection stays open.
     RefusedLocally,
-    /// The TV refused to open a stream, or the stream of the request is closed. The connection
-    /// stays open.
+    /// The TV refused to open a stream, the stream of the request is closed, or the TV did not
+    /// confirm a file. The connection stays open.
     Refused,
     /// The TV did not answer a request in time. The connection stays open; treat the answer as
     /// unknown.
@@ -320,8 +344,11 @@ impl Error {
             | Self::Name(_)
             | Self::NotReady
             | Self::Busy(_)
-            | Self::InvalidRequest(_) => ErrorKind::RefusedLocally,
-            Self::StreamRefused | Self::StreamClosed => ErrorKind::Refused,
+            | Self::InvalidRequest(_)
+            | Self::NotSupported(_) => ErrorKind::RefusedLocally,
+            Self::StreamRefused | Self::StreamClosed | Self::FileNotWritten { .. } => {
+                ErrorKind::Refused
+            }
             Self::NoAnswer(..) => ErrorKind::NoAnswer,
         }
     }
@@ -398,6 +425,15 @@ mod tests {
             (Error::InvalidRequest("x"), ErrorKind::RefusedLocally),
             (Error::StreamRefused, ErrorKind::Refused),
             (Error::StreamClosed, ErrorKind::Refused),
+            (
+                Error::FileNotWritten { exit_code: Some(1) },
+                ErrorKind::Refused,
+            ),
+            (Error::NotSupported("x"), ErrorKind::RefusedLocally),
+            (
+                Error::Protocol(ProtocolError::EmptyExit { stream: 1 }),
+                ErrorKind::Protocol,
+            ),
             (
                 Error::NoAnswer(LIMIT, "the request to open a stream"),
                 ErrorKind::NoAnswer,

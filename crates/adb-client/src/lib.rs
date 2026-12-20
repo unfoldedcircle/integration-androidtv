@@ -29,8 +29,10 @@
 //! The protocol decisions live in [`core`], without I/O and without a clock (design D1): the
 //! [`messages`](core::message), the TV's [system description](core::description), and the
 //! [state machine of a connection](core::connection::AdbMachine) with its authorisation (design
-//! D4) and its [streams](core::stream) (design D6). The machine takes received bytes, requests
-//! and the time, and returns what to send, what happened and how the connection ended.
+//! D4), its [streams](core::stream) (design D6), [commands](core::command) with the
+//! [packets](core::shell) of `shell_v2` (design D7), [writing a file](core::file) (design D8) and
+//! [liveness](core::liveness) (design D9). The machine takes received bytes, requests and the
+//! time, and returns what to send, what happened and how the connection ended.
 //!
 //! # Key
 //!
@@ -52,13 +54,14 @@
 //! | Largest body the TV may announce at least | 4096 ([`core::message::MIN_PEER_BODY`]) | protocol error |
 //! | Open streams | 8 ([`core::stream::MAX_STREAMS`]) | busy |
 //! | Opening a stream | 10 s ([`core::stream::OPEN_TIMEOUT`]) | no answer; the stream is closed |
-//! | A short command's time | the caller's, 10 s by default | no answer; the stream is closed |
-//! | A short command's output and error text | the caller's, 256 KiB by default, at most 4 MiB | cut; the stream is closed |
+//! | A short command's time | the caller's, 10 s by default ([`core::command::DEFAULT_COMMAND_TIME`]) | no answer; the stream is closed |
+//! | A short command's output and error text | the caller's, 256 KiB by default ([`core::command::DEFAULT_OUTPUT_LIMIT`]), at most 4 MiB ([`core::command::MAX_OUTPUT_LIMIT`]) | cut; the stream is closed |
 //! | Data queued for one stream | 1 MiB ([`core::stream::STREAM_QUEUE_MAX`]) | the write is refused as busy |
-//! | A file | 1 MiB | refused locally |
+//! | A file | 1 MiB ([`core::file::FILE_MAX`]) | refused locally |
+//! | Writing a file, to the TV's confirmation | 30 s ([`core::file::FILE_TIME`]) | no answer; the stream is closed |
 //! | Requests queued in the Tokio layer | 16 | busy |
-//! | Silence before a round trip | 10 s | a round trip is sent |
-//! | Silence | 25 s | lost |
+//! | Silence before a round trip | 10 s ([`core::liveness::ROUND_TRIP_AFTER`]) | a round trip is sent |
+//! | Silence | 25 s ([`core::liveness::IDLE_LIMIT`]) | lost |
 //! | A write the TV does not take | 10 s | lost |
 //!
 //! Nothing secret is logged at any level: no private key, signature, token, input or output of a
@@ -68,9 +71,11 @@ pub mod core;
 mod error;
 mod key;
 
+pub use core::command::{CommandLimits, CommandOutput};
 pub use core::connection::{Authorisation, ConnectionInfo, KeyOffer};
 pub use core::description::SystemDescription;
 pub use core::message::{Command, Decoder, Message};
+pub use core::shell::{Channel, quote};
 pub use core::stream::StreamId;
 pub use error::{Error, ErrorKind, KeyError, NameError, ProtocolError};
 pub use key::{KEY_BITS, Key, NAME_MAX_LEN, TOKEN_LEN};
