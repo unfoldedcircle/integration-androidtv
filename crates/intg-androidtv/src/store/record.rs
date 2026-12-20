@@ -37,6 +37,31 @@ pub const DEFAULT_CONNECT_WAIT_MS: u16 = 1500;
 /// The connection waits a TV can have, in milliseconds; 0 for no wait.
 pub const CONNECT_WAIT_MS: RangeInclusive<u16> = 0..=5000;
 
+/// The initial reconnection delay of a TV that has none, or one outside
+/// [`RECONNECT_INITIAL_MS`], in milliseconds: the maintainers' decision of 2026-12-20 (design D3
+/// of the change reconnect-policy).
+pub const DEFAULT_RECONNECT_INITIAL_MS: u16 = 500;
+
+/// The initial reconnection delays a TV can have, in milliseconds: from the SDK's least gap
+/// between two attempts to the 10 s limit of an attempt.
+pub const RECONNECT_INITIAL_MS: RangeInclusive<u16> = 50..=10_000;
+
+/// The maximum reconnection delay of a TV that has none, or one outside [`RECONNECT_MAX_MS`], in
+/// milliseconds: the maintainers' decision of 2026-12-20 (design D3 of the change
+/// reconnect-policy).
+pub const DEFAULT_RECONNECT_MAX_MS: u32 = 5000;
+
+/// The maximum reconnection delays a TV can have, in milliseconds; never less than its initial
+/// delay.
+pub const RECONNECT_MAX_MS: RangeInclusive<u32> = 50..=300_000;
+
+/// The growth factor of the reconnection delay of a TV that has none, or one outside
+/// [`RECONNECT_FACTOR_TENTHS`], in tenths: 2.0, twice as long after each failed attempt.
+pub const DEFAULT_RECONNECT_FACTOR_TENTHS: u8 = 20;
+
+/// The growth factors of the reconnection delay a TV can have, in tenths: 1.0 to 4.0.
+pub const RECONNECT_FACTOR_TENTHS: RangeInclusive<u8> = 10..=40;
+
 /// Why a stored identity cannot be used: the error of the protocol crate, which names the part
 /// that failed and never quotes the PEM text.
 pub type IdentityError = androidtv_remote::Error;
@@ -241,6 +266,9 @@ pub struct Options {
     pub voice: bool,
     long_press_ms: u16,
     connect_wait_ms: u16,
+    reconnect_initial_ms: u16,
+    reconnect_max_ms: u32,
+    reconnect_factor_tenths: u8,
     /// A SHIELD app opens through its Play Store link while the SHIELD's app service is not
     /// connected and the app has no link of its own (design D5, D8 of the change shield-apps).
     /// The one option that is on by default.
@@ -257,6 +285,9 @@ impl Default for Options {
             voice: false,
             long_press_ms: DEFAULT_LONG_PRESS_MS,
             connect_wait_ms: DEFAULT_CONNECT_WAIT_MS,
+            reconnect_initial_ms: DEFAULT_RECONNECT_INITIAL_MS,
+            reconnect_max_ms: DEFAULT_RECONNECT_MAX_MS,
+            reconnect_factor_tenths: DEFAULT_RECONNECT_FACTOR_TENTHS,
             store_fallback: true,
         }
     }
@@ -307,6 +338,51 @@ impl Options {
             millis
         } else {
             DEFAULT_CONNECT_WAIT_MS
+        };
+    }
+
+    /// The delay before the second attempt to connect to the TV, in milliseconds, from 50 to
+    /// 10000 (design D4 of the change reconnect-policy).
+    #[must_use]
+    pub fn reconnect_initial_ms(&self) -> u16 {
+        self.reconnect_initial_ms
+    }
+
+    /// The longest delay between two attempts to connect to the TV, in milliseconds, from 50 to
+    /// 300000 and never less than the [initial delay](Self::reconnect_initial_ms).
+    #[must_use]
+    pub fn reconnect_max_ms(&self) -> u32 {
+        self.reconnect_max_ms
+    }
+
+    /// How much the delay grows after each further failed attempt, in tenths, from 10 to 40:
+    /// 20 is twice as long.
+    #[must_use]
+    pub fn reconnect_factor_tenths(&self) -> u8 {
+        self.reconnect_factor_tenths
+    }
+
+    /// Sets the reconnection settings. A value outside its range becomes its default
+    /// ([`DEFAULT_RECONNECT_INITIAL_MS`], [`DEFAULT_RECONNECT_MAX_MS`],
+    /// [`DEFAULT_RECONNECT_FACTOR_TENTHS`]); then a maximum less than the initial delay becomes
+    /// the initial delay, the SDK's own rule for such a pair.
+    pub fn set_reconnect(&mut self, initial_ms: u16, max_ms: u32, factor_tenths: u8) {
+        let initial = if RECONNECT_INITIAL_MS.contains(&initial_ms) {
+            initial_ms
+        } else {
+            DEFAULT_RECONNECT_INITIAL_MS
+        };
+        let max = if RECONNECT_MAX_MS.contains(&max_ms) {
+            max_ms
+        } else {
+            DEFAULT_RECONNECT_MAX_MS
+        };
+        self.reconnect_initial_ms = initial;
+        self.reconnect_max_ms = max.max(u32::from(initial));
+        self.reconnect_factor_tenths = if RECONNECT_FACTOR_TENTHS.contains(&factor_tenths) {
+            factor_tenths
+        } else {
+            DEFAULT_RECONNECT_FACTOR_TENTHS
         };
     }
 }
@@ -732,33 +808,62 @@ pub(crate) fn take_volume_step(object: &mut Map<String, Value>, name: &str) -> M
     })
 }
 
-/// Takes a number of milliseconds in `range`, such as a long-press duration or a connection wait:
-/// a whole number, also written as a decimal number such as `800.0`. Another number, a number
-/// outside `range` or another type is invalid.
-pub(crate) fn take_millis(
+/// Takes a number of milliseconds in `range`, such as a long-press duration, a connection wait
+/// or a reconnection delay: a whole number, also written as a decimal number such as `800.0`.
+/// Another number, a number outside `range` or another type is invalid.
+pub(crate) fn take_millis<T>(
     object: &mut Map<String, Value>,
     name: &str,
-    range: &RangeInclusive<u16>,
-) -> Member<u16> {
+    range: &RangeInclusive<T>,
+) -> Member<T>
+where
+    T: TryFrom<u64> + PartialOrd,
+{
     take(object, name, |value| {
         let number = value.as_number()?;
         let whole = match number.as_u64() {
             Some(whole) => whole,
             None => {
                 let decimal = number.as_f64()?;
-                if decimal.fract() != 0.0 || !(0.0..=65_535.0).contains(&decimal) {
+                if decimal.fract() != 0.0 || !(0.0..=4_294_967_295.0).contains(&decimal) {
                     return None;
                 }
-                // A whole number from 0 to 65535, checked above.
+                // A whole number from 0 to `u32::MAX`, checked above.
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let whole = decimal as u64;
                 whole
             }
         };
-        u16::try_from(whole)
+        T::try_from(whole)
             .ok()
             .filter(|millis| range.contains(millis))
     })
+}
+
+/// Takes a growth factor in tenths in `range`: a number such as `1.5` or `2`, a whole number of
+/// tenths (`1.55` is not). Another number, a number outside `range` or another type is invalid.
+pub(crate) fn take_tenths(
+    object: &mut Map<String, Value>,
+    name: &str,
+    range: &RangeInclusive<u8>,
+) -> Member<u8> {
+    take(object, name, |value| tenths(value.as_f64()?, range))
+}
+
+/// The number `value` in tenths, if it is a whole number of tenths in `range`.
+pub(crate) fn tenths(value: f64, range: &RangeInclusive<u8>) -> Option<u8> {
+    let scaled = value * 10.0;
+    let rounded = scaled.round();
+    // A decimal such as 2.3 is not exact in binary, and the Integration API carries the value of
+    // a settings page as `f32` (2.3 as 2.299999952316284): a tenth is matched up to a small error.
+    let whole = (scaled - rounded).abs() <= 1e-4;
+    if !rounded.is_finite() || !whole || !(0.0..=255.0).contains(&rounded) {
+        return None;
+    }
+    // A whole number from 0 to 255, checked above.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let tenths = rounded as u8;
+    range.contains(&tenths).then_some(tenths)
 }
 
 /// The members of the stored form, in the order they are written.
@@ -777,6 +882,9 @@ mod member {
     pub const VOICE: &str = "voice";
     pub const LONG_PRESS_MS: &str = "long_press_ms";
     pub const CONNECT_WAIT_MS: &str = "connect_wait_ms";
+    pub const RECONNECT_INITIAL_MS: &str = "reconnect_initial_ms";
+    pub const RECONNECT_MAX_MS: &str = "reconnect_max_ms";
+    pub const RECONNECT_FACTOR: &str = "reconnect_factor";
     pub const STORE_FALLBACK: &str = "store_fallback";
     pub const IDENTITY: &str = "identity";
     pub const SHIELD: &str = "shield";
@@ -800,6 +908,10 @@ struct StoredForm<'a> {
     voice: bool,
     long_press_ms: u16,
     connect_wait_ms: u16,
+    reconnect_initial_ms: u16,
+    reconnect_max_ms: u32,
+    /// The growth factor as a number with one decimal, such as `2.0`.
+    reconnect_factor: f64,
     /// Written only when it is off, so that the record of a TV that never turned it off stays
     /// as an earlier version wrote it.
     #[serde(skip_serializing_if = "is_true")]
@@ -836,6 +948,9 @@ impl Serialize for Tv {
             voice: self.options.voice,
             long_press_ms: self.options.long_press_ms,
             connect_wait_ms: self.options.connect_wait_ms,
+            reconnect_initial_ms: self.options.reconnect_initial_ms,
+            reconnect_max_ms: self.options.reconnect_max_ms,
+            reconnect_factor: f64::from(self.options.reconnect_factor_tenths) / 10.0,
             store_fallback: self.options.store_fallback,
             identity: self.identity.as_ref(),
             shield: self.shield.as_ref(),
@@ -881,7 +996,18 @@ impl Tv {
                 .or(DEFAULT_CONNECT_WAIT_MS),
             // On for a record without it (design D8 of the change shield-apps).
             store_fallback: take_bool(object, member::STORE_FALLBACK).or(true),
+            ..Options::default()
         };
+        // Each out of range reads as its default, then a maximum below the initial delay as the
+        // initial delay (design D4 of the change reconnect-policy).
+        tv.options.set_reconnect(
+            take_millis(object, member::RECONNECT_INITIAL_MS, &RECONNECT_INITIAL_MS)
+                .or(DEFAULT_RECONNECT_INITIAL_MS),
+            take_millis(object, member::RECONNECT_MAX_MS, &RECONNECT_MAX_MS)
+                .or(DEFAULT_RECONNECT_MAX_MS),
+            take_tenths(object, member::RECONNECT_FACTOR, &RECONNECT_FACTOR_TENTHS)
+                .or(DEFAULT_RECONNECT_FACTOR_TENTHS),
+        );
         tv.identity = match take(object, member::IDENTITY, StoredIdentity::from_value) {
             Member::Valid(identity) => Some(identity),
             Member::Absent | Member::Invalid => None,
@@ -958,6 +1084,9 @@ mod tests {
             "voice": true,
             "long_press_ms": 1500,
             "connect_wait_ms": 3000,
+            "reconnect_initial_ms": 2000,
+            "reconnect_max_ms": 60000,
+            "reconnect_factor": 1.5,
             "identity": { "certificate": PKCS1_CERTIFICATE, "key": PKCS1_KEY },
             "python_files": ["androidtv_AABBCCDDEEFF_remote_cert.pem"]
         })
@@ -1149,6 +1278,170 @@ mod tests {
         assert_eq!(written["later_option"], true);
         let again = read(written);
         assert_eq!(again.options().connect_wait_ms(), 3000);
+    }
+
+    #[test]
+    fn the_reconnection_settings_default_to_500_5000_and_2() {
+        let options = Options::default();
+        assert_eq!(options.reconnect_initial_ms(), 500);
+        assert_eq!(options.reconnect_max_ms(), 5000);
+        assert_eq!(options.reconnect_factor_tenths(), 20);
+        assert_eq!(options.reconnect_initial_ms(), DEFAULT_RECONNECT_INITIAL_MS);
+        assert_eq!(options.reconnect_max_ms(), DEFAULT_RECONNECT_MAX_MS);
+        assert_eq!(
+            options.reconnect_factor_tenths(),
+            DEFAULT_RECONNECT_FACTOR_TENTHS
+        );
+    }
+
+    #[test]
+    fn the_reconnection_setter_takes_a_value_out_of_range_as_its_default() {
+        let set = |initial, max, factor| {
+            let mut options = Options::default();
+            options.set_reconnect(initial, max, factor);
+            (
+                options.reconnect_initial_ms(),
+                options.reconnect_max_ms(),
+                options.reconnect_factor_tenths(),
+            )
+        };
+        assert_eq!(set(50, 300_000, 10), (50, 300_000, 10));
+        assert_eq!(set(10_000, 10_000, 40), (10_000, 10_000, 40));
+        assert_eq!(set(50, 50, 10), (50, 50, 10));
+        assert_eq!(set(49, 300_001, 9), (500, 5000, 20));
+        assert_eq!(set(10_001, 5000, 41), (500, 5000, 20));
+        // A maximum below the initial delay becomes the initial delay.
+        assert_eq!(set(3000, 2000, 20), (3000, 3000, 20));
+        // Also after an out-of-range maximum became its default.
+        assert_eq!(set(8000, 300_001, 20), (8000, 8000, 20));
+    }
+
+    #[test]
+    fn a_record_without_the_reconnection_settings_reads_the_defaults_and_writes_them() {
+        let tv = read(json!({ "id": "A", "connect_wait_ms": 1200 }));
+        assert_eq!(tv.options().reconnect_initial_ms(), 500);
+        assert_eq!(tv.options().reconnect_max_ms(), 5000);
+        assert_eq!(tv.options().reconnect_factor_tenths(), 20);
+        let written = serde_json::to_value(&tv).expect("JSON");
+        assert_eq!(written["reconnect_initial_ms"], 500);
+        assert_eq!(written["reconnect_max_ms"], 5000);
+        assert_eq!(written["reconnect_factor"], 2.0);
+        // Written right after the connection wait, the factor with one decimal.
+        let text = serde_json::to_string(&tv).expect("JSON");
+        assert!(
+            text.contains(
+                r#""connect_wait_ms":1200,"reconnect_initial_ms":500,"reconnect_max_ms":5000,"reconnect_factor":2.0"#
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_initial_reconnection_delay_outside_50_to_10000_reads_as_500() {
+        for (millis, expected) in [
+            (json!(50), 50),
+            (json!(10_000), 10_000),
+            (json!(3000.0), 3000),
+            (json!(49), 500),
+            (json!(10_001), 500),
+            (json!(-1), 500),
+            (json!(1.5), 500),
+            (json!("3000"), 500),
+            (json!(null), 500),
+        ] {
+            let tv = read(json!({ "id": "A", "reconnect_initial_ms": millis }));
+            assert_eq!(tv.options().reconnect_initial_ms(), expected, "{millis}");
+        }
+    }
+
+    #[test]
+    fn a_maximum_reconnection_delay_outside_50_to_300000_reads_as_5000() {
+        for (millis, expected) in [
+            (json!(50), 500),
+            (json!(300_000), 300_000),
+            (json!(60_000.0), 60_000),
+            (json!(49), 5000),
+            (json!(300_001), 5000),
+            (json!(900_000), 5000),
+            (json!(1e12), 5000),
+            (json!("60000"), 5000),
+            (json!(null), 5000),
+        ] {
+            let tv = read(json!({ "id": "A", "reconnect_max_ms": millis }));
+            assert_eq!(tv.options().reconnect_max_ms(), expected, "{millis}");
+        }
+        // 50 is kept with an initial delay of 50.
+        let tv = read(json!({ "id": "A", "reconnect_initial_ms": 50, "reconnect_max_ms": 50 }));
+        assert_eq!(tv.options().reconnect_max_ms(), 50);
+    }
+
+    #[test]
+    fn a_maximum_below_the_initial_delay_reads_as_the_initial_delay() {
+        let tv = read(json!({
+            "id": "A", "reconnect_initial_ms": 3000, "reconnect_max_ms": 2000
+        }));
+        assert_eq!(tv.options().reconnect_initial_ms(), 3000);
+        assert_eq!(tv.options().reconnect_max_ms(), 3000);
+    }
+
+    #[test]
+    fn a_growth_factor_outside_1_to_4_or_with_two_decimals_reads_as_2() {
+        for (factor, expected) in [
+            (json!(1.0), 10),
+            (json!(4.0), 40),
+            (json!(1.5), 15),
+            (json!(2), 20),
+            (json!(2.3), 23),
+            (json!(0.9), 20),
+            (json!(4.1), 20),
+            (json!(1.55), 20),
+            (json!(-2), 20),
+            (json!("1.5"), 20),
+            (json!(null), 20),
+            (json!(true), 20),
+        ] {
+            let tv = read(json!({ "id": "A", "reconnect_factor": factor }));
+            assert_eq!(tv.options().reconnect_factor_tenths(), expected, "{factor}");
+        }
+    }
+
+    #[test]
+    fn a_growth_factor_is_a_whole_number_of_tenths_also_as_an_f32() {
+        for tenth in RECONNECT_FACTOR_TENTHS {
+            let decimal = f64::from(tenth) / 10.0;
+            assert_eq!(
+                tenths(decimal, &RECONNECT_FACTOR_TENTHS),
+                Some(tenth),
+                "{decimal}"
+            );
+            // As the Integration API carries it.
+            #[allow(clippy::cast_possible_truncation)]
+            let single = f64::from(decimal as f32);
+            assert_eq!(
+                tenths(single, &RECONNECT_FACTOR_TENTHS),
+                Some(tenth),
+                "{single}"
+            );
+        }
+        for refused in [1.55, 1.25, 1.01, 0.9, 4.1, f64::NAN, f64::INFINITY, -1.0] {
+            assert_eq!(tenths(refused, &RECONNECT_FACTOR_TENTHS), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_reconnection_settings_are_kept_next_to_an_unknown_member_of_an_older_record() {
+        let mut tv = read(json!({ "id": "A", "later_option": true }));
+        tv.options_mut().set_reconnect(2000, 60_000, 15);
+        let written = serde_json::to_value(&tv).expect("JSON");
+        assert_eq!(written["reconnect_initial_ms"], 2000);
+        assert_eq!(written["reconnect_max_ms"], 60_000);
+        assert_eq!(written["reconnect_factor"], 1.5);
+        assert_eq!(written["later_option"], true);
+        let again = read(written);
+        assert_eq!(again.options().reconnect_initial_ms(), 2000);
+        assert_eq!(again.options().reconnect_max_ms(), 60_000);
+        assert_eq!(again.options().reconnect_factor_tenths(), 15);
+        assert_eq!(again, tv);
     }
 
     /// A record or a backup written before push-to-talk support was stored reads `false`; one
@@ -1563,6 +1856,14 @@ mod tests {
         let merged = Tv::merge(Some(&before), &stored, edited);
         assert_eq!(merged.options().connect_wait_ms(), 3000);
 
+        // And the reconnection settings.
+        let mut edited = before.clone();
+        edited.options_mut().set_reconnect(2000, 60_000, 15);
+        let merged = Tv::merge(Some(&before), &stored, edited);
+        assert_eq!(merged.options().reconnect_initial_ms(), 2000);
+        assert_eq!(merged.options().reconnect_max_ms(), 60_000);
+        assert_eq!(merged.options().reconnect_factor_tenths(), 15);
+
         // An address changed by the setup wins.
         let mut edited = before.clone();
         edited.set_address("192.0.2.3");
@@ -1678,6 +1979,17 @@ mod tests {
         check(|tv| tv.options_mut().set_volume_step(3), entities);
         check(|tv| tv.options_mut().set_long_press_ms(1500), entities);
         check(|tv| tv.options_mut().set_connect_wait_ms(3000), entities);
+        // A reconnection setting does not reconnect: the machine takes it for the next delay
+        // (design D2 of the change reconnect-policy).
+        check(
+            |tv| tv.options_mut().set_reconnect(500, 60_000, 20),
+            entities,
+        );
+        check(
+            |tv| tv.options_mut().set_reconnect(2000, 5000, 20),
+            entities,
+        );
+        check(|tv| tv.options_mut().set_reconnect(500, 5000, 15), entities);
         check(|tv| tv.set_supports_push_to_talk(true), entities);
         // The option "voice" is asked of the TV when connecting, and shown by an entity.
         check(

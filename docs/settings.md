@@ -42,6 +42,14 @@ Remote's standard setup flow and is shown in the language of the Remote.
     wakes the Remote waits for the TV's connection. Raise it for a TV that misses the key press that wakes the Remote,
     for example a SHIELD. Over 1500 the Remote may show a timeout while the key still reaches the TV. It applies at
     once;
+  - set the *reconnection settings* of a TV, for expert users: the *initial delay*, 50 to 10000 milliseconds, 500 by
+    default; the *maximum delay*, 50 to 300000 milliseconds, 5000 by default and not less than the initial delay; and
+    the *growth factor*, 1.0 to 4.0 with one decimal, 2.0 by default. While a Remote uses a TV that cannot be reached,
+    the driver tries again after the initial delay, then after a delay that grows by the factor with each failed
+    attempt, up to the maximum, each shortened at random by up to a fifth. With the defaults that is about 0.5, 1, 2,
+    4, 5, 5 … seconds. They apply to every connection of the TV: the remote control, Google Cast and the installed
+    apps of a SHIELD. The defaults suit most TVs; short values cost the Remote's battery and network while a TV cannot
+    be reached. A change applies from the next delay, without a restart;
   - back up the configured TVs and restore a backup. ‼️ A backup holds the pairing keys of the TVs: keep it private
     and use it only for the Remotes of your household. A restore replaces all configured TVs; they connect without
     pairing. A backup whose pairing cannot be read is refused and nothing changes;

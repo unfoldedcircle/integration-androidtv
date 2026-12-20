@@ -628,6 +628,11 @@ mod tests {
         // The Python driver has no connection wait: the default (design D3 of the change
         // connect-wait).
         assert_eq!(tv.options().connect_wait_ms(), 1500);
+        // Its reconnection delays were fixed in its code and never stored: the defaults
+        // (design D4 of the change reconnect-policy).
+        assert_eq!(tv.options().reconnect_initial_ms(), 500);
+        assert_eq!(tv.options().reconnect_max_ms(), 5000);
+        assert_eq!(tv.options().reconnect_factor_tenths(), 20);
         assert_eq!(tv.identity(), Some(&identity()));
         assert_eq!(
             tv.python_files(),
