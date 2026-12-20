@@ -39,7 +39,8 @@ rcgen = { version = "0.14.12", default-features = false }
 # app-metadata): rustls without a crypto provider of its own (ADR 0006).
 reqwest = { version = "0.13", default-features = false }
 # The signature of ADB's authorisation, RSA PKCS#1 v1.5 with the SHA-1 prefix, which aws-lc-rs does
-# not create (ADR 0011, ADR 0006 item 5). Used for nothing else.
+# not create (ADR 0011, ADR 0006 item 5), and reading that key from PKCS#1 and PKCS#8 (design D3 of
+# the change adb-protocol). Used for nothing else.
 rsa = { version = "0.10.0", default-features = false }
 rustls = { version = "0.23.49", default-features = false }
 rustls-pki-types = "1.16.0"

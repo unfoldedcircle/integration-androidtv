@@ -27,7 +27,7 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 2. The key
 
-- [ ] 2.1 The key type: generate (2048 bits, `rcgen` with `aws-lc-rs`), PKCS#8 PEM out, PKCS#8 and
+- [x] 2.1 The key type: generate (2048 bits, `rcgen` with `aws-lc-rs`), PKCS#8 PEM out, PKCS#8 and
   PKCS#1 PEM in, `Debug` without the key (design D3); unit tests for the round trip and for a
   PEM that is not an RSA key of 2048 bits
 - [ ] 2.2 The public form: Android's structure with `n0inv` and `rr`, Base64, the name and its

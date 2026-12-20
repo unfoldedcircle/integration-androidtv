@@ -418,8 +418,8 @@ Nothing is migrated; the driver does not change. Verification:
 
 ## Deviations found while implementing
 
-Recorded with the crate (phase 1); none changes behaviour a user or a TV observes, so the spec
-delta stays as it is.
+Recorded with the crate (phases 1 and 2); none changes behaviour a user or a TV observes, so the
+spec delta stays as it is.
 
 - **The checksum before the TV's version is known (D2, task 1.2).** The TV's version arrives with
   its `CNXN`, after the client's `CNXN` and after an `AUTH` exchange. AOSP's daemon starts every
@@ -436,3 +436,12 @@ delta stays as it is.
 - **A body longer than the connection allows is refused when the message is encoded (D2, D10).**
   The rule that the client never sends more than the TV announced is checked in one place, as
   "refused locally"; nothing is sent.
+- **A key with a public exponent other than 65537 is refused (D3, task 2.1).** Android's public
+  key structure of D3 is written with the exponent 65537; the `adb` program and `aws-lc-rs`
+  generate no other. A key that is refused tells why, as `KeyError` of the kind "refused
+  locally" (D10): no private key in the PEM (an encrypted one included), not RSA, not 2048 bits,
+  another exponent, or parts that do not fit together. The size is checked before `rsa` sees the
+  key, so every size is told as such.
+- **`rsa` also reads the key (D3, D4, task 2.1).** Its `encoding` feature decodes PKCS#1 and
+  PKCS#8 and encodes PKCS#1 as PKCS#8; no ASN.1 is written by hand. `aws-lc-rs` still generates
+  the key. The PEM section is found with `rustls-pki-types`, which skips text around it.

@@ -26,6 +26,47 @@ pub enum Error {
         /// The largest body of the connection.
         limit: usize,
     },
+
+    /// The client's key cannot be created or used (design D3).
+    #[error("the client's key: {0}")]
+    Key(KeyError),
+}
+
+/// Why the client's key cannot be created or used (design D3).
+///
+/// No variant carries any part of the key; the size of the modulus is the only number told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum KeyError {
+    /// No unencrypted private key in the PEM text.
+    NotPem,
+    /// A private key, but not an RSA key (for example an EC key).
+    NotRsa,
+    /// An RSA key whose modulus is not 2048 bits.
+    WrongSize {
+        /// The bits of the key's modulus.
+        bits: usize,
+    },
+    /// An RSA key whose public exponent is not 65537, the only one Android's public key structure
+    /// is written with.
+    WrongExponent,
+    /// An RSA key that cannot be decoded, or whose parts do not fit together.
+    Malformed,
+    /// Generating a key failed.
+    Generation,
+}
+
+impl fmt::Display for KeyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotPem => f.write_str("no unencrypted private key in the PEM"),
+            Self::NotRsa => f.write_str("not an RSA private key"),
+            Self::WrongSize { bits } => write!(f, "an RSA key of {bits} bits, not 2048"),
+            Self::WrongExponent => f.write_str("an RSA key whose public exponent is not 65537"),
+            Self::Malformed => f.write_str("an RSA private key that cannot be read"),
+            Self::Generation => f.write_str("a key cannot be generated"),
+        }
+    }
 }
 
 /// How the TV broke the protocol (design D2).
@@ -94,7 +135,8 @@ impl fmt::Display for ProtocolError {
 pub enum ErrorKind {
     /// The TV broke the protocol: reconnect with backoff, and log it.
     Protocol,
-    /// The request was refused without being sent.
+    /// The request was refused without being sent, or the client's key cannot be created or
+    /// used.
     RefusedLocally,
 }
 
@@ -104,7 +146,7 @@ impl Error {
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::Protocol(_) => ErrorKind::Protocol,
-            Self::BodyTooLong { .. } => ErrorKind::RefusedLocally,
+            Self::BodyTooLong { .. } | Self::Key(_) => ErrorKind::RefusedLocally,
         }
     }
 }
@@ -115,9 +157,15 @@ impl From<ProtocolError> for Error {
     }
 }
 
+impl From<KeyError> for Error {
+    fn from(error: KeyError) -> Self {
+        Self::Key(error)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Error, ErrorKind, ProtocolError};
+    use super::{Error, ErrorKind, KeyError, ProtocolError};
 
     #[test]
     fn each_error_has_the_kind_of_the_design() {
@@ -154,6 +202,18 @@ mod tests {
                 },
                 ErrorKind::RefusedLocally,
             ),
+            (Error::Key(KeyError::NotPem), ErrorKind::RefusedLocally),
+            (Error::Key(KeyError::NotRsa), ErrorKind::RefusedLocally),
+            (
+                Error::Key(KeyError::WrongSize { bits: 1024 }),
+                ErrorKind::RefusedLocally,
+            ),
+            (
+                Error::Key(KeyError::WrongExponent),
+                ErrorKind::RefusedLocally,
+            ),
+            (Error::Key(KeyError::Malformed), ErrorKind::RefusedLocally),
+            (Error::Key(KeyError::Generation), ErrorKind::RefusedLocally),
         ];
         for (error, kind) in cases {
             assert_eq!(error.kind(), kind, "{error}");

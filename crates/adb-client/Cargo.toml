@@ -12,6 +12,11 @@ name = "adb_client"
 
 [dependencies]
 bytes = { workspace = true }
+# The key is generated with aws-lc-rs (design D3, ADR 0006).
+rcgen = { workspace = true, features = ["aws_lc_rs"] }
+# The key's RSA arithmetic and its PKCS#1 and PKCS#8 forms (design D3, D4, ADR 0011).
+rsa = { workspace = true, features = ["encoding"] }
+rustls-pki-types = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
@@ -20,3 +25,4 @@ workspace = true
 
 [dev-dependencies]
 proptest = { workspace = true }
+rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }

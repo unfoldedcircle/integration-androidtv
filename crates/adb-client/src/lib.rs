@@ -29,6 +29,11 @@
 //! The protocol decisions live in [`core`], without I/O and without a clock (design D1): the
 //! [`messages`](core::message) and the TV's [system description](core::description).
 //!
+//! # Key
+//!
+//! The client is recognised by its [`Key`], an RSA key of 2048 bits (design D3). The crate
+//! generates it and reads and writes it as PEM; where it is stored is the caller's choice.
+//!
 //! # Bounds
 //!
 //! The bounds of design "Bounds" of the change `adb-protocol`. Those that belong to parts not
@@ -56,10 +61,12 @@
 
 pub mod core;
 mod error;
+mod key;
 
 pub use core::description::SystemDescription;
 pub use core::message::{Command, Decoder, Message};
-pub use error::{Error, ErrorKind, ProtocolError};
+pub use error::{Error, ErrorKind, KeyError, ProtocolError};
+pub use key::{KEY_BITS, Key};
 
 /// The TCP port of classic ADB on a TV.
 pub const PORT: u16 = 5555;
