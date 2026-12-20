@@ -435,7 +435,8 @@ address (it carries the SHIELD's port only, but is not needed).
   redirects to any host; the driver checks the banner address before the download, not where a
   redirect leads. A SHIELD's banner server does not redirect; a device that answers at the
   SHIELD's address and redirects a download elsewhere is bounded by the SDK's 8 MiB and 10 s,
-  the image check and the driver's 5 MiB. Raised as an open point for the SDK.
+  the image check and the driver's 5 MiB. Not an issue, as decided by the maintainers: no SDK
+  request.
 - **The driver's handle in a device setup's conversation** (found in phase 7). `SetupUi` gives
   `DeviceSetup::pair` no access to the driver's handle, and so none to its artwork store, which
   exists only once the integration is bound, after the setup flow was given to the builder. The
