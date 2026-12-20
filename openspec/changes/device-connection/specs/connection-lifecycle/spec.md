@@ -34,7 +34,8 @@ over.
 
 - **GIVEN** a TV that accepts each connection and closes it after a second
 - **WHEN** a Remote uses it for a minute
-- **THEN** the pauses between the connections grow as for failed attempts, up to 30 seconds
+- **THEN** the pauses between the connections grow as for failed attempts, up to the TV's maximum
+  delay
 - **AND** the entities are "unavailable" between the connections
 
 #### Scenario: Lost soon after a wake
@@ -72,7 +73,7 @@ completed first.
 
 #### Scenario: Found while waiting
 
-- **GIVEN** the driver waits 30 seconds for the next attempt to a TV that got a new address
+- **GIVEN** the driver waits for the next attempt to a TV that got a new address
 - **WHEN** the search finds the TV at the new address
 - **THEN** the driver connects to the new address without waiting for the rest of the delay
 

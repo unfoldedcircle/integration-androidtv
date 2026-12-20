@@ -255,6 +255,10 @@ The tests take the supervisor's documented numbers and scenarios as a table, so 
 SDK shows as a difference to review; a test compares the SDK's policy with the numbers of the
 spec.
 
+Since the change `reconnect-policy` (D1 there) the initial delay, the maximum delay and the growth
+factor are the TV's options (0.5 s, 5 s and 2 by default), applied with the SDK's `RetryPolicy`
+and its formula; the jitter, the stable uptime and the 50 ms gap stay the SDK's.
+
 *Alternative:* the living spec as written, immediate after every loss. Rejected: no bound for a
 TV that drops connections; it would also differ from every other SDK driver.
 
@@ -519,7 +523,7 @@ identifier and address are logged, as the Python driver does.
 | Bound | Value | When exceeded |
 |---|---|---|
 | One attempt | 10 s (machine); the crate also bounds TLS and "remote start" by 10 s | the attempt is stopped and counts as failed |
-| Delays | 0.5 s doubling to 30 s, shortened by up to 20 % | — |
+| Delays | 0.5 s doubling to 30 s, shortened by up to 20 %; since the change `reconnect-policy` the TV's options, 0.5 s doubling to 5 s by default | — |
 | Gap between attempts | ≥ 50 ms | the attempt waits |
 | Stable connection | 30 s | a shorter one counts as a failure |
 | Verification of a rejection | 10 s | counts as rejected |

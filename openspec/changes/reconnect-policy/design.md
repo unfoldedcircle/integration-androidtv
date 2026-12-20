@@ -352,6 +352,26 @@ Verification target:
 - **Device checks** (tasks group 7): a TV switched off at the mains with the defaults and with
   2000, 60000 and 1.5; a SHIELD and a Chromecast after a network loss.
 
+## Deviations
+
+Recorded by the implementing pull request.
+
+- **A factor of the page is matched to a tenth up to 0.0001 of a tenth** (D4, D5). The Integration
+  API carries the numbers of a settings page as `f32`: the step 0.1 reaches the Remote as
+  0.10000000149011612, and a value such as 2.3 as 2.299999952316284. A factor sent back that way
+  is read as 2.3; `1.55` and `1.25` are still refused. The same reader serves the record.
+- **The bounds, steps and decimals of the fields are checked in `tests/setup_flow.rs`** (tasks
+  3.1): the SDK's `Form` cannot be read in a unit test; the unit tests check the values, the order
+  and the kinds of the fields, and the setup test checks what the Remote gets.
+- **The `debug` line of D7 is written by the device task** when it starts a TV and when the target
+  it hands the machine has other reconnection settings. The machine stays without I/O, and a
+  `Configured` with other values returns no effect, not even a notice (D2).
+- **"A longer maximum" changes the record through the task's watch of the record** (tasks 4.3), as
+  the registry does after a change in the store; the device task tests run without a registry.
+- **"Found while waiting" of the machine runs with a maximum of 30 s**, as "An attempt that timed
+  out", so that the search still runs during a long wait; with the default maximum of 5 s the
+  helper that waits for a search passes about ten attempts first.
+
 ## Open Questions
 
 None.
