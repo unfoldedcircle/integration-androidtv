@@ -1,6 +1,7 @@
 //! The settings page of a TV (design D7 of the change setup-flow): the options, only in the
 //! advanced setup, and their values; for a SHIELD paired for its apps also the apps and the option
-//! for the Play Store (design D8 of the change shield-apps). Pure: no I/O.
+//! for the Play Store (design D8 of the change shield-apps); the reconnection settings (design D5
+//! of the change reconnect-policy). Pure: no I/O.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -9,7 +10,10 @@ use ucr_integration::i18n::Catalog;
 use ucr_integration::setup::{Field, Form, InputValues, SettingsContext, SetupError};
 
 use super::texts::keys;
-use crate::store::{CONNECT_WAIT_MS, LONG_PRESS_MS, Tv, VOLUME_STEPS};
+use crate::store::{
+    CONNECT_WAIT_MS, LONG_PRESS_MS, RECONNECT_FACTOR_TENTHS, RECONNECT_INITIAL_MS,
+    RECONNECT_MAX_MS, Tv, VOLUME_STEPS, tenths,
+};
 
 /// The ids of the fields of the settings page.
 pub mod field {
@@ -32,6 +36,15 @@ pub mod field {
     /// How long a command that wakes the Remote waits for the TV's connection, in milliseconds
     /// (design D4 of the change connect-wait).
     pub const CONNECT_WAIT: &str = "connect_wait";
+    /// The delay before the second attempt to connect to the TV, in milliseconds (design D5 of
+    /// the change reconnect-policy).
+    pub const RECONNECT_INITIAL: &str = "reconnect_initial";
+    /// The longest delay between two attempts to connect to the TV, in milliseconds (design D5
+    /// of the change reconnect-policy).
+    pub const RECONNECT_MAX: &str = "reconnect_max";
+    /// How much the delay grows after each failed attempt (design D5 of the change
+    /// reconnect-policy).
+    pub const RECONNECT_FACTOR: &str = "reconnect_factor";
     /// The installed apps of a SHIELD: cleared, the SHIELD pairing is removed (design D8 of the
     /// change shield-apps).
     pub const SHIELD_APPS: &str = "shield_apps";
@@ -46,7 +59,10 @@ pub enum Value {
     /// A checkbox, ticked or not.
     Checkbox(bool),
     /// A whole number, from the first to the second bound.
-    Number(u16, u16, u16),
+    Number(u32, u32, u32),
+    /// A number with one decimal, from the first to the second bound, each in tenths: `15` is
+    /// shown as `1.5`.
+    Tenths(u8, u8, u8),
 }
 
 /// An option of the settings page: the id of its field, the key of its label and its value.
@@ -104,18 +120,45 @@ pub fn settings(tv: &Tv, voice_supported: bool) -> Vec<Setting> {
         field::LONG_PRESS,
         keys::SETTINGS_LONG_PRESS,
         Value::Number(
-            options.long_press_ms(),
-            *LONG_PRESS_MS.start(),
-            *LONG_PRESS_MS.end(),
+            options.long_press_ms().into(),
+            (*LONG_PRESS_MS.start()).into(),
+            (*LONG_PRESS_MS.end()).into(),
         ),
     ));
     settings.push(setting(
         field::CONNECT_WAIT,
         keys::SETTINGS_CONNECT_WAIT,
         Value::Number(
-            options.connect_wait_ms(),
-            *CONNECT_WAIT_MS.start(),
-            *CONNECT_WAIT_MS.end(),
+            options.connect_wait_ms().into(),
+            (*CONNECT_WAIT_MS.start()).into(),
+            (*CONNECT_WAIT_MS.end()).into(),
+        ),
+    ));
+    settings.push(setting(
+        field::RECONNECT_INITIAL,
+        keys::SETTINGS_RECONNECT_INITIAL,
+        Value::Number(
+            options.reconnect_initial_ms().into(),
+            (*RECONNECT_INITIAL_MS.start()).into(),
+            (*RECONNECT_INITIAL_MS.end()).into(),
+        ),
+    ));
+    settings.push(setting(
+        field::RECONNECT_MAX,
+        keys::SETTINGS_RECONNECT_MAX,
+        Value::Number(
+            options.reconnect_max_ms(),
+            *RECONNECT_MAX_MS.start(),
+            *RECONNECT_MAX_MS.end(),
+        ),
+    ));
+    settings.push(setting(
+        field::RECONNECT_FACTOR,
+        keys::SETTINGS_RECONNECT_FACTOR,
+        Value::Tenths(
+            options.reconnect_factor_tenths(),
+            *RECONNECT_FACTOR_TENTHS.start(),
+            *RECONNECT_FACTOR_TENTHS.end(),
         ),
     ));
     if tv.shield().is_some() {
@@ -168,6 +211,16 @@ pub fn form(
                         .steps(1)
                         .decimals(0),
                 ),
+                Value::Tenths(value, min, max) => {
+                    let decimal = |tenths: u8| f64::from(tenths) / 10.0;
+                    form.field(
+                        Field::number(setting.id, label.clone(), decimal(value))
+                            .min(decimal(min))
+                            .max(decimal(max))
+                            .steps(0.1)
+                            .decimals(1),
+                    )
+                }
             };
             if setting.id == field::INTERNET_METADATA {
                 let note = texts.text(keys::SETTINGS_INTERNET_METADATA_NOTE);
@@ -181,16 +234,21 @@ pub fn form(
 
 /// The TV with the values of its settings page. A checkbox that is not ticked is off; the voice
 /// option keeps its value when the page did not show it (`voice_supported` is `false`), and so
-/// do the long-press duration and the connection wait when the page sent none. For a TV paired for its SHIELD apps, the
-/// option for the Play Store is stored, and the SHIELD pairing is removed when its checkbox is
-/// cleared (design D8 of the change shield-apps); the registry then removes it on the SHIELD.
+/// do the long-press duration, the connection wait and each reconnection setting when the page
+/// sent none. For a TV paired for its SHIELD apps, the option for the Play Store is stored, and
+/// the SHIELD pairing is removed when its checkbox is cleared (design D8 of the change
+/// shield-apps); the registry then removes it on the SHIELD.
 ///
 /// # Errors
 ///
 /// [`SetupError`] of the kind `InvalidInput` that names the field for a volume step that is
 /// missing, not a whole number, or outside 1 to 50, for a long-press duration that is not a
-/// whole number or outside 500 to 3000, and for a connection wait that is not a whole number or
-/// outside 0 to 5000: the SDK shows the page again and stores nothing.
+/// whole number or outside 500 to 3000, for a connection wait that is not a whole number or
+/// outside 0 to 5000, for an initial reconnection delay that is not a whole number or outside 50
+/// to 10000, for a maximum reconnection delay that is not a whole number, outside 50 to 300000
+/// or less than the initial delay, and for a growth factor that is not a whole number of tenths
+/// from 1.0 to 4.0 (with a decimal point or comma): the SDK shows the page again and stores
+/// nothing.
 pub fn apply(
     texts: &Catalog,
     mut tv: Tv,
@@ -211,6 +269,26 @@ pub fn apply(
             SetupError::invalid_input(texts.text(keys::SETTINGS_CONNECT_WAIT_RANGE))
         })?,
     };
+    let reconnect_initial = match input.get(field::RECONNECT_INITIAL) {
+        None => tv.options().reconnect_initial_ms(),
+        Some(value) => millis(value, &RECONNECT_INITIAL_MS).ok_or_else(|| {
+            SetupError::invalid_input(texts.text(keys::SETTINGS_RECONNECT_INITIAL_RANGE))
+        })?,
+    };
+    let max_range = || SetupError::invalid_input(texts.text(keys::SETTINGS_RECONNECT_MAX_RANGE));
+    let reconnect_max = match input.get(field::RECONNECT_MAX) {
+        None => tv.options().reconnect_max_ms(),
+        Some(value) => millis(value, &RECONNECT_MAX_MS).ok_or_else(max_range)?,
+    };
+    if reconnect_max < u32::from(reconnect_initial) {
+        return Err(max_range());
+    }
+    let reconnect_factor = match input.get(field::RECONNECT_FACTOR) {
+        None => tv.options().reconnect_factor_tenths(),
+        Some(value) => factor(value).ok_or_else(|| {
+            SetupError::invalid_input(texts.text(keys::SETTINGS_RECONNECT_FACTOR_RANGE))
+        })?,
+    };
     let options = tv.options_mut();
     options.cast_media_info = input.checked(field::CAST_MEDIA_INFO);
     options.cast_volume = input.checked(field::CAST_VOLUME);
@@ -221,6 +299,7 @@ pub fn apply(
     options.set_volume_step(volume_step);
     options.set_long_press_ms(long_press);
     options.set_connect_wait_ms(connect_wait);
+    options.set_reconnect(reconnect_initial, reconnect_max, reconnect_factor);
     if tv.shield().is_some() {
         tv.options_mut().store_fallback = input.checked(field::STORE_FALLBACK);
         if !input.checked(field::SHIELD_APPS) {
@@ -230,17 +309,29 @@ pub fn apply(
     Ok(tv)
 }
 
-/// A number of milliseconds of the page, such as the long-press duration or the connection wait: a
-/// whole number in `range`, also written as `800.0`.
-fn millis(value: &str, range: &std::ops::RangeInclusive<u16>) -> Option<u16> {
+/// A number of milliseconds of the page, such as the long-press duration, the connection wait or
+/// a reconnection delay: a whole number in `range`, also written as `800.0`.
+fn millis<T>(value: &str, range: &std::ops::RangeInclusive<T>) -> Option<T>
+where
+    T: TryFrom<u64> + PartialOrd,
+{
     let value: f64 = value.trim().parse().ok()?;
-    if value.fract() != 0.0 || !(0.0..=65_535.0).contains(&value) {
+    if value.fract() != 0.0 || !(0.0..=4_294_967_295.0).contains(&value) {
         return None;
     }
-    // A whole number from 0 to 65535, checked above.
+    // A whole number from 0 to `u32::MAX`, checked above.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let millis = value as u16;
-    range.contains(&millis).then_some(millis)
+    let whole = value as u64;
+    T::try_from(whole)
+        .ok()
+        .filter(|millis| range.contains(millis))
+}
+
+/// The growth factor of the page in tenths: a number from 1.0 to 4.0 with at most one decimal,
+/// written with a decimal point or a decimal comma (`1.5`, `1,5`, `2`).
+fn factor(value: &str) -> Option<u8> {
+    let value: f64 = value.trim().replace(',', ".").parse().ok()?;
+    tenths(value, &RECONNECT_FACTOR_TENTHS)
 }
 
 /// The volume step of the page: a whole number from 1 to 50, also written as `10.0`.
@@ -302,7 +393,10 @@ mod tests {
                 field::INTERNET_METADATA_NOTE,
                 field::VOICE,
                 field::LONG_PRESS,
-                field::CONNECT_WAIT
+                field::CONNECT_WAIT,
+                field::RECONNECT_INITIAL,
+                field::RECONNECT_MAX,
+                field::RECONNECT_FACTOR
             ]
         );
     }
@@ -360,6 +454,18 @@ mod tests {
         assert_eq!(
             value(&tv, true, field::CONNECT_WAIT),
             Some(Value::Number(1500, 0, 5000))
+        );
+        assert_eq!(
+            value(&tv, true, field::RECONNECT_INITIAL),
+            Some(Value::Number(500, 50, 10_000))
+        );
+        assert_eq!(
+            value(&tv, true, field::RECONNECT_MAX),
+            Some(Value::Number(5000, 50, 300_000))
+        );
+        assert_eq!(
+            value(&tv, true, field::RECONNECT_FACTOR),
+            Some(Value::Tenths(20, 10, 40))
         );
     }
 
@@ -509,7 +615,8 @@ mod tests {
     }
 
     /// The field is a whole number from 0 to 5000, after the long-press duration and before the
-    /// fields of a SHIELD (design D4 of the change connect-wait).
+    /// fields of a SHIELD (design D4 of the change connect-wait); the reconnection settings come
+    /// between it and the fields of a SHIELD (design D5 of the change reconnect-policy).
     #[tokio::test]
     async fn the_connection_wait_follows_the_long_press_duration_and_precedes_the_shield() {
         let texts = catalog().expect("a catalog");
@@ -521,7 +628,173 @@ mod tests {
         let at = |id| fields.iter().position(|field| *field == id);
         let wait = at(field::CONNECT_WAIT).expect("the field");
         assert_eq!(at(field::LONG_PRESS), Some(wait - 1), "{fields:?}");
-        assert_eq!(at(field::SHIELD_APPS), Some(wait + 1), "{fields:?}");
+        assert_eq!(at(field::RECONNECT_INITIAL), Some(wait + 1), "{fields:?}");
+        assert_eq!(at(field::RECONNECT_MAX), Some(wait + 2), "{fields:?}");
+        assert_eq!(at(field::RECONNECT_FACTOR), Some(wait + 3), "{fields:?}");
+        assert_eq!(at(field::SHIELD_APPS), Some(wait + 4), "{fields:?}");
+    }
+
+    /// The values of the reconnection settings of a configured TV (design D5 of the change
+    /// reconnect-policy); the bounds, steps and decimals on the wire are checked in
+    /// `tests/setup_flow.rs`.
+    #[test]
+    fn a_configured_tv_has_its_reconnection_settings() {
+        let mut tv = Tv::new("AABBCCDDEEFF");
+        tv.options_mut().set_reconnect(2000, 60_000, 15);
+        assert_eq!(
+            value(&tv, false, field::RECONNECT_INITIAL),
+            Some(Value::Number(2000, 50, 10_000))
+        );
+        assert_eq!(
+            value(&tv, false, field::RECONNECT_MAX),
+            Some(Value::Number(60_000, 50, 300_000))
+        );
+        assert_eq!(
+            value(&tv, false, field::RECONNECT_FACTOR),
+            Some(Value::Tenths(15, 10, 40))
+        );
+    }
+
+    fn reconnect(tv: &Tv) -> (u16, u32, u8) {
+        let options = tv.options();
+        (
+            options.reconnect_initial_ms(),
+            options.reconnect_max_ms(),
+            options.reconnect_factor_tenths(),
+        )
+    }
+
+    fn refused_with(texts: &Catalog, tv: &Tv, pairs: &[(&str, &str)], expected: &str) {
+        let mut all = vec![(field::VOLUME_STEP, "10")];
+        all.extend_from_slice(pairs);
+        let input = values(&all);
+        let error = apply(texts, tv.clone(), &input, true).expect_err("refused");
+        assert_eq!(error.kind(), SetupErrorKind::InvalidInput, "{pairs:?}");
+        let message = error
+            .message()
+            .and_then(|m| m.get("en"))
+            .unwrap_or_default();
+        assert!(message.contains(expected), "{pairs:?}: {message}");
+    }
+
+    /// Design D5 of the change reconnect-policy; spec `driver-setup` "The reconnection settings
+    /// of a TV are set in the advanced setup".
+    #[test]
+    fn the_reconnection_settings_are_stored_and_refused_out_of_range() {
+        let texts = catalog().expect("a catalog");
+        let mut tv = Tv::new("AABBCCDDEEFF");
+        tv.options_mut().set_reconnect(2000, 60_000, 15);
+        let stored = |pairs: &[(&str, &str)]| {
+            let mut all = vec![(field::VOLUME_STEP, "10")];
+            all.extend_from_slice(pairs);
+            reconnect(&apply(&texts, tv.clone(), &values(&all), true).expect("valid"))
+        };
+        assert_eq!(
+            stored(&[(field::RECONNECT_INITIAL, "50")]),
+            (50, 60_000, 15)
+        );
+        assert_eq!(
+            stored(&[(field::RECONNECT_INITIAL, "10000")]),
+            (10_000, 60_000, 15)
+        );
+        assert_eq!(
+            stored(&[(field::RECONNECT_INITIAL, "3000.0")]),
+            (3000, 60_000, 15)
+        );
+        assert_eq!(
+            stored(&[(field::RECONNECT_MAX, "300000")]),
+            (2000, 300_000, 15)
+        );
+        assert_eq!(
+            stored(&[(field::RECONNECT_FACTOR, "1.0")]),
+            (2000, 60_000, 10)
+        );
+        assert_eq!(
+            stored(&[(field::RECONNECT_FACTOR, "4.0")]),
+            (2000, 60_000, 40)
+        );
+        assert_eq!(
+            stored(&[(field::RECONNECT_FACTOR, "2")]),
+            (2000, 60_000, 20)
+        );
+        assert_eq!(
+            stored(&[(field::RECONNECT_FACTOR, "2.3")]),
+            (2000, 60_000, 23)
+        );
+        // A decimal comma.
+        assert_eq!(
+            stored(&[(field::RECONNECT_FACTOR, "1,5")]),
+            (2000, 60_000, 15)
+        );
+        assert_eq!(
+            stored(&[
+                (field::RECONNECT_INITIAL, "50"),
+                (field::RECONNECT_MAX, "50"),
+                (field::RECONNECT_FACTOR, "1.0"),
+            ]),
+            (50, 50, 10)
+        );
+        // A page without the fields keeps the values.
+        assert_eq!(stored(&[]), (2000, 60_000, 15));
+
+        for entered in ["49", "10001", "20", "-1", "abc", "1500.5", ""] {
+            refused_with(
+                &texts,
+                &tv,
+                &[(field::RECONNECT_INITIAL, entered)],
+                "initial delay",
+            );
+        }
+        for entered in ["49", "300001", "abc", "5000.5", ""] {
+            refused_with(
+                &texts,
+                &tv,
+                &[(field::RECONNECT_MAX, entered)],
+                "maximum delay",
+            );
+        }
+        for entered in ["0.9", "4.1", "1.55", "1.25", "1,55", "abc", ""] {
+            refused_with(
+                &texts,
+                &tv,
+                &[(field::RECONNECT_FACTOR, entered)],
+                "growth factor",
+            );
+        }
+        // A maximum below the initial delay, entered or stored, is refused with the maximum's
+        // text.
+        refused_with(
+            &texts,
+            &tv,
+            &[
+                (field::RECONNECT_INITIAL, "3000"),
+                (field::RECONNECT_MAX, "2000"),
+            ],
+            "not less than the initial delay",
+        );
+        refused_with(
+            &texts,
+            &tv,
+            &[(field::RECONNECT_MAX, "1000")],
+            "not less than the initial delay",
+        );
+        assert_eq!(reconnect(&tv), (2000, 60_000, 15), "unchanged");
+    }
+
+    /// Design D5 of the change reconnect-policy: no field of the reconnection settings is
+    /// marked as a preview.
+    #[test]
+    fn the_reconnection_settings_are_not_a_preview() {
+        let texts = catalog().expect("a catalog");
+        for key in [
+            keys::SETTINGS_RECONNECT_INITIAL,
+            keys::SETTINGS_RECONNECT_MAX,
+            keys::SETTINGS_RECONNECT_FACTOR,
+        ] {
+            let text = texts.text(key);
+            let english = text.get("en").expect("English");
+            assert!(!english.contains("Preview"), "{english}");
+        }
     }
 
     /// A TV paired for its SHIELD apps; the values of the pairing do not matter here.

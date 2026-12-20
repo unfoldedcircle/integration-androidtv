@@ -285,6 +285,11 @@ async fn a_first_setup_pairs_a_tv_with_the_defaults_and_no_settings_page() {
     assert_eq!(*stored.options(), *Tv::new(LIVING).options());
     // The default connection wait (spec `driver-setup` "Default").
     assert_eq!(stored.options().connect_wait_ms(), 1500);
+    // And the default reconnection settings (spec `driver-setup` "Default" of the change
+    // reconnect-policy).
+    assert_eq!(stored.options().reconnect_initial_ms(), 500);
+    assert_eq!(stored.options().reconnect_max_ms(), 5000);
+    assert_eq!(stored.options().reconnect_factor_tenths(), 20);
     assert!(stored.identity().is_some());
     running.stop().await;
 }
@@ -325,7 +330,10 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
             "internet_metadata_note",
             "voice",
             "long_press",
-            "connect_wait"
+            "connect_wait",
+            "reconnect_initial",
+            "reconnect_max",
+            "reconnect_factor"
         ]
     );
     // The connection wait of a new TV, a whole number from 0 to 5000 (the change connect-wait).
@@ -334,6 +342,25 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
     assert_eq!(number["min"].as_f64(), Some(0.0), "{number}");
     assert_eq!(number["max"].as_f64(), Some(5000.0), "{number}");
     assert_eq!(number["decimals"], 0, "{number}");
+    // The reconnection settings of a new TV (design D5 of the change reconnect-policy), not
+    // marked as a preview.
+    for (id, value, min, max, steps, decimals) in [
+        ("reconnect_initial", 500.0, 50.0, 10_000.0, 1.0, 0),
+        ("reconnect_max", 5000.0, 50.0, 300_000.0, 1.0, 0),
+        ("reconnect_factor", 2.0, 1.0, 4.0, 0.1, 1),
+    ] {
+        let field = settings.field(id).expect("the field");
+        let number = &field["field"]["number"];
+        assert_eq!(number["value"].as_f64(), Some(value), "{number}");
+        assert_eq!(number["min"].as_f64(), Some(min), "{number}");
+        assert_eq!(number["max"].as_f64(), Some(max), "{number}");
+        // The Integration API carries a decimal as `f32`: 0.1 arrives as 0.10000000149011612.
+        let sent = number["steps"].as_f64().expect("the steps");
+        assert!((sent - steps).abs() < 1e-6, "{number}");
+        assert_eq!(number["decimals"], decimals, "{number}");
+        let label = field["label"]["en"].as_str().expect("a text");
+        assert!(!label.contains("Preview"), "{label}");
+    }
     // Voice is no longer a preview (task 7.1 of the change voice-assistant).
     let voice = settings.field("voice").expect("the voice field");
     let label = &voice["label"];
@@ -380,6 +407,84 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
     assert_eq!(options.volume_step(), 5);
     assert_eq!(options.long_press_ms(), 1500);
     assert_eq!(options.connect_wait_ms(), 3000);
+    running.stop().await;
+}
+
+/// Spec `driver-setup` "A maximum below the initial delay" of the change reconnect-policy: an
+/// initial delay of 3000 with a maximum of 2000 shows the page again with the message and changes
+/// nothing; a maximum of 60000 is stored.
+#[tokio::test]
+async fn the_reconnection_settings_are_refused_out_of_range_and_stored_in_range() {
+    let network = Routed::new();
+    let running = Running::start(vec![paired(LIVING, "Living room", A, 0)], &network).await;
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, advanced()).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "configure" }))
+        .await
+        .expect("configure");
+    let settings = page(&mut setup, "TV options").await;
+    let number = &settings.field("reconnect_max").expect("the field")["field"]["number"];
+    assert_eq!(number["value"].as_f64(), Some(5000.0), "{number}");
+
+    let reconnect = |running: &Running| {
+        let options = *running.get(LIVING).options();
+        (
+            options.reconnect_initial_ms(),
+            options.reconnect_max_ms(),
+            options.reconnect_factor_tenths(),
+        )
+    };
+    setup
+        .answer(json!({
+            "volume_step": "10",
+            "reconnect_initial": "3000",
+            "reconnect_max": "2000"
+        }))
+        .await
+        .expect("answered");
+    let again = page(&mut setup, "TV options").await;
+    assert_eq!(
+        again.error_message(),
+        Some(
+            "The maximum delay is a whole number from 50 to 300000 and not less than the initial \
+             delay."
+        )
+    );
+    assert_eq!(reconnect(&running), (500, 5000, 20));
+    // A factor with two decimals (spec "A factor with two decimals").
+    setup
+        .answer(json!({ "volume_step": "10", "reconnect_factor": "1.25" }))
+        .await
+        .expect("answered");
+    let again = page(&mut setup, "TV options").await;
+    assert_eq!(
+        again.error_message(),
+        Some("The growth factor is a number from 1.0 to 4.0 with at most one decimal.")
+    );
+    // Out of range (spec "Out of range").
+    setup
+        .answer(json!({ "volume_step": "10", "reconnect_initial": "20" }))
+        .await
+        .expect("answered");
+    let again = page(&mut setup, "TV options").await;
+    assert_eq!(
+        again.error_message(),
+        Some("The initial delay is a whole number from 50 to 10000.")
+    );
+    assert_eq!(reconnect(&running), (500, 5000, 20));
+    setup
+        .answer(json!({
+            "volume_step": "10",
+            "reconnect_initial": "500",
+            "reconnect_max": "60000",
+            "reconnect_factor": "2.0"
+        }))
+        .await
+        .expect("answered");
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert_eq!(reconnect(&running), (500, 60_000, 20));
     running.stop().await;
 }
 

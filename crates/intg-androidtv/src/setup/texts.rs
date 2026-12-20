@@ -105,6 +105,20 @@ pub mod keys {
     pub const SETTINGS_CONNECT_WAIT: &str = "settings.connect_wait";
     /// A connection wait out of range (design D6 of the change connect-wait).
     pub const SETTINGS_CONNECT_WAIT_RANGE: &str = "settings.connect_wait_range";
+    /// The initial reconnection delay (design D6 of the change reconnect-policy).
+    pub const SETTINGS_RECONNECT_INITIAL: &str = "settings.reconnect_initial";
+    /// An initial reconnection delay out of range (design D6 of the change reconnect-policy).
+    pub const SETTINGS_RECONNECT_INITIAL_RANGE: &str = "settings.reconnect_initial_range";
+    /// The maximum reconnection delay (design D6 of the change reconnect-policy).
+    pub const SETTINGS_RECONNECT_MAX: &str = "settings.reconnect_max";
+    /// A maximum reconnection delay out of range or below the initial delay (design D6 of the
+    /// change reconnect-policy).
+    pub const SETTINGS_RECONNECT_MAX_RANGE: &str = "settings.reconnect_max_range";
+    /// The growth factor of the reconnection delay (design D6 of the change reconnect-policy).
+    pub const SETTINGS_RECONNECT_FACTOR: &str = "settings.reconnect_factor";
+    /// A growth factor out of range or with more than one decimal (design D6 of the change
+    /// reconnect-policy).
+    pub const SETTINGS_RECONNECT_FACTOR_RANGE: &str = "settings.reconnect_factor_range";
     /// The long-press duration (M3d).
     pub const SETTINGS_LONG_PRESS: &str = "settings.long_press";
     /// A long-press duration out of range (M3d).
@@ -207,6 +221,12 @@ pub mod keys {
         SETTINGS_LONG_PRESS,
         SETTINGS_LONG_PRESS_RANGE,
         SETTINGS_PREVIEW,
+        SETTINGS_RECONNECT_FACTOR,
+        SETTINGS_RECONNECT_FACTOR_RANGE,
+        SETTINGS_RECONNECT_INITIAL,
+        SETTINGS_RECONNECT_INITIAL_RANGE,
+        SETTINGS_RECONNECT_MAX,
+        SETTINGS_RECONNECT_MAX_RANGE,
         SETTINGS_TITLE,
         SETTINGS_VOICE,
         SETTINGS_VOLUME_STEP,

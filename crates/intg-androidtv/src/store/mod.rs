@@ -25,6 +25,7 @@ use tracing::{error, info, warn};
 use ucr_integration::config::{ConfigError, ConfigStore, DeviceChanges, DeviceStore};
 
 pub use checks::{Attention, BackupProblem, BackupRefused, check_backup};
+pub(crate) use record::tenths;
 pub use record::{
     CONNECT_WAIT_MS, Changed, DEFAULT_CONNECT_WAIT_MS, DEFAULT_LONG_PRESS_MS,
     DEFAULT_RECONNECT_FACTOR_TENTHS, DEFAULT_RECONNECT_INITIAL_MS, DEFAULT_RECONNECT_MAX_MS,
