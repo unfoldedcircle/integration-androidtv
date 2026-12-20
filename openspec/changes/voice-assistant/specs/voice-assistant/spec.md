@@ -36,14 +36,14 @@ Remote sends the audio after "ready", so no audio is lost while the TV starts li
 The driver SHALL answer `voice_start` without a session identifier with "bad request", a
 `voice_start` of another Remote while a session of the entity runs with "service unavailable",
 and any other command to the entity with "not implemented". When there is no connection to the
-TV and none is ready within 1.5 seconds, the start SHALL be answered "ok" and the session SHALL end
-with the error "service unavailable".
+TV and none is ready within the TV's connection wait, 1.5 seconds by default, the start SHALL be
+answered "ok" and the session SHALL end with the error "service unavailable".
 
 #### Scenario: Not connected
 
-- **GIVEN** the driver is not connected to the TV and cannot connect
+- **GIVEN** the driver is not connected to a TV with the default connection wait and cannot connect
 - **WHEN** the Remote sends `voice_start`
-- **THEN** the result is "ok", followed within 1.5 seconds by the error "service unavailable" for the session
+- **THEN** the result is "ok", followed within 1.5 seconds, the default wait, by the error "service unavailable" for the session
 
 #### Scenario: Connection being made
 

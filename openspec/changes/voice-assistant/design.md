@@ -36,7 +36,7 @@ See proposal.md for why. Constraints:
 | 3 | **No preview flag for voice.** The setup text loses "Preview:" in all 15 languages; the living spec's Purpose loses its preview sentence. The driver itself stays "Android TV (Preview)" until M8. | D10 |
 | 4 | **Settle time 100 ms by default, optional per device profile.** The protocol crate's `START_SETTLE` and the `atv-probe --settle` default follow; ADR 0005 item 6 is amended in place in this change. | D11 |
 | 5 | **"Invalid audio"** for any other format; no other rate is passed on (2026-12-18, on review). | D1 |
-| 6 | **A start waits 1.5 s for the connection, not 3 s** (2026-12-19, with the change `sdk-update-2`): as long as the SDK holds an entity command while its device connects (`IntegrationBuilder::connect_wait`, integration-rust-sdk#192); 3 s may show timeouts on the Remote. | D6 |
+| 6 | **A start waits 1.5 s for the connection, not 3 s** (2026-12-19, with the change `sdk-update-2`): as long as the SDK holds an entity command while its device connects (`IntegrationBuilder::connect_wait`, integration-rust-sdk#192); 3 s may show timeouts on the Remote. Since the change `connect-wait` (2026-12-20) both wait the TV's connection wait, 1.5 s by default. | D6 |
 
 ### Current State Analysis
 
@@ -239,22 +239,25 @@ order between audio and keys does not matter beyond the start.
 So no path leaves the TV listening while the connection is open, whatever happens to the handler:
 a property test of the task, like the long-press one of M3d.
 
-### D6 A start waits for a connection that is being made, up to 1.5 s
+### D6 A start waits for a connection that is being made, up to the TV's connection wait
 
 When the Remote wakes, the driver connects again (`connection-lifecycle`); a user who holds the
 microphone button at once sends `voice_start` before the connection is ready, and the gate would
 answer "not connected" at once: the "first attempt fails, the second works" of D-VA-2 (#133). The
-handler therefore waits, before it sends the start, until the TV's connection is ready, at most 1.5
-seconds from `voice_start`; then the start goes through the task as in D4, and the 2 seconds for
-the TV follow. The entities learn the connection from the view (`TvView::connected`, `ended`,
+handler therefore waits, before it sends the start, until the TV's connection is ready, at most the
+TV's connection wait (1.5 seconds by default) from `voice_start`; then the start goes through the
+task as in D4, and the 2 seconds for the TV follow. The entities learn the connection from the view (`TvView::connected`, `ended`,
 `released`); the view's `TvInfo` gains what the connection granted (voice, push-to-talk), which
-D2 needs anyway, and the handler waits on a `watch` of it. Not connected after 1.5 s: "service
+D2 needs anyway, and the handler waits on a `watch` of it. Not connected after the wait: "service
 unavailable".
 
 1.5 s is the maintainers' decision of 2026-12-19 (decision 6): the time the SDK holds an entity
 command while its device connects (`IntegrationBuilder::connect_wait`, integration-rust-sdk#192,
 adopted with the change `sdk-update-2`), so that a key press and a voice start after a wake wait
-alike; a longer wait may show timeouts on the Remote. The SDK's wait does not cover a voice start,
+alike; a longer wait may show timeouts on the Remote. Since the change `connect-wait`
+(2026-12-20, its D5) the wait is the TV's connection wait, an option of each TV from 0 to 5000 ms,
+1.5 s by default, which the SDK also uses for the TV's commands (integration-rust-sdk#208); the
+handler reads it at each start, and with 0 it does not wait. The SDK's wait does not cover a voice start,
 which is not an entity command but goes to the `VoiceHandler`, so the handler keeps its own. It
 covers a reconnect on a home network (TCP, TLS 1.3, the negotiation and the 100 ms settle time,
 under a second when the TV is awake); the device checks measure it. The
@@ -276,7 +279,7 @@ audio for it anyway. The TV ended it, so nothing is sent back.
 | Situation | Handler result | The Remote sees |
 |---|---|---|
 | Format not taken (D1) | `invalid_audio` | INVALID_AUDIO |
-| No connection within 1.5 s, needs pairing, task stopped, queue full | `service_unavailable` | SERVICE_UNAVAILABLE |
+| No connection within the TV's connection wait (1.5 s by default), needs pairing, task stopped, queue full | `service_unavailable` | SERVICE_UNAVAILABLE |
 | Voice not granted on the connection (checked from `TvInfo` before the start; `VoiceNotGranted` alike) | `service_unavailable` | SERVICE_UNAVAILABLE |
 | The TV did not ask within 2 s (`RequestTimedOut`) | `timeout` | TIMEOUT |
 | Push-to-talk rejected (D2) | `service_unavailable` | SERVICE_UNAVAILABLE |
@@ -405,7 +408,7 @@ has a choice of profile).
 
 | Bound | Value | When exceeded |
 |---|---|---|
-| Wait for a connection at a start (D6) | 1.5 s from `voice_start` | "service unavailable" |
+| Wait for a connection at a start (D6) | the TV's connection wait from `voice_start`, 0 to 5000 ms, 1.5 s by default | "service unavailable" |
 | The TV's request after the search key | 2 s (`DEFAULT_START_TIMEOUT`) | "timeout"; no session left on the TV |
 | Voice sessions per TV | 1 (the crate; the task ends the open one before a new one) | — |
 | Session length | the Remote's limit, 30 s by default (SDK) | the SDK drops the handler; the guard ends the TV's session |
@@ -434,7 +437,8 @@ the setup are touched):
   session; nothing is sent to the Remote (the spec).
 - [The connection is lost during a session] → The crate ends the voice session; the link reports
   "lost"; the Remote gets "unexpected error"; the task reconnects as for any loss.
-- [A start right after a wake] → Waits up to 1.5 s for the connection (D6); device check V.3.
+- [A start right after a wake] → Waits up to the TV's connection wait, 1.5 s by default, for the
+  connection (D6); device check V.3.
 - [The first search key is ignored by a TV with a longer settle need] → The profile's `settle_ms`
   (D11); the device checks record the value per device; a key ignored shows as "timeout" after 2 s.
 - [100 ms is too short on some device] → Tested 3 of 3 on one device, 50 ms also worked; every
@@ -462,8 +466,8 @@ the setup are touched):
   running session ends as "lost"; rare and only in the setup.
 - [Audio in a log] → No log line carries audio (D14); a test captures the log of a session.
 - Trade-off: no fallback to the key inside a rejected push-to-talk session (D2).
-- Trade-off: a start waits up to 1.5 s before "service unavailable" for a TV that cannot be reached,
-  where the Python driver answered at once.
+- Trade-off: a start waits up to the TV's connection wait, 1.5 s by default, before "service
+  unavailable" for a TV that cannot be reached, where the Python driver answered at once.
 
 ## Migration Plan
 
@@ -498,7 +502,7 @@ implementation.
   `voice_start` with `profile_id` `ptt`, `search`, an unknown id and none; `ready` only after the
   TV asked; push-to-talk `ready` at once and nothing on the TV for a tap; "finished" after the
   end and after the TV's end; INVALID_AUDIO for 8000 Hz and stereo without anything on the TV;
-  SERVICE_UNAVAILABLE after 1.5 s without a connection and at once when voice is not granted;
+  SERVICE_UNAVAILABLE after 1.5 s by default without a connection and at once when voice is not granted;
   TIMEOUT after 2 s; a disconnect, a second start and the SDK's time limit end the TV's session.
 - **Device checks** (`tasks.md` V): Chromecast HD, NVIDIA SHIELD, Chromecast with Google TV or
   Google TV Streamer, a TV with Android TV.
@@ -546,7 +550,7 @@ stay as they are.
 - **The entity's name (D10):** there was no catalog text for "Voice Command" yet; the key
   `entity.voice` (`{name} Voice Command`) is added to all 15 catalogs, the English one as the
   Python driver named the entity.
-- **The timing tests (D6, D8):** the 2 s of a TV that does not ask and the 1.5 s without a
+- **The timing tests (D6, D8):** the 2 s of a TV that does not ask and the 1.5 s by default without a
   connection are measured in real time against the simulated TV over TLS, with a margin, rather
   than with paused time, which does not fit the TLS connection of the simulated TV. The task tests
   with the scripted network use paused time where they need it.
