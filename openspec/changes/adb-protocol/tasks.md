@@ -119,8 +119,10 @@ From the review of the core (design, Deviations), for both tasks:
 
 ## 8. Device checks (maintainers and community, `atv-probe adb`)
 
-Name the model, the Android or Fire OS version and how debugging was turned on. Wanted at least:
-a Philips TV, a Sony TV, a SHIELD TV, a Fire TV, a Chromecast with Google TV.
+Name the model, the Android version and how debugging was turned on. Wanted at least: a Philips
+TV, a Sony TV, a SHIELD TV, a Chromecast with Google TV. Not a Fire TV: Fire OS has no Android TV
+Remote service, so the integration does not work with it, and ADB only adds to that connection
+(ADR 0011).
 
 - [ ] 8.1 `info` on every device: does port 5555 answer, with a token, with `STLS`, or not at
   all; the version, largest body and features
