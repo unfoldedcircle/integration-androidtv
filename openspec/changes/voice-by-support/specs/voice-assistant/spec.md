@@ -36,25 +36,25 @@ optional features: it takes speech and gives no answer.
 
 ### Requirement: The voice-assistant entity follows the setup's reading of the TV
 
-When a setup reads a TV, by configuring it, pairing it or pairing it again, and finds voice on a TV
-stored without it, the driver SHALL add its voice-assistant entity without a restart. When it finds
+When a setup learns what a TV supports, by configuring it, pairing it or pairing it again, and finds
+voice on a TV stored without it, the driver SHALL add its voice-assistant entity without a restart. When it finds
 no voice on a TV stored with it, the driver SHALL remove the entity and keep the TV's other
 entities. A TV that stops offering voice without a setup SHALL keep the entity.
 
 #### Scenario: Voice found when the TV is configured
 
 - **GIVEN** a TV stored as not supporting voice, without a voice-assistant entity, that supports voice
-- **WHEN** the user configures the TV in the setup, without the advanced setup, and the TV is read
+- **WHEN** the user configures the TV in the setup, without the advanced setup, with the update checked
 - **THEN** the Remote finds the voice-assistant entity of the TV in the available entities, without a restart of the driver
 
 #### Scenario: No voice found
 
 - **GIVEN** a TV stored as supporting voice, with its voice-assistant entity
-- **WHEN** the user configures the TV and the reading finds that it does not support voice
+- **WHEN** the user configures the TV and the TV reports that it does not support voice
 - **THEN** the voice-assistant entity of the TV is removed, and its media-player and remote entities stay
 
 #### Scenario: Voice no longer offered without a setup
 
 - **GIVEN** a TV stored as supporting voice, with its voice-assistant entity
-- **WHEN** the driver connects and the TV no longer offers voice
+- **WHEN** the driver connects outside a setup and the TV no longer offers voice
 - **THEN** the entity stays, and a voice command ends with the error "service unavailable"

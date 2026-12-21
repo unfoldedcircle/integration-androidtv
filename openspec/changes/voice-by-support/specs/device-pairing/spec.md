@@ -4,10 +4,11 @@
 
 ### Requirement: What a TV supports is learned only in the setup
 
-Whether a TV supports a feature that decides its entities, voice today, SHALL be learned only when a
-setup reads the TV: after a pairing, after pairing again, and when the user configures the TV. It
-SHALL be stored with the TV. When the reading fails, the stored value SHALL stay; a new TV SHALL then
-count as not supporting the feature. A connection outside the setup SHALL NOT change it.
+Whether a TV supports a feature that decides its entities, voice today, SHALL be stored only by a
+setup: from the reading after a pairing or a pairing again, and from what the TV reported on the
+driver's connection when the user configures the TV. When nothing could be read, the stored value
+SHALL stay; a new TV SHALL then count as not supporting the feature. A connection outside a setup
+SHALL NOT change what is stored.
 
 #### Scenario: A TV with voice is paired
 

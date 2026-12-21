@@ -22,7 +22,7 @@ configuration directory, a JSON array with one object per TV and the members `id
 
 A stored TV, a backup or a device list of the Python driver written before voice support was
 stored SHALL be read as supporting voice when its voice option was on, and as not supporting voice
-otherwise, until a setup reads the TV. The driver SHALL NOT store the voice option again.
+otherwise, until the TV is configured in the setup. The driver SHALL NOT store the voice option again.
 
 #### Scenario: The option was on
 
