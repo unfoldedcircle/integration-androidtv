@@ -75,43 +75,43 @@ device, and every package that is not part of the TV's own software or of Androi
 
 ## 3. The helper program and its build (`tools/adb-helper/`, `crates/adb-client/assets/`, CI)
 
-- [ ] 3.1 `tools/adb-helper/testdata/lines.txt`: one example of every line of design D10 in both
+- [x] 3.1 `tools/adb-helper/testdata/lines.txt`: one example of every line of design D10 in both
   directions, with the values it stands for next to it, among them texts with a space, `%`, `=`,
   a line end, accented, CJK and four-byte characters, and a text of 200 characters; the format of
   the file is documented at its top
-- [ ] 3.2 `build.sh` of design D14: the JDK check, the cache directory, the download and the
+- [x] 3.2 `build.sh` of design D14: the JDK check, the cache directory, the download and the
   SHA-256 check of `r8` 9.6.3, `javac --release 8 -Xlint:all -Werror` with sorted files, `d8
   --release --min-api 26 --classpath <stubs>`, the size budget, `--check`; `tools/adb-helper/`
   `README.md` says how to build and what the pins are; `.gitignore` for the build directory,
   `.gitattributes` marks the dex as binary; verify by running it twice and comparing the dex, and
   with a wrong checksum in a copy of the script
-- [ ] 3.3 The stubs (`tools/adb-helper/stubs/`): every class and member of the table of design
+- [x] 3.3 The stubs (`tools/adb-helper/stubs/`): every class and member of the table of design
   D9, and no more, written from the public API reference, each file with the MPL-2.0 header and a
   line that says it is a stub that is never shipped; verify that the dex holds no class of the
   package `android`
-- [ ] 3.4 The parts without Android: the line writer and reader, the encoding of values, Base64
+- [x] 3.4 The parts without Android: the line writer and reader, the encoding of values, Base64
   chunks, the cut of a text, the coalescing of design D12, the request loop with `ping`, `bye`,
   `unknown` and `bad-request`, the exit after 90 s without a line and at the end of standard
   input; tests that run on the JDK from `build.sh`, among them: every line of `lines.txt` is
   written exactly from its values, and a writer that blocks keeps one pending line per session
-- [ ] 3.5 The context as the shell user (design D8): the class `Shell` with the hidden API by
+- [x] 3.5 The context as the shell user (design D8): the class `Shell` with the hidden API by
   reflection and the wrapper that reports `com.android.shell`; exit code 71 with one line of
   error text when it fails; the greeting with `sdk` and the capabilities, each tried inside a
   guard with its reason (design D10)
-- [ ] 3.6 `apps`, `image` and `inputs` (design D10, D11): the launcher query with labels, banner
+- [x] 3.6 `apps`, `image` and `inputs` (design D10, D11): the launcher query with labels, banner
   and icon drawn into a bitmap, scaled, written as PNG, the limit of 128 KiB with the one retry at
   half the size, the hash; the inputs with type, state, label, parent, and custom label and
   hidden where the TV allows it
-- [ ] 3.7 `foreground` and `watch` (design D12, D13): the check once a second while watched; the
+- [x] 3.7 `foreground` and `watch` (design D12, D13): the check once a second while watched; the
   active sessions, a controller and a callback per session with the wrapper as its context, the
   `media` line with all its fields, `media-gone`, `rank`, `button` on API 33 and later, the
   artwork as JPEG with its steps down, the kept artwork per session, `artwork`
-- [ ] 3.8 The committed dex, `crates/adb-client/assets/adb-helper.dex`, built with `build.sh`;
+- [x] 3.8 The committed dex, `crates/adb-client/assets/adb-helper.dex`, built with `build.sh`;
   `tools/check-headers.sh` checks the Java files too; a CI job `adb-helper` in
   `.github/workflows/ci.yml`: Temurin 17 with `actions/setup-java` pinned to a commit, the cache
   of the jar, `build.sh --check`, and the built dex uploaded when it differs; verify that the job
   fails for a changed source file without the new dex
-- [ ] 3.9 A review of the helper against ADR 0012 item 2, by reading every call it makes: no
+- [x] 3.9 A review of the helper against ADR 0012 item 2, by reading every call it makes: no
   socket, no file, no setting, nothing sent to an app, nothing started, no permission asked for;
   the classes and members it names are those of the table of design D9; record the result in
   design.md

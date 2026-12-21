@@ -154,8 +154,8 @@ the announced size and the hash of what it received.
 ### Requirement: Inputs are listed with their labels
 
 The helper SHALL list the TV's inputs, each with its identifier, its kind, its connection state,
-the label the TV gives it, the label the user gave it where the TV lets the helper read it, the
-input it belongs to for the input of a connected device, and whether the user hid it.
+the label the TV gives it, the input it belongs to for the input of a connected device, and, where
+the TV lets the helper read them, the label the user gave it and whether the user hid it.
 
 #### Scenario: An input the user named
 
@@ -165,7 +165,8 @@ input it belongs to for the input of a connected device, and whether the user hi
 #### Scenario: The user's labels cannot be read
 
 - **WHEN** the TV refuses the helper the user's labels
-- **THEN** the inputs are listed with the TV's labels only
+- **THEN** the inputs are listed with the TV's labels only, and without saying whether one is
+  hidden
 
 ### Requirement: The app in front is reported and its changes are pushed
 
