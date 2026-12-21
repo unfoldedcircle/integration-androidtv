@@ -60,6 +60,8 @@ pub struct TvConfig {
     pub model: String,
     /// Software version the remote service reports.
     pub software_version: String,
+    /// Android version the remote service reports, left out when empty.
+    pub os_version: String,
     /// Features the TV supports, as the bits of the protocol.
     pub features: i32,
     /// Whether the TV is on when it starts.
@@ -94,6 +96,7 @@ impl Default for TvConfig {
             manufacturer: "Acme".to_owned(),
             model: "Fake TV".to_owned(),
             software_version: "9.9".to_owned(),
+            os_version: String::new(),
             features: TV_FEATURES,
             is_on: true,
             cast: false,
@@ -1047,6 +1050,7 @@ async fn start_session(
             model: Some(config.model.clone()),
             vendor: Some(config.manufacturer.clone()),
             app_version: Some(config.software_version.clone()),
+            os_version: (!config.os_version.is_empty()).then(|| config.os_version.clone()),
             ..Default::default()
         }),
         supported_voice_codecs: config.voice_codecs.clone(),
