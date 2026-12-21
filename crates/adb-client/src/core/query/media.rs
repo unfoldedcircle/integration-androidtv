@@ -74,7 +74,8 @@ pub struct MediaSession {
     pub title: Option<String>,
     /// The subtitle, for example the artist or the channel, if the TV prints one.
     pub subtitle: Option<String>,
-    /// Whether the TV sends its media keys to this session.
+    /// Whether the TV sends its media keys to this session. The TV names one per user account
+    /// that is running on it.
     pub button: bool,
 }
 

@@ -71,3 +71,24 @@ last is left out.
 | `media-hisense-app.txt` | the session of the media keys is the last one, inactive and without a state |
 | `media-hisense-input.txt` | an HDMI input: the session of the TV's input app, playing without metadata |
 | `media-hisense-playing.txt` | a video plays |
+
+## `inputs-*.txt`
+
+`06-tv-input.txt` of a report. The inputs and their hardware are complete; the lists of clients,
+services, callbacks and connections, which are not read, are cut.
+
+| File | State |
+|---|---|
+| `inputs-sony-input.txt` | HDMI 3 is shown; a device is connected there |
+| `inputs-sony-app.txt` | a video app is in front; the device is still connected |
+| `inputs-philips-app.txt` | a live TV app is in front (the only state reported from this TV); no device told by HDMI-CEC |
+| `inputs-hisense-app.txt` | an app is in front; nothing plugged in |
+| `inputs-hisense-input.txt` | HDMI 2 is shown; a device is connected there |
+| `inputs-hisense-playing.txt` | a video app is in front; the device is still connected |
+| `inputs-shield-home.txt`, `inputs-onn-home.txt` | the launcher; inputs of apps only |
+
+## `apps-*.txt`
+
+`07-launcher-apps.txt` of a report, cut to six to eight activities; the number at the top is that
+of the file. `apps-shield.txt`, `apps-philips.txt`, `apps-sony.txt`, `apps-onn.txt`: the list does
+not depend on the state of the TV. The Hisense tester had removed the list.

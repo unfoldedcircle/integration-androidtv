@@ -40,15 +40,15 @@ device, and every package that is not part of the TV's own software or of Androi
   commas and brackets, an error text, a title with `, ` in it, the TV's input app as the button
   session, a live app whose position is the time of day, inactive sessions without a state; unit
   tests per fixture and scenario
-- [ ] 1.4 `inputs`: the command text and the parser of design D5 (every section of its table; the
+- [x] 1.4 `inputs`: the command text and the parser of design D5 (every section of its table; the
   hardware device by the map, else by `/HW<n>`; the kind by the type; the port; a doubled
   hardware list; CEC devices and their inputs; the state; the input being shown by the main
   session's token; at most 64); fixtures of the Sony TV (an input shown, an app in front), the
   Philips TV, a Hisense (home, an input shown, an app in front), the SHIELD and the onn (no
   hardware); unit tests per fixture and scenario, with the expected kind and port of every input
-- [ ] 1.5 `apps`: the command text and the parser of design D6; fixtures of the SHIELD, the
+- [x] 1.5 `apps`: the command text and the parser of design D6; fixtures of the SHIELD, the
   Philips and Sony TVs and the onn; unit tests, among them an output of `0 activities found:`
-- [ ] 1.6 What all parsers share (design D2): line ends `\n` and `\r\n`, bytes that are not UTF-8,
+- [x] 1.6 What all parsers share (design D2): line ends `\n` and `\r\n`, bytes that are not UTF-8,
   the limits of a text and of an identifier with `truncated`; property tests with `proptest`: no
   input makes a parser panic, and no result exceeds its bounds; a test that an output without a
   known line is "unrecognised" and an output with zero entries is an empty value
