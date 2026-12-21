@@ -471,6 +471,33 @@ Nothing is migrated; the driver does not change. Verification:
   the TV wakes; whether it keeps ADB open in standby at all is decided there. An onn 4K Pro
   (Android TV 14, ADB Auto-Enable) kept the connection through 15 minutes of standby.
 
+From the reports of users in #292 (2026-12-21: a Sony BRAVIA XR-77A80J on Android 12, a Philips
+48OLED806 on Android 11, two Hisense U7 Google TVs on Android 14 with ADB Auto-Enable):
+- *The port is a setting of a TV.* One of the Hisense TVs listens on port 42481, and its user
+  asked for the port in the setup. The crate takes the port from its caller.
+- *ADB can come up minutes after the TV.* After a full restart, the Hisense with ADB Auto-Enable
+  answered on its port only after about 6 minutes (its firmware holds third-party apps back for
+  300 s), and the Philips TV was reachable in the network only about 6 minutes after a cold
+  start. A connection that fails in that time is "connection failed": the driver keeps retrying
+  with its policy and never asks the user to authorise again because of it. Only "not authorised"
+  does that.
+- *Other ADB clients run next to ours.* On the Sony and the Philips TV, home automation software
+  and another integration of a Remote were connected over ADB while the probe ran. The driver is
+  not the only client of a TV's ADB; the note on the dialog's answer above applies.
+- *The wakefulness before an app is shown.* In standby a Hisense still named the last app as
+  resumed, without a focused window. The driver shows the app in front only while the TV is
+  awake (change `adb-helper`, design D3).
+- *The TV's own input app holds a media session that is not playback.* While an input is shown,
+  the Sony TV's input app has a session in the playing state with the input's label as its title
+  and no position; the Hisense's has one in the playing state without metadata, also with
+  nothing plugged in. The driver takes such a session as the input, not as media (change
+  `adb-helper`, design D4).
+- *The app in front does not tell the input.* It is the TV's input app for every input; the input
+  being shown comes from the TV's input service (change `adb-helper`, design D5). The Android TV
+  Remote protocol's input keys were ignored on the Hisense.
+- *The choice of the audio output* (the TV's speakers or ARC) was asked for by the Philips user.
+  It is a setting of the vendor and not part of the ADB mode as planned; noted, not designed.
+
 **Notes for the change `adb-helper`** (device check 8.11, SHIELD, Android 11):
 - `dumpsys activity activities`, filtered on the TV, names the app in front in about 100 ms.
 - `dumpsys media_session` gives per session the package, the state as a number (`state=3`),
@@ -498,6 +525,11 @@ Android 14 (onn 4K Pro) prints differently, so the parsers read both forms:
 - The home screen is `com.google.android.apps.tv.launcherx` on Google TV, and
   `com.google.android.tvlauncher` on the SHIELD.
 - Also only a 32-bit `app_process`; `/data/local/tmp` is writable.
+
+The reports of #292 (2026-12-21: Sony on Android 12, Philips on Android 11, Hisense on
+Android 14) are evaluated in the change `adb-helper` itself (design, Current State Analysis and
+D3 to D6). All three have only a 32-bit `app_process`, a writable `/data/local/tmp` and
+`shell_v2`; Android 12 prints the forms of Android 11 except `Display Power`.
 
 ## Deviations found while implementing
 

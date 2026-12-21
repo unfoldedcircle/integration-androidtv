@@ -134,6 +134,11 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   debugging on; the port of wireless debugging answers `STLS`, reported as TLS required.
   onn 4K Pro, Android TV 14: the same. With ADB Auto-Enable on the onn (design D5): port 5555
   answers, version 0x01000001, largest body 256 KiB, `shell_v2`, `cmd`, `abb`, `delayed_ack`.)*
+  *(2026-12-21, from #292. Sony BRAVIA XR-77A80J, Android 12, which has no switch for network
+  debugging: port 5555 answers and the key was known. Philips 48OLED806, Android 11, USB
+  debugging alone: the same. Two Hisense U7 Google TVs, Android 14, with ADB Auto-Enable 0.3.5
+  (design D5): the same, one on port 5555 and one on port 42481. All three: version 0x01000001,
+  largest body 256 KiB, `shell_v2`.)*
 - [ ] 8.2 `authorise`: the dialog shows; with "Always allow" a second `info` is authorised without
   a dialog; without it, `info` ends as not authorised and shows no dialog
   *(2026-12-21, SHIELD: passed. Allowed without "Always allow" after 7.4 s; the next `info` ends
@@ -154,6 +159,9 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   *(2026-12-21, SHIELD: passed. 59 of 59 round trips answered, 3 to 43 ms, 6 ms on average.)*
 - [ ] 8.7 `watch` while the `adb` program of a computer connects to the same TV: both stay
   connected, or which one is dropped
+  *(2026-12-21, from #292: not run as written. On the Sony BRAVIA XR-77A80J (Android 12) and the
+  Philips 48OLED806 (Android 11) other ADB clients of the testers were connected while the probe
+  ran its commands: several clients work at the same time.)*
 - [ ] 8.8 `watch` while the TV goes to standby and is woken after 15 minutes: when the connection
   ends, how, and whether the TV reaches its standby as without ADB (power use or network
   presence)
@@ -163,6 +171,8 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   in standby and after waking. `adbd` was not restarted by standby or wake.)*
   *(2026-12-21, onn 4K Pro with ADB Auto-Enable: standby after 70 s, woken after 15 minutes;
   the connection stayed the whole time.)*
+  *(2026-12-21, from #292, Hisense U7, Android 14, with ADB Auto-Enable: ADB stays reachable in
+  standby. `watch` across a standby was not run.)*
 - [ ] 8.9 After a restart of the TV, and after 8 days without a connection: is the key still
   allowed, is debugging still on
   *(2026-12-21, SHIELD: after a restart the key is still known; 8 days not checked yet.
@@ -170,6 +180,10 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   when turned on again; the onn 4K Pro (Android TV 14) the same. Decided not to support it
   (design D5). With ADB Auto-Enable the onn answers on port 5555 after a restart and still knows
   the key.)*
+  *(2026-12-21, from #292. Hisense U7, Android 14, with ADB Auto-Enable: after a full restart
+  port 5555 answers only after about 6 minutes; the firmware holds third-party apps back for
+  300 s. Philips 48OLED806, Android 11: after a cold start the TV is reachable in the network
+  only after about 6 minutes.)*
 - [ ] 8.10 The Android TV Remote session (`atv-probe connect`) and `adb watch` run at the same
   time without affecting each other
   *(2026-12-21, SHIELD: passed.)*
@@ -177,6 +191,12 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   *(2026-12-21, SHIELD: home screen, SRF Play open and playing, YouTube open, playing and
   paused, Plex playing, Spotify playing. onn 4K Pro (with ADB Auto-Enable): home screen, YouTube
   playing and paused. Not committed: they hold titles of what played.)*
+  *(2026-12-21, from #292. Sony BRAVIA XR-77A80J, Android 12: the TV's input app with an HDMI
+  input shown (twice, also as "home"), YouTube playing. Philips 48OLED806, Android 11: a live TV
+  app playing, three times; no report with an input shown. Hisense U7, Android 14: home, an HDMI
+  input shown, YouTube playing; the tester removed the lists of apps. Every command ended with
+  exit code 0. Not committed; evaluated in the change `adb-helper` (design, Current State
+  Analysis).)*
 
 ## Workflow follow-up
 
