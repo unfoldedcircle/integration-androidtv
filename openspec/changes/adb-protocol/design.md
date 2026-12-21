@@ -217,6 +217,13 @@ driver could not keep its connection without the user turning it on at the TV af
 restart or update. Such a TV ends as TLS required, and the probe and the driver say that it is
 not supported. The core keeps its place for TLS, should that change.
 
+A third-party app on the TV, [ADB Auto-Enable](https://github.com/mouldybread/adb-auto-enable)
+(MIT), turns wireless debugging on at every start and switches ADB to the classic port 5555 with
+`tcpip:5555`, over its own paired connection to the TV. A TV prepared that way answers on port
+5555 like any other, with RSA authorisation, so it needs nothing of this crate. The probe's
+README describes it with its risks; it is not tested yet, and the driver change `adb-features`
+decides whether its setup mentions it.
+
 ### D6 Streams and flow control
 
 - A stream is opened with `OPEN` and the client's stream number: a counter from 1, never reused

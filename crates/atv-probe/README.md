@@ -717,13 +717,49 @@ when you no longer need it. Only classic ADB on port 5555 is supported.
   Developer options, select the name of the device 7 times under My Fire TV → About.
 - **Philips and Sony TVs**: most sets have no separate network switch: USB debugging alone
   opens port 5555 in the network.
-- **Google TV Streamer and Chromecast with Google TV on Android 14**: only wireless debugging
-  (a pairing code and a port that changes), which is not supported: the TV turns it off at every
-  restart. Port 5555 stays closed, also with USB debugging on; `adb info` on the port of
-  wireless debugging says `TLS required`.
+- **Google TV on Android 14** (Google TV Streamer, Chromecast with Google TV, onn 4K Pro): only
+  wireless debugging (a pairing code and a port that changes), which is not supported: the TV
+  turns it off at every restart. Port 5555 stays closed, also with USB debugging on; `adb info`
+  on the port of wireless debugging says `TLS required`. A third-party app can open port 5555 on
+  such a TV; see below.
 
 `Settings → Developer options → Revoke USB debugging authorisations` makes the TV forget every
 allowed key, this one included.
+
+##### Port 5555 on Google TV with Android 14: ADB Auto-Enable
+
+[ADB Auto-Enable](https://github.com/mouldybread/adb-auto-enable) (MIT, not part of this project)
+is an Android app for the TV, Android 14 and later. At every start of the TV it turns wireless
+debugging on again, connects to the TV's own ADB, and switches ADB to the classic port 5555
+(`adb tcpip 5555`). The probe, and later the driver, then reach the TV on port 5555 as on any
+other TV, with the dialog to allow the key.
+
+**Not tested by this project yet.** The app's own README describes the setup:
+
+1. Install the app's APK from its releases on the TV, and open it once: it shows an access code.
+2. In a browser, open `https://<TV address>:9093` (a self-signed certificate: accept the warning)
+   and enter the access code.
+3. On the TV: Developer options → Wireless debugging → Pair device with pairing code. Enter the
+   code and the pairing port in the app's web page and pair. Allow wireless debugging on this
+   network with "Always allow on this network".
+4. Optional, so the app can turn wireless debugging on by itself: grant it the permission to
+   change secure settings from a computer with the `adb` program:
+   `adb shell pm grant com.tpn.adbautoenable android.permission.WRITE_SECURE_SETTINGS`.
+5. Restart the TV, wait about a minute, then run `atv-probe adb info <TV address>` and, once,
+   `atv-probe adb authorise <TV address>`.
+
+Before you use it:
+
+- Port 5555 is classic ADB, unencrypted, and open to every device in the network that the TV once
+  allowed, as on other TVs with network debugging on. The app itself keeps full ADB rights on the
+  TV and a web page on port 9093. Use it only in a network you trust.
+- The app's README says port 5555 can be unreachable after the TV sleeps, depending on the TV's
+  power saving; check it with `adb watch` across a standby (device check 8.8).
+- Android 11 and later forget an allowed key after 7 days without a connection, unless the
+  developer option that disables this timeout is set.
+
+What to report when you try it: the TV's model and Android version, `adb info` after a restart,
+`adb watch` across a standby of 15 minutes, and `adb info` again after a few days.
 
 #### The commands
 
