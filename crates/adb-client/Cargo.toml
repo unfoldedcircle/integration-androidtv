@@ -31,6 +31,8 @@ tracing = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+# The simulated ADB device of the end-to-end tests (task 5.3).
+fake-tv = { workspace = true }
 proptest = { workspace = true }
 rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "test-util"] }

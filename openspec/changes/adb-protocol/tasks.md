@@ -84,12 +84,12 @@ From the review of the core (design, Deviations), for both tasks:
 
 ## 5. Simulated ADB device (`fake-tv`)
 
-- [ ] 5.1 `fake_tv::adb::SimulatedAdb` with the configuration of design D12: authorisation with
+- [x] 5.1 `fake_tv::adb::SimulatedAdb` with the configuration of design D12: authorisation with
   signature verification and the scripted dialog, versions, features, "asks for TLS"; unit tests
   of the simulator's own message handling
-- [ ] 5.2 Scripted commands, the echo, the line writer, the endless command, the file store, and
+- [x] 5.2 Scripted commands, the echo, the line writer, the endless command, the file store, and
   the faults of design D12
-- [ ] 5.3 End-to-end tests in `crates/adb-client/tests/simulated_adb.rs`: every scenario of the
+- [x] 5.3 End-to-end tests in `crates/adb-client/tests/simulated_adb.rs`: every scenario of the
   spec delta, each test named after its requirement
 - [ ] 5.4 `crates/adb-client/tests/log.rs`: a run at trace level with authorisation, a command
   and a file write; the log holds neither key, signature, token, output nor file content

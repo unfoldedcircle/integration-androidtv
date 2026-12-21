@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "bytes",
+ "fake-tv",
  "proptest",
  "rcgen",
  "rsa",
@@ -721,13 +722,16 @@ dependencies = [
 name = "fake-tv"
 version = "0.1.0"
 dependencies = [
+ "adb-client",
  "androidtv-remote",
  "bytes",
  "google-cast",
  "prost",
  "rcgen",
+ "rsa",
  "rustls",
  "serde_json",
+ "sha1",
  "sha2",
  "shield-remote",
  "tokio",

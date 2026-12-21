@@ -443,7 +443,8 @@ Nothing is migrated; the driver does not change. Verification:
 
 ## Deviations found while implementing
 
-Recorded with the crate (phases 1 to 4) and with the review of its core. None contradicts the
+Recorded with the crate (phases 1 to 4), with the review of its core, and with the simulated
+device and its end-to-end tests (phase 5). None contradicts the
 spec delta, so it stays as it is. Four are seen from outside: a TV gets the public key again
 for a further token, and the end of standard input for a short command; a connection its owner
 closed ends with a kind of its own, next to the six the spec lists for the ends the client
@@ -784,3 +785,38 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
 - **`bytes::Bytes` is re-exported (task 4.2).** The streams deliver it and take anything that
   becomes it; a caller needs no dependency of its own to name the type. `tokio` is a dependency
   of the crate now, with the features `net`, `io-util`, `time`, `sync`, `rt` and `macros`.
+- **The simulated device in `fake-tv` (D12, tasks 5.1, 5.2).** `fake_tv::adb::SimulatedAdb` takes
+  the messages, the decoder and the system description of `adb-client`, and nothing of its core;
+  `fake-tv` depends on `adb-client`, which takes `fake-tv` for its tests only, as `shield-remote`
+  does. Where D12 leaves the choice, it does what AOSP's daemon does:
+  - *It reads independently of its writes.* A task of each connection writes, and the
+    connection's loop never waits for it, so a transfer in both directions does not stall.
+  - *Checksums.* Every checksum the client sends is verified until the client's `CNXN`, then as
+    the smaller of both versions decides; a message that does not decode closes the connection.
+  - *Authorisation.* A rejected signature gets a new token; tokens are made from a counter with
+    SHA-256, different for every one, not random. A public key is checked whole, `n0inv` and
+    `rr` included, which the verifier of old Android versions calculated with. "Deny" sends
+    nothing, as the daemon does; the dialog can also stay unanswered. "Always allow" stores the
+    key. The further token of Android 5 to 10 after the first public key is an option.
+  - *Streams.* Its numbers count from 1 over all its connections and are never used twice. It
+    closes a stream once its command ended and the client acknowledged all of its output; it does
+    not answer the client's `CLSE`, nor a message for a stream it does not know.
+  - *Commands.* Besides the scripted ones, `echo <text>` writes the text, an empty command is an
+    interactive shell that does not end, and any other command fails with exit code 127 and the
+    error text of the TV's shell. Output is cut into packets of at most 64 KiB, and the packets
+    across the bodies of the connection's largest size. Without `shell_v2`, `shell,v2,raw:` is a
+    service it does not have.
+  - *Faults.* Besides those of D12, a wrong checksum and an unknown command. The early close is
+    a close at once, or once a stream received a number of bytes of standard input, before they
+    are acknowledged: the latter is how a connection lost during a file write is tried.
+  - *The file store.* `cat` creates the temporary file with the permission bits 0644 and writes
+    to it as standard input arrives, so it stays with a part of the content when the connection
+    is lost, as on a TV; the path keeps the earlier file.
+- **The end-to-end tests (task 5.3).** `tests/simulated_adb.rs` has a module per requirement of
+  the spec delta, named after it, with its title in the doc comment, and a test per scenario; a
+  few tests add what a requirement says beyond its scenarios (a wrong `magic`, an unknown
+  command, bodies within what the TV announced, the further token of Android 5 to 10, a denied
+  dialog, a TV without `shell_v2`, a stream closed by its caller, a write the TV does not
+  acknowledge, the size check of a file). The scenario of the log is task 5.4. They run on the
+  real clock and skip the limits as the tests of the layer do, after the simulator has seen the
+  request whose limit is skipped. They found no fault in the crate.
