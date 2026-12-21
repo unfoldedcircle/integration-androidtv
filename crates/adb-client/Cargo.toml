@@ -23,6 +23,8 @@ rustls-pki-types = { workspace = true }
 # Only the SHA-1 identifier in the signature; nothing is hashed with it (design D4).
 sha1 = { workspace = true, features = ["oid"] }
 thiserror = { workspace = true }
+# The layer that owns the TCP connection and the timers (design D1).
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "rt", "macros"] }
 tracing = { workspace = true }
 
 [lints]
@@ -31,3 +33,4 @@ workspace = true
 [dev-dependencies]
 proptest = { workspace = true }
 rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "test-util"] }

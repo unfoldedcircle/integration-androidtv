@@ -35,21 +35,51 @@
 //! [liveness](core::liveness) (design D9). The machine takes received bytes, requests and the
 //! time, and returns what to send, what happened and how the connection ended.
 //!
+//! # Client
+//!
+//! [`Client::connect`] is the crate for its users: a thin Tokio layer that owns the TCP
+//! connection and the timers and executes what the core decides ([`client`]). It returns once
+//! the TV opened the connection, with what the TV said about itself ([`Client::info`]).
+//!
+//! - [`Client::shell`] runs a short command and returns its output and exit code;
+//! - [`Client::start`] starts a long-running command as a [`CommandStream`], read and written
+//!   as it runs; [`Client::open`] opens a [`RawStream`] of bytes to any destination;
+//! - [`Client::write_file`] writes a small file;
+//! - [`Client::events`] reports the liveness round trips;
+//! - [`Client::closed`] tells why the connection ended, and [`Client::close`] ends it.
+//!
+//! A caller that drops a request or a stream gives it up, and its place on the connection is
+//! free again. [`Client::requests`] gives a cloneable handle for the requests.
+//!
+//! ```no_run
+//! use adb_client::{Client, CommandLimits, Key, Options, PORT};
+//!
+//! # async fn example(pem: &str) -> Result<(), adb_client::Error> {
+//! let key = Key::from_pem(pem)?;
+//! let client = Client::connect("192.168.1.20", PORT, Options::new(key)).await?;
+//! let output = client.shell("dumpsys power | grep mWakefulness=", CommandLimits::default()).await?;
+//! println!("{}", String::from_utf8_lossy(&output.stdout));
+//! println!("ended: {}", client.closed().await);
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! # Key
 //!
 //! The client is recognised by its [`Key`], an RSA key of 2048 bits (design D3). The crate
 //! generates it and reads and writes it as PEM; where it is stored is the caller's choice.
 //! [`Key::public_form`] is what a TV stores of a key it allows, and [`Key::sign_token`] the
-//! signature a TV that knows the key asks for (design D4).
+//! signature a TV that knows the key asks for (design D4). A TV that does not know the key gets
+//! it offered only when the caller asks for it ([`Options::offer_key`]), since the TV then shows
+//! a dialog.
 //!
 //! # Bounds
 //!
-//! The bounds of design "Bounds" of the change `adb-protocol`. Those that belong to parts not
-//! built yet are listed so the crate states all of them in one place.
+//! The bounds of design "Bounds" of the change `adb-protocol`.
 //!
 //! | Bound | Value | When exceeded |
 //! |---|---|---|
-//! | TCP connect; the TV's first answer; the answer to a signature | 10 s each ([`core::connection::ANSWER_TIMEOUT`]) | connection failed |
+//! | TCP connect ([`client::CONNECT_TIMEOUT`], or the caller's); the TV's first answer; the answer to a signature ([`core::connection::ANSWER_TIMEOUT`]) | 10 s each | connection failed |
 //! | The dialog on the TV | the caller's wait, at most 1 h ([`core::connection::MAX_OFFER_WAIT`]) | not confirmed; a longer wait is refused locally |
 //! | The public key sent again for a token while the dialog is awaited | 3 times ([`core::connection::KEY_OFFER_REPEATS`]) | further tokens are not answered |
 //! | Largest body announced | 256 KiB ([`core::message::MAX_BODY`]) | protocol error |
@@ -61,22 +91,32 @@
 //! | Data queued for one stream | 1 MiB ([`core::stream::STREAM_QUEUE_MAX`]) | the write is refused as busy |
 //! | A file | 1 MiB ([`core::file::FILE_MAX`]) | refused locally |
 //! | Writing a file, to the TV's confirmation | 30 s ([`core::file::FILE_TIME`]) | no answer; the stream is closed |
-//! | Requests queued in the Tokio layer | 16 | busy |
+//! | Requests queued in the Tokio layer | 16 ([`client::REQUEST_QUEUE`]) | busy |
+//! | What a stream keeps for a caller that does not read | the events of 4 messages of the TV, one of them with data ([`client::STREAM_BACKLOG`]) | the stream is closed; the connection stays |
 //! | Silence before a round trip | 10 s ([`core::liveness::ROUND_TRIP_AFTER`]) | a round trip is sent |
 //! | Silence | 25 s ([`core::liveness::IDLE_LIMIT`]) | lost |
-//! | A write the TV does not take | 10 s | lost |
+//! | A write the TV does not take: on the socket | 10 s ([`client::WRITE_TIMEOUT`]) | lost |
+//! | A write the TV does not take: on a stream, to its acknowledgement | 10 s ([`client::STREAM_WRITE_TIMEOUT`]) | no answer; the stream is closed |
 //!
-//! The core sets no time for a write on a stream that the TV does not acknowledge. The Tokio
-//! layer watches the limit of the last row and ends such a write: with
-//! [`Request::Cancel`](core::connection::Request::Cancel), or with the connection.
+//! A write on a stream that the TV does not acknowledge is not a dead connection: a command that
+//! does not read its input leaves its standard input unacknowledged while the TV answers
+//! everything else. The core sets no time for it; the Tokio layer gives the write up after the
+//! limit of the last row with [`Request::Cancel`](core::connection::Request::Cancel), which
+//! closes its stream. Only a write the socket does not take ends the connection.
 //!
 //! Nothing secret is logged at any level: no private key, signature, token, input or output of a
 //! command, or file content (design D11).
 
+pub mod client;
 pub mod core;
 mod error;
 mod key;
 
+pub use bytes::Bytes;
+pub use client::{
+    Client, CommandEvent, CommandStream, ConnectionEvent, Options, RawStream, Requests,
+    StreamWriter,
+};
 pub use core::command::{CommandLimits, CommandOutput};
 pub use core::connection::{Authorisation, ConnectionInfo, KeyOffer};
 pub use core::description::SystemDescription;

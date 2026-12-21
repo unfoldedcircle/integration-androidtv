@@ -72,13 +72,15 @@ From the review of the core (design, Deviations), for both tasks:
 - `closed()` and `Drop` end the connection with `Input::Shutdown`, a request whose caller is gone
   with `Request::Cancel`;
 - a write on a stream the TV does not acknowledge within "a write the TV does not take" ends
-  with `Request::Cancel` or with the connection; the core has no limit for it.
+  with `Request::Cancel`, as "no answer", and the connection stays; the core has no limit for it.
+  Only a write the socket does not take ends the connection (design, Deviations).
 
-- [ ] 4.1 `connect` with the limits of the Bounds table, `TCP_NODELAY`, the request queue of 16,
+- [x] 4.1 `connect` with the limits of the Bounds table, `TCP_NODELAY`, the request queue of 16,
   the stalled-write limit, `closed()` and `Drop` (design D1, Bounds); unit tests with Tokio's
   paused time against a scripted peer
-- [ ] 4.2 The caller's API: the connection information, `shell`, the long-running stream with its
+- [x] 4.2 The caller's API: the connection information, `shell`, the long-running stream with its
   two ends, the file write, the events (round-trip time); verify with the end-to-end tests of 5.3
+  (here with tests against the scripted peer of 4.1; 5.3 adds the simulated device)
 
 ## 5. Simulated ADB device (`fake-tv`)
 

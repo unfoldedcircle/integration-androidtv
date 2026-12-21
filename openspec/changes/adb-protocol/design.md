@@ -368,9 +368,11 @@ user reads them before attaching them to an issue. The probe's version becomes 0
 | A file | 1 MiB | refused locally |
 | Writing a file, to the TV's confirmation | 30 s | no answer; the stream is closed |
 | Requests queued in the Tokio layer | 16 | busy |
+| What a stream keeps for a caller that does not read | the events of 4 messages of the TV, one of them with data | the stream is closed; the connection stays |
 | Silence before a round trip | 10 s | a round trip is sent |
 | Silence | 25 s | lost |
-| A write the TV does not take | 10 s | lost |
+| A write the TV does not take: on the socket | 10 s | lost |
+| A write the TV does not take: on a stream, to its acknowledgement | 10 s | no answer; the stream is closed |
 
 ## Risks / Trade-offs
 
@@ -434,16 +436,18 @@ Nothing is migrated; the driver does not change. Verification:
   again: the signature may be accepted. The daemon that asks through `libadbd_auth` (AOSP today;
   the tags of Android 11 and later were not read) ties the answer to the connection that asked
   (`adbd_auth_key_authorized`).
-- *A write the TV does not acknowledge.* The core has no limit for it (Deviations); the layer of
-  phase 4 has, and the driver sees either a cancelled write or a lost connection.
+- *A write the TV does not acknowledge.* A write to a command's standard input that the TV does
+  not acknowledge within 10 s ends as "no answer" and closes that command; the connection stays
+  (Deviations, Bounds). The driver starts the command again if it needs it, and does not take
+  it for a lost connection. Only a write the socket does not take ends the connection, as lost.
 
 ## Deviations found while implementing
 
-Recorded with the crate (phases 1 to 3) and with the review of its core. None contradicts the
-spec delta, so it stays as it is. Three are seen from outside: a TV gets the public key again
-for a further token, and the end of standard input for a short command; and a connection its
-owner closed ends with a kind of its own, next to the six the spec lists for the ends the client
-makes.
+Recorded with the crate (phases 1 to 4) and with the review of its core. None contradicts the
+spec delta, so it stays as it is. Four are seen from outside: a TV gets the public key again
+for a further token, and the end of standard input for a short command; a connection its owner
+closed ends with a kind of its own, next to the six the spec lists for the ends the client
+makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
 
 - **The checksum before the TV's version is known (D2, task 1.2).** The TV's version arrives with
   its `CNXN`, after the client's `CNXN` and after an `AUTH` exchange. AOSP's daemon starts every
@@ -585,10 +589,8 @@ makes.
 - **A write without the TV's `OKAY` has no limit in the core (D6, D9, Bounds).** A TV that
   answers the round trips and does not acknowledge a `WRTE` keeps a `Write` or `CloseInput`
   waiting. The core adds no timer: the write ends with the TV's `OKAY`, the close of its stream,
-  a cancel or the connection. **For phase 4 (task 4.1):** the layer watches "a write the TV does
-  not take" (10 s) for a write on a stream as well as for the socket, and ends it with
-  `Request::Cancel` (the stream ends, the connection stays) or with the connection as "lost"
-  (`Error::WriteStalled`), as the row of Bounds says; which of the two is decided there.
+  a cancel or the connection. The layer of phase 4 watches the limit and ends the write with
+  `Request::Cancel`: see "A write on a stream has a limit in the layer" below.
 - **The error kinds (D10, task 3.1).** As in the table of D10, "busy" has the kind "refused
   locally". The kinds of a single stream are "refused" (the TV answered `OPEN` with `CLSE`, or
   the stream of a request is closed) and "no answer". "Cut" is a result of a short command (task
@@ -704,3 +706,81 @@ makes.
   the machine with its time and the readers of its outputs, for `connection_core.rs` and
   `commands_core.rs`. Four tests of tasks 3.2 and 3.4 waited 10 s or more on an open connection;
   with liveness they now wait less or expect the round trip.
+- **The layer has the shape of `shield-remote`'s (D1, tasks 4.1, 4.2).** `Client::connect`,
+  a cloneable `Requests` handle with the queue of 16, `events()` as a broadcast, `closed()` and
+  `close()`. Where ADB needs otherwise:
+  - *The options* carry the key (as `Arc<Key>`, so an owner that reconnects does not copy it),
+    the offer and the limit for the TCP connection, which is the caller's (10 s by default).
+    `Options::offer_key` makes the core's `KeyOffer`, so a name that is not allowed is refused
+    with the options, before anything connects.
+  - *Dropping the client is closing it.* Both end the connection with `Input::Shutdown`: every
+    waiting request and every stream ends as "closed by the caller", nothing is sent, the socket
+    is closed. The task is not aborted; a stop signal ends whatever it waits for, also a write
+    the socket does not take, so nothing lingers. `close()` only waits for it in addition.
+  - *Requests are numbered by a counter* the handles and the task share, so a number is never
+    used twice on a connection, and a caller knows the number of its request to give it up.
+  - *The signature* is made with `tokio::task::spawn_blocking` and handed back as an input; a
+    signing thread that broke counts as `KeyError::Signing`.
+  - *A task that ended without a reason* (it broke) counts as a lost connection.
+- **Answers and events are handed out before the writes of a call (D1, task 4.1).** The core
+  returns what to do in order. The layer first hands out the answers, the events and the reason
+  of a close, without waiting, and then writes the messages in their order. A write can wait up
+  to 10 s, and the task can be stopped while it writes: this way no answer is lost with it. The
+  order on the wire does not change, and once the connection has ended nothing more is written.
+  When a write fails, the core gets `Input::ConnectionEnded` and what it returns is handed out
+  the same way.
+- **A write on a stream has a limit in the layer (D6, D9, Bounds; tasks.md group 4).** A TV
+  that does not acknowledge a `WRTE` is not gone: a command that does not read its input leaves
+  its standard input unacknowledged once its pipe is full, while the TV answers everything
+  else. The row "a write the TV does not take" is therefore two rows. *On the socket*, 10 s:
+  the connection ends as lost (`Error::WriteStalled`). *On a stream*, 10 s from the moment the
+  task takes the request to the TV's acknowledgement of all of its data: the layer gives the
+  write up with `Request::Cancel`, the write ends as `Error::NoAnswer`, and the connection
+  stays. The cancel closes the stream, as the core decided (what the TV took is not known); its
+  reader is told `NoAnswer` too, not "cancelled", and the other writes on it "the stream is
+  closed". The close of standard input has the same limit. The limit counts the whole write,
+  since the core tells only its end: a caller writes what a command can take in 10 s. The
+  core's own writes are not under it: the content of a file has the file's 30 s, the end of a
+  short command's standard input the command's time.
+- **A caller that is gone gives up (D6, Bounds, task 4.2).** Dropping the future of a short
+  command, a file, a start or an open sends `Request::Cancel`, so its stream is closed and its
+  place is free. A request the task did not take from its queue yet is not made at all. An
+  answer that opened a stream and that nobody took closes that stream when it is dropped, and
+  so does the handle of a stream (`Request::Close`). **A write is not taken back by dropping
+  its future:** the core can only cancel a write by closing its stream, and a caller that
+  writes inside `tokio::select!` would close its command with every event that comes first. The
+  write is sent, its limit is the layer's, and only its result is not told.
+- **What the handles told comes before the next request (D6, task 4.2).** Requests wait in the
+  queue of 16; what a handle tells without waiting (data taken, a request given up, a handle
+  dropped) has a queue of its own, which needs no bound of its own: each handle and each waiting
+  request adds a few entries at most. Before the task takes a request it empties that queue, so
+  a place a caller just gave up is free for the request it makes next.
+- **Reading is the flow control (D6, task 4.2).** The events one call of the core returns for a
+  stream go to its handle as one batch, and `Input::DataTaken` is given when the caller took
+  the last event of the batch. A stream keeps 4 batches for a caller that does not read. A TV
+  that keeps the flow control fills two or three: one message with data, an exit code, the
+  close. Messages without output (an exit packet) are acknowledged by the core itself, so a TV
+  can send more of them; the fifth ends the stream (`Request::Close`, the reader gets "the
+  stream is closed" after what was kept), not the connection. New row of Bounds.
+- **The end of a stream is what reading it returns (D7, task 4.2).** `CommandStream::recv`
+  gives output and the exit code as events, then `Ok(None)` when the TV closed the stream, or
+  the error it ended with; the end is told again by every later call. `RawStream::recv` gives
+  the bytes of a stream of `Request::Open` the same way. Both have `writer()`, a cloneable
+  handle for the write side that does not keep the stream open, for a task that writes while
+  another reads.
+- **The layer's own rules (ADR 0005 item 3).** The layer executes, with three rules of its own
+  that need a clock or a caller: the limit of a write on a stream, the bound of what a stream
+  keeps for its reader, and giving up for a caller that is gone. Each acts through a request
+  of the core (`Cancel`, `Close`); none reads or writes a message itself.
+- **The tests of the layer (task 4.1).** They run against a scripted TV in the test, on the
+  loopback interface, on the real clock: a paused clock that runs by itself jumps to the next
+  limit whenever the tasks wait, also for bytes that are on their way, and ends connections as
+  idle. Where a limit has to pass, the clock is paused, advanced by the limit and resumed. No
+  address takes a TCP connection and never answers on every build host, so the limit of
+  connecting is tried on the function that connects, with a connection that is never made;
+  "refused" is tried on a closed port. For the write the socket does not take, the TV stops
+  reading and every stream writes its largest message, 2 MiB together: macOS takes about
+  400 KiB on the loopback interface whatever buffer sizes are asked for.
+- **`bytes::Bytes` is re-exported (task 4.2).** The streams deliver it and take anything that
+  becomes it; a caller needs no dependency of its own to name the type. `tokio` is a dependency
+  of the crate now, with the features `net`, `io-util`, `time`, `sync`, `rt` and `macros`.
