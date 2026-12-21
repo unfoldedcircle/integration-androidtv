@@ -938,6 +938,8 @@ inputs (8.9), standby with the helper (8.11), its memory (8.13).
 
 ## Deviations found while implementing
 
+### Phases 1 and 2
+
 Recorded 2026-12-22 while building the shell queries and switching (phases 1 and 2); ordered by
 design item. None changes what the spec delta says.
 
@@ -978,3 +980,186 @@ design item. None changes what the spec delta says.
 What the reports could not show: none holds the clock line, since the tool that made them did not
 ask for it, so `/proc/uptime` is not checked on a TV (device check 8.3); none holds an empty
 launcher list; and the states asleep, dreaming and dozing are fixtures made from an awake one.
+
+### Phase 3
+
+Recorded on 2026-12-22 while building the helper program and its build (tasks group 3); ordered by
+design item. The helper has still not run on a TV: what is said here about Android is from AOSP
+(`android-11.0.0_r1`, `android-12.0.0_r1`, `android-14.0.0_r1`), read for these points, and from
+the helper's own tests on the JDK. These change what is seen from outside:
+- *A TV sees* one more call of hidden API, in the helper's own process (D9), and the helper's
+  listeners at its media and TV input services while it runs (the review below).
+- *The client sees* an `input` line without `hidden` (D10), now in the spec delta; `data` lines
+  of 6144 bytes (D10); and the details of the lines that `testdata/lines.txt` fixes. None of the
+  others needs the spec delta: each is within what a requirement says or below its level.
+- *A developer sees* a directory `fakes/` and a longer test run (D14).
+
+- **`ActivityThread.initializeMainlineModules()` is called first (D8, D9, task 3.5).** A further
+  member of hidden API, by reflection in `Shell`, with the failure ignored. Without it the helper
+  would have no media sessions on Android 12 and later: there the constructor of
+  `MediaSessionManager` takes its service from `MediaFrameworkPlatformInitializer`, which only this
+  method sets, and a program started with `app_process` does not get it called (`RuntimeInit`
+  does not; Android's own `telecom` command calls it itself for that reason). It sets values in
+  the helper's process and nothing on the TV. On Android 11 it exists and sets two other
+  services; before Android 11 it does not exist and nothing needs it. The table of D9 gains this
+  row; the pretend Android of the tests refuses the media session manager without it.
+- **The context of the media session manager is put back when it does not help (D9, task 3.7).**
+  From API 33 the helper sets the manager's `mContext` to its wrapper, asks for the session of
+  the media keys and for the active sessions once more, and on a failure sets the old context
+  again and marks no session. The capability `media` is decided before, with the manager as
+  Android made it.
+- **`ActivityInfo.getBannerResource()` tells whether an app has a banner (D9, D10, task 3.6).**
+  Public API (20), not in the table. With the members of the table alone the helper would have
+  to load the banner image of every app to write `banner=` in the list.
+- **Members the table implies and does not name (D9, task 3.3).** `MediaController.getSessionToken`
+  (for "a session's token"), the interface `MediaSessionManager.OnActiveSessionsChangedListener`,
+  `PackageManager.NameNotFoundException`, `AttributionSource.Builder` with `setPackageName` and
+  `build`, the constructors and getters of `ComponentName` and `Intent.addCategory`,
+  `Bitmap.createBitmap`, `createScaledBitmap`, `getWidth`, `getHeight`, `recycle`,
+  `Bitmap.Config.ARGB_8888`, `Bitmap.CompressFormat.PNG` and `JPEG`, `Canvas(Bitmap)`,
+  `Drawable.getIntrinsicWidth`, `getIntrinsicHeight`, `setBounds` and `draw`, `Handler(Looper)`,
+  `HandlerThread(String)` with `start` and `getLooper`. `registerCallback` is the form with a
+  handler. `Looper` is used for `prepareMainLooper` alone. The stubs hold these and nothing else.
+- **`hidden` is left out of an `input` line when the TV does not tell it (D9, D10, task 3.6).**
+  D10 wrote `hidden=<0|1>` as always there, D9 says it is left out when the setting cannot be
+  read. It is left out; the spec delta says so now. **It will be left out on most TVs, with
+  `custom`:** both are read from a secure setting through the content resolver of the system
+  context, and outside an app Android's activity manager finds no app for the caller and refuses
+  the provider (AOSP, `getContentProviderImpl` of the activity manager: "Unable to find app for
+  caller"). The helper asks once and then no more. A way that works (the provider taken as the
+  shell does, hidden API) is not in this change; `atv-probe adb report` file `14-input-labels`
+  collects the setting for it.
+- **The capability `foreground` cannot tell a TV that hides tasks on Android 11 (D9, D13).** The
+  design says that without the shell's right Android returns no task. That holds for Android 14.
+  On Android 11 it returns the home task all the same (AOSP `RunningTasks`), so there the helper
+  would greet with `foreground` and report the launcher for every app. AOSP's shell package has
+  the right on 11, 12 and 14; device check 8.11 shows a TV that differs.
+- **A `data` line carries 6144 bytes (D10, D11).** "Lines of at most 9216 bytes" can mean the
+  line or its Base64 word. With 8192 characters of Base64 the line with its number and its end is
+  at most 8209 bytes, which is within both. Every line but the last of an image is full, and each
+  is padded by itself.
+- **What `testdata/lines.txt` fixes (D10, task 3.1).** A writer writes `%XX` in upper case; a
+  reader takes both cases and a value with more escapes than needed. A text is cut to 200 Unicode
+  scalar values; a surrogate without its pair becomes U+FFFD. The lists of `hello` are in the
+  order of the design. A session without a playback state has `state=0 position=-1 updated=0
+  speed=0`. `speed` is a decimal number with at most three digits after its point, no exponent,
+  within -1000 to 1000; a value that is not a number is 0. Hashes are in lower case. The file
+  marks lines a side reads and does not write (`>~`, `<~`): an unknown key, lower-case escapes.
+- **A line of the client the helper cannot answer ends it (D8, D10, task 3.4).** A line without a
+  request number of 1 to 4294967295, a line over 16 KiB and a byte that is not printable ASCII
+  have no request to answer: one line of error text, exit code 70. A line with a number and
+  anything wrong after it is answered `bad-request`: no kind, two spaces, a word without `=`, a
+  key twice, a value that cannot be decoded, a key that is missing. The value of a key the helper
+  does not know is never read.
+- **`watch` needs both keys and is refused as a whole (D10).** `media` and `foreground` must both
+  be there. When one of them asks for a missing capability the answer is `unsupported` and
+  nothing changes. A second `watch` writes the current state again.
+- **`artwork` answers `gone` also for a session that is not reported (D10, D11).**
+- **An identifier over 255 bytes (Bounds).** An app or an input with such a package, activity or
+  identifier is left out of its list, a session of such a package is not reported, and such an
+  activity in front is reported as none. A `parent` of that length is left out of its line.
+- **Four threads, not two (D8, D12).** The requests on the main thread and Android's callbacks on
+  a thread with a looper, as designed; and a thread that writes what the helper says by itself, so
+  a callback never waits for the client; and a thread for the 90 s, so that limit holds also
+  while every writer waits. The check of the app in front runs on the writing thread: while the
+  client does not read, it does not run, and the next line has the newest value.
+- **A `media` line is made when it is written (D12).** A callback keeps the newest state and
+  marks the session; the line, its artwork included, is made at most once in 250 ms per session.
+  Artwork is encoded once for each metadata an app sets. A line that says what the session's last
+  line said, the clock apart, is not written. `media-gone` is written only for a session the
+  client was told of. The session of the media keys is asked for when a line is made, and a
+  session whose mark changed by it gets a line as well.
+- **Which metadata a `media` line takes (D9, D12).** `title`: the title, else the display title.
+  `artist`: the artist, else the album artist. `album`; `subtitle`: the display subtitle;
+  `duration` when over 0. `art`: art, else album art, else display icon (D11). `art_uri`: the
+  first of their three addresses that is `http:` or `https:` and at most 2048 bytes encoded.
+- **Images (D11).** Artwork at half the size is written with quality 50. For an activity Android
+  itself gives the application's banner or icon when the activity has none, and its own default
+  icon for an app without one: `not-found` for an icon means the app is not there. An `image`
+  request without `activity` asks for the application's image.
+- **How the capabilities are tried (D10, task 3.5).** `apps`: the launcher query answers.
+  `images`: `apps`, and a bitmap of one pixel is drawn on and written as PNG. `inputs`: the
+  service is there and lists its inputs. `foreground`: both calls answer and a task is told.
+  `media`: the active sessions are told. `artwork`: `media`, and a bitmap is scaled and written
+  as JPEG. A `SecurityException` is `no-permission`, a service Android does not give
+  `no-service`, a class or member that is missing `no-api`, everything else `error`. Names and
+  labels are not loaded for a try, so the greeting does not wait for them.
+- **Exit codes and the end of the process (D8).** 0 also for the end of standard input, a failed
+  write and the 90 s. The process ends with `Runtime.halt`, without the hooks of the runtime.
+  The error text is `uc-adb-helper: `, the class of the exception and its message, one line of
+  at most about 300 printable ASCII characters.
+- **The version of the helper is 0.1.0 (D10).**
+- **The build (D14, tasks 3.2, 3.4, 3.8).** The parts without Android are a package of their own
+  (`core`), compiled first and without the stubs, so an import of Android in them does not
+  compile. `javac` gets `-encoding UTF-8`. The tests include one of the dex that was just built
+  (it defines classes of the helper only) and tests of the whole helper against pretend classes
+  of Android in `fakes/`, invented by the tests; with them the helper's logic and its process are
+  run, though not Android. `--check` keeps a dex that differs as
+  `tools/adb-helper/build/check/adb-helper.dex`, which the CI job uploads. The dex holds line
+  numbers, so a change that only moves a line changes it. The CI job also uses `actions/cache`
+  and `actions/upload-artifact`, pinned to commits as `actions/setup-java` is. The build was run
+  on macOS only; on Linux it runs in CI first.
+
+#### Review of the helper against ADR 0012 item 2 (task 3.9)
+
+Done on 2026-12-22 on the source as committed and on its dex, whose list of the classes and
+members it names is the list of everything the helper can call outside its own classes.
+
+**Result: the helper only reads.** No call opens a socket, creates or writes a file, changes a
+setting, sends something to an app, starts anything or asks for a permission.
+
+What the dex names, and what it does not:
+- *Of the Java library:* standard input, output and error (`System.in`, `out`, `err`), a buffer in
+  memory, text, collections, threads, `MessageDigest` and `Base64`, reflection (`Class.forName`,
+  constructor, field, method), and `Runtime.halt`. No class of `java.net`, no `java.io.File` or
+  file stream, no `java.nio` channel, no `ProcessBuilder` and no `Runtime.exec`.
+- *Of Android:* the classes of the table of D9, with the additions the deviations above name
+  (`initializeMainlineModules`, `getBannerResource`, and the implied members). Nothing else: no
+  `Settings`, no `ContentResolver`, no `Instrumentation`, no `InputManager`, no logging class.
+- *By reflection,* in `Shell` and nowhere else: `android.app.ActivityThread` with its
+  constructor, `initializeMainlineModules`, `sCurrentActivityThread`, `mSystemThread` and
+  `getSystemContext`; and the field `mContext` of the media session manager.
+
+Call by call:
+
+| Call | What it does | Reads only |
+|---|---|---|
+| `Looper.prepareMainLooper`, the `ActivityThread`, its two fields, `getSystemContext`, `initializeMainlineModules` | objects and values in the helper's own process; Android loads its own resources for the context | yes |
+| `Context.getSystemService`, `getPackageManager` | gives Android's managers in the process. The TV input manager registers a callback of its own at its service when it is created | yes; see below |
+| `PackageManager.queryIntentActivities` | asks which activities match the launcher intent. The `Intent` is the question; it is never started or sent | yes |
+| `ResolveInfo.loadLabel`, `getActivityBanner`, `getApplicationBanner`, `getActivityIcon`, `getApplicationIcon`, `TvInputInfo.loadLabel` | read resources from the files of installed apps | yes |
+| `Bitmap`, `Canvas`, `Drawable.draw`, `Bitmap.compress` | draw and encode in memory, into a `ByteArrayOutputStream` | yes |
+| `TvInputManager.getTvInputList`, `getInputState`, the getters of `TvInputInfo` | ask the TV input service | yes |
+| `TvInputInfo.loadCustomLabel`, `isHidden` | read a secure setting; nothing is written. Refused on most TVs (deviations) | yes |
+| `ActivityManager.getRunningTasks`, `PowerManager.isInteractive` | ask the task and power services | yes |
+| `MediaSessionManager.getActiveSessions`, `getMediaKeyEventSession` | ask the media session service | yes |
+| `MediaSessionManager.addOnActiveSessionsChangedListener` | registers a listener at the media session service | yes; see below |
+| the field `mContext` of the media session manager | a field of an object in the helper's process | yes |
+| `new MediaController`, `getSessionToken`, `getPackageName`, `getPlaybackState`, `getMetadata` | ask the session's record in the system | yes |
+| `MediaController.registerCallback`, `unregisterCallback` | registers a callback at the session's record in the system. The app of the session is not told and gets nothing | yes; see below |
+| the getters of `PlaybackState` and `MediaMetadata`, `SystemClock.elapsedRealtime`, `Build.VERSION.SDK_INT` | values in the process | yes |
+| `AttributionSource.Builder` | a value that names uid 2000 and the shell's package, for Android to check | yes |
+| `System.out`, `System.err` | the helper's lines, and one line of error text | its own output |
+
+Not called, though the classes offer it: the transport controls of a `MediaController`, its
+`dispatchMediaButtonEvent`, `sendCommand`, `adjustVolume` and `setVolumeTo`; `Context.start…`,
+`sendBroadcast`, `bindService`; anything that writes a setting; `checkSelfPermission` or a grant.
+The dex names none of them.
+
+What stays true beside "reads only", and a reviewer should know:
+- **The helper registers listeners at system services** while it runs: one for the list of
+  sessions, one per followed session (at most 8), and the one Android's TV input manager registers
+  for itself. They are state of the system that belongs to the helper's process and goes with it;
+  they change nothing a user or an app sees.
+- **Android writes to its log on the helper's behalf**, as for any process: a warning for an
+  input without a state, the stack of an error that ends the helper. On a device without a TV
+  input service Android records the missing service as an error of the system (`Log.wtf` for a
+  uid below 10000); every Android TV has the service.
+- **The helper holds what it read in its memory**: the labels and images Android caches for it,
+  the bitmaps of the followed sessions' metadata, and one encoded artwork per session.
+- **Whether ART writes a file next to the dex** is not the helper's code; device check 8.12
+  looks.
+
+The classes and members against the table of D9: every row is used as the table says, with the
+differences the deviations name. One row is used for less: `Looper` for `prepareMainLooper`
+alone.

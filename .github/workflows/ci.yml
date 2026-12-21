@@ -1,5 +1,7 @@
 # Checks every change of the Rust workspace: format, lints, tests, generated files, headers and
-# dependencies (design D9 of the change rust-workspace). No hosted macOS runners.
+# dependencies (design D9 of the change rust-workspace), and that the committed dex of the ADB
+# helper is what its Java source builds (design D14 of the change adb-helper). No hosted macOS
+# runners.
 ---
 name: "CI"
 
@@ -67,6 +69,44 @@ jobs:
         run: |
           cargo run --locked -p protogen
           git diff --exit-code -- crates/androidtv-remote/src/proto
+
+  adb-helper:
+    name: ADB helper
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The dex is built with JDK 17; build.sh refuses another version.
+      - name: Install the JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # The r8 jar with d8. build.sh downloads it when it is missing and checks its SHA-256 on every
+      # run, also when it comes from this cache.
+      - name: Cache the r8 jar
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/uc-adb-helper
+          key: adb-helper-${{ hashFiles('tools/adb-helper/build.sh') }}
+
+      # Builds the dex from the Java source, runs the helper's tests on the JDK, and compares the dex
+      # with the committed crates/adb-client/assets/adb-helper.dex (ADR 0012 item 5).
+      - name: The committed dex is what the source builds
+        run: tools/adb-helper/build.sh --check
+
+      - name: Upload the dex that was built
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adb-helper-dex
+          path: tools/adb-helper/build/check/adb-helper.dex
+          if-no-files-found: ignore
 
   dependencies:
     name: Dependencies and licences

@@ -1,0 +1,603 @@
+# Examples of every line the ADB helper and its client exchange (change adb-helper, design D10).
+#
+# Both sides are tested with this file, so they cannot drift apart:
+# - the helper's tests (tools/adb-helper/test) write every line marked `<` from its values and
+#   read every line marked `>` or `>~` into its values;
+# - the client's tests (crates/adb-client) read every line marked `<` or `<~` into its values and
+#   write every line marked `>` from its values.
+# A change of a line is a change of this file first. Everything in it is invented.
+#
+# The format of this file
+# -----------------------
+# - UTF-8; every line ends with a line feed; no line ends with a space. A line that starts with
+#   `#` is a comment. An empty line ends an example.
+# - An example starts with a mark, one space, and the line exactly as it is on the wire, without
+#   its line feed:
+#     `>`   a line to the helper
+#     `<`   a line from the helper
+#     `>~`  a line the helper reads into these values, but no client writes this way
+#     `<~`  a line a client reads into these values, but this helper does not write this way
+# - Its values follow, one per line, in the order of the line: two spaces, a name, ` = `, a value.
+#   The names are the keys of the line, and:
+#     `request`  the first word, the number of the request; left out for a line that starts with `-`
+#     `kind`     the second word
+#     `image`    the key `kind` of an `image` line: banner, icon or artwork
+#     `bytes`    what the third word of a `data` line decodes to
+#   A key the line leaves out has no value. A key of the line without a value here is one its
+#   reader does not know and skips.
+# - A value is one of:
+#     a whole number     34, -1
+#     a decimal number   1.5, -2, 0.125 (the key `speed` only)
+#     true, false        for a key that is written 1 or 0
+#     a word             banner, no-permission: a fixed word of the protocol, the same on the wire
+#     a text             in double quotes, as it is, with \\ \" \n \r \t for a backslash, a quote, a
+#                        line feed, a carriage return and a tab, and \u{<hex>} for another control
+#                        character
+#     a list of words    [apps images], []: on the wire they are joined with a comma
+#     bytes              hex: and two lower-case hexadecimal digits for each byte
+#
+# What the examples fix beyond the tables of design D10
+# -----------------------------------------------------
+# - A writer writes the keys in the order shown and `%XX` with upper-case digits. A reader takes
+#   the keys in any order and both cases, and a value in which more is written as `%XX` than has to
+#   be. Hashes are lower-case hexadecimal digits.
+# - A text is cut to its first 200 characters, counted as Unicode scalar values.
+# - The lists of `hello` name the capabilities in the order apps, images, inputs, foreground,
+#   media, artwork.
+# - An `input` line leaves out `custom` when the user gave no label, and `custom` and `hidden` when
+#   the TV does not let the helper read them.
+# - A `media` line of a session without a playback state has state=0 position=-1 updated=0
+#   speed=0. `speed` has at most three digits after its point, no exponent, and is within -1000
+#   to 1000.
+# - A `data` line carries at most 6144 bytes of the image (8192 characters of Base64), every line
+#   but the last of an image exactly that. Each line is padded by itself, so each can be decoded
+#   by itself. With its number and its line feed such a line is at most 8209 bytes.
+# - The lines of the requests 2, 3, 4, 6 and 12 are whole answers, in their order.
+
+# To the helper: every request
+
+> 1 ping
+  request = 1
+  kind = ping
+
+> 4294967295 ping
+  request = 4294967295
+  kind = ping
+
+> 2 apps
+  request = 2
+  kind = apps
+
+> 3 image package=com.example.video activity=com.example.video.MainActivity kind=banner
+  request = 3
+  kind = image
+  package = "com.example.video"
+  activity = "com.example.video.MainActivity"
+  image = banner
+
+> 4 image package=com.example.video kind=icon
+  request = 4
+  kind = image
+  package = "com.example.video"
+  image = icon
+
+> 5 image package=com.example.tv activity=com.example.tv.Main%24Leanback kind=banner
+  request = 5
+  kind = image
+  package = "com.example.tv"
+  activity = "com.example.tv.Main$Leanback"
+  image = banner
+
+> 6 inputs
+  request = 6
+  kind = inputs
+
+> 7 foreground
+  request = 7
+  kind = foreground
+
+> 8 watch media=1 foreground=1
+  request = 8
+  kind = watch
+  media = true
+  foreground = true
+
+> 9 watch media=0 foreground=1
+  request = 9
+  kind = watch
+  media = false
+  foreground = true
+
+> 10 watch media=1 foreground=0
+  request = 10
+  kind = watch
+  media = true
+  foreground = false
+
+> 11 watch media=0 foreground=0
+  request = 11
+  kind = watch
+  media = false
+  foreground = false
+
+> 12 artwork id=2 hash=4c47cebb68883e35
+  request = 12
+  kind = artwork
+  id = 2
+  hash = "4c47cebb68883e35"
+
+> 13 bye
+  request = 13
+  kind = bye
+
+# To the helper: read, but not written this way by the client
+
+>~ 14 image package=com%2eexample%2evideo kind=icon
+  request = 14
+  kind = image
+  package = "com.example.video"
+  image = icon
+
+>~ 15 ping later=a%20b
+  request = 15
+  kind = ping
+
+>~ 16 watch media=1 foreground=0 rate=4
+  request = 16
+  kind = watch
+  media = true
+  foreground = false
+
+# From the helper: the greeting
+
+< - hello v=1 helper=0.1.0 sdk=34 caps=apps,images,inputs,foreground,media,artwork nocaps=
+  kind = hello
+  v = 1
+  helper = "0.1.0"
+  sdk = 34
+  caps = [apps images inputs foreground media artwork]
+  nocaps = []
+
+< - hello v=1 helper=0.1.0 sdk=30 caps=apps,images,inputs,foreground nocaps=media:no-permission,artwork:no-permission
+  kind = hello
+  v = 1
+  helper = "0.1.0"
+  sdk = 30
+  caps = [apps images inputs foreground]
+  nocaps = [media:no-permission artwork:no-permission]
+
+< - hello v=1 helper=0.1.0 sdk=31 caps= nocaps=apps:error,images:error,inputs:no-service,foreground:no-permission,media:no-api,artwork:no-api
+  kind = hello
+  v = 1
+  helper = "0.1.0"
+  sdk = 31
+  caps = []
+  nocaps = [apps:error images:error inputs:no-service foreground:no-permission media:no-api artwork:no-api]
+
+# From the helper: the end of a request
+
+< 1 ok
+  request = 1
+  kind = ok
+
+< 4294967295 ok
+  request = 4294967295
+  kind = ok
+
+< 2 ok count=0
+  request = 2
+  kind = ok
+  count = 0
+
+< 2 ok count=512
+  request = 2
+  kind = ok
+  count = 512
+
+< 7 ok package=com.example.launcher activity=com.example.launcher.MainActivity interactive=1
+  request = 7
+  kind = ok
+  package = "com.example.launcher"
+  activity = "com.example.launcher.MainActivity"
+  interactive = true
+
+< 7 ok package= activity= interactive=0
+  request = 7
+  kind = ok
+  package = ""
+  activity = ""
+  interactive = false
+
+< 20 error code=unknown
+  request = 20
+  kind = error
+  code = unknown
+
+< 21 error code=bad-request
+  request = 21
+  kind = error
+  code = bad-request
+
+< 22 error code=unsupported
+  request = 22
+  kind = error
+  code = unsupported
+
+< 23 error code=not-found
+  request = 23
+  kind = error
+  code = not-found
+
+< 24 error code=too-large
+  request = 24
+  kind = error
+  code = too-large
+
+< 25 error code=gone
+  request = 25
+  kind = error
+  code = gone
+
+< 26 error code=failed
+  request = 26
+  kind = error
+  code = failed
+
+# From the helper: the answer to `2 apps`
+
+< 2 app package=com.example.video activity=com.example.video.MainActivity label=Example%20Video banner=1
+  request = 2
+  kind = app
+  package = "com.example.video"
+  activity = "com.example.video.MainActivity"
+  label = "Example Video"
+  banner = true
+
+< 2 app package=com.example.shop activity=com.example.shop.tv.StartActivity label=50%25%20Off%20%3D%20Deals banner=1
+  request = 2
+  kind = app
+  package = "com.example.shop"
+  activity = "com.example.shop.tv.StartActivity"
+  label = "50% Off = Deals"
+  banner = true
+
+< 2 app package=com.example.cafe activity=com.example.cafe.MainActivity label=Caf%C3%A9%20Z%C3%BCrich banner=0
+  request = 2
+  kind = app
+  package = "com.example.cafe"
+  activity = "com.example.cafe.MainActivity"
+  label = "Café Zürich"
+  banner = false
+
+< 2 app package=com.example.player activity=com.example.player.TvActivity label=%E5%8B%95%E7%94%BB%E3%83%97%E3%83%AC%E3%83%BC%E3%83%A4%E3%83%BC banner=1
+  request = 2
+  kind = app
+  package = "com.example.player"
+  activity = "com.example.player.TvActivity"
+  label = "動画プレーヤー"
+  banner = true
+
+< 2 app package=com.example.music activity=com.example.music.MainActivity label=Music%20%F0%9F%8E%B5 banner=1
+  request = 2
+  kind = app
+  package = "com.example.music"
+  activity = "com.example.music.MainActivity"
+  label = "Music 🎵"
+  banner = true
+
+< 2 app package=com.example.lines activity=com.example.lines.MainActivity label=Two%0ALines banner=0
+  request = 2
+  kind = app
+  package = "com.example.lines"
+  activity = "com.example.lines.MainActivity"
+  label = "Two\nLines"
+  banner = false
+
+< 2 app package=com.example.tv activity=com.example.tv.Main%24Leanback label= banner=0
+  request = 2
+  kind = app
+  package = "com.example.tv"
+  activity = "com.example.tv.Main$Leanback"
+  label = ""
+  banner = false
+
+< 2 ok count=7
+  request = 2
+  kind = ok
+  count = 7
+
+# From the helper: the answer to `6 inputs`
+
+< 6 input id=com.example.tvinput/.HdmiInputService/HW4 type=1007 state=0 label=HDMI%201 custom=Game%20Console passthrough=1 hidden=0
+  request = 6
+  kind = input
+  id = "com.example.tvinput/.HdmiInputService/HW4"
+  type = 1007
+  state = 0
+  label = "HDMI 1"
+  custom = "Game Console"
+  passthrough = true
+  hidden = false
+
+< 6 input id=com.example.tvinput/.HdmiInputService/HDMI100004 type=1007 state=0 label=Player parent=com.example.tvinput/.HdmiInputService/HW4 passthrough=1 hidden=1
+  request = 6
+  kind = input
+  id = "com.example.tvinput/.HdmiInputService/HDMI100004"
+  type = 1007
+  state = 0
+  label = "Player"
+  parent = "com.example.tvinput/.HdmiInputService/HW4"
+  passthrough = true
+  hidden = true
+
+< 6 input id=com.example.tvinput/.TunerInputService/HW0 type=0 state=2 label=Antenna passthrough=0
+  request = 6
+  kind = input
+  id = "com.example.tvinput/.TunerInputService/HW0"
+  type = 0
+  state = 2
+  label = "Antenna"
+  passthrough = false
+
+< 6 input id=com.example.tvinput/.HdmiInputService/HW5 type=1007 state=1 label=Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20Z%C3%BCrich%20%E6%98%A0%E7%94%BB%20%F0%9F%8E%AC%20HDMI%201%20%C3%A9 passthrough=1
+  request = 6
+  kind = input
+  id = "com.example.tvinput/.HdmiInputService/HW5"
+  type = 1007
+  state = 1
+  label = "Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 Zürich 映画 🎬 HDMI 1 é"
+  passthrough = true
+
+< 6 ok count=4
+  request = 6
+  kind = ok
+  count = 4
+
+# From the helper: images. The bytes of request 3 and 4 are PNG images; those of request 12 only
+# start and end as a JPEG does. An image of more than 6144 bytes takes several `data` lines.
+
+< 3 image kind=banner format=png width=2 height=1 size=72 hash=39bea3436a9c4429
+  request = 3
+  kind = image
+  image = banner
+  format = png
+  width = 2
+  height = 1
+  size = 72
+  hash = "39bea3436a9c4429"
+
+< 3 data iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR42mOQm/D/PwgDABUDBVkecGbQAAAAAElFTkSuQmCC
+  request = 3
+  kind = data
+  bytes = hex:89504e470d0a1a0a0000000d4948445200000002000000010806000000f4227f8a0000000f4944415478da63909bf0ff3f080300150305591e7066d00000000049454e44ae426082
+
+< 3 ok
+  request = 3
+  kind = ok
+
+< 4 image kind=icon format=png width=1 height=1 size=70 hash=35ba91b83fbb0260
+  request = 4
+  kind = image
+  image = icon
+  format = png
+  width = 1
+  height = 1
+  size = 70
+  hash = "35ba91b83fbb0260"
+
+< 4 data iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4v5ShAQAGcAIlwBk/uwAAAABJRU5ErkJggg==
+  request = 4
+  kind = data
+  bytes = hex:89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8bf94a1010006700225c0193fbb0000000049454e44ae426082
+
+< 4 ok
+  request = 4
+  kind = ok
+
+< 12 image kind=artwork format=jpeg width=480 height=270 size=6149 hash=4c47cebb68883e35
+  request = 12
+  kind = image
+  image = artwork
+  format = jpeg
+  width = 480
+  height = 270
+  size = 6149
+  hash = "4c47cebb68883e35"
+
+< 12 data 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
+  request = 12
+  kind = data
+  bytes = hex:ffd8ffe0030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dde4ebf2f900070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0
+
+< 12 data 5+71/9k=
+  request = 12
+  kind = data
+  bytes = hex:e7eef5ffd9
+
+< 12 ok
+  request = 12
+  kind = ok
+
+# From the helper: `data` lines by themselves, for the padding and every byte value
+
+< 30 data AA==
+  request = 30
+  kind = data
+  bytes = hex:00
+
+< 30 data //4=
+  request = 30
+  kind = data
+  bytes = hex:fffe
+
+< 30 data AQID
+  request = 30
+  kind = data
+  bytes = hex:010203
+
+< 30 data AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==
+  request = 30
+  kind = data
+  bytes = hex:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff
+
+# From the helper: what it says by itself after `watch`
+
+< - foreground package=com.example.video activity=com.example.video.MainActivity interactive=1
+  kind = foreground
+  package = "com.example.video"
+  activity = "com.example.video.MainActivity"
+  interactive = true
+
+< - foreground package=com.example.video activity=com.example.video.MainActivity interactive=0
+  kind = foreground
+  package = "com.example.video"
+  activity = "com.example.video.MainActivity"
+  interactive = false
+
+< - foreground package= activity= interactive=0
+  kind = foreground
+  package = ""
+  activity = ""
+  interactive = false
+
+< - media id=1 rank=1 package=com.example.music state=0 position=-1 updated=0 now=86400000 speed=0
+  kind = media
+  id = 1
+  rank = 1
+  package = "com.example.music"
+  state = 0
+  position = -1
+  updated = 0
+  now = 86400000
+  speed = 0
+
+< - media id=2 rank=0 button=1 package=com.example.video state=3 position=754321 updated=86400123 now=86400456 speed=1 duration=5400000 title=The%20Example,%20Part%202 artist=Zo%C3%AB%20%26%20The%20Examples album=Gr%C3%B6%C3%9Fte%20Erfolge%20100%25 subtitle=Season%201%20%3D%20Episode%203 art=4c47cebb68883e35 art_size=6149 art_uri=https://images.example.com/cover/123.jpg%3Fsize%3D480%26v%3D2
+  kind = media
+  id = 2
+  rank = 0
+  button = true
+  package = "com.example.video"
+  state = 3
+  position = 754321
+  updated = 86400123
+  now = 86400456
+  speed = 1
+  duration = 5400000
+  title = "The Example, Part 2"
+  artist = "Zoë & The Examples"
+  album = "Größte Erfolge 100%"
+  subtitle = "Season 1 = Episode 3"
+  art = "4c47cebb68883e35"
+  art_size = 6149
+  art_uri = "https://images.example.com/cover/123.jpg?size=480&v=2"
+
+< - media id=2 rank=0 button=1 package=com.example.video state=2 position=760000 updated=86405802 now=86405810 speed=0 duration=5400000 title=The%20Example,%20Part%202 art=4c47cebb68883e35 art_size=6149
+  kind = media
+  id = 2
+  rank = 0
+  button = true
+  package = "com.example.video"
+  state = 2
+  position = 760000
+  updated = 86405802
+  now = 86405810
+  speed = 0
+  duration = 5400000
+  title = "The Example, Part 2"
+  art = "4c47cebb68883e35"
+  art_size = 6149
+
+< - media id=3 rank=2 package=com.example.player state=3 position=1000 updated=86410000 now=86410001 speed=1.5 title=%E6%98%A0%E7%94%BB%E3%81%AE%E3%82%BF%E3%82%A4%E3%83%88%E3%83%AB artist=%E3%82%A2%E3%83%BC%E3%83%86%E3%82%A3%E3%82%B9%E3%83%88
+  kind = media
+  id = 3
+  rank = 2
+  package = "com.example.player"
+  state = 3
+  position = 1000
+  updated = 86410000
+  now = 86410001
+  speed = 1.5
+  title = "映画のタイトル"
+  artist = "アーティスト"
+
+< - media id=3 rank=2 package=com.example.player state=5 position=90000 updated=86420000 now=86420002 speed=-2 title=Two%0ALines%20%F0%9F%8E%B5 subtitle=Tab%09here
+  kind = media
+  id = 3
+  rank = 2
+  package = "com.example.player"
+  state = 5
+  position = 90000
+  updated = 86420000
+  now = 86420002
+  speed = -2
+  title = "Two\nLines 🎵"
+  subtitle = "Tab\there"
+
+< - media id=3 rank=1 package=com.example.player state=3 position=0 updated=86430000 now=86430000 speed=0.125 art_uri=http://images.example.com/a.png
+  kind = media
+  id = 3
+  rank = 1
+  package = "com.example.player"
+  state = 3
+  position = 0
+  updated = 86430000
+  now = 86430000
+  speed = 0.125
+  art_uri = "http://images.example.com/a.png"
+
+< - media id=4 rank=0 button=1 package=com.example.livetv state=3 position=1797840000000 updated=86440000 now=86440500 speed=1 title=News
+  kind = media
+  id = 4
+  rank = 0
+  button = true
+  package = "com.example.livetv"
+  state = 3
+  position = 1797840000000
+  updated = 86440000
+  now = 86440500
+  speed = 1
+  title = "News"
+
+< - media-gone id=2
+  kind = media-gone
+  id = 2
+
+# From the helper: the largest `media` line, four texts of 200 characters of four bytes each and an
+# address of 2048 bytes once encoded
+
+< - media id=4294967 rank=7 button=1 package=com.example.ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp state=3 position=86399999 updated=4294967295000 now=4294967295999 speed=-999.999 duration=86400000 title=%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5%F0%9F%8E%B5 artist=%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC%F0%9F%8E%AC album=%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA%F0%9F%93%BA subtitle=%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A%F0%9F%94%8A art=4c47cebb68883e35 art_size=131072 art_uri=https://images.example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  kind = media
+  id = 4294967
+  rank = 7
+  button = true
+  package = "com.example.ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+  state = 3
+  position = 86399999
+  updated = 4294967295000
+  now = 4294967295999
+  speed = -999.999
+  duration = 86400000
+  title = "🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵🎵"
+  artist = "🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬🎬"
+  album = "📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺📺"
+  subtitle = "🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊🔊"
+  art = "4c47cebb68883e35"
+  art_size = 131072
+  art_uri = "https://images.example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+# From the helper: read, but not written this way by this version of the helper
+
+<~ 2 ok count=2 later=x%20y
+  request = 2
+  kind = ok
+  count = 2
+
+<~ - foreground package=com.example.video activity=com.example.video.MainActivity interactive=1 display=0
+  kind = foreground
+  package = "com.example.video"
+  activity = "com.example.video.MainActivity"
+  interactive = true
+
+<~ - media-gone id=3 reason=ended
+  kind = media-gone
+  id = 3
