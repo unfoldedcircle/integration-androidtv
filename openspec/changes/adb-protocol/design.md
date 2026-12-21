@@ -443,8 +443,8 @@ Nothing is migrated; the driver does not change. Verification:
 
 ## Deviations found while implementing
 
-Recorded with the crate (phases 1 to 4), with the review of its core, and with the simulated
-device and its end-to-end tests (phase 5). None contradicts the
+Recorded with the crate (phases 1 to 4), with the review of its core, with the simulated
+device and its end-to-end tests (phase 5), and with `atv-probe adb` (phase 6). None contradicts the
 spec delta, so it stays as it is. Four are seen from outside: a TV gets the public key again
 for a further token, and the end of standard input for a short command; a connection its owner
 closed ends with a kind of its own, next to the six the spec lists for the ends the client
@@ -820,3 +820,45 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
   acknowledge, the size check of a file). The scenario of the log is task 5.4. They run on the
   real clock and skip the limits as the tests of the layer do, after the simulator has seen the
   request whose limit is skipped. They found no fault in the crate.
+- **The options of `atv-probe adb` (D13, task 6.1).** Every command takes `--port` (5555 by
+  default), `--dir` and `--key`, not `info` alone. Added where D13 leaves the value to the probe:
+  `authorise --name` (the name stored with the key on the TV, `atv-probe` by default; `std` has
+  no host name and no crate is added for `atv-probe@<hostname>`), `shell --seconds` (10 s, up to
+  1 h) and `--max-output` (in KiB, 256 by default, up to 4096: the crate's bounds; device check
+  8.4 needs 1 MiB), and `push --mode` (octal, 644 by default). `shell` joins the words after the
+  options with spaces, as the `adb` program does; a command with quotes or pipes of its own is
+  given as one argument. The probe ends with the command's exit code, and with failure when
+  `watch` sees the connection end before its time: that end is what a standby check is for, and
+  it is printed with its kind before the error line.
+- **A key only `authorise` stores (D13, task 6.1).** Without a stored key and without `--key`,
+  `info`, `shell`, `push`, `watch` and `report` connect with a key created for the run and not
+  stored: a TV without authorisation answers them, one with authorisation ends as "not
+  authorised", which `info` is for. Only `authorise` creates the stored key, before it connects,
+  so a dialog that is not confirmed in time leaves the key for the next attempt. The key file is
+  created with `create_new` and the bits 0600, as the other identities; a file of `--key` is only
+  read. A key that cannot be read is told by its file and the kind of `KeyError`, never by its
+  content.
+- **One line per failed result, with what to do (D10, D13).** As the `shield` commands do: the
+  result in words, what to do (not authorised: the `authorise` command line with the same
+  `--port`, `--dir` and `--key`; TLS required: wireless debugging is not supported yet;
+  connection failed: network debugging or, on most Philips and Sony TVs, USB debugging, and the
+  port), and the kind.
+- **`push` reads the size back with `wc -c < '<path>'` (D13, task 6.1).** The path is quoted with
+  `adb_client::quote`; a size that differs from the local file's is a failure. The content itself
+  is not compared: that needs a hash on both sides, and the crate's write already checks the
+  size on the TV before it moves the file into place (D8).
+- **The commands of `report` (D13, task 6.2).** The five properties come from one command, a
+  loop that prints `<name>=<value>` for each; `getprop` takes one name at a time. Whether the
+  shell may write in `/data/local/tmp` is tried by creating and removing a file of its own
+  (`atv-probe-check`), the only command of the list that writes. Each command has 20 s and
+  4 MiB, and one that fails, is cut or gets no answer does not stop the others. Files are
+  `<NN>-<name>.txt`, with `<NN>-<name>.stderr.txt` only for error text; a command without an
+  answer has neither, and `summary.txt` says why. The summary holds the probe's version and what
+  `info` prints, so a directory tells which TV it came from.
+- **The tests of the probe (tasks 6.1, 6.2).** As the `shield` commands: the functions behind the
+  commands write into a buffer and run against `fake_tv::adb::SimulatedAdb`, with the test key
+  of `adb-client` as the stored key where the TV has to know it. `authorise` is tried with a new
+  key that the simulated TV stores ("Always allow") and knows at the next `authorise` and `info`,
+  and with a dialog left unanswered. The command of `report` without an answer has its 20 s
+  skipped on a paused clock after the simulator saw the stream and its opening was answered.
+  The round-trip summary of `shield watch` is shared with `adb watch`.

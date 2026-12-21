@@ -3,11 +3,12 @@
 //! The tool is meant for devices the maintainers do not have. It prints a report that can be
 //! pasted into an issue: it contains no keys and no pairing code, and shortens the MAC address.
 //! `atv-probe shield` checks the NVIDIA SHIELD's own remote service with the client
-//! `shield-remote`.
+//! `shield-remote`, `atv-probe adb` the ADB service of a TV with the client `adb-client`.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+mod adb;
 mod app;
 mod banners;
 mod cast;
@@ -29,7 +30,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 ///
 /// Typical order: `discover`, `tls <host>`, `pair <host>`, `connect <host>`, `key <host> HOME`.
 /// `cast <host>` tests the Google Cast receiver of the device and needs no pairing. `shield …`
-/// checks the NVIDIA SHIELD's own remote service.
+/// checks the NVIDIA SHIELD's own remote service, `adb …` the ADB service of a TV (network
+/// debugging).
 #[derive(Debug, Parser)]
 #[command(version, about)]
 struct Cli {
@@ -260,6 +262,12 @@ enum Command {
         #[command(subcommand)]
         command: shield::Command,
     },
+    /// Check the ADB service of a TV (network debugging, port 5555): info, authorise, shell,
+    /// push, watch, report. Optional and advanced: debugging has to be turned on on the TV.
+    Adb {
+        #[command(subcommand)]
+        command: adb::Command,
+    },
 }
 
 /// On or off.
@@ -427,6 +435,9 @@ enum Error {
     /// A failed `shield` command, in one line with the kind of the error.
     #[error("{0}")]
     Shield(String),
+    /// A failed `adb` command, in one line with the kind of the error where it has one.
+    #[error("{0}")]
+    Adb(String),
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -550,6 +561,11 @@ async fn main() -> ExitCode {
             cast::cast(&host, &plan).await
         }
         Command::Shield { command } => shield::run(command).await,
+        Command::Adb { command } => match adb::run(command).await {
+            // `adb shell` ends with the command's exit code.
+            Ok(code) => return code,
+            Err(error) => Err(error),
+        },
     };
 
     match result {
@@ -562,8 +578,8 @@ async fn main() -> ExitCode {
                 eprintln!("  caused by: {cause}");
                 source = cause.source();
             }
-            // A `shield` error is one line that says it all.
-            if !matches!(error, Error::Shield(_)) {
+            // A `shield` or `adb` error is one line that says it all.
+            if !matches!(error, Error::Shield(_) | Error::Adb(_)) {
                 eprintln!("  detail: {error:?}");
             }
             ExitCode::FAILURE
@@ -732,6 +748,175 @@ mod tests {
                 "{args:?}"
             );
         }
+    }
+
+    fn adb(args: &[&str]) -> Result<adb::Command, clap::Error> {
+        let mut all = vec!["atv-probe", "adb"];
+        all.extend_from_slice(args);
+        Cli::try_parse_from(all).map(|cli| match cli.command {
+            Command::Adb { command } => command,
+            other => panic!("not an adb command: {other:?}"),
+        })
+    }
+
+    #[test]
+    fn every_adb_command_parses_with_its_defaults() {
+        use adb::Command as Adb;
+        let here = PathBuf::from(".");
+        let Ok(Adb::Info { tv, files }) = adb(&["info", "192.0.2.1"]) else {
+            panic!("info");
+        };
+        assert_eq!((tv.host.as_str(), tv.port), ("192.0.2.1", 5555));
+        assert_eq!((&files.dir, &files.key), (&here, &None));
+        assert_eq!(files.stored_key(), here.join("atv-probe-adb-key.pem"));
+        let Ok(Adb::Authorise { wait, name, .. }) = adb(&["authorise", "192.0.2.1"]) else {
+            panic!("authorise");
+        };
+        assert_eq!((wait, name.as_str()), (60, "atv-probe"));
+        let Ok(Adb::Shell {
+            seconds,
+            max_output,
+            command,
+            ..
+        }) = adb(&["shell", "192.0.2.1", "dumpsys window"])
+        else {
+            panic!("shell");
+        };
+        assert_eq!((seconds, max_output), (10, 256));
+        assert_eq!(command, ["dumpsys window"]);
+        let Ok(Adb::Push {
+            file, path, mode, ..
+        }) = adb(&["push", "192.0.2.1", "test.bin", "/data/local/tmp/test.bin"])
+        else {
+            panic!("push");
+        };
+        assert_eq!(
+            (file, path.as_str(), mode),
+            (PathBuf::from("test.bin"), "/data/local/tmp/test.bin", 0o644)
+        );
+        assert!(matches!(
+            adb(&["watch", "192.0.2.1"]),
+            Ok(Adb::Watch { seconds: 60, .. })
+        ));
+        let Ok(Adb::Report { out, .. }) = adb(&["report", "192.0.2.1", "--out", "report"]) else {
+            panic!("report");
+        };
+        assert_eq!(out, PathBuf::from("report"));
+    }
+
+    #[test]
+    fn every_adb_command_takes_the_port_the_directory_and_a_key_file() {
+        use adb::Command as Adb;
+        for args in [
+            &["info", "192.0.2.1"][..],
+            &["authorise", "192.0.2.1"],
+            &["shell", "192.0.2.1"],
+            &["push", "192.0.2.1", "a", "/b"],
+            &["watch", "192.0.2.1"],
+            &["report", "192.0.2.1", "--out", "r"],
+        ] {
+            let mut all = args.to_vec();
+            all.extend(["--port", "5556", "--dir", "ids", "--key", "adbkey"]);
+            if args[0] == "shell" {
+                all.push("id");
+            }
+            let (tv, files) = match adb(&all) {
+                Ok(
+                    Adb::Info { tv, files }
+                    | Adb::Authorise { tv, files, .. }
+                    | Adb::Shell { tv, files, .. }
+                    | Adb::Push { tv, files, .. }
+                    | Adb::Watch { tv, files, .. }
+                    | Adb::Report { tv, files, .. },
+                ) => (tv, files),
+                Err(error) => panic!("{args:?}: {error}"),
+            };
+            assert_eq!(tv.port, 5556, "{args:?}");
+            assert_eq!(files.dir, PathBuf::from("ids"), "{args:?}");
+            assert_eq!(files.key, Some(PathBuf::from("adbkey")), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn adb_shell_takes_the_words_of_the_command_after_its_options() {
+        use adb::Command as Adb;
+        let Ok(Adb::Shell {
+            seconds,
+            max_output,
+            command,
+            ..
+        }) = adb(&[
+            "shell",
+            "192.0.2.1",
+            "--seconds",
+            "60",
+            "--max-output",
+            "4096",
+            "ls",
+            "-l",
+            "--color",
+            "/data/local/tmp",
+        ])
+        else {
+            panic!("shell");
+        };
+        assert_eq!((seconds, max_output), (60, 4096));
+        assert_eq!(command, ["ls", "-l", "--color", "/data/local/tmp"]);
+        for bad in [
+            &["--seconds", "0", "id"][..],
+            &["--seconds", "3601", "id"],
+            &["--max-output", "0", "id"],
+            &["--max-output", "4097", "id"],
+            &[],
+        ] {
+            let mut all = vec!["shell", "192.0.2.1"];
+            all.extend_from_slice(bad);
+            assert!(adb(&all).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn adb_limits_and_modes_are_checked() {
+        use adb::Command as Adb;
+        for (ok, mode) in [
+            ("755", 0o755),
+            ("0o4755", 0o4755),
+            ("0644", 0o644),
+            ("0", 0),
+        ] {
+            assert!(
+                matches!(
+                    adb(&["push", "192.0.2.1", "a", "/b", "--mode", ok]),
+                    Ok(Adb::Push { mode: m, .. }) if m == mode
+                ),
+                "{ok}"
+            );
+        }
+        for bad in ["8", "17777", "rw", "", "0o", "-1"] {
+            assert!(
+                adb(&["push", "192.0.2.1", "a", "/b", "--mode", bad]).is_err(),
+                "{bad}"
+            );
+        }
+        for (args, ok) in [
+            (&["authorise", "192.0.2.1", "--wait", "1"][..], true),
+            (&["authorise", "192.0.2.1", "--wait", "3600"], true),
+            (&["authorise", "192.0.2.1", "--wait", "0"], false),
+            (&["authorise", "192.0.2.1", "--wait", "3601"], false),
+            (&["watch", "192.0.2.1", "--seconds", "86400"], true),
+            (&["watch", "192.0.2.1", "--seconds", "86401"], false),
+            (&["info", "192.0.2.1", "--port", "65536"], false),
+            (&["report", "192.0.2.1"], false),
+            (&["push", "192.0.2.1", "a"], false),
+            (&["info"], false),
+        ] {
+            assert_eq!(adb(args).is_ok(), ok, "{args:?}");
+        }
+        // `-v` is global.
+        assert!(
+            Cli::try_parse_from(["atv-probe", "adb", "info", "192.0.2.1", "-v"])
+                .is_ok_and(|cli| cli.verbose)
+        );
     }
 
     #[test]

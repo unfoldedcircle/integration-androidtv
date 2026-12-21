@@ -97,12 +97,12 @@ From the review of the core (design, Deviations), for both tasks:
 
 ## 6. `atv-probe adb`
 
-- [ ] 6.1 The command group `adb` with `info`, `authorise`, `shell`, `push`, `watch` (design
+- [x] 6.1 The command group `adb` with `info`, `authorise`, `shell`, `push`, `watch` (design
   D13), the key as a private file and `--key`; unit tests of the argument parsing and the key
   file; tests against the simulated device for `info` and `authorise`
-- [ ] 6.2 `adb report --out <dir>`: the fixed list of commands of design D13, one file per
+- [x] 6.2 `adb report --out <dir>`: the fixed list of commands of design D13, one file per
   command, a summary file with the result of each; a test against the simulated device
-- [ ] 6.3 README: a section "ADB" with how to turn on debugging per kind of device, working
+- [x] 6.3 README: a section "ADB" with how to turn on debugging per kind of device, working
   examples, what `report` collects and that its files should be read before they are shared, and
   the security note of ADR 0011; version 0.9.0
 

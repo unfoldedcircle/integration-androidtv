@@ -683,9 +683,9 @@ pub(crate) async fn launch(
     Ok(())
 }
 
-/// The round-trip times seen by `watch`.
+/// The round-trip times seen by `watch` (and `adb watch`).
 #[derive(Debug, Default)]
-struct RoundTrips {
+pub(crate) struct RoundTrips {
     count: u32,
     min: Option<Duration>,
     max: Duration,
@@ -693,14 +693,14 @@ struct RoundTrips {
 }
 
 impl RoundTrips {
-    fn add(&mut self, time: Duration) {
+    pub(crate) fn add(&mut self, time: Duration) {
         self.count += 1;
         self.min = Some(self.min.map_or(time, |min| min.min(time)));
         self.max = self.max.max(time);
         self.total += time;
     }
 
-    fn summary(&self) -> String {
+    pub(crate) fn summary(&self) -> String {
         match self.min {
             None => "round trips: none".to_owned(),
             Some(min) => format!(
@@ -849,6 +849,10 @@ pub(crate) mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).expect("a test directory");
             Self(dir)
+        }
+
+        pub(crate) fn path(&self) -> &std::path::Path {
+            &self.0
         }
 
         pub(crate) fn files(&self) -> Files {
