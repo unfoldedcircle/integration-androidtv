@@ -228,8 +228,14 @@ lost. The time of each such round trip SHALL be reported.
 
 The client SHALL never reconnect by itself. Every end of a connection or failed attempt SHALL
 carry one of these kinds for its owner: could not connect, not authorised (the TV does not know
-the key), not confirmed (the dialog was not answered), TLS required, lost, protocol error. An
-error of a single command (refused, no answer, output cut, busy) SHALL NOT end the connection.
+the key), not confirmed (the dialog was not answered), TLS required, lost, protocol error. A
+connection its owner closes SHALL end as closed, which is not a failure. An error of a single
+command (refused, no answer, output cut, busy, cancelled) SHALL NOT end the connection.
+
+#### Scenario: The owner closes the connection
+
+- **WHEN** the owner closes an open connection while a command runs
+- **THEN** the command and the connection end as closed, not as lost
 
 #### Scenario: The TV forgot the key
 
