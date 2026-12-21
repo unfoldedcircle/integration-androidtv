@@ -427,8 +427,10 @@ Nothing is migrated; the driver does not change. Verification:
   key;
 - end-to-end tests of the Tokio layer against the simulated ADB device;
 - the log test of D11;
-- device checks with `atv-probe adb` (tasks group 8) on a Philips TV, a SHIELD, a Fire TV, a
-  Chromecast with Google TV and what the community reports.
+- device checks with `atv-probe adb` (tasks group 8) on a Philips TV, a SHIELD, a Chromecast
+  with Google TV and what the community reports. Not on a Fire TV: Fire OS has no Android TV
+  Remote service, so the integration does not work with it, and ADB only adds to that
+  connection (ADR 0011).
 
 ## Open Questions
 

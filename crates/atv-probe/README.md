@@ -701,6 +701,9 @@ collects what the next steps are designed from. It is optional and meant for adv
 debugging has to be turned on on the TV, and the TV has to allow this computer's key once. The
 commands above (`pair`, `connect`, `key`, …) do not need it.
 
+ADB only adds to the Android TV Remote connection; it does not replace it. Amazon Fire TV has no
+Android TV Remote service, so the integration does not work with it, with or without ADB.
+
 **Security.** With debugging on, every device in the network whose key the TV allowed can run
 commands on the TV, and anyone near the TV can allow a new one in the dialog. Turn debugging off
 when you no longer need it. Only classic ADB on port 5555 is supported.
@@ -713,8 +716,6 @@ when you no longer need it. Only classic ADB on port 5555 is supported.
   shows its address there or under Settings → Network.
 - **NVIDIA SHIELD**: turn on Developer options as above (Settings → Device Preferences → About →
   Build), then Developer options → Network debugging.
-- **Fire TV**: Settings → My Fire TV → Developer options → ADB debugging. If there are no
-  Developer options, select the name of the device 7 times under My Fire TV → About.
 - **Philips and Sony TVs**: most sets have no separate network switch: USB debugging alone
   opens port 5555 in the network.
 - **Google TV on Android 14** (Google TV Streamer, Chromecast with Google TV, onn 4K Pro): only
@@ -875,8 +876,8 @@ TV's software. Remove what you do not want to share.
 #### The device checks
 
 What the maintainers and testers check with `adb` before the driver uses it (change
-`adb-protocol`, tasks group 8), on a Philips TV, a Sony TV, a SHIELD TV, a Fire TV and a
-Chromecast with Google TV if possible:
+`adb-protocol`, tasks group 8), on a Philips TV, a Sony TV, a SHIELD TV and a Chromecast with
+Google TV if possible:
 
 1. `info`: does port 5555 answer, with authorisation, with `TLS required`, or not at all; the
    version, largest body and features.
@@ -900,7 +901,7 @@ Chromecast with Google TV if possible:
 
 #### What to report
 
-The make and model of the TV, its Android or Fire OS version and how debugging was turned on,
+The make and model of the TV, its Android version and how debugging was turned on,
 then for each check above the lines the probe printed and what you saw on the TV. For `report`,
 the directory as a zip file, after reading it.
 
