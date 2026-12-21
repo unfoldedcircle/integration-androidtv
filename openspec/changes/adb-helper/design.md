@@ -935,3 +935,46 @@ inputs (8.9), standby with the helper (8.11), its memory (8.13).
 - *An input as a source* needs the identifier (to switch), the kind and port (to order and name
   it) and a label: the helper's label or custom label, else "HDMI <port>" with the name of the
   connected device from the shell query.
+
+## Deviations found while implementing
+
+Recorded 2026-12-22 while building the shell queries and switching (phases 1 and 2); ordered by
+design item. None changes what the spec delta says.
+
+- **`QueryError` and the parsers' `Option` (D2, task 1.7).** A query returns
+  `Result<T, QueryError>`: `Unrecognised` and `Cut` carry the name of the query, `Client` the
+  client's error. A parser returns `Option`; `None` is "unrecognised". The enum is
+  `#[non_exhaustive]`.
+- **"Unrecognised" is also a list that announces entries of which none can be read (D2, D4 to
+  D6).** The design says "no line the parser knows". A heading `have 3 sessions:`, an `inputMap:`
+  or `2 activities found:` followed by lines of another form would then be an empty value, and a
+  caller would show "nothing" for a TV that has something. A button session line or a clock
+  without the list of sessions is unrecognised as well.
+- **Cut is "over the limit" (D2).** The client's `cut` is set by the first byte over the limit; an
+  output of exactly the limit is read.
+- **`truncated` is also set when a text was cut (D2).** The design names dropped entries only; the
+  spec delta says "a result that was shortened". Control characters in a text become spaces, and
+  the `Debug` output of a session or an input shows the length of its texts only (D17).
+- **A `ResumedActivity:` without a record (D3)** (`null`) does not hide a later form that has one.
+- **A description over several lines (D4).** On the SHIELD a video app's description holds line
+  ends and blank lines, so the text goes on in the lines after `metadata:`. The first line is cut
+  at its last two `, `; the lines after it are skipped up to `queueTitle=`, so that no text of an
+  app is read as a field. Title or subtitle can be wrong then, as with a comma.
+- **Two sessions with the same heading (D4).** The onn lists a Bluetooth session twice under one
+  name. The media button line cannot tell them apart; the first is marked. A tag can hold spaces
+  and `/`; the heading is recognised by the tag it holds twice. The tag is kept in the result.
+- **When a position is advanced (D4).** Only while playing, fast-forwarding or rewinding, as
+  Android does it. An update time of 0 is "not told"; a speed that is not a number makes the
+  position unknown; an advanced position is not below 0, and over 24 hours it is unknown.
+- **What decides the kind of an input (D5).** The table does not say what applies when the
+  hardware list lacks the device an input names, or gives a type it does not know: that is "other
+  hardware". An input listed in `mHdmiInputIdMap` without an address in its identifier is an HDMI
+  device without a port. An input listed for two users is one input.
+- **An empty launcher list (D6).** Android 11 and 14 print `No activities found` (AOSP
+  `PackageManagerShellCommand`), not `0 activities found:`. Both are an empty value.
+- **The package is quoted together with its activity (D7)**: `am start -n '<package>/<activity>'`.
+  With `shell_v2`, an answer without an exit code is "not started".
+
+What the reports could not show: none holds the clock line, since the tool that made them did not
+ask for it, so `/proc/uptime` is not checked on a TV (device check 8.3); none holds an empty
+launcher list; and the states asleep, dreaming and dozing are fixtures made from an awake one.

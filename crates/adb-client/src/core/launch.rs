@@ -3,3 +3,381 @@
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
+//!
+//! | What | Command |
+//! |---|---|
+//! | an input | `am start -a android.intent.action.VIEW -d 'content://android.media.tv/passthrough/<id>'` |
+//! | an app by package and activity | `am start -n '<package>/<activity>' -a android.intent.action.MAIN -c <category>` |
+//! | an app by its package | `am start -a android.intent.action.MAIN -c <category> -p '<package>'` |
+//!
+//! The rules for an identifier, a package and an activity leave nothing for the TV's shell to
+//! interpret; they are quoted all the same.
+
+use std::fmt::Write as _;
+
+use super::command::CommandOutput;
+use super::model::IDENTIFIER_MAX;
+use super::shell::quote;
+use crate::Error;
+
+/// How an input is shown. TVs of different vendors may need different ways; the caller chooses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum InputMethod {
+    /// Views the address of the input in Android's TV input framework, the one Android's own
+    /// `TvContract.buildChannelUriForPassthroughInput` builds. Checked on two Hisense TVs with
+    /// Android 14; not yet on another vendor's.
+    #[default]
+    Passthrough,
+}
+
+/// The category an app is started with: which of its activities the package alone stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Category {
+    /// The activity for the launcher of a TV.
+    #[default]
+    LeanbackLauncher,
+    /// The activity for the launcher of a phone, for an app without one for a TV.
+    Launcher,
+}
+
+impl Category {
+    /// Android's name of the category.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LeanbackLauncher => "android.intent.category.LEANBACK_LAUNCHER",
+            Self::Launcher => "android.intent.category.LAUNCHER",
+        }
+    }
+}
+
+/// What the TV did with a request to show an input or to open an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub enum Launched {
+    /// The TV started it. What it shows then is what a query tells.
+    Started,
+    /// The TV said that it could not start it.
+    NotStarted {
+        /// The exit code of the command; `None` on a TV without `shell_v2`.
+        exit_code: Option<u8>,
+    },
+}
+
+/// The command line that shows the input with the identifier `id`.
+///
+/// ```
+/// use adb_client::core::launch::{InputMethod, input_command};
+///
+/// let command = input_command("com.example.tvinput/.HdmiService/HW3", InputMethod::Passthrough)?;
+/// assert_eq!(
+///     command,
+///     "am start -a android.intent.action.VIEW \
+///      -d 'content://android.media.tv/passthrough/com.example.tvinput%2F.HdmiService%2FHW3'"
+/// );
+/// # Ok::<(), adb_client::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// [`Error::InvalidRequest`] for an identifier that is empty, longer than [`IDENTIFIER_MAX`]
+/// bytes, or not printable ASCII.
+pub fn input_command(id: &str, method: InputMethod) -> Result<String, Error> {
+    let printable = id.bytes().all(|b| matches!(b, b' '..=b'~'));
+    if id.is_empty() || id.len() > IDENTIFIER_MAX || !printable {
+        return Err(Error::InvalidRequest(
+            "an identifier of an input other than 1 to 255 printable ASCII characters",
+        ));
+    }
+    Ok(match method {
+        InputMethod::Passthrough => {
+            let address = format!("content://android.media.tv/passthrough/{}", encode(id));
+            format!(
+                "am start -a android.intent.action.VIEW -d {}",
+                quote(&address)
+            )
+        }
+    })
+}
+
+/// The command line that opens an app by its package and, if it is known, its activity, as the
+/// launcher would.
+///
+/// # Errors
+///
+/// [`Error::InvalidRequest`] for a package that is empty, longer than [`IDENTIFIER_MAX`]
+/// characters or holds others than ASCII letters, digits, `.` and `_`, and for an activity
+/// likewise, which may also hold `$`.
+pub fn app_command(
+    package: &str,
+    activity: Option<&str>,
+    category: Category,
+) -> Result<String, Error> {
+    if !is_name(package, false) {
+        return Err(Error::InvalidRequest(
+            "a package other than 1 to 255 letters, digits, '.' and '_'",
+        ));
+    }
+    let category = category.name();
+    let Some(activity) = activity else {
+        let package = quote(package);
+        return Ok(format!(
+            "am start -a android.intent.action.MAIN -c {category} -p {package}"
+        ));
+    };
+    if !is_name(activity, true) {
+        return Err(Error::InvalidRequest(
+            "an activity other than 1 to 255 letters, digits, '.', '_' and '$'",
+        ));
+    }
+    let component = quote(&format!("{package}/{activity}"));
+    Ok(format!(
+        "am start -n {component} -a android.intent.action.MAIN -c {category}"
+    ))
+}
+
+/// Reads the answer of `am start`: started if no line of the output or the error text starts
+/// with `Error:` and the exit code is 0. On a TV without `shell_v2` there is no exit code, and
+/// only the lines decide. A line `Warning: Activity not started, its current task has been
+/// brought to the front` is a success.
+pub fn read_answer(output: &CommandOutput) -> Launched {
+    let error = [&output.stdout, &output.stderr]
+        .into_iter()
+        .flat_map(|text| text.split(|&b| b == b'\n'))
+        .any(|line| line.starts_with(b"Error:"));
+    if error || (output.separated && output.exit_code != Some(0)) {
+        Launched::NotStarted {
+            exit_code: output.exit_code,
+        }
+    } else {
+        Launched::Started
+    }
+}
+
+/// `text` as a part of an address: every byte other than letters, digits, `-`, `.`, `_` and `~`
+/// as `%XX`.
+fn encode(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            // Writing to a string does not fail.
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
+/// Whether `text` is within the rule of a package, or with `dollar` of an activity.
+fn is_name(text: &str, dollar: bool) -> bool {
+    (1..=IDENTIFIER_MAX).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_') || (dollar && b == b'$'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(id: &str) -> Result<String, Error> {
+        input_command(id, InputMethod::Passthrough)
+    }
+
+    fn output(stdout: &str, stderr: &str, exit_code: Option<u8>) -> CommandOutput {
+        CommandOutput {
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+            exit_code,
+            cut: false,
+            separated: exit_code.is_some(),
+        }
+    }
+
+    const STARTING: &str = "Starting: Intent { act=android.intent.action.VIEW dat=content://\
+                            android.media.tv/passthrough/com.example.tvinput%2F.Hdmi%2FHW3 }\n";
+
+    #[test]
+    fn the_command_line_of_an_input_of_each_vendor() {
+        for (id, encoded) in [
+            (
+                "com.sony.dtv.tvinput.external/.ExternalTvInputService/HW4",
+                "com.sony.dtv.tvinput.external%2F.ExternalTvInputService%2FHW4",
+            ),
+            (
+                "com.sony.dtv.tvinput.external/.ExternalTvInputService/HDMI34000B",
+                "com.sony.dtv.tvinput.external%2F.ExternalTvInputService%2FHDMI34000B",
+            ),
+            (
+                "com.mediatek.tvinput/.hdmi.HDMIInputService/HW5",
+                "com.mediatek.tvinput%2F.hdmi.HDMIInputService%2FHW5",
+            ),
+            (
+                "com.vt.source.external/.hdmi.HdmiTvInputService/HW3",
+                "com.vt.source.external%2F.hdmi.HdmiTvInputService%2FHW3",
+            ),
+            (
+                "com.example.7/com.example.7.app.VideoPreviewInputService",
+                "com.example.7%2Fcom.example.7.app.VideoPreviewInputService",
+            ),
+        ] {
+            assert_eq!(
+                input(id),
+                Ok(format!(
+                    "am start -a android.intent.action.VIEW \
+                     -d 'content://android.media.tv/passthrough/{encoded}'"
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn every_other_byte_of_an_identifier_is_encoded() {
+        assert_eq!(encode("aZ09-._~"), "aZ09-._~");
+        assert_eq!(encode("/ '\"$`%&;\\"), "%2F%20%27%22%24%60%25%26%3B%5C");
+    }
+
+    #[test]
+    fn an_identifier_that_is_not_allowed_is_refused() {
+        assert!(input(&"x".repeat(255)).is_ok());
+        let long = "x".repeat(256);
+        for id in [
+            "",
+            &long,
+            "a/b\nHW3",
+            "a/b\r",
+            "a\tb",
+            "a\0b",
+            "a\u{7f}b",
+            "a/b/Größe",
+        ] {
+            assert!(matches!(input(id), Err(Error::InvalidRequest(_))), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn the_command_lines_of_an_app() {
+        let tv = Category::default();
+        assert_eq!(
+            app_command("com.example.tv", Some("com.example.tv.Main$Inner"), tv).as_deref(),
+            Ok("am start -n 'com.example.tv/com.example.tv.Main$Inner' \
+                -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER")
+        );
+        assert_eq!(
+            app_command("com.example.tv", Some(".Main"), Category::Launcher).as_deref(),
+            Ok("am start -n 'com.example.tv/.Main' \
+                -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+        );
+        assert_eq!(
+            app_command("com.example.tv", None, tv).as_deref(),
+            Ok("am start -a android.intent.action.MAIN \
+                -c android.intent.category.LEANBACK_LAUNCHER -p 'com.example.tv'")
+        );
+        assert_eq!(
+            app_command("com.example_2.tv", None, Category::Launcher).as_deref(),
+            Ok("am start -a android.intent.action.MAIN \
+                -c android.intent.category.LAUNCHER -p 'com.example_2.tv'")
+        );
+    }
+
+    #[test]
+    fn a_package_or_an_activity_that_is_not_a_name_is_refused() {
+        let app = |package, activity| app_command(package, activity, Category::default());
+        let longest = "x".repeat(255);
+        assert!(app(&longest, Some(&longest)).is_ok());
+        let long = "x".repeat(256);
+        for name in [
+            "",
+            &long,
+            "com example",
+            "it's",
+            "a\"b",
+            "a;b",
+            "a/b",
+            "a-b",
+            "a\nb",
+            "$(id)",
+            "a`b",
+            "é",
+        ] {
+            let package = app(name, None);
+            assert!(matches!(package, Err(Error::InvalidRequest(_))), "{name:?}");
+            let activity = app("com.example.tv", Some(name));
+            assert!(
+                matches!(activity, Err(Error::InvalidRequest(_))),
+                "{name:?}"
+            );
+        }
+        // Only an activity may hold it.
+        assert!(app("com.example$tv", None).is_err());
+        assert!(app("com.example.tv", Some("Main$1")).is_ok());
+    }
+
+    #[test]
+    fn an_answer_without_an_error_is_started() {
+        assert_eq!(
+            read_answer(&output(STARTING, "", Some(0))),
+            Launched::Started
+        );
+        let warning = "Warning: Activity not started, its current task has been brought to the \
+                       front\n";
+        assert_eq!(
+            read_answer(&output(STARTING, warning, Some(0))),
+            Launched::Started
+        );
+        // `Error:` within a line is a part of a name.
+        assert_eq!(
+            read_answer(&output("Starting: Intent { cmp=a/.Error: }\n", "", Some(0))),
+            Launched::Started
+        );
+    }
+
+    #[test]
+    fn an_answer_with_an_error_is_not_started() {
+        let error = "Error: Activity not started, unable to resolve Intent { }\n";
+        let not_started = |exit_code| Launched::NotStarted { exit_code };
+        // On the error text or on the output, whatever the exit code.
+        assert_eq!(
+            read_answer(&output(STARTING, error, Some(1))),
+            not_started(Some(1))
+        );
+        assert_eq!(
+            read_answer(&output(STARTING, error, Some(0))),
+            not_started(Some(0))
+        );
+        assert_eq!(
+            read_answer(&output(&format!("{STARTING}{error}"), "", Some(0))),
+            not_started(Some(0))
+        );
+        // The exit code alone.
+        assert_eq!(
+            read_answer(&output(STARTING, "", Some(255))),
+            not_started(Some(255))
+        );
+    }
+
+    #[test]
+    fn without_shell_v2_only_the_lines_decide() {
+        let started = format!("{STARTING}Warning: brought to the front\n").replace('\n', "\r\n");
+        assert_eq!(read_answer(&output(&started, "", None)), Launched::Started);
+        let error =
+            format!("{STARTING}Error type 3\nError: Activity class {{a/b}} does not exist.\n")
+                .replace('\n', "\r\n");
+        assert_eq!(
+            read_answer(&output(&error, "", None)),
+            Launched::NotStarted { exit_code: None }
+        );
+    }
+
+    #[test]
+    fn with_shell_v2_an_answer_without_its_exit_code_is_not_started() {
+        let mut ended = output(STARTING, "", Some(0));
+        ended.exit_code = None;
+        assert_eq!(
+            read_answer(&ended),
+            Launched::NotStarted { exit_code: None }
+        );
+    }
+}

@@ -61,14 +61,14 @@ device, and every package that is not part of the TV's own software or of Androi
 
 ## 2. Showing an input, opening an app (`src/core/launch.rs`, `src/launch.rs`)
 
-- [ ] 2.1 The command line of an input (design D7): the encoding of the identifier, the rule for
+- [x] 2.1 The command line of an input (design D7): the encoding of the identifier, the rule for
   an identifier, `InputMethod` open for more values; unit tests with the exact command text for
   an identifier of each vendor's form, for every refused identifier (empty, 256 bytes, a line
   end, a byte outside ASCII), and that every byte value that is allowed gives a command the build
   host's shell reads as one address (Unix only, as `tests/file_command.rs`)
-- [ ] 2.2 The command lines of an app, with and without the activity, with either category; the
+- [x] 2.2 The command lines of an app, with and without the activity, with either category; the
   rules for a package and an activity; unit tests with the exact text and every refusal
-- [ ] 2.3 Reading the answer: started, not started with the exit code, a warning line, a TV
+- [x] 2.3 Reading the answer: started, not started with the exit code, a warning line, a TV
   without `shell_v2`; `launch::show_input` and `launch::open_app` on `Requests` with 10 s;
   `crates/adb-client/tests/simulated_launch.rs`: both against the simulated device with the
   answers `am start` gives, and a refusal that sends nothing
