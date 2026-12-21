@@ -110,7 +110,7 @@ pub(crate) async fn pair<N: PairingNetwork>(
         tv.set_name(found.name());
         tv
     });
-    let tv = paired(setup, tv, found.address(), found.identity(), read);
+    let tv = paired(tv, found.address(), found.identity(), read);
     setup
         .shield(found.client_name())
         .after_pairing(ui, tv)
@@ -169,7 +169,7 @@ pub(crate) async fn pair_again<N: PairingNetwork>(
     }
     info!(tv = tv.name(), id = tv.id(), "the TV is paired again");
     let read = read(setup, ui, &address, &identity, tv.name()).await?;
-    Ok(paired(setup, tv, &address, &identity, read))
+    Ok(paired(tv, &address, &identity, read))
 }
 
 /// Where the TV to pair again answers: at its stored address if the certificate there is the
@@ -312,8 +312,9 @@ fn finish_error(texts: &Catalog, name: &str, error: &Error) -> SetupError {
     }
 }
 
-/// Reads manufacturer, model, voice and push-to-talk support with the new identity (D6). `None`
-/// when the TV cannot be read: it is stored without them (D-DP-7).
+/// Reads manufacturer, model, the versions, voice and push-to-talk support with the new identity
+/// (D6). `None` when the TV cannot be read: it is stored without them (D-DP-7), and a TV paired
+/// again keeps what is stored.
 ///
 /// # Errors
 ///
@@ -353,15 +354,10 @@ async fn read<N: PairingNetwork>(
 }
 
 /// The TV with its new pairing: the address where it was paired, the new identity, the mark
-/// removed, and what the reading learned, push-to-talk support included; voice off when the TV
-/// does not support it.
-fn paired<N>(
-    setup: &TvSetup<N>,
-    mut tv: Tv,
-    address: &str,
-    identity: &GeneratedIdentity,
-    read: Option<DeviceRead>,
-) -> Tv {
+/// removed, and what the reading learned: manufacturer, model and the versions where the TV
+/// reported them, and voice and push-to-talk support in both directions (design D1 of the change
+/// voice-by-support). A reading that failed changes none of them.
+fn paired(mut tv: Tv, address: &str, identity: &GeneratedIdentity, read: Option<DeviceRead>) -> Tv {
     tv.set_address(address);
     tv.set_identity(Some(StoredIdentity::new(
         identity.certificate_pem.clone(),
@@ -375,11 +371,130 @@ fn paired<N>(
         if !read.model.is_empty() {
             tv.set_model(read.model);
         }
-        if !read.voice {
-            tv.options_mut().voice = false;
+        if !read.remote_service_version.is_empty() {
+            tv.set_remote_service_version(read.remote_service_version);
         }
+        if !read.os_version.is_empty() {
+            tv.set_os_version(read.os_version);
+        }
+        if tv.supports_voice() != read.voice {
+            info!(
+                tv = tv.name(),
+                id = tv.id(),
+                supports = read.voice,
+                "the voice support of the TV changed with the pairing"
+            );
+        }
+        tv.set_supports_voice(read.voice);
         tv.set_supports_push_to_talk(read.push_to_talk);
-        setup.voice_supported_is(tv.id(), read.voice);
     }
     tv
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::OnceLock;
+
+    use androidtv_remote::Identity;
+
+    use super::*;
+
+    fn identity() -> &'static GeneratedIdentity {
+        static IDENTITY: OnceLock<GeneratedIdentity> = OnceLock::new();
+        IDENTITY.get_or_init(|| Identity::generate("test").expect("an identity"))
+    }
+
+    fn reading(voice: bool, versions: (&str, &str)) -> DeviceRead {
+        DeviceRead {
+            manufacturer: "Google".to_owned(),
+            model: "Chromecast HD".to_owned(),
+            voice,
+            push_to_talk: voice,
+            remote_service_version: versions.0.to_owned(),
+            os_version: versions.1.to_owned(),
+        }
+    }
+
+    /// A TV paired before, stored as supporting voice and push-to-talk, with versions.
+    fn stored() -> Tv {
+        let mut tv = Tv::new("AABBCCDDEEFF");
+        tv.set_name("Living room");
+        tv.set_supports_voice(true);
+        tv.set_supports_push_to_talk(true);
+        tv.set_remote_service_version("7.1.1035172387");
+        tv.set_os_version("12");
+        tv.set_needs_pairing(true);
+        tv
+    }
+
+    #[test]
+    fn a_new_tv_takes_what_the_reading_says() {
+        let read = reading(true, ("7.1.1035172387", "12"));
+        let tv = paired(Tv::new("AABBCCDDEEFF"), "192.0.2.5", identity(), Some(read));
+        assert!(tv.supports_voice());
+        assert!(tv.supports_push_to_talk());
+        assert_eq!(tv.remote_service_version(), "7.1.1035172387");
+        assert_eq!(tv.os_version(), "12");
+        assert_eq!((tv.manufacturer(), tv.model()), ("Google", "Chromecast HD"));
+        assert_eq!(tv.address(), "192.0.2.5");
+        assert!(tv.identity().is_some());
+
+        let tv = paired(
+            Tv::new("AABBCCDDEEFF"),
+            "192.0.2.5",
+            identity(),
+            Some(reading(false, ("", ""))),
+        );
+        assert!(!tv.supports_voice());
+        assert!(!tv.supports_push_to_talk());
+        assert_eq!((tv.remote_service_version(), tv.os_version()), ("", ""));
+    }
+
+    #[test]
+    fn a_new_tv_without_a_reading_does_not_support_voice() {
+        let tv = paired(Tv::new("AABBCCDDEEFF"), "192.0.2.5", identity(), None);
+        assert!(!tv.supports_voice());
+        assert!(!tv.supports_push_to_talk());
+        assert_eq!((tv.manufacturer(), tv.model()), ("", ""));
+        assert_eq!((tv.remote_service_version(), tv.os_version()), ("", ""));
+    }
+
+    /// Paired again: the reading stores voice support in both directions (design D1 of the
+    /// change voice-by-support).
+    #[test]
+    fn a_tv_paired_again_takes_the_reading_in_both_directions() {
+        let tv = paired(
+            stored(),
+            "192.0.2.5",
+            identity(),
+            Some(reading(true, ("7.2.1100000000", "14"))),
+        );
+        assert!(tv.supports_voice());
+        assert_eq!(tv.remote_service_version(), "7.2.1100000000");
+        assert_eq!(tv.os_version(), "14");
+        assert!(!tv.needs_pairing());
+
+        let tv = paired(
+            stored(),
+            "192.0.2.5",
+            identity(),
+            Some(reading(false, ("", ""))),
+        );
+        assert!(!tv.supports_voice(), "removed by the reading");
+        assert!(!tv.supports_push_to_talk());
+        // A version the TV did not report stays.
+        assert_eq!(tv.remote_service_version(), "7.1.1035172387");
+        assert_eq!(tv.os_version(), "12");
+        assert_eq!(tv.name(), "Living room");
+    }
+
+    #[test]
+    fn a_failed_reading_keeps_what_is_stored() {
+        let tv = paired(stored(), "192.0.2.5", identity(), None);
+        assert!(tv.supports_voice());
+        assert!(tv.supports_push_to_talk());
+        assert_eq!(tv.remote_service_version(), "7.1.1035172387");
+        assert_eq!(tv.os_version(), "12");
+        assert!(!tv.needs_pairing());
+    }
 }
