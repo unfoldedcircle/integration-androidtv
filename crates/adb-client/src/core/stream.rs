@@ -45,7 +45,9 @@ pub const STREAM_QUEUE_MAX: usize = 1024 * 1024;
 
 /// The client's number of a stream: unique on its connection, counted from 1.
 ///
-/// Only the core creates one, when a stream is opened.
+/// Only the core creates one, when a stream is opened. **It is valid only for the machine that
+/// issued it**: every connection counts from 1 again, so an id kept from an earlier connection
+/// names another stream of the next one, or none. The layer drops its ids with the connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StreamId(u32);
 
@@ -361,6 +363,14 @@ impl Streams {
         }
     }
 
+    /// The streams with a write named `tag` that the TV did not acknowledge in full.
+    pub fn writing(&self, tag: WriteTag) -> impl Iterator<Item = StreamId> + '_ {
+        self.streams
+            .iter()
+            .filter(move |s| s.writes.iter().any(|write| write.tag == tag))
+            .map(|s| s.id)
+    }
+
     /// Closes `stream` and returns the writes the TV did not acknowledge in full, or `None` if
     /// there is no such stream (any more).
     ///
@@ -626,6 +636,34 @@ mod tests {
             out.iter().map(|m| m.command).collect::<Vec<_>>(),
             [Command::Open, Command::Clse]
         );
+    }
+
+    #[test]
+    fn a_write_that_is_not_acknowledged_is_found_by_its_tag() {
+        let now = Instant::now();
+        let mut streams = Streams::new(4096);
+        let (mut out, mut events) = (Vec::new(), Vec::new());
+        let first = streams.open("shell:a", now, &mut out).expect("opens");
+        let second = streams.open("shell:b", now, &mut out).expect("opens");
+        for id in [first, second] {
+            streams
+                .on_message(okay(7 + id.number(), id), &mut out, &mut events)
+                .expect("handled");
+        }
+        let data = Bytes::from_static(b"data");
+        for (stream, tag) in [(first, 11), (second, 12), (second, 13)] {
+            streams
+                .write(stream, tag, data.clone(), &mut out, &mut events)
+                .expect("queued");
+        }
+        assert_eq!(streams.writing(11).collect::<Vec<_>>(), [first]);
+        assert_eq!(streams.writing(13).collect::<Vec<_>>(), [second]);
+        assert_eq!(streams.writing(14).count(), 0);
+        // Acknowledged in full: not found any more.
+        streams
+            .on_message(okay(7 + first.number(), first), &mut out, &mut events)
+            .expect("handled");
+        assert_eq!(streams.writing(11).count(), 0);
     }
 
     #[test]

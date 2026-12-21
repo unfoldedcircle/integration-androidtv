@@ -33,6 +33,11 @@ pub enum Error {
     #[error("the TV closed the connection")]
     ConnectionClosed,
 
+    /// The attempt to connect ended before the connection was open, for a reason that is not
+    /// the TV's: the error inside says why, for example a signature that could not be made.
+    #[error("the connection attempt failed: {0}")]
+    AttemptFailed(Box<Error>),
+
     /// The TV rejected the signature, so it does not know the client's key, and the caller did
     /// not ask to offer the key on this connection. Nothing appeared on the TV. The key has to
     /// be offered and allowed on the TV (again).
@@ -84,6 +89,20 @@ pub enum Error {
     #[error("the name of the key: {0}")]
     Name(NameError),
 
+    /// The caller closed the connection ([`Input::Shutdown`]). Every stream and every request
+    /// that waited ends with it. Not a failure: the owner asked for it.
+    ///
+    /// [`Input::Shutdown`]: crate::core::connection::Input::Shutdown
+    #[error("the connection was closed by the caller")]
+    Closed,
+
+    /// The caller cancelled the request ([`Request::Cancel`]). Its stream is closed; what the TV
+    /// did of the request until then is not known. The connection stays open.
+    ///
+    /// [`Request::Cancel`]: crate::core::connection::Request::Cancel
+    #[error("the request was cancelled by the caller")]
+    Cancelled,
+
     /// A request before the connection is open. Nothing was sent.
     #[error("the connection is not open yet")]
     NotReady,
@@ -112,10 +131,10 @@ pub enum Error {
     #[error("no answer from the TV within {0:?} to {1}")]
     NoAnswer(Duration, &'static str),
 
-    /// The TV lacks what the request needs, for example `shell_v2` for writing a file or for
-    /// closing a command's standard input (design D7, D8). Nothing was sent; the connection
-    /// stays open.
-    #[error("not supported by the TV: {0}")]
+    /// The TV or the stream lacks what the request needs, for example `shell_v2` for writing a
+    /// file or for closing a command's standard input (design D7, D8). Nothing was sent; the
+    /// connection stays open.
+    #[error("not supported: {0}")]
     NotSupported(&'static str),
 
     /// The TV did not confirm a file: the command that writes it ended with another exit code
@@ -302,7 +321,8 @@ impl fmt::Display for ProtocolError {
 #[non_exhaustive]
 pub enum ErrorKind {
     /// TCP was refused or did not answer, the TV did not answer the connection message or the
-    /// signature in time, or it closed the connection before it was open: retry with backoff;
+    /// signature in time, it closed the connection before it was open, or the attempt ended for
+    /// a reason of the client (a signature that could not be made): retry with backoff;
     /// debugging may be off.
     ConnectionFailed,
     /// The TV does not know the key and it was not offered: stop and ask the user.
@@ -316,9 +336,13 @@ pub enum ErrorKind {
     Lost,
     /// The TV broke the protocol: reconnect with backoff, and log it.
     Protocol,
+    /// The caller closed the connection: nothing to do, the owner asked for it. Not one of the
+    /// ends the client makes by itself.
+    Closed,
     /// The request was refused without being sent (busy, not allowed, not supported by the TV,
-    /// the connection not open yet), or the client's key cannot be created or used, or the name for its public form is
-    /// not allowed. The connection stays open.
+    /// the connection not open yet), the caller cancelled it, or the client's key cannot be
+    /// created or used, or the name for its public form is not allowed. The connection stays
+    /// open. No connection ends with this kind.
     RefusedLocally,
     /// The TV refused to open a stream, the stream of the request is closed, or the TV did not
     /// confirm a file. The connection stays open.
@@ -328,18 +352,41 @@ pub enum ErrorKind {
     NoAnswer,
 }
 
+impl ErrorKind {
+    /// Whether a connection or an attempt can end with this kind: the six of design D10, and
+    /// closed by the caller. The other kinds are those of a single request; the connection
+    /// stays open.
+    #[must_use]
+    pub const fn ends_connection(self) -> bool {
+        match self {
+            Self::ConnectionFailed
+            | Self::NotAuthorised
+            | Self::NotConfirmed
+            | Self::TlsRequired
+            | Self::Lost
+            | Self::Protocol
+            | Self::Closed => true,
+            Self::RefusedLocally | Self::Refused | Self::NoAnswer => false,
+        }
+    }
+}
+
 impl Error {
     /// What the owner of the connection does with this error.
     #[must_use]
     pub fn kind(&self) -> ErrorKind {
         match self {
-            Self::Io(_) | Self::Timeout(..) | Self::ConnectionClosed => ErrorKind::ConnectionFailed,
+            Self::Io(_) | Self::Timeout(..) | Self::ConnectionClosed | Self::AttemptFailed(_) => {
+                ErrorKind::ConnectionFailed
+            }
             Self::NotAuthorised => ErrorKind::NotAuthorised,
             Self::NotConfirmed(_) => ErrorKind::NotConfirmed,
             Self::TlsRequired => ErrorKind::TlsRequired,
             Self::Lost(_) | Self::Idle(_) | Self::WriteStalled(_) => ErrorKind::Lost,
             Self::Protocol(_) => ErrorKind::Protocol,
-            Self::BodyTooLong { .. }
+            Self::Closed => ErrorKind::Closed,
+            Self::Cancelled
+            | Self::BodyTooLong { .. }
             | Self::Key(_)
             | Self::Name(_)
             | Self::NotReady
@@ -394,6 +441,12 @@ mod tests {
                 ErrorKind::ConnectionFailed,
             ),
             (Error::ConnectionClosed, ErrorKind::ConnectionFailed),
+            (
+                Error::AttemptFailed(Box::new(Error::Key(KeyError::Signing))),
+                ErrorKind::ConnectionFailed,
+            ),
+            (Error::Closed, ErrorKind::Closed),
+            (Error::Cancelled, ErrorKind::RefusedLocally),
             (Error::NotAuthorised, ErrorKind::NotAuthorised),
             (
                 Error::NotConfirmed(Duration::from_secs(60)),
@@ -506,6 +559,7 @@ mod tests {
     fn every_kind_of_the_design_has_an_error() {
         // The rows of design D10, and what ends a connection or only a request.
         let ends_the_connection = [
+            (Error::Closed, ErrorKind::Closed),
             (Error::ConnectionClosed, ErrorKind::ConnectionFailed),
             (Error::NotAuthorised, ErrorKind::NotAuthorised),
             (Error::NotConfirmed(LIMIT), ErrorKind::NotConfirmed),
@@ -521,6 +575,12 @@ mod tests {
             (Error::StreamRefused, ErrorKind::Refused),
             (Error::NoAnswer(LIMIT, "x"), ErrorKind::NoAnswer),
         ];
+        for (error, kind) in &ends_the_connection {
+            assert!(kind.ends_connection(), "{error}");
+        }
+        for (error, kind) in &the_connection_stays {
+            assert!(!kind.ends_connection(), "{error}");
+        }
         let kinds: HashSet<ErrorKind> = ends_the_connection
             .iter()
             .chain(&the_connection_stays)
@@ -529,7 +589,18 @@ mod tests {
                 *kind
             })
             .collect();
-        assert_eq!(kinds.len(), 9);
+        // The six ends of the spec, closed by the caller, and the three of a single request.
+        assert_eq!(kinds.len(), 10);
+    }
+
+    #[test]
+    fn a_failed_attempt_tells_why() {
+        let error = Error::AttemptFailed(Box::new(Error::Key(KeyError::Signing)));
+        assert_eq!(
+            error.to_string(),
+            "the connection attempt failed: the client's key: a token cannot be signed"
+        );
+        assert_eq!(error.kind(), ErrorKind::ConnectionFailed);
     }
 
     #[test]

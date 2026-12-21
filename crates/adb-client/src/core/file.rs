@@ -14,6 +14,7 @@
 //! is the confirmation. The size check keeps a part of the content from being moved into place
 //! when the connection breaks, and `mv` replaces an earlier file only with a complete one.
 
+use std::fmt;
 use std::time::{Duration, Instant};
 
 use super::command::Reader;
@@ -76,7 +77,6 @@ pub(super) fn check(path: &str, mode: u32, size: usize) -> Result<(), Error> {
 }
 
 /// A file being written.
-#[derive(Debug)]
 pub(super) struct FileWrite {
     /// The content as standard input packets with the close of standard input; taken when the
     /// stream is open.
@@ -87,6 +87,17 @@ pub(super) struct FileWrite {
     pub(super) deadline: Instant,
     pub(super) started: Instant,
     pub(super) size: usize,
+}
+
+/// Never prints the content, only its length (design D11).
+impl fmt::Debug for FileWrite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileWrite")
+            .field("size", &self.size)
+            .field("input_len", &self.input.as_ref().map(bytes::Bytes::len))
+            .field("output", &self.output)
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]
@@ -149,5 +160,23 @@ mod tests {
         );
         assert!(check("/tmp/a b", 0o644, 1).is_err());
         assert_eq!(FILE_MAX, 1024 * 1024);
+    }
+
+    #[test]
+    fn the_debug_output_shows_no_content() {
+        let now = Instant::now();
+        let file = FileWrite {
+            input: Some(bytes::Bytes::from_static(b"private-content-here")),
+            reader: Reader::new(true),
+            output: 0,
+            deadline: now + FILE_TIME,
+            started: now,
+            size: 15,
+        };
+        let text = format!("{file:?}");
+        assert!(!text.contains("private"), "{text}");
+        // 112 is the first byte of the content, as a debug print of bytes would show it.
+        assert!(!text.contains("112"), "{text}");
+        assert!(text.contains("input_len: Some(20)"), "{text}");
     }
 }

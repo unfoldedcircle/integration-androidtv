@@ -65,6 +65,15 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 4. Tokio layer
 
+From the review of the core (design, Deviations), for both tasks:
+- the end of file of the socket is `Input::ConnectionEnded`; a read of no bytes is not handed in;
+- one `Input::DataTaken` per received body, when the caller took every event of that stream from
+  the call; a `StreamId` is dropped with its connection;
+- `closed()` and `Drop` end the connection with `Input::Shutdown`, a request whose caller is gone
+  with `Request::Cancel`;
+- a write on a stream the TV does not acknowledge within "a write the TV does not take" ends
+  with `Request::Cancel` or with the connection; the core has no limit for it.
+
 - [ ] 4.1 `connect` with the limits of the Bounds table, `TCP_NODELAY`, the request queue of 16,
   the stalled-write limit, `closed()` and `Drop` (design D1, Bounds); unit tests with Tokio's
   paused time against a scripted peer

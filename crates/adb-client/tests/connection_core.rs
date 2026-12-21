@@ -7,14 +7,16 @@
 use std::time::{Duration, Instant};
 
 use adb_client::core::connection::{
-    ANSWER_TIMEOUT, AdbMachine, Event, Input, Options, Output, Reply, Request,
+    ANSWER_TIMEOUT, AdbMachine, Event, Input, KEY_OFFER_REPEATS, MAX_OFFER_WAIT, Options, Output,
+    Reply, Request,
 };
+use adb_client::core::liveness::{IDLE_LIMIT, ROUND_TRIP_AFTER};
 use adb_client::core::message::{
     AUTH_PUBLIC_KEY, AUTH_SIGNATURE, AUTH_TOKEN, MAX_BODY, VERSION, VERSION_WITH_CHECKSUM, checksum,
 };
 use adb_client::core::stream::{MAX_STREAMS, OPEN_TIMEOUT, STREAM_QUEUE_MAX};
 use adb_client::{
-    Authorisation, Command, Error, ErrorKind, KeyError, Message, ProtocolError, StreamId,
+    Authorisation, Command, Error, ErrorKind, KeyError, KeyOffer, Message, ProtocolError, StreamId,
 };
 use bytes::Bytes;
 
@@ -152,18 +154,70 @@ fn a_dialog_that_is_not_answered_ends_as_not_confirmed() {
     assert_eq!(closed(&out).kind(), ErrorKind::NotConfirmed);
 }
 
+/// The daemon of Android 5 to 10 sends a new token when the part of the TV that shows the dialog
+/// connects to it after the key was offered (`adbd_auth.cpp`: `needs_retry`,
+/// `send_auth_request`); it shows the dialog for the answer to that token.
 #[test]
-fn a_further_token_after_the_public_key_is_not_answered() {
+fn a_further_token_while_the_dialog_is_awaited_is_answered_with_the_public_key_again() {
+    let mut core = Core::signature_sent(offer());
+    let first = core.token(OTHER_TOKEN);
+    let offered = sent(&first);
+    assert_eq!(offered[0].arg0, AUTH_PUBLIC_KEY);
+    let deadline = core.machine.deadline();
+    core.after(Duration::from_secs(5));
+    // The public key again, as it was; never a second signature, and the wait goes on unchanged.
+    let out = core.token(TOKEN);
+    assert_eq!(sent(&out), offered);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(core.machine.deadline(), deadline);
+    // The user allows the key in the dialog that shows now.
+    core.after(Duration::from_secs(10));
+    let out = core.tv(Command::Cnxn, VERSION, 1024 * 1024, DEVICE);
+    assert_eq!(ready(&out).authorisation, Authorisation::KeyConfirmed);
+}
+
+#[test]
+fn the_public_key_is_sent_again_3_times_at_most() {
     let mut core = Core::signature_sent(offer());
     core.token(OTHER_TOKEN);
     let deadline = core.machine.deadline();
-    core.after(Duration::from_secs(5));
-    // Neither a second public key nor a second signature, and the wait goes on unchanged.
+    assert_eq!(KEY_OFFER_REPEATS, 3);
+    for _ in 0..KEY_OFFER_REPEATS {
+        core.after(Duration::from_secs(1));
+        let out = core.token(TOKEN);
+        assert_eq!(sent(&out)[0].arg0, AUTH_PUBLIC_KEY, "{out:?}");
+    }
+    // A TV that keeps asking is not answered any more; the attempt ends with the offer's wait.
     assert!(core.token(TOKEN).is_empty());
     assert!(core.token(OTHER_TOKEN).is_empty());
+    assert!(!core.machine.has_ended());
     assert_eq!(core.machine.deadline(), deadline);
-    let out = core.after(WAIT - Duration::from_secs(5));
-    assert_eq!(closed(&out), &Error::NotConfirmed(WAIT));
+    let out = core.after(WAIT - Duration::from_secs(3));
+    assert_eq!(out, [Output::Close(Error::NotConfirmed(WAIT))]);
+}
+
+#[test]
+fn the_wait_for_the_dialog_is_at_most_an_hour() {
+    assert_eq!(MAX_OFFER_WAIT, Duration::from_secs(3600));
+    for wait in [MAX_OFFER_WAIT + Duration::from_nanos(1), Duration::MAX] {
+        let refused = KeyOffer::new(&key(), NAME, wait);
+        assert_eq!(
+            refused,
+            Err(Error::InvalidRequest("a wait for the dialog over 1 h"))
+        );
+        assert_eq!(
+            refused.expect_err("refused").kind(),
+            ErrorKind::RefusedLocally
+        );
+    }
+    // The longest wait is taken, and its deadline can be calculated.
+    let offer = KeyOffer::new(&key(), NAME, MAX_OFFER_WAIT).expect("the longest wait");
+    let mut core = Core::signature_sent(Options { offer: Some(offer) });
+    core.token(OTHER_TOKEN);
+    assert_eq!(core.machine.deadline(), Some(core.now + MAX_OFFER_WAIT));
+    assert!(core.after(MAX_OFFER_WAIT - MS).is_empty());
+    let out = core.after(MS);
+    assert_eq!(out, [Output::Close(Error::NotConfirmed(MAX_OFFER_WAIT))]);
 }
 
 #[test]
@@ -202,7 +256,112 @@ fn a_signature_that_cannot_be_made_ends_the_attempt() {
     core.token(TOKEN);
     let failed = Input::Signature(Err(Error::Key(KeyError::Signing)));
     let out = core.machine.handle(failed, core.now);
-    assert_eq!(out, [Output::Close(Error::Key(KeyError::Signing))]);
+    // The key's error has the kind of a request; the end carries it as a failed connection.
+    let reason = Error::AttemptFailed(Box::new(Error::Key(KeyError::Signing)));
+    assert_eq!(out, [Output::Close(reason)]);
+    assert_eq!(closed(&out).kind(), ErrorKind::ConnectionFailed);
+}
+
+#[test]
+fn a_signature_the_tv_cannot_take_ends_the_attempt_and_is_not_sent() {
+    let (mut core, _) = Core::new(Options::default());
+    core.token(TOKEN);
+    // More than the 4096 bytes every TV takes before it announced its largest body.
+    let long = Input::Signature(Ok(vec![1; 4097]));
+    let out = core.machine.handle(long, core.now);
+    let cause = Error::BodyTooLong {
+        len: 4097,
+        limit: 4096,
+    };
+    assert_eq!(cause.kind(), ErrorKind::RefusedLocally);
+    assert_eq!(out, [Output::Close(Error::AttemptFailed(Box::new(cause)))]);
+    assert_eq!(closed(&out).kind(), ErrorKind::ConnectionFailed);
+}
+
+/// The kinds a connection or an attempt ends with are those of design D10, whatever ends it.
+#[test]
+fn every_end_has_a_kind_of_an_end() {
+    let ends: Vec<(Vec<Output>, ErrorKind)> = vec![
+        (
+            Core::new(Options::default()).0.after(ANSWER_TIMEOUT),
+            ErrorKind::ConnectionFailed,
+        ),
+        (
+            Core::signature_sent(Options::default()).token(OTHER_TOKEN),
+            ErrorKind::NotAuthorised,
+        ),
+        (
+            {
+                let mut core = Core::signature_sent(offer());
+                core.token(OTHER_TOKEN);
+                core.after(WAIT)
+            },
+            ErrorKind::NotConfirmed,
+        ),
+        (
+            Core::new(Options::default())
+                .0
+                .tv(Command::Stls, VERSION, 0, b""),
+            ErrorKind::TlsRequired,
+        ),
+        (Core::open().after(IDLE_LIMIT), ErrorKind::Lost),
+        (
+            Core::open().tv(Command::Cnxn, VERSION, 4096, DEVICE),
+            ErrorKind::Protocol,
+        ),
+        (
+            {
+                let mut core = Core::open();
+                core.machine.handle(Input::Shutdown, core.now)
+            },
+            ErrorKind::Closed,
+        ),
+        // Errors of the layer that have the kind of a request, or of an open connection.
+        (
+            {
+                let (mut core, _) = Core::new(Options::default());
+                core.token(TOKEN);
+                let failed = Input::Signature(Err(Error::Busy("no thread to sign on")));
+                core.machine.handle(failed, core.now)
+            },
+            ErrorKind::ConnectionFailed,
+        ),
+        (
+            {
+                let (mut core, _) = Core::new(Options::default());
+                let stalled = Error::WriteStalled(Duration::from_secs(10));
+                assert_eq!(stalled.kind(), ErrorKind::Lost);
+                core.machine
+                    .handle(Input::ConnectionEnded(stalled), core.now)
+            },
+            ErrorKind::ConnectionFailed,
+        ),
+        (
+            {
+                let mut core = Core::open();
+                let ended = Input::ConnectionEnded(Error::InvalidRequest("x"));
+                core.machine.handle(ended, core.now)
+            },
+            ErrorKind::Lost,
+        ),
+    ];
+    for (out, kind) in ends {
+        let reason = closed(&out);
+        assert_eq!(reason.kind(), kind, "{reason:?}");
+        assert!(reason.kind().ends_connection(), "{reason:?}");
+    }
+}
+
+#[test]
+fn an_error_of_the_layer_before_the_connection_is_open_is_carried_by_a_failed_attempt() {
+    let (mut core, _) = Core::new(Options::default());
+    let stalled = Error::WriteStalled(Duration::from_secs(10));
+    let ended = Input::ConnectionEnded(stalled.clone());
+    let out = core.machine.handle(ended, core.now);
+    assert_eq!(
+        out,
+        [Output::Close(Error::AttemptFailed(Box::new(stalled)))]
+    );
 }
 
 #[test]
@@ -428,6 +587,158 @@ fn the_end_of_an_open_connection_is_a_lost_connection() {
         &Error::Lost(Box::new(Error::Io(std::io::ErrorKind::ConnectionReset)))
     );
     assert_eq!(reason.kind(), ErrorKind::Lost);
+}
+
+// --- Closed by the caller ---
+
+#[test]
+fn the_caller_closes_an_open_connection() {
+    let mut core = Core::open();
+    let idle = core.stream();
+    let writing = core.stream();
+    let (write, _) = core.write(writing, vec![0u8; MAX_BODY + 1]);
+    let (opening, _) = core.request_open("shell:slow");
+    let out = core.machine.handle(Input::Shutdown, core.now);
+    // Nothing is sent. Every stream and request ends as closed by the caller, not as lost.
+    assert_eq!(
+        out,
+        [
+            Output::Event(Event::Closed {
+                stream: idle,
+                error: Some(Error::Closed)
+            }),
+            Output::Result(write, Err(Error::Closed)),
+            Output::Event(Event::Closed {
+                stream: writing,
+                error: Some(Error::Closed)
+            }),
+            Output::Result(opening, Err(Error::Closed)),
+            Output::Close(Error::Closed),
+        ]
+    );
+    let reason = closed(&out);
+    assert_eq!(reason.kind(), ErrorKind::Closed);
+    assert_ne!(reason.kind(), ErrorKind::Lost);
+    assert!(core.machine.has_ended());
+    assert_eq!(core.machine.deadline(), None);
+    // Once: a second one, the end of the socket that follows and time do nothing more.
+    assert!(core.machine.handle(Input::Shutdown, core.now).is_empty());
+    let ended = Input::ConnectionEnded(Error::ConnectionClosed);
+    assert!(core.machine.handle(ended, core.now).is_empty());
+    assert!(core.after(IDLE_LIMIT).is_empty());
+    let (id, out) = core.request_open("shell:ls");
+    assert_eq!(out, [Output::Result(id, Err(Error::Closed))]);
+}
+
+#[test]
+fn the_caller_gives_up_an_attempt() {
+    // Before anything was sent: nothing is sent.
+    let now = Instant::now();
+    let mut machine = AdbMachine::new(Options::default(), now);
+    let out = machine.handle(Input::Shutdown, now);
+    assert_eq!(out, [Output::Close(Error::Closed)]);
+    // While connecting, signing and waiting for the dialog.
+    let attempts: [fn() -> Core; 3] = [
+        || Core::new(Options::default()).0,
+        || {
+            let (mut core, _) = Core::new(Options::default());
+            core.token(TOKEN);
+            core
+        },
+        || {
+            let mut core = Core::signature_sent(offer());
+            core.token(OTHER_TOKEN);
+            core
+        },
+    ];
+    for attempt in attempts {
+        let mut core = attempt();
+        // Even with a limit that has passed: the caller's close is the reason.
+        core.now += Duration::from_secs(4000);
+        let out = core.machine.handle(Input::Shutdown, core.now);
+        assert_eq!(out, [Output::Close(Error::Closed)]);
+    }
+}
+
+// --- The order of the outputs of an end ---
+
+#[test]
+fn the_close_is_the_last_output_also_for_a_request_that_comes_too_late() {
+    let mut core = Core::open();
+    let stream = core.stream();
+    core.now += IDLE_LIMIT;
+    let (id, out) = core.request_open("shell:ls");
+    let reason = Error::Idle(IDLE_LIMIT);
+    assert_eq!(
+        out,
+        [
+            Output::Event(Event::Closed {
+                stream,
+                error: Some(reason.clone())
+            }),
+            Output::Result(id, Err(reason.clone())),
+            Output::Close(reason),
+        ]
+    );
+}
+
+// --- Bytes handled late (design D9) ---
+
+#[test]
+fn bytes_the_layer_hands_in_late_are_a_sign_of_life() {
+    let mut core = Core::open();
+    let stream = core.stream();
+    // The layer was busy for longer than the silence limit; the TV's bytes waited in the
+    // socket. They are taken, and the connection goes on from them.
+    core.now += IDLE_LIMIT + Duration::from_secs(5);
+    let out = core.data(stream, b"still here");
+    assert_eq!(
+        out,
+        [Output::Event(Event::Data {
+            stream,
+            data: Bytes::from_static(b"still here")
+        })]
+    );
+    assert!(core.machine.is_open());
+    assert_eq!(core.machine.last_received(), core.now);
+    assert_eq!(core.machine.deadline(), Some(core.now + ROUND_TRIP_AFTER));
+    // A part of a message counts as well.
+    core.now += IDLE_LIMIT;
+    assert!(core.receive(&[0x4f]).is_empty());
+    assert!(core.machine.is_open());
+    // Without bytes, the silence ends the connection as before: a tick, a request, an empty
+    // read.
+    for late in [Input::Tick, Input::DataTaken(stream), Input::Received(&[])] {
+        let mut core = Core::open();
+        core.now += IDLE_LIMIT;
+        let out = core.machine.handle(late, core.now);
+        assert_eq!(closed(&out), &Error::Idle(IDLE_LIMIT));
+    }
+}
+
+#[test]
+fn late_bytes_do_not_save_a_request_whose_time_has_passed() {
+    let mut core = Core::open();
+    let (id, _) = core.request_open("shell:slow");
+    core.now += OPEN_TIMEOUT;
+    // The answer is in the bytes, but the limit of the request acts first, as every limit but
+    // the silence does.
+    let out = core.tv(Command::Okay, 50, 1, b"");
+    assert_eq!(
+        out[0],
+        Output::Result(
+            id,
+            Err(Error::NoAnswer(
+                OPEN_TIMEOUT,
+                "the request to open a stream"
+            ))
+        )
+    );
+    assert_eq!(
+        sent(&out),
+        [Message::new(Command::Clse, 1, 50, Bytes::new())]
+    );
+    assert!(core.machine.is_open());
 }
 
 #[test]
@@ -1080,6 +1391,8 @@ fn the_debug_output_of_the_core_shows_no_token_signature_or_data() {
             },
         ),
         Input::DataTaken(stream),
+        Input::Request(3, Request::Cancel { request: 2 }),
+        Input::Shutdown,
     ];
     text += &format!("{inputs:?} {:?}", Output::Sign(*b"private-bytes-token!"));
     assert!(!text.contains("private"), "{text}");
@@ -1087,5 +1400,9 @@ fn the_debug_output_of_the_core_shows_no_token_signature_or_data() {
     assert!(!text.contains("[112, "), "{text}");
     assert!(text.contains("Open(\"shell,v2,raw\", 42 bytes)"), "{text}");
     assert!(text.contains("Received(13 bytes)"), "{text}");
+    assert!(
+        text.contains("Cancel(2)") && text.contains("Shutdown"),
+        "{text}"
+    );
     assert!(text.contains("Sign"), "{text}");
 }

@@ -34,6 +34,10 @@ pub const MAX_OUTPUT_LIMIT: usize = 4 * 1024 * 1024;
 /// The default time of a short command: 10 s.
 pub const DEFAULT_COMMAND_TIME: Duration = Duration::from_secs(10);
 
+/// The longest time of a short command a caller may give: 1 h. A command that runs longer is a
+/// long-running one.
+pub const MAX_COMMAND_TIME: Duration = Duration::from_secs(60 * 60);
+
 /// The destination of a command on a TV with or without `shell_v2`.
 #[must_use]
 pub fn destination(command: &str, separated: bool) -> String {
@@ -52,7 +56,7 @@ pub struct CommandLimits {
     /// [`MAX_OUTPUT_LIMIT`].
     pub output: usize,
     /// How long the command may take, from the request to its end. When it passes, the stream
-    /// is closed and the result is [`Error::NoAnswer`].
+    /// is closed and the result is [`Error::NoAnswer`]. At most [`MAX_COMMAND_TIME`].
     pub time: Duration,
 }
 
@@ -163,6 +167,8 @@ pub(super) struct Collect {
 }
 
 impl Collect {
+    /// `limits` passed [`check_limits`]: its time is at most [`MAX_COMMAND_TIME`], so the
+    /// deadline can be calculated.
     pub(super) fn new(separated: bool, limits: CommandLimits, now: Instant) -> Self {
         Self {
             reader: Reader::new(separated),
@@ -212,10 +218,24 @@ pub(super) struct Running {
     pub(super) started: Instant,
 }
 
-/// Checks the limits a caller gave.
+/// Checks the limits a caller gave: the output at most [`MAX_OUTPUT_LIMIT`], the time at most
+/// [`MAX_COMMAND_TIME`]. A time without a bound, added to the current time, would be a time
+/// that cannot be.
 pub(super) fn check_limits(limits: &CommandLimits) -> Result<(), Error> {
     if limits.output > MAX_OUTPUT_LIMIT {
         return Err(Error::InvalidRequest("an output limit over 4 MiB"));
+    }
+    if limits.time > MAX_COMMAND_TIME {
+        return Err(Error::InvalidRequest("a command time over 1 h"));
+    }
+    Ok(())
+}
+
+/// Checks the command a caller gave: not empty. A TV starts an interactive shell for a
+/// destination without a command, which never ends.
+pub(super) fn check_command(command: &str) -> Result<(), Error> {
+    if command.trim().is_empty() {
+        return Err(Error::InvalidRequest("an empty command"));
     }
     Ok(())
 }
@@ -254,6 +274,41 @@ mod tests {
             ..limits
         };
         assert!(matches!(check_limits(&over), Err(Error::InvalidRequest(_))));
+    }
+
+    #[test]
+    fn the_time_of_a_command_is_at_most_an_hour() {
+        let limits = CommandLimits::default();
+        assert_eq!(MAX_COMMAND_TIME, Duration::from_secs(3600));
+        let longest = CommandLimits {
+            time: MAX_COMMAND_TIME,
+            ..limits
+        };
+        assert_eq!(check_limits(&longest), Ok(()));
+        // The deadline of the longest time can be calculated.
+        let now = Instant::now();
+        let collect = Collect::new(true, longest, now);
+        assert_eq!(collect.deadline, now + MAX_COMMAND_TIME);
+        for time in [MAX_COMMAND_TIME + Duration::from_nanos(1), Duration::MAX] {
+            assert_eq!(
+                check_limits(&CommandLimits { time, ..limits }),
+                Err(Error::InvalidRequest("a command time over 1 h"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_command_is_not_empty() {
+        for command in ["", " ", "\t\n ", "\r\n"] {
+            assert_eq!(
+                check_command(command),
+                Err(Error::InvalidRequest("an empty command")),
+                "{command:?}"
+            );
+        }
+        for command in ["ls", " ls ", ":"] {
+            assert_eq!(check_command(command), Ok(()), "{command:?}");
+        }
     }
 
     #[test]

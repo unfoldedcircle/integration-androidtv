@@ -2,8 +2,11 @@
 //!
 //! A TV that has allowed the key once recognises the client by it on every later connection, so
 //! the key is kept for as long as that allowance is to last. It is generated with `rcgen` on
-//! `aws-lc-rs` (ADR 0006), stored as PKCS#8 PEM, and read from PKCS#8 or PKCS#1 PEM; PKCS#1 is
-//! the form of the `adb` program's `adbkey`, so a user can bring a key the TV already knows.
+//! `aws-lc-rs` (ADR 0006), stored as PKCS#8 PEM, and read from PKCS#8 or PKCS#1 PEM, so a user
+//! can bring a key the TV already knows. The `adb` program writes its `adbkey` as PKCS#8
+//! (`PEM_write_PrivateKey` in AOSP's `client/auth.cpp`) and reads PKCS#1 as well
+//! (`PEM_read_RSAPrivateKey`), which is what `openssl genrsa -traditional` and other ADB
+//! clients write.
 //!
 //! The TV gets to know the key by its public form ([`Key::public_form`]) and recognises the
 //! client by the signature of a token ([`Key::sign_token`]).
@@ -79,8 +82,8 @@ impl Key {
     }
 
     /// Loads a key from PEM: unencrypted PKCS#8 (`BEGIN PRIVATE KEY`), as
-    /// [`Key::to_pkcs8_pem`] writes it, or PKCS#1 (`BEGIN RSA PRIVATE KEY`), as the `adb`
-    /// program writes its `adbkey`.
+    /// [`Key::to_pkcs8_pem`] and the `adb` program write it (its `adbkey`), or PKCS#1
+    /// (`BEGIN RSA PRIVATE KEY`), which the `adb` program reads as well.
     ///
     /// Text around the PEM section is ignored; the first private key in the text is taken.
     ///

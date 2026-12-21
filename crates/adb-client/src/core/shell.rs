@@ -116,12 +116,23 @@ struct Current {
 /// Output comes as [`Piece::Output`], a part of the body without a copy; the exit code as
 /// [`Piece::Exit`], taken from the first byte of its packet (AOSP sends one). Packets of
 /// another kind, the window size among them, are skipped with their data.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct PacketDecoder {
     /// The bytes of a header that is not complete.
     header: [u8; PACKET_HEADER_LEN],
     header_len: usize,
     current: Option<Current>,
+}
+
+/// Never prints the bytes of a header it holds: they are bytes of the command's stream (design
+/// D11).
+impl std::fmt::Debug for PacketDecoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PacketDecoder")
+            .field("header_len", &self.header_len)
+            .field("current", &self.current)
+            .finish()
+    }
 }
 
 impl PacketDecoder {
@@ -382,6 +393,19 @@ mod tests {
             Err(PacketError::EmptyExit)
         );
         assert_eq!(out, [stdout(b"out")]);
+    }
+
+    #[test]
+    fn the_debug_output_of_the_decoder_shows_no_bytes_of_the_stream() {
+        let mut decoder = PacketDecoder::new();
+        let mut out = Vec::new();
+        // Three bytes of a header are held: on a stream that is not in step, they are output.
+        decoder
+            .push(Bytes::from_static(&[201, 202, 203]), &mut out)
+            .expect("decodes");
+        let text = format!("{decoder:?}");
+        assert!(!text.contains("20"), "{text}");
+        assert!(text.contains("header_len: 3"), "{text}");
     }
 
     #[test]

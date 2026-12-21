@@ -15,7 +15,8 @@
 //!   no C library.
 //! - It never reconnects, retries or backs off; the owner of the TV's connections decides
 //!   (ADR 0003). A connection ends with an [`Error`] whose [`Error::kind`] tells the owner what
-//!   to do.
+//!   to do: one of the six kinds of design D10, or "closed by the caller" when the owner ended
+//!   it itself ([`ErrorKind::ends_connection`]).
 //! - It does not depend on the SDK or on the other protocol crates, and does not interpret the
 //!   output of commands.
 //! - ADB over TLS with pairing, USB, the sync service, port forwarding and app installation are
@@ -49,12 +50,13 @@
 //! | Bound | Value | When exceeded |
 //! |---|---|---|
 //! | TCP connect; the TV's first answer; the answer to a signature | 10 s each ([`core::connection::ANSWER_TIMEOUT`]) | connection failed |
-//! | The dialog on the TV | the caller's wait | not confirmed |
+//! | The dialog on the TV | the caller's wait, at most 1 h ([`core::connection::MAX_OFFER_WAIT`]) | not confirmed; a longer wait is refused locally |
+//! | The public key sent again for a token while the dialog is awaited | 3 times ([`core::connection::KEY_OFFER_REPEATS`]) | further tokens are not answered |
 //! | Largest body announced | 256 KiB ([`core::message::MAX_BODY`]) | protocol error |
 //! | Largest body the TV may announce at least | 4096 ([`core::message::MIN_PEER_BODY`]) | protocol error |
 //! | Open streams | 8 ([`core::stream::MAX_STREAMS`]) | busy |
 //! | Opening a stream | 10 s ([`core::stream::OPEN_TIMEOUT`]) | no answer; the stream is closed |
-//! | A short command's time | the caller's, 10 s by default ([`core::command::DEFAULT_COMMAND_TIME`]) | no answer; the stream is closed |
+//! | A short command's time | the caller's, 10 s by default ([`core::command::DEFAULT_COMMAND_TIME`]), at most 1 h ([`core::command::MAX_COMMAND_TIME`]) | no answer; the stream is closed; a longer time is refused locally |
 //! | A short command's output and error text | the caller's, 256 KiB by default ([`core::command::DEFAULT_OUTPUT_LIMIT`]), at most 4 MiB ([`core::command::MAX_OUTPUT_LIMIT`]) | cut; the stream is closed |
 //! | Data queued for one stream | 1 MiB ([`core::stream::STREAM_QUEUE_MAX`]) | the write is refused as busy |
 //! | A file | 1 MiB ([`core::file::FILE_MAX`]) | refused locally |
@@ -63,6 +65,10 @@
 //! | Silence before a round trip | 10 s ([`core::liveness::ROUND_TRIP_AFTER`]) | a round trip is sent |
 //! | Silence | 25 s ([`core::liveness::IDLE_LIMIT`]) | lost |
 //! | A write the TV does not take | 10 s | lost |
+//!
+//! The core sets no time for a write on a stream that the TV does not acknowledge. The Tokio
+//! layer watches the limit of the last row and ends such a write: with
+//! [`Request::Cancel`](core::connection::Request::Cancel), or with the connection.
 //!
 //! Nothing secret is logged at any level: no private key, signature, token, input or output of a
 //! command, or file content (design D11).

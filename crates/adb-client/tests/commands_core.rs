@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use adb_client::core::command::{CommandLimits, CommandOutput, MAX_OUTPUT_LIMIT};
+use adb_client::core::command::{CommandLimits, CommandOutput, MAX_COMMAND_TIME, MAX_OUTPUT_LIMIT};
 use adb_client::core::connection::{Event, Input, Output, Reply, Request};
 use adb_client::core::file::{FILE_MAX, FILE_TIME, command_line};
 use adb_client::core::liveness::{IDLE_LIMIT, ROUND_TRIP_AFTER};
@@ -37,6 +37,7 @@ fn packets(list: &[(u8, &[u8])]) -> Vec<u8> {
 const STDOUT: u8 = 1;
 const STDERR: u8 = 2;
 const EXIT: u8 = 3;
+const CLOSE_STDIN: u8 = 4;
 
 /// The TV writes `body` on the stream with the client's number `n`.
 fn wrte(core: &mut Core, n: u32, body: &[u8]) -> Vec<Output> {
@@ -59,7 +60,8 @@ fn clse(core: &mut Core, n: u32) -> Vec<Output> {
 }
 
 /// Runs a short command; returns the request and the client's number of its stream, opened by
-/// the TV.
+/// the TV. On a TV with `shell_v2` the command's standard input is closed at once, and the TV
+/// has acknowledged that.
 fn run(core: &mut Core, command: &str, limits: CommandLimits) -> (u64, u32) {
     let (id, out) = core.request(Request::Command {
         command: command.into(),
@@ -69,11 +71,25 @@ fn run(core: &mut Core, command: &str, limits: CommandLimits) -> (u64, u32) {
     assert_eq!(open.len(), 1, "{out:?}");
     assert_eq!(open[0].command, Command::Open);
     let n = open[0].arg0;
-    assert!(
-        accept(core, n).is_empty(),
-        "the result waits for the command"
-    );
+    let separated = open[0].body.starts_with(b"shell,v2,raw:");
+    let out = accept(core, n);
+    if separated {
+        assert_eq!(
+            sent(&out),
+            [the_end_of_standard_input(n)],
+            "the command reads the end of its input"
+        );
+        assert_eq!(out.len(), 1, "the result waits for the command: {out:?}");
+        assert!(okay(core, n).is_empty(), "the core's own write");
+    } else {
+        assert!(out.is_empty(), "the result waits for the command: {out:?}");
+    }
     (id, n)
+}
+
+/// The message that closes the standard input of the command on the stream `n`.
+fn the_end_of_standard_input(n: u32) -> Message {
+    Message::new(Command::Wrte, n, remote(n), packet(CLOSE_STDIN, b""))
 }
 
 fn output(out: &[Output], id: u64) -> &CommandOutput {
@@ -221,6 +237,120 @@ fn the_default_limits_are_256_kib_and_10_seconds_and_at_most_4_mib() {
         )]
     );
     assert_eq!(error(&out, id).kind(), ErrorKind::RefusedLocally);
+}
+
+#[test]
+fn the_time_of_a_command_is_at_most_an_hour() {
+    let mut core = Core::open();
+    assert_eq!(MAX_COMMAND_TIME, Duration::from_secs(3600));
+    for time in [MAX_COMMAND_TIME + Duration::from_nanos(1), Duration::MAX] {
+        let (id, out) = core.request(Request::Command {
+            command: "sleep 1".into(),
+            limits: CommandLimits {
+                time,
+                ..CommandLimits::default()
+            },
+        });
+        // Refused before anything is sent, and before the time meets the clock.
+        assert_eq!(
+            out,
+            [Output::Result(
+                id,
+                Err(Error::InvalidRequest("a command time over 1 h"))
+            )]
+        );
+        assert_eq!(error(&out, id).kind(), ErrorKind::RefusedLocally);
+    }
+    // The longest time is taken.
+    let limits = CommandLimits {
+        time: MAX_COMMAND_TIME,
+        ..CommandLimits::default()
+    };
+    let (id, n) = run(&mut core, "sleep 3599", limits);
+    let out = wrte(&mut core, n, &packet(EXIT, &[0]));
+    assert_eq!(output(&out, id).exit_code, Some(0));
+}
+
+#[test]
+fn an_empty_command_is_refused_locally() {
+    for mut core in [Core::open(), without_shell_v2()] {
+        for command in ["", " ", "\t \n"] {
+            let requests = [
+                Request::Command {
+                    command: command.into(),
+                    limits: CommandLimits::default(),
+                },
+                Request::StartCommand {
+                    command: command.into(),
+                },
+            ];
+            for request in requests {
+                // The TV would start a shell that waits for input: nothing is sent.
+                let (id, out) = core.request(request);
+                assert_eq!(
+                    out,
+                    [Output::Result(
+                        id,
+                        Err(Error::InvalidRequest("an empty command"))
+                    )],
+                    "{command:?}"
+                );
+                assert_eq!(error(&out, id).kind(), ErrorKind::RefusedLocally);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_short_command_reads_the_end_of_standard_input() {
+    let mut core = Core::open();
+    let (id, out) = core.request(Request::Command {
+        command: "cat".into(),
+        limits: CommandLimits::default(),
+    });
+    let n = sent(&out)[0].arg0;
+    // As soon as the TV started the command, its standard input is closed: one packet.
+    let out = accept(&mut core, n);
+    assert_eq!(
+        sent(&out),
+        [Message::new(
+            Command::Wrte,
+            n,
+            remote(n),
+            &b"\x04\x00\x00\x00\x00"[..]
+        )]
+    );
+    assert_eq!(out.len(), 1, "{out:?}");
+    // The TV's acknowledgement is not a result for the caller.
+    assert!(okay(&mut core, n).is_empty());
+    // `cat` reads the end and exits.
+    let out = wrte(&mut core, n, &packet(EXIT, &[0]));
+    assert_eq!(
+        output(&out, id),
+        &CommandOutput {
+            exit_code: Some(0),
+            separated: true,
+            ..CommandOutput::default()
+        }
+    );
+    // A command that ends before the TV acknowledged the packet ends all the same.
+    let (id, out) = core.request(Request::Command {
+        command: "true".into(),
+        limits: CommandLimits::default(),
+    });
+    let n = sent(&out)[0].arg0;
+    accept(&mut core, n);
+    let out = wrte(&mut core, n, &packet(EXIT, &[0]));
+    assert_eq!(output(&out, id).exit_code, Some(0));
+    assert_eq!(out.len(), 2, "the close and the result: {out:?}");
+    // Without `shell_v2` there is no way to close standard input: nothing is sent.
+    let mut core = without_shell_v2();
+    let (_, out) = core.request(Request::Command {
+        command: "cat".into(),
+        limits: CommandLimits::default(),
+    });
+    let n = sent(&out)[0].arg0;
+    assert!(accept(&mut core, n).is_empty());
 }
 
 #[test]
@@ -650,6 +780,332 @@ fn without_shell_v2_a_running_command_is_a_raw_stream() {
 }
 
 #[test]
+fn closing_standard_input_of_a_stream_that_is_not_a_command_is_not_supported() {
+    let mut core = Core::open();
+    // A stream of `Request::Open` carries the caller's bytes as they are, also to a shell.
+    let (open, out) = core.request_open("shell,v2,raw:cat");
+    let n = sent(&out)[0].arg0;
+    let out = accept(&mut core, n);
+    let Some(Ok(Reply::Opened(stream))) = result(&out, open) else {
+        panic!("not opened: {out:?}");
+    };
+    let stream = *stream;
+    let (id, out) = core.request(Request::CloseInput { stream });
+    assert_eq!(
+        out,
+        [Output::Result(
+            id,
+            Err(Error::NotSupported(
+                "closing standard input on a stream that is not a command"
+            ))
+        )]
+    );
+    assert_eq!(error(&out, id).kind(), ErrorKind::RefusedLocally);
+    // The stream is as it was: its caller writes the packet itself.
+    let (_, out) = core.write(stream, packet(CLOSE_STDIN, b""));
+    assert_eq!(sent(&out), [the_end_of_standard_input(n)]);
+    // A stream that is closed, one that is still opening, and a command that is not started.
+    core.request(Request::Close { stream });
+    let (id, out) = core.request(Request::CloseInput { stream });
+    assert_eq!(out, [Output::Result(id, Err(Error::StreamClosed))]);
+    let (_, out) = core.request(Request::StartCommand {
+        command: "cat".into(),
+    });
+    let (id, out) = core.request(Request::CloseInput {
+        stream: guess(sent(&out)[0].arg0),
+    });
+    assert_eq!(out, [Output::Result(id, Err(Error::StreamClosed))]);
+}
+
+// --- Giving up a request (design D6) ---
+
+/// The numbers of the requests the outputs answer.
+fn answered(out: &[Output]) -> Vec<u64> {
+    out.iter()
+        .filter_map(|o| match o {
+            Output::Result(id, _) => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_short_command_is_cancelled() {
+    let mut core = Core::open();
+    let (id, n) = run(&mut core, "sleep 100", CommandLimits::default());
+    wrte(&mut core, n, &packet(STDOUT, b"so far"));
+    let (cancel, out) = core.request(Request::Cancel { request: id });
+    // Its stream is closed, the command is answered as cancelled, then the cancel itself.
+    assert_eq!(
+        out,
+        [
+            Output::Send {
+                kind: "CLSE",
+                bytes: Message::new(Command::Clse, n, remote(n), Bytes::new())
+                    .encode(1024 * 1024, false)
+                    .expect("encodes"),
+            },
+            Output::Result(id, Err(Error::Cancelled)),
+            Output::Result(cancel, Ok(Reply::Cancelled)),
+        ]
+    );
+    assert_eq!(error(&out, id).kind(), ErrorKind::RefusedLocally);
+    // Nothing waits for it any more: its limit does nothing, and the TV's late data is closed.
+    let out = core.after(Duration::from_secs(9));
+    assert!(answered(&out).is_empty(), "{out:?}");
+    let out = wrte(&mut core, n, &packet(EXIT, &[0]));
+    assert_eq!(commands(&out), [Command::Clse]);
+    assert_eq!(out.len(), 1);
+    assert!(core.machine.is_open());
+    // A second cancel finds nothing, and is answered all the same.
+    let (cancel, out) = core.request(Request::Cancel { request: id });
+    assert_eq!(out, [Output::Result(cancel, Ok(Reply::Cancelled))]);
+}
+
+#[test]
+fn a_request_the_tv_did_not_answer_is_cancelled_and_its_late_answer_closed() {
+    let mut core = Core::open();
+    let requests = [
+        Request::Open {
+            destination: "shell:slow".into(),
+        },
+        Request::StartCommand {
+            command: "slow".into(),
+        },
+        Request::Command {
+            command: "slow".into(),
+            limits: CommandLimits::default(),
+        },
+        Request::WriteFile {
+            path: "/data/local/tmp/x".into(),
+            mode: 0o644,
+            content: Bytes::from_static(b"x"),
+        },
+    ];
+    for request in requests {
+        let (id, out) = core.request(request);
+        let n = sent(&out)[0].arg0;
+        let (cancel, out) = core.request(Request::Cancel { request: id });
+        // There is no number of the TV to close yet: nothing is sent.
+        assert_eq!(
+            out,
+            [
+                Output::Result(id, Err(Error::Cancelled)),
+                Output::Result(cancel, Ok(Reply::Cancelled)),
+            ]
+        );
+        // The limit for opening does nothing more, and the TV's late answer is closed.
+        let out = accept(&mut core, n);
+        assert_eq!(
+            sent(&out),
+            [Message::new(Command::Clse, n, remote(n), Bytes::new())]
+        );
+        assert_eq!(out.len(), 1, "{out:?}");
+    }
+    let out = core.after(OPEN_TIMEOUT);
+    assert!(answered(&out).is_empty(), "{out:?}");
+}
+
+#[test]
+fn a_file_write_is_cancelled() {
+    let mut core = Core::open_with(VERSION, 4096);
+    let (id, out) = core.request(Request::WriteFile {
+        path: "/data/local/tmp/x".into(),
+        mode: 0o644,
+        content: Bytes::from(vec![1u8; 6000]),
+    });
+    let n = sent(&out)[0].arg0;
+    // The first body of the content is on its way, the rest waits.
+    assert_eq!(commands(&accept(&mut core, n)), [Command::Wrte]);
+    let (cancel, out) = core.request(Request::Cancel { request: id });
+    // The request fails once; the core's own write is not reported.
+    assert_eq!(commands(&out), [Command::Clse]);
+    assert_eq!(
+        out[1..],
+        [
+            Output::Result(id, Err(Error::Cancelled)),
+            Output::Result(cancel, Ok(Reply::Cancelled)),
+        ]
+    );
+    // No more of the content follows.
+    let out = okay(&mut core, n);
+    assert_eq!(commands(&out), [Command::Clse], "a stream that is not open");
+    let out = core.after(FILE_TIME);
+    assert!(answered(&out).is_empty(), "{out:?}");
+}
+
+#[test]
+fn a_started_command_is_cancelled_by_the_request_that_started_it() {
+    let mut core = Core::open();
+    let (id, out) = core.request(Request::StartCommand {
+        command: "logcat".into(),
+    });
+    let n = sent(&out)[0].arg0;
+    let out = accept(&mut core, n);
+    let Some(Ok(Reply::CommandStarted { stream, .. })) = result(&out, id) else {
+        panic!("not started: {out:?}");
+    };
+    let stream = *stream;
+    let (write, _) = core.write(stream, &b"input"[..]);
+    // A layer that gave the request up before it saw the answer need not know the stream.
+    let (cancel, out) = core.request(Request::Cancel { request: id });
+    assert_eq!(
+        out,
+        [
+            Output::Send {
+                kind: "CLSE",
+                bytes: Message::new(Command::Clse, n, remote(n), Bytes::new())
+                    .encode(1024 * 1024, false)
+                    .expect("encodes"),
+            },
+            Output::Result(write, Err(Error::StreamClosed)),
+            Output::Event(Event::Closed {
+                stream,
+                error: Some(Error::Cancelled)
+            }),
+            Output::Result(cancel, Ok(Reply::Cancelled)),
+        ]
+    );
+    let (id, out) = core.write(stream, &b"late"[..]);
+    assert_eq!(out, [Output::Result(id, Err(Error::StreamClosed))]);
+}
+
+/// A TV that is there, answers the round trips, and never acknowledges a write: the core has no
+/// limit for it, the caller ends it.
+#[test]
+fn a_write_the_tv_does_not_acknowledge_ends_with_its_cancel() {
+    let mut core = Core::open();
+    let (stream, _) = start(&mut core, "sleep 1000");
+    let n = stream.number();
+    let (write, out) = core.write(stream, &b"x"[..]);
+    assert_eq!(commands(&out), [Command::Wrte]);
+    let (queued, _) = core.write(stream, &b"y"[..]);
+    let (close_input, _) = core.request(Request::CloseInput { stream });
+    // Ten minutes: the connection lives, and nothing answers the writes.
+    for _ in 0..60 {
+        let out = core.after(ROUND_TRIP_AFTER);
+        assert!(answered(&out).is_empty(), "{out:?}");
+        let ping = round_trip(&out).expect("a round trip");
+        let out = core.tv(Command::Clse, 0, ping, b"");
+        assert!(answered(&out).is_empty(), "{out:?}");
+    }
+    assert!(core.machine.is_open());
+    // The layer gives the write up. What the TV took of it is not known, so its stream ends:
+    // the write as cancelled, what waited behind it as closed, and the command's reader is told.
+    let (cancel, out) = core.request(Request::Cancel { request: write });
+    assert_eq!(
+        out,
+        [
+            Output::Send {
+                kind: "CLSE",
+                bytes: Message::new(Command::Clse, n, remote(n), Bytes::new())
+                    .encode(1024 * 1024, false)
+                    .expect("encodes"),
+            },
+            Output::Result(write, Err(Error::Cancelled)),
+            Output::Result(queued, Err(Error::StreamClosed)),
+            Output::Result(close_input, Err(Error::StreamClosed)),
+            Output::Event(Event::Closed {
+                stream,
+                error: Some(Error::Cancelled)
+            }),
+            Output::Result(cancel, Ok(Reply::Cancelled)),
+        ]
+    );
+    // The same for the close of standard input, and for a write on a stream of `Open`.
+    let (stream, _) = start(&mut core, "cat");
+    let (close_input, _) = core.request(Request::CloseInput { stream });
+    let (_, out) = core.request(Request::Cancel {
+        request: close_input,
+    });
+    assert_eq!(error(&out, close_input), &Error::Cancelled);
+    assert_eq!(events(&out).len(), 1, "{out:?}");
+    let raw = core.stream();
+    let (write, _) = core.write(raw, &b"x"[..]);
+    let (_, out) = core.request(Request::Cancel { request: write });
+    assert_eq!(error(&out, write), &Error::Cancelled);
+    assert_eq!(
+        events(&out),
+        [&Event::Closed {
+            stream: raw,
+            error: Some(Error::Cancelled)
+        }]
+    );
+}
+
+#[test]
+fn a_cancelled_request_frees_its_place() {
+    let mut core = Core::open();
+    let pending: Vec<u64> = (0..MAX_STREAMS)
+        .map(|_| {
+            core.request(Request::Command {
+                command: "slow".into(),
+                limits: CommandLimits::default(),
+            })
+            .0
+        })
+        .collect();
+    let (id, out) = core.request_open("shell:x");
+    assert!(matches!(error(&out, id), Error::Busy(_)));
+    core.request(Request::Cancel {
+        request: pending[3],
+    });
+    let (_, out) = core.request_open("shell:x");
+    assert_eq!(commands(&out), [Command::Open]);
+}
+
+#[test]
+fn a_cancel_touches_nothing_but_its_request() {
+    let mut core = Core::open();
+    let limits = CommandLimits {
+        time: Duration::from_secs(60),
+        ..CommandLimits::default()
+    };
+    let (short, n) = run(&mut core, "x", limits);
+    let (stream, _) = start(&mut core, "y");
+    let (write, _) = core.write(stream, &b"input"[..]);
+    let ping = round_trip(&core.after(ROUND_TRIP_AFTER)).expect("a round trip");
+    // Requests that never were, the cancel of a cancel, and a request that was answered.
+    let raw = core.stream();
+    let (answered_write, out) = core.write(raw, Bytes::new());
+    assert_eq!(result(&out, answered_write), Some(&Ok(Reply::Written)));
+    let (cancel, _) = core.request(Request::Cancel { request: 9999 });
+    for request in [9999, cancel, answered_write, u64::MAX] {
+        let (id, out) = core.request(Request::Cancel { request });
+        assert_eq!(out, [Output::Result(id, Ok(Reply::Cancelled))]);
+    }
+    // 0 is the number of no request here. The core's own writes carry it inside; a cancel
+    // does not find the short command's stream or the round trip through it.
+    let mut zero = Core::open();
+    let (_, m) = run_unacknowledged(&mut zero, "cat");
+    let out = zero
+        .machine
+        .handle(Input::Request(77, Request::Cancel { request: 0 }), zero.now);
+    assert_eq!(out, [Output::Result(77, Ok(Reply::Cancelled))]);
+    let out = wrte(&mut zero, m, &packet(EXIT, &[0]));
+    assert_eq!(answered(&out).len(), 1, "the command is still there");
+    // Everything is as it was.
+    let out = okay(&mut core, stream.number());
+    assert_eq!(out, [Output::Result(write, Ok(Reply::Written))]);
+    let out = core.tv(Command::Clse, 0, ping, b"");
+    assert!(matches!(out[..], [Output::Event(Event::RoundTrip(_))]));
+    let out = wrte(&mut core, n, &packet(EXIT, &[0]));
+    assert_eq!(output(&out, short).exit_code, Some(0));
+}
+
+/// A short command whose close of standard input the TV did not acknowledge: the core's own
+/// write is still on its way.
+fn run_unacknowledged(core: &mut Core, command: &str) -> (u64, u32) {
+    let (id, out) = core.request(Request::Command {
+        command: command.into(),
+        limits: CommandLimits::default(),
+    });
+    let n = sent(&out)[0].arg0;
+    assert_eq!(sent(&accept(core, n)), [the_end_of_standard_input(n)]);
+    (id, n)
+}
+
+#[test]
 fn running_and_starting_commands_end_with_the_connection() {
     let mut core = Core::open();
     let (running, _) = start(&mut core, "logcat");
@@ -1050,6 +1506,7 @@ fn the_debug_output_shows_no_command_input_output_or_file_content() {
             mode: 0o644,
             content: Bytes::from_static(b"private-content"),
         },
+        Request::Cancel { request: 4711 },
     ];
     let text = format!("{requests:?}");
     assert!(!text.contains("private"), "{text}");
@@ -1080,6 +1537,17 @@ fn the_debug_output_shows_no_command_input_output_or_file_content() {
     );
     assert!(result(&out2, id).is_some());
     out2.extend(out);
+    // With a file on its way and a short command that collects, the machine shows neither.
+    let (_, file) = core.request(Request::WriteFile {
+        path: "/data/local/tmp/x".into(),
+        mode: 0o644,
+        content: Bytes::from_static(b"private-content"),
+    });
+    let m = sent(&file)[0].arg0;
+    out2.extend(file);
+    out2.extend(accept(&mut core, m));
+    let (_, n) = run(&mut core, "x", CommandLimits::default());
+    out2.extend(wrte(&mut core, n, &packet(STDOUT, b"private-out")));
     let text = format!("{out2:?} {:?}", core.machine);
     assert!(!text.contains("private"), "{text}");
     assert!(

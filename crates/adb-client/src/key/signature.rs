@@ -104,7 +104,7 @@ mod tests {
     use super::*;
     use crate::error::ErrorKind;
 
-    /// A test key of 2048 bits, PKCS#1 as the `adb` program writes its `adbkey`; see
+    /// A test key of 2048 bits, PKCS#1, a form the `adb` program reads its `adbkey` in; see
     /// `tests/data/README.md`.
     const TEST_KEY: &str = include_str!("../../tests/data/rsa-2048-test-key.pem");
     /// The token the test signature was made for; see `tests/data/README.md`.

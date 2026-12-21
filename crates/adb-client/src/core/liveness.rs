@@ -14,7 +14,9 @@
 //!   opening of streams, after 10 s; the next one follows when the silence has lasted another
 //!   [`ROUND_TRIP_AFTER`].
 //! - [`IDLE_LIMIT`] without any received bytes: the connection is lost ([`Error::Idle`]).
-//!   Bytes on any stream count, so a busy connection needs no round trip.
+//!   Bytes on any stream count, so a busy connection needs no round trip. Bytes count before
+//!   the silence is checked: those the layer hands to the core late are a sign of life all the
+//!   same, and do not end the connection.
 //!
 //! The round trip has a slot of its own beyond the [`MAX_STREAMS`](super::stream::MAX_STREAMS)
 //! of the caller: with eight quiet long-running commands open, the TV is still asked, and the

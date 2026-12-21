@@ -168,7 +168,7 @@ mod tests {
     /// `tests/data/README.md`.
     const AOSP_STRUCTURE: &[u8; STRUCTURE_LEN] =
         include_bytes!("../../tests/data/aosp-rsa-2048-public-key.bin");
-    /// A test key of 2048 bits, PKCS#1 as the `adb` program writes its `adbkey`; see
+    /// A test key of 2048 bits, PKCS#1, a form the `adb` program reads its `adbkey` in; see
     /// `tests/data/README.md`.
     const TEST_KEY: &str = include_str!("../../tests/data/rsa-2048-test-key.pem");
     /// The public form of [`TEST_KEY`], calculated outside this crate; see

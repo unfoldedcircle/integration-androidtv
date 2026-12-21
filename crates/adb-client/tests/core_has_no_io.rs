@@ -13,12 +13,22 @@ use std::fs;
 use std::path::Path;
 
 /// What the core must not use. The time is passed in; I/O belongs to the Tokio layer.
-const FORBIDDEN: [&str; 5] = [
+///
+/// The clock is read by `Instant::now`, by `elapsed(` of an `Instant` or a `SystemTime` (the
+/// time since then, up to now), and by anything of `SystemTime` and `UNIX_EPOCH`. Threads (a
+/// sleep), processes and the environment are no part of a function of its inputs either.
+const FORBIDDEN: [&str; 11] = [
     "tokio",
     "Instant::now",
-    "SystemTime::now",
+    "elapsed(",
+    "SystemTime",
+    "UNIX_EPOCH",
     "std::net",
     "std::fs",
+    "std::io",
+    "std::thread",
+    "std::process",
+    "std::env",
 ];
 
 fn offences(dir: &Path) -> Vec<String> {
@@ -47,6 +57,36 @@ fn offences(dir: &Path) -> Vec<String> {
         }
     }
     found
+}
+
+#[test]
+fn the_check_finds_every_way_to_read_the_clock() {
+    let lines = [
+        "let now = Instant::now();",
+        "let waited = started.elapsed();",
+        "let since = std::time::SystemTime::now();",
+        "let age = SystemTime::UNIX_EPOCH.elapsed();",
+        "let epoch = std::time::UNIX_EPOCH;",
+        "tokio::time::sleep(limit).await;",
+        "std::thread::sleep(limit);",
+    ];
+    for line in lines {
+        assert!(
+            FORBIDDEN.iter().any(|word| line.contains(word)),
+            "not found: {line}"
+        );
+    }
+    // What the core does with time: it compares and adds what it was given.
+    for line in [
+        "let time = now.saturating_duration_since(started);",
+        "deadline: now + limits.time,",
+        "if now >= deadline {",
+    ] {
+        assert!(
+            !FORBIDDEN.iter().any(|word| line.contains(word)),
+            "found: {line}"
+        );
+    }
 }
 
 #[test]

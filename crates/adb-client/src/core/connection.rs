@@ -10,7 +10,8 @@
 //! message), the bytes of every read, a signature it was asked for, the caller's requests, a
 //! tick when [`AdbMachine::deadline`] has passed, and the end of the connection. The machine
 //! answers with [`Output`]s for the layer to execute in order: writes, a token to sign, the TV's
-//! answer once, events, the results of requests and the end of the connection.
+//! answer once, events, the results of requests and the end of the connection. The caller ends
+//! a connection with [`Input::Shutdown`].
 //!
 //! # Authorisation (design D4)
 //!
@@ -22,6 +23,10 @@
 //!    form of the key, and the TV shows its dialog. Without one the attempt ends as
 //!    [`Error::NotAuthorised`]; with one and no `CNXN` within the offer's wait, as
 //!    [`Error::NotConfirmed`].
+//! 5. A token while the dialog is awaited is answered with the public form again, at most
+//!    [`KEY_OFFER_REPEATS`] times: the daemon of Android 10 and older asks again when the part
+//!    of the TV that shows the dialog was not ready for the first offer. The wait does not start
+//!    again.
 //!
 //! A token is signed once on a connection, never twice: the client has one key. A TV that
 //! answers with `STLS` ends the attempt as [`Error::TlsRequired`], and nothing more is sent
@@ -47,7 +52,8 @@
 //!   to the caller's limit, acknowledges the TV's data itself, and answers with
 //!   [`Reply::CommandOutput`] when the command exited, its output was cut, or the TV closed the
 //!   stream; after the caller's time with [`Error::NoAnswer`]. The stream is closed in each
-//!   case; the connection stays.
+//!   case; the connection stays. With `shell_v2` the command's standard input is closed when it
+//!   starts, so a command that reads it reads the end.
 //! - **A long-running command**, [`Request::StartCommand`]: answered with
 //!   [`Reply::CommandStarted`] and its stream. What the command writes comes as
 //!   [`Event::Output`], its end as [`Event::Exit`] and then [`Event::Closed`]. The TV sends more
@@ -60,6 +66,21 @@
 //! With `shell_v2` output and error text come apart, and an exit code; without it, output is
 //! combined, there is no exit code, standard input cannot be closed, and no file is written.
 //!
+//! # Giving up (design D6, D10)
+//!
+//! - **A request**, [`Request::Cancel`]: ends a request that waits for the TV (a command, a
+//!   file, an open, a start, a write) by closing its stream; the request is answered with
+//!   [`Error::Cancelled`] and its place among the streams is free again. The core has no limit
+//!   of its own for a write the TV does not acknowledge: the layer cancels it.
+//! - **The connection**, [`Input::Shutdown`]: every stream and every waiting request ends with
+//!   [`Error::Closed`], and so does the connection. The owner is not told of a failure.
+//!
+//! # The end
+//!
+//! [`Output::Close`] is the last output of the call in which the connection ends, and it comes
+//! once. Its reason has one of the kinds a connection ends with
+//! ([`ErrorKind::ends_connection`]), never one of a single request.
+//!
 //! # Liveness (design D9)
 //!
 //! After 10 s without received bytes the machine sends a round trip, a stream to `ping:` in a
@@ -70,7 +91,9 @@
 //!
 //! Every limit is checked against the time passed to [`AdbMachine::handle`];
 //! [`AdbMachine::deadline`] is the earliest of them. [`AdbMachine::last_received`] is when the
-//! TV was heard last.
+//! TV was heard last. A limit that has passed acts before the input of the call, with one
+//! exception: received bytes count before the silence is checked, however late the layer hands
+//! them in.
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -79,8 +102,8 @@ use bytes::Bytes;
 use tracing::{debug, trace};
 
 use super::command::{
-    Collect, CommandLimits, CommandOutput, Progress, Reader, Running, SHELL_V2, check_limits,
-    destination,
+    Collect, CommandLimits, CommandOutput, Progress, Reader, Running, SHELL_V2, check_command,
+    check_limits, destination,
 };
 use super::description::SystemDescription;
 use super::file::{FILE_TIME, FileWrite, check as check_file, command_line};
@@ -91,16 +114,29 @@ use super::message::{
 };
 use super::shell::{Channel, PACKET_HEADER_LEN, PacketError, Piece, program_of, stdin_packets};
 use super::stream::{StreamEvent, StreamId, Streams, WriteTag, service_of};
-use crate::{Error, Key, ProtocolError, TOKEN_LEN};
+use crate::{Error, ErrorKind, Key, ProtocolError, TOKEN_LEN};
 
 /// Limit for the TV's first answer to the connection message, and for its answer to the
 /// signature. When it passes, the attempt has failed ([`Error::Timeout`]).
 pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The longest wait for the dialog on the TV a caller may give with a [`KeyOffer`]: 1 h.
+pub const MAX_OFFER_WAIT: Duration = Duration::from_secs(60 * 60);
+
+/// How often the public form of the key is sent again for a token of the TV while the dialog is
+/// awaited (design D4). Further tokens are not answered; the wait goes on.
+pub const KEY_OFFER_REPEATS: u8 = 3;
+
 /// The largest body the client announces in its connection message.
 const ANNOUNCED_BODY: u32 = MAX_BODY as u32;
 
-/// Identifies a request, to match its result.
+/// The tag of a write the core makes itself, on a stream the core reads itself: the content of a
+/// file, the end of a short command's standard input. Never told to the caller; a request of
+/// the caller with this number is told apart by its stream.
+const CORE_WRITE: WriteTag = 0;
+
+/// Identifies a request, to match its result and to give it up ([`Request::Cancel`]). The layer
+/// numbers its requests; a number is not used again while its request is not answered.
 pub type RequestId = u64;
 
 /// The token of a TV's `AUTH` message, to be signed with [`Key::sign_token`]. Not for the log
@@ -122,13 +158,18 @@ pub struct KeyOffer {
 
 impl KeyOffer {
     /// The offer of `key` under `name`, which the TV shows and stores with the key. `wait` is the
-    /// time the user has to confirm the dialog on the TV; when it passes without the TV's
-    /// answer, the attempt ends as [`Error::NotConfirmed`].
+    /// time the user has to confirm the dialog on the TV, at most [`MAX_OFFER_WAIT`]; when it
+    /// passes without the TV's answer, the attempt ends as [`Error::NotConfirmed`].
     ///
     /// # Errors
     ///
-    /// [`Error::Name`] if the name is not allowed ([`Key::public_form`]).
+    /// - [`Error::InvalidRequest`] if the wait is longer than [`MAX_OFFER_WAIT`];
+    /// - [`Error::Name`] if the name is not allowed ([`Key::public_form`]).
     pub fn new(key: &Key, name: &str, wait: Duration) -> Result<Self, Error> {
+        // A wait without a bound, added to the current time, would be a time that cannot be.
+        if wait > MAX_OFFER_WAIT {
+            return Err(Error::InvalidRequest("a wait for the dialog over 1 h"));
+        }
         Ok(Self {
             public_form: key.public_form(name)?,
             wait,
@@ -139,6 +180,14 @@ impl KeyOffer {
     #[must_use]
     pub fn wait(&self) -> Duration {
         self.wait
+    }
+
+    /// The body of the message that offers the key: the public form and a closing zero byte.
+    fn body(&self) -> Vec<u8> {
+        let mut body = Vec::with_capacity(self.public_form.len() + 1);
+        body.extend_from_slice(self.public_form.as_bytes());
+        body.push(0);
+        body
     }
 }
 
@@ -195,6 +244,11 @@ pub enum Request {
     },
     /// Writes data to a stream. Answered with [`Reply::Written`] when the TV acknowledged all of
     /// it.
+    ///
+    /// A write ends with the TV's `OKAY`, with the close of its stream
+    /// ([`Error::StreamClosed`]), with a [`Request::Cancel`] or with the connection. The core
+    /// sets no time for it: a TV that is there and does not acknowledge keeps the write
+    /// waiting, and the layer gives it up with [`Request::Cancel`].
     Write {
         /// The stream.
         stream: StreamId,
@@ -212,9 +266,14 @@ pub enum Request {
     /// with [`Reply::CommandOutput`]: when the command exited, when its output reached the limit
     /// (cut), or when the TV closed the stream (on a TV without `shell_v2`, the end). After the
     /// limit's time with [`Error::NoAnswer`]. The stream is closed in every case.
+    ///
+    /// The command gets no standard input: with `shell_v2` it is closed when the command starts,
+    /// so a command that reads it reads the end. Without `shell_v2` it cannot be closed, and
+    /// such a command runs until the limit's time.
     Command {
         /// The command, as the TV's shell runs it. Quote arguments with
-        /// [`quote`](super::shell::quote).
+        /// [`quote`](super::shell::quote). An empty command, or one of white space only, is
+        /// refused as [`Error::InvalidRequest`]: the TV would start a shell that never ends.
         command: String,
         /// The most output and the time.
         limits: CommandLimits,
@@ -224,12 +283,18 @@ pub enum Request {
     /// (with `shell_v2`) and [`Event::Closed`]. On its stream, [`Request::Write`] writes
     /// standard input, [`Request::CloseInput`] closes it, [`Request::Close`] ends the command.
     StartCommand {
-        /// The command, as the TV's shell runs it.
+        /// The command, as the TV's shell runs it. An empty command, or one of white space
+        /// only, is refused as [`Error::InvalidRequest`].
         command: String,
     },
     /// Closes standard input of a long-running command: it reads the end. Answered with
-    /// [`Reply::Written`] when the TV acknowledged it, after the writes before it;
-    /// [`Error::NotSupported`] on a TV without `shell_v2`.
+    /// [`Reply::Written`] when the TV acknowledged it, after the writes before it. It ends as a
+    /// [`Request::Write`] does.
+    ///
+    /// [`Error::NotSupported`] on a TV without `shell_v2`, and on a stream of
+    /// [`Request::Open`]: that is a stream of bytes, not a command, and its caller writes what
+    /// its destination takes as the end of input itself (for `shell,v2`, the packet of
+    /// [`PacketKind::CloseStdin`](super::shell::PacketKind::CloseStdin)).
     CloseInput {
         /// The stream of the command.
         stream: StreamId,
@@ -246,6 +311,25 @@ pub enum Request {
         mode: u32,
         /// The content, any bytes.
         content: Bytes,
+    },
+    /// Gives up a request that is not answered yet, or the command another request started.
+    /// Answered with [`Reply::Cancelled`] at once, also when there is nothing to give up (any
+    /// more): the request was answered meanwhile, or never made.
+    ///
+    /// | `request` is | What happens |
+    /// |---|---|
+    /// | a [`Request::Command`] or [`Request::WriteFile`] that waits | Its stream is closed; it is answered with [`Error::Cancelled`] |
+    /// | a [`Request::Open`] or [`Request::StartCommand`] the TV did not answer | The stream is forgotten, and the TV's late `OKAY` is answered with `CLSE`; the request is answered with [`Error::Cancelled`] |
+    /// | a [`Request::StartCommand`] that was answered | The stream of the command is closed, as with [`Request::Close`]; [`Event::Closed`] with [`Error::Cancelled`] follows |
+    /// | a [`Request::Write`] or [`Request::CloseInput`] the TV did not acknowledge | Its stream is closed: what the TV took of the write is not known, so nothing can follow it. The write is answered with [`Error::Cancelled`], the other writes of the stream with [`Error::StreamClosed`]; [`Event::Closed`] with [`Error::Cancelled`] follows |
+    ///
+    /// In every case the place of the stream is free again. After the cancel of a file the path
+    /// holds the earlier file or none, or the whole new one if the TV was done already; never a
+    /// part of it (design D8). A [`Request::Open`] that was answered is not known by its
+    /// request any more; its stream is closed with [`Request::Close`].
+    Cancel {
+        /// The request to give up, by the number it was made with.
+        request: RequestId,
     },
 }
 
@@ -280,6 +364,7 @@ impl fmt::Debug for Request {
                 mode,
                 content,
             } => write!(f, "WriteFile({path:?}, {mode:#o}, {} bytes)", content.len()),
+            Self::Cancel { request } => write!(f, "Cancel({request})"),
         }
     }
 }
@@ -305,6 +390,8 @@ pub enum Reply {
     },
     /// The TV confirmed the file.
     FileWritten,
+    /// The request named by [`Request::Cancel`] was given up, or there was nothing to give up.
+    Cancelled,
 }
 
 /// Something that happened on the connection without a request.
@@ -318,13 +405,14 @@ pub enum Event {
         /// The data: the body of one `WRTE`, never empty.
         data: Bytes,
     },
-    /// A stream the TV had opened is closed, and the caller did not close it; for a long-running
-    /// command, the command has ended.
+    /// A stream the TV had opened is closed, and the caller did not close it with
+    /// [`Request::Close`]; for a long-running command, the command has ended.
     Closed {
         /// The stream.
         stream: StreamId,
         /// `None` if the TV closed the stream; the reason the connection ended if it ended with
-        /// the connection.
+        /// the connection ([`Error::Closed`] after [`Input::Shutdown`]); [`Error::Cancelled`]
+        /// if a [`Request::Cancel`] closed it.
         error: Option<Error>,
     },
     /// A long-running command wrote output. The TV sends no more on this stream until the layer
@@ -373,6 +461,13 @@ impl fmt::Debug for Event {
 pub enum Input<'a> {
     /// The bytes of one read from the connection. They are copied once, into the machine's
     /// decoder, so the layer can read into the same buffer again.
+    ///
+    /// Bytes are a sign of life: on an open connection they count before the silence is
+    /// checked, so bytes the layer hands in late do not end the connection as idle.
+    ///
+    /// **A read of no bytes is ignored.** For a socket it is the end of the connection, and the
+    /// layer has to say so with [`Input::ConnectionEnded`]; the machine does not take an empty
+    /// read for it.
     Received(&'a [u8]),
     /// The signature of the token of [`Output::Sign`], from [`Key::sign_token`], or why it
     /// could not be made; the attempt ends with that error then.
@@ -381,11 +476,26 @@ pub enum Input<'a> {
     Request(RequestId, Request),
     /// The caller took the data of the last [`Event::Data`] of this stream, or the
     /// [`Event::Output`] of the last body: the TV may send more on it.
+    ///
+    /// **One `DataTaken` for one received body**, given when the caller has taken every event
+    /// of the stream that one call of [`AdbMachine::handle`] returned: a body of a command can
+    /// come as several [`Event::Output`] (and an [`Event::Exit`]), and the first of them is not
+    /// the sign to go on. A `DataTaken` after the first event would let the TV send the next
+    /// body while the rest still waits in the layer, which is what the flow control is there to
+    /// prevent. Without data that waits to be taken, it does nothing.
     DataTaken(StreamId),
     /// The [`AdbMachine::deadline`] has passed, or the layer just wants the timers checked.
     Tick,
-    /// The connection ended, with the error the layer saw.
+    /// The connection ended, with the error the layer saw: an error of the socket, or
+    /// [`Error::ConnectionClosed`] for its end of file. On an open connection the reason is
+    /// [`Error::Lost`] with this error inside; before, this error if its kind is "connection
+    /// failed", and [`Error::AttemptFailed`] with it inside otherwise.
     ConnectionEnded(Error),
+    /// The caller closes the connection, open or not: every stream and every request that waits
+    /// ends with [`Error::Closed`], and [`Output::Close`] with it is the last output. Nothing is
+    /// sent; the TV ends the streams when the layer closes the socket. The kind of the reason
+    /// is [`ErrorKind::Closed`], which no owner takes for a failure.
+    Shutdown,
 }
 
 /// Never prints what was received, and never a signature (design D11).
@@ -401,6 +511,7 @@ impl fmt::Debug for Input<'_> {
             Self::DataTaken(stream) => write!(f, "DataTaken({stream})"),
             Self::Tick => f.write_str("Tick"),
             Self::ConnectionEnded(error) => f.debug_tuple("ConnectionEnded").field(error).finish(),
+            Self::Shutdown => f.write_str("Shutdown"),
         }
     }
 }
@@ -425,7 +536,9 @@ pub enum Output {
     Event(Event),
     /// The answer to a request.
     Result(RequestId, Result<Reply, Error>),
-    /// Closes the connection; it has ended for this reason. Nothing follows it.
+    /// Closes the connection; it has ended for this reason. Comes once, as the last output of
+    /// its call; later calls answer requests with the reason and return nothing else. The kind
+    /// of the reason is one a connection ends with ([`ErrorKind::ends_connection`]).
     Close(Error),
 }
 
@@ -459,6 +572,8 @@ enum Phase {
         deadline: Instant,
         /// The wait of the offer, for the error.
         wait: Duration,
+        /// How often the public form was sent again for a further token.
+        repeats: u8,
     },
     /// The TV opened the connection.
     Open,
@@ -482,16 +597,40 @@ impl Phase {
 
 /// Who uses a stream, other than the caller once the TV opened its [`Request::Open`] (no entry
 /// needed) and the liveness round trip (known to [`Liveness`]).
-#[derive(Debug)]
 enum User {
     /// The caller's [`Request::Open`]; the TV did not answer yet.
     Opening(RequestId),
     /// A short command; the core reads its stream (design D7).
     Collect(RequestId, Collect),
-    /// A long-running command; its request until the TV started it (design D7).
-    Command(Option<RequestId>, Running),
+    /// A long-running command (design D7).
+    Command {
+        /// The request that started it: it waits until the TV started the command, and names
+        /// the command for [`Request::Cancel`] after that.
+        request: RequestId,
+        /// Whether the TV started the command and the request was answered.
+        started: bool,
+        running: Running,
+    },
     /// A file being written; the core reads its stream (design D8).
     File(RequestId, FileWrite),
+}
+
+/// Shows the request and sizes, never a command's output or a file's content (design D11).
+impl fmt::Debug for User {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Opening(id) => write!(f, "Opening({id})"),
+            Self::Collect(id, collect) => write!(
+                f,
+                "Collect({id}, {} bytes of output)",
+                collect.output.stdout.len() + collect.output.stderr.len()
+            ),
+            Self::Command {
+                request, started, ..
+            } => write!(f, "Command({request}, started: {started})"),
+            Self::File(id, file) => write!(f, "File({id}, {} bytes)", file.size),
+        }
+    }
 }
 
 impl User {
@@ -505,15 +644,25 @@ impl User {
         match self {
             Self::Collect(_, collect) => Some(collect.deadline),
             Self::File(_, file) => Some(file.deadline),
-            Self::Opening(_) | Self::Command(..) => None,
+            Self::Opening(_) | Self::Command { .. } => None,
+        }
+    }
+
+    /// The request the stream was opened for.
+    fn request(&self) -> RequestId {
+        match self {
+            Self::Opening(id)
+            | Self::Collect(id, _)
+            | Self::File(id, _)
+            | Self::Command { request: id, .. } => *id,
         }
     }
 
     /// The request that waits for the stream's answer, if one does.
     fn waiting(&self) -> Option<RequestId> {
         match self {
-            Self::Opening(id) | Self::Collect(id, _) | Self::File(id, _) => Some(*id),
-            Self::Command(request, _) => *request,
+            Self::Command { started: true, .. } => None,
+            _ => Some(self.request()),
         }
     }
 }
@@ -575,43 +724,69 @@ impl AdbMachine {
     ///
     /// The first call sends the connection message, and the limit for the TV's first answer
     /// counts from it. Timers are checked first, with every input: a deadline that has passed
-    /// acts before the input. After [`Output::Close`] every request is answered with the reason
-    /// and everything else is ignored.
+    /// acts before the input. The one exception is the silence of an open connection: received
+    /// bytes count before it is checked, so bytes the layer hands in late are a sign of life and
+    /// not the end. When the connection ends in the call, [`Output::Close`] is its last output.
+    /// After it every request is answered with the reason and everything else is ignored.
     pub fn handle(&mut self, input: Input<'_>, now: Instant) -> Vec<Output> {
         let mut out = Vec::new();
-        if matches!(self.phase, Phase::New) {
-            self.phase = Phase::Connecting(now + ANSWER_TIMEOUT);
-            let description = SystemDescription::client().encode();
-            let hello = Message::new(Command::Cnxn, VERSION, ANNOUNCED_BODY, description);
-            self.send(hello, &mut out);
-        }
-        self.expire(now, &mut out);
         if let Phase::Ended(reason) = &self.phase {
             if let Input::Request(id, _) = input {
                 out.push(Output::Result(id, Err(reason.clone())));
             }
             return out;
         }
+        self.step(input, now, &mut out);
+        // In one place, so nothing can follow it.
+        if let Phase::Ended(reason) = &self.phase {
+            out.push(Output::Close(reason.clone()));
+        }
+        out
+    }
+
+    /// One input on a connection that has not ended.
+    fn step(&mut self, input: Input<'_>, now: Instant, out: &mut Vec<Output>) {
+        if matches!(input, Input::Shutdown) {
+            debug!("the caller closes the connection");
+            return self.end(Error::Closed, out);
+        }
+        if matches!(self.phase, Phase::New) {
+            self.phase = Phase::Connecting(now + ANSWER_TIMEOUT);
+            let description = SystemDescription::client().encode();
+            let hello = Message::new(Command::Cnxn, VERSION, ANNOUNCED_BODY, description);
+            self.send(hello, out);
+        }
+        // Bytes are proof of life, however late the layer hands them in: they count before the
+        // silence is checked. The other limits of an open connection act first all the same.
+        if self.is_open() && matches!(&input, Input::Received(bytes) if !bytes.is_empty()) {
+            self.last_received = now;
+        }
+        self.expire(now, out);
+        if let Phase::Ended(reason) = &self.phase {
+            if let Input::Request(id, _) = input {
+                out.push(Output::Result(id, Err(reason.clone())));
+            }
+            return;
+        }
         match input {
-            Input::Received(bytes) => self.on_received(bytes, now, &mut out),
-            Input::Signature(result) => self.on_signature(result, now, &mut out),
-            Input::Request(id, request) => self.on_request(id, request, now, &mut out),
+            Input::Received(bytes) => self.on_received(bytes, now, out),
+            Input::Signature(result) => self.on_signature(result, now, out),
+            Input::Request(id, request) => self.on_request(id, request, now, out),
             Input::DataTaken(stream) => {
                 // The core takes the data of its own streams.
                 if !self.is_internal(stream) {
-                    self.taken(stream, now, &mut out);
+                    self.taken(stream, now, out);
                 }
             }
-            Input::Tick => {}
+            Input::Tick | Input::Shutdown => {}
             Input::ConnectionEnded(error) => {
                 let reason = match self.phase {
                     Phase::Open => Error::Lost(Box::new(error)),
-                    _ => error,
+                    _ => failed_attempt(error),
                 };
-                self.end(reason, &mut out);
+                self.end(reason, out);
             }
         }
-        out
     }
 
     /// When the machine wants the next [`Input::Tick`]: the earliest of its limits. `None` if
@@ -678,7 +853,9 @@ impl AdbMachine {
             Phase::SignatureSent(deadline) if now >= deadline => {
                 Error::Timeout(ANSWER_TIMEOUT, "waiting for the answer to the signature")
             }
-            Phase::KeyOffered { deadline, wait } if now >= deadline => Error::NotConfirmed(wait),
+            Phase::KeyOffered { deadline, wait, .. } if now >= deadline => {
+                Error::NotConfirmed(wait)
+            }
             Phase::Open if now >= Liveness::idle_deadline(self.last_received) => {
                 Error::Idle(IDLE_LIMIT)
             }
@@ -713,7 +890,7 @@ impl AdbMachine {
                     debug!(%stream, size = file.size, "a file was not confirmed in time; closed");
                     (id, Error::NoAnswer(FILE_TIME, "writing a file"))
                 }
-                User::Opening(_) | User::Command(..) => continue,
+                User::Opening(_) | User::Command { .. } => continue,
             };
             out.push(Output::Result(error.0, Err(error.1)));
         }
@@ -764,12 +941,19 @@ impl AdbMachine {
         }
     }
 
-    /// Ends the connection: every stream and every waiting request ends with the reason, then
-    /// the connection is closed.
+    /// Ends the connection: every stream and every waiting request ends with the reason.
+    /// [`AdbMachine::handle`] adds [`Output::Close`] as the last output of the call.
+    ///
+    /// `reason` has a kind a connection ends with (design D10): an error of another kind, which
+    /// tells of a single request, is wrapped by the one who ends ([`AdbMachine::fail`]).
     fn end(&mut self, reason: Error, out: &mut Vec<Output>) {
         if self.has_ended() {
             return;
         }
+        debug_assert!(
+            reason.kind().ends_connection(),
+            "the end of a connection with the kind of a request: {reason:?}"
+        );
         debug!(kind = ?reason.kind(), %reason, "the connection ended");
         for ended in self.streams.end() {
             if self.liveness.is_round_trip(ended.stream) {
@@ -796,12 +980,27 @@ impl AdbMachine {
             }
         }
         self.users.clear();
-        out.push(Output::Close(reason.clone()));
         self.phase = Phase::Ended(reason);
     }
 
-    /// Adds the write of `message` to the outputs.
+    /// Ends the connection for a reason of the client itself, which has the kind of a single
+    /// request: a signature that cannot be made, a message that cannot be encoded. The reason
+    /// of the end carries it, with a kind a connection ends with (design D10): a lost
+    /// connection if it was open, a failed attempt if not.
+    fn fail(&mut self, cause: Error, out: &mut Vec<Output>) {
+        let reason = match self.phase {
+            Phase::Open => Error::Lost(Box::new(cause)),
+            _ => failed_attempt(cause),
+        };
+        self.end(reason, out);
+    }
+
+    /// Adds the write of `message` to the outputs. Nothing is sent once the connection has
+    /// ended.
     fn send(&mut self, message: Message, out: &mut Vec<Output>) {
+        if self.has_ended() {
+            return;
+        }
         match message.encode(self.max_body, self.checksum) {
             Ok(bytes) => {
                 trace!(
@@ -816,8 +1015,9 @@ impl AdbMachine {
                     bytes,
                 });
             }
-            // A body the TV does not take; the streams never make one.
-            Err(error) => self.end(error, out),
+            // A body the TV does not take. The streams never make one, and the connection's own
+            // messages are short; only a signature of the layer can be too long.
+            Err(error) => self.fail(error, out),
         }
     }
 
@@ -962,12 +1162,12 @@ impl AdbMachine {
             Phase::SignatureSent(_) => match &self.options.offer {
                 Some(offer) => {
                     debug!(wait = ?offer.wait, "the TV does not know the key; it is offered");
-                    let mut body = Vec::with_capacity(offer.public_form.len() + 1);
-                    body.extend_from_slice(offer.public_form.as_bytes());
-                    body.push(0);
+                    let body = offer.body();
                     self.phase = Phase::KeyOffered {
+                        // The wait is at most `MAX_OFFER_WAIT` (`KeyOffer::new`).
                         deadline: now + offer.wait,
                         wait: offer.wait,
+                        repeats: 0,
                     };
                     self.send(Message::new(Command::Auth, AUTH_PUBLIC_KEY, 0, body), out);
                 }
@@ -976,9 +1176,25 @@ impl AdbMachine {
                     self.end(Error::NotAuthorised, out);
                 }
             },
-            // The key is offered once, and a token is never signed a second time.
+            // The daemon of Android 10 and older asks again when the part of the TV that shows
+            // the dialog was not ready for the offer; it shows the dialog for the answer to this
+            // token. A token is never signed a second time: the answer is the public form again,
+            // as AOSP's client gives it. The wait for the dialog goes on unchanged.
+            Phase::KeyOffered { repeats, .. } if repeats < KEY_OFFER_REPEATS => {
+                if let Phase::KeyOffered { repeats, .. } = &mut self.phase {
+                    *repeats += 1;
+                }
+                debug!(
+                    repeats = repeats + 1,
+                    "a further token while the dialog is awaited; the key is offered again"
+                );
+                if let Some(body) = self.options.offer.as_ref().map(KeyOffer::body) {
+                    self.send(Message::new(Command::Auth, AUTH_PUBLIC_KEY, 0, body), out);
+                }
+            }
+            // A TV that keeps asking gets no more answers: the offer's wait ends the attempt.
             Phase::KeyOffered { .. } => {
-                debug!("a further token after the key was offered, ignored");
+                debug!("a further token after the key was offered again, ignored");
             }
             _ => self.unexpected(Command::Auth, out),
         }
@@ -1003,7 +1219,9 @@ impl AdbMachine {
                     out,
                 );
             }
-            Err(error) => self.end(error, out),
+            // The key's error is that of a request; the attempt ends as a failed connection
+            // that carries it.
+            Err(error) => self.fail(error, out),
         }
     }
 
@@ -1015,6 +1233,7 @@ impl AdbMachine {
         let (mut messages, mut events) = (Vec::new(), Vec::new());
         let mut results = Vec::new();
         match request {
+            Request::Cancel { request } => return self.on_cancel(id, request, out),
             Request::Open { destination } => {
                 match self.streams.open(&destination, now, &mut messages) {
                     Ok(stream) => self.users.push((stream, User::Opening(id))),
@@ -1024,9 +1243,11 @@ impl AdbMachine {
             Request::Write { stream, data } => {
                 let data = match self.user(stream) {
                     None if !self.liveness.is_round_trip(stream) => Ok(data),
-                    Some(User::Command(None, running)) => {
-                        Ok(running.reader.stdin(&data, self.max_body))
-                    }
+                    Some(User::Command {
+                        started: true,
+                        running,
+                        ..
+                    }) => Ok(running.reader.stdin(&data, self.max_body)),
                     _ => Err(Error::StreamClosed),
                 };
                 let written = data.and_then(|data| {
@@ -1039,12 +1260,22 @@ impl AdbMachine {
             }
             Request::CloseInput { stream } => {
                 let packet = match self.user(stream) {
-                    Some(User::Command(None, running)) if running.reader.separated() => {
-                        Ok(stdin_packets(&[], 1, true))
-                    }
-                    Some(User::Command(None, _)) => Err(Error::NotSupported(
+                    Some(User::Command {
+                        started: true,
+                        running,
+                        ..
+                    }) if running.reader.separated() => Ok(stdin_packets(&[], 1, true)),
+                    Some(User::Command { started: true, .. }) => Err(Error::NotSupported(
                         "closing standard input on a TV without shell_v2",
                     )),
+                    // A stream of `Request::Open` carries the caller's bytes as they are.
+                    None if self.streams.is_open(stream)
+                        && !self.liveness.is_round_trip(stream) =>
+                    {
+                        Err(Error::NotSupported(
+                            "closing standard input on a stream that is not a command",
+                        ))
+                    }
                     _ => Err(Error::StreamClosed),
                 };
                 let written = packet.and_then(|packet| {
@@ -1070,7 +1301,8 @@ impl AdbMachine {
             }
             Request::Command { command, limits } => {
                 let separated = self.separated();
-                let opened = check_limits(&limits).and_then(|()| {
+                let checked = check_command(&command).and_then(|()| check_limits(&limits));
+                let opened = checked.and_then(|()| {
                     let destination = destination(&command, separated);
                     self.streams.open(&destination, now, &mut messages)
                 });
@@ -1085,8 +1317,11 @@ impl AdbMachine {
             }
             Request::StartCommand { command } => {
                 let separated = self.separated();
-                let destination = destination(&command, separated);
-                match self.streams.open(&destination, now, &mut messages) {
+                let opened = check_command(&command).and_then(|()| {
+                    let destination = destination(&command, separated);
+                    self.streams.open(&destination, now, &mut messages)
+                });
+                match opened {
                     Ok(stream) => {
                         debug!(
                             %stream,
@@ -1098,7 +1333,12 @@ impl AdbMachine {
                             reader: Reader::new(separated),
                             started: now,
                         };
-                        self.users.push((stream, User::Command(Some(id), running)));
+                        let user = User::Command {
+                            request: id,
+                            started: false,
+                            running,
+                        };
+                        self.users.push((stream, user));
                     }
                     Err(error) => results.push((id, Err(error))),
                 }
@@ -1139,13 +1379,76 @@ impl AdbMachine {
             }
         }
         self.flush(messages, events, now, out);
-        if !self.has_ended() {
-            out.extend(
-                results
-                    .into_iter()
-                    .map(|(id, result)| Output::Result(id, result)),
-            );
+        self.answer(results, out);
+    }
+
+    /// Adds the results of the requests a call collected. Should the connection have ended
+    /// while the request was handled, each of them gets the reason instead: no request is left
+    /// without an answer, and none is told of a success on a connection that is gone.
+    ///
+    /// The connection cannot end there today: only a message that cannot be encoded ends it
+    /// outside the handling of received bytes, the streams make none (see
+    /// [`AdbMachine::send`]), and a request that sends a message with a body collects no
+    /// result. The rule holds all the same if that changes.
+    fn answer(&self, results: Vec<(RequestId, Result<Reply, Error>)>, out: &mut Vec<Output>) {
+        let ended = match &self.phase {
+            Phase::Ended(reason) => Some(reason),
+            _ => None,
+        };
+        out.extend(results.into_iter().map(|(id, result)| {
+            let result = match ended {
+                Some(reason) => Err(reason.clone()),
+                None => result,
+            };
+            Output::Result(id, result)
+        }));
+    }
+
+    /// [`Request::Cancel`]: gives up `request`, and answers the cancel `id`.
+    fn on_cancel(&mut self, id: RequestId, request: RequestId, out: &mut Vec<Output>) {
+        // The request a stream was opened for, or a write of the caller on one of its streams.
+        // The core's own writes are on streams the first search finds by their request.
+        let by_request = self
+            .users
+            .iter()
+            .find(|(_, user)| user.request() == request)
+            .map(|(stream, _)| *stream);
+        let stream = by_request.or_else(|| {
+            self.streams
+                .writing(request)
+                .find(|stream| !self.is_internal(*stream))
+        });
+        if let Some(stream) = stream {
+            let user = self.take_user(stream);
+            let open = self.streams.is_open(stream);
+            let unfinished = self.close_stream(stream, out);
+            debug!(%stream, request, open, "a request was cancelled; its stream is closed");
+            let waiting = user.as_ref().and_then(User::waiting);
+            if let Some(waiting) = waiting {
+                out.push(Output::Result(waiting, Err(Error::Cancelled)));
+            }
+            // The writes of the core's own streams are not the caller's.
+            if !user.as_ref().is_some_and(User::is_internal) {
+                for write in unfinished {
+                    let error = if write == request {
+                        Error::Cancelled
+                    } else {
+                        Error::StreamClosed
+                    };
+                    out.push(Output::Result(write, Err(error)));
+                }
+            }
+            // The caller knows the stream: it is told that it is gone.
+            if open && waiting.is_none() {
+                out.push(Output::Event(Event::Closed {
+                    stream,
+                    error: Some(Error::Cancelled),
+                }));
+            }
+        } else {
+            debug!(request, "nothing to cancel");
         }
+        out.push(Output::Result(id, Ok(Reply::Cancelled)));
     }
 
     /// What happened to a stream, told to the one who uses it.
@@ -1165,7 +1468,8 @@ impl AdbMachine {
             }
             StreamEvent::Data(stream, data) => self.on_data(stream, data, now, out),
             StreamEvent::Written(stream, tag) => match self.user(stream) {
-                Some(User::File(..)) => trace!(%stream, "the TV took the content of the file"),
+                // The content of a file, or the end of a short command's standard input.
+                Some(user) if user.is_internal() => trace!(%stream, "the TV took the core's write"),
                 _ => out.push(Output::Result(tag, Ok(Reply::Written))),
             },
             StreamEvent::Closed { stream, unfinished } => {
@@ -1188,26 +1492,45 @@ impl AdbMachine {
                     out.push(Output::Result(id, Ok(Reply::Opened(stream))));
                 }
             }
-            Some(User::Command(request, running)) => {
-                if let Some(id) = request.take() {
+            Some(User::Command {
+                request,
+                started,
+                running,
+            }) => {
+                if !*started {
+                    *started = true;
                     let separated = running.reader.separated();
                     let reply = Reply::CommandStarted { stream, separated };
-                    out.push(Output::Result(id, Ok(reply)));
+                    out.push(Output::Result(*request, Ok(reply)));
                 }
             }
             Some(User::File(_, file)) => {
                 if let Some(input) = file.input.take() {
                     let (mut messages, mut events) = (Vec::new(), Vec::new());
-                    let written = self
-                        .streams
-                        .write(stream, 0, input, &mut messages, &mut events);
+                    let written =
+                        self.streams
+                            .write(stream, CORE_WRITE, input, &mut messages, &mut events);
                     self.flush(messages, events, now, out);
                     if let Err(error) = written {
                         self.finish_file(stream, Err(error), now, out);
                     }
                 }
             }
-            Some(User::Collect(..)) => {}
+            Some(User::Collect(_, collect)) => {
+                // A short command gets no standard input: it reads the end. Without `shell_v2`
+                // there is no way to say so.
+                if collect.reader.separated() {
+                    let (mut messages, mut events) = (Vec::new(), Vec::new());
+                    let end = stdin_packets(&[], 1, true);
+                    let written =
+                        self.streams
+                            .write(stream, CORE_WRITE, end, &mut messages, &mut events);
+                    self.flush(messages, events, now, out);
+                    if let Err(error) = written {
+                        debug!(%stream, %error, "the end of standard input was not sent");
+                    }
+                }
+            }
         }
     }
 
@@ -1219,7 +1542,7 @@ impl AdbMachine {
         };
         match user {
             User::Opening(_) => out.push(Output::Event(Event::Data { stream, data })),
-            User::Command(_, running) => {
+            User::Command { running, .. } => {
                 let pieces = match running.reader.read(data) {
                     Ok(pieces) => pieces,
                     Err(error) => return self.bad_packet(stream, error, out),
@@ -1311,7 +1634,7 @@ impl AdbMachine {
                 out.push(Output::Result(id, Err(error)));
             }
             user => {
-                if let Some(User::Command(_, running)) = user {
+                if let Some(User::Command { running, .. }) = user {
                     let time = now.saturating_duration_since(running.started);
                     debug!(%stream, ?time, "a long-running command ended");
                 }
@@ -1392,6 +1715,16 @@ impl AdbMachine {
     }
 }
 
+/// The reason an attempt ends with, for the error that ended it before the connection was open:
+/// the error itself if its kind is "connection failed", and wrapped as a failed attempt
+/// otherwise, so no attempt ends with another kind than those of design D10.
+fn failed_attempt(error: Error) -> Error {
+    match error.kind() {
+        ErrorKind::ConnectionFailed => error,
+        _ => Error::AttemptFailed(Box::new(error)),
+    }
+}
+
 /// The end of a short command for the log: sizes, exit code and time, never the output (design
 /// D11).
 fn log_command(stream: StreamId, collect: &Collect, now: Instant, what: &str) {
@@ -1404,4 +1737,155 @@ fn log_command(stream: StreamId, collect: &Collect, now: Instant, what: &str) {
         time = ?now.saturating_duration_since(collect.started),
         "{what}"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A connection a TV with `shell_v2` opened without authorisation.
+    fn open() -> (AdbMachine, Instant) {
+        let now = Instant::now();
+        let mut machine = AdbMachine::new(Options::default(), now);
+        machine.handle(Input::Tick, now);
+        let hello = Message::new(
+            Command::Cnxn,
+            VERSION,
+            4096,
+            &b"device::features=shell_v2"[..],
+        )
+        .encode(MAX_BODY, false)
+        .expect("encodes");
+        let out = machine.handle(Input::Received(&hello), now);
+        assert!(matches!(out[..], [Output::Ready(_)]), "{out:?}");
+        (machine, now)
+    }
+
+    /// No request reaches this through the machine's inputs: the streams never make a message
+    /// the connection does not allow. The test breaks that on purpose, to see the rule of the
+    /// end hold when the connection ends while a request is handled.
+    #[test]
+    fn an_end_inside_a_request_answers_it_and_the_close_comes_last() {
+        let (mut machine, now) = open();
+        machine.max_body = 8;
+        let request = Request::Open {
+            destination: "shell:ls".into(),
+        };
+        let out = machine.handle(Input::Request(7, request), now);
+        let lost = Error::Lost(Box::new(Error::BodyTooLong { len: 9, limit: 8 }));
+        assert_eq!(lost.kind(), ErrorKind::Lost);
+        // The message is not sent, the request is answered, and nothing follows the close.
+        assert_eq!(
+            out,
+            [
+                Output::Result(7, Err(lost.clone())),
+                Output::Close(lost.clone())
+            ]
+        );
+        assert!(machine.has_ended());
+        // Once.
+        assert!(machine.handle(Input::Tick, now).is_empty());
+    }
+
+    #[test]
+    fn nothing_is_sent_once_the_connection_has_ended() {
+        let (mut machine, now) = open();
+        let mut out = Vec::new();
+        machine.end(Error::Idle(IDLE_LIMIT), &mut out);
+        machine.send(Message::new(Command::Clse, 1, 2, Bytes::new()), &mut out);
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(machine.handle(Input::Tick, now), []);
+    }
+
+    #[test]
+    fn results_collected_while_the_connection_ended_get_its_reason() {
+        let (mut machine, _) = open();
+        let results = || vec![(1, Ok(Reply::Closed)), (2, Err(Error::StreamClosed))];
+        let mut out = Vec::new();
+        machine.answer(results(), &mut out);
+        assert_eq!(
+            out,
+            [
+                Output::Result(1, Ok(Reply::Closed)),
+                Output::Result(2, Err(Error::StreamClosed))
+            ]
+        );
+        let reason = Error::Lost(Box::new(Error::ConnectionClosed));
+        machine.end(reason.clone(), &mut out);
+        out.clear();
+        machine.answer(results(), &mut out);
+        assert_eq!(
+            out,
+            [
+                Output::Result(1, Err(reason.clone())),
+                Output::Result(2, Err(reason))
+            ]
+        );
+    }
+
+    #[test]
+    fn an_error_of_a_request_ends_a_connection_with_a_kind_of_an_end() {
+        // Before the connection is open: a failed attempt that carries the cause.
+        let now = Instant::now();
+        let mut machine = AdbMachine::new(Options::default(), now);
+        let mut out = Vec::new();
+        machine.fail(Error::Busy("x"), &mut out);
+        assert!(matches!(
+            &machine.phase,
+            Phase::Ended(Error::AttemptFailed(cause)) if **cause == Error::Busy("x")
+        ));
+        // On an open one: lost.
+        let (mut machine, _) = open();
+        machine.fail(Error::Busy("x"), &mut out);
+        assert!(matches!(
+            &machine.phase,
+            Phase::Ended(Error::Lost(cause)) if **cause == Error::Busy("x")
+        ));
+        // An error that tells of a failed connection is the reason itself.
+        assert_eq!(
+            failed_attempt(Error::ConnectionClosed),
+            Error::ConnectionClosed
+        );
+        assert_eq!(
+            failed_attempt(Error::WriteStalled(ANSWER_TIMEOUT)).kind(),
+            ErrorKind::ConnectionFailed
+        );
+    }
+
+    #[test]
+    fn the_debug_output_of_a_stream_s_user_shows_no_output_and_no_content() {
+        let now = Instant::now();
+        let mut collect = Collect::new(true, CommandLimits::default(), now);
+        collect.output.stdout = b"private-output".to_vec();
+        let file = FileWrite {
+            input: Some(Bytes::from_static(b"private-content")),
+            reader: Reader::new(true),
+            output: 0,
+            deadline: now + FILE_TIME,
+            started: now,
+            size: 15,
+        };
+        let running = Running {
+            reader: Reader::new(true),
+            started: now,
+        };
+        let users = [
+            User::Opening(1),
+            User::Collect(2, collect),
+            User::Command {
+                request: 3,
+                started: true,
+                running,
+            },
+            User::File(4, file),
+        ];
+        let text = format!("{users:?}");
+        assert!(!text.contains("private"), "{text}");
+        // 112 is the first byte of the secrets, as a debug print of bytes would show it.
+        assert!(!text.contains("112"), "{text}");
+        assert!(
+            text.contains("Collect(2, 14 bytes of output)") && text.contains("File(4, 15 bytes)"),
+            "{text}"
+        );
+    }
 }
