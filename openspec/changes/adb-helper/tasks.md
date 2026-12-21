@@ -52,7 +52,7 @@ device, and every package that is not part of the TV's own software or of Androi
   the limits of a text and of an identifier with `truncated`; property tests with `proptest`: no
   input makes a parser panic, and no result exceeds its bounds; a test that an output without a
   known line is "unrecognised" and an output with zero entries is an empty value
-- [ ] 1.7 `query.rs`: one function per query on `Requests` with the limits of design D2 and the
+- [x] 1.7 `query.rs`: one function per query on `Requests` with the limits of design D2 and the
   four results (value, unrecognised, cut, the client's error);
   `crates/adb-client/tests/simulated_queries.rs`: each query against the simulated device of
   `fake-tv` with a fixture as the scripted output, and each of the four results, one test per
