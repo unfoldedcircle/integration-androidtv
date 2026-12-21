@@ -5,7 +5,7 @@
 | **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-20                                                                          |
-| **Amended**    | 2026-12-21: item 6 and its cost, `rsa` also reads and writes the key's PKCS#1 and PKCS#8 forms, and the signature is blinded with random numbers of `aws-lc-rs`, a direct dependency of `adb-client` (change `adb-protocol`, design D3, D4) |
+| **Amended**    | 2026-12-21: item 6 and its cost, `rsa` also reads and writes the key's PKCS#1 and PKCS#8 forms, and the signature is blinded with random numbers of `aws-lc-rs`, a direct dependency of `adb-client` (change `adb-protocol`, design D3, D4); item 7, TLS with pairing is not supported, after the device checks on a Chromecast with Google TV on Android 14 (design D5) |
 | **Deciders**   | integration-androidtv maintainers                                                   |
 | **Related**    | ADR 0003, ADR 0005, ADR 0006, ADR 0010; change `adb-protocol` (design D1, D3, D4, D5, D14); issues #49, #59 |
 
@@ -58,8 +58,10 @@ implementation without adb server".
    forms. Every signature is blinded with random numbers of `aws-lc-rs`, which `adb-client`
    depends on directly. This is not a second crypto provider in the sense of ADR 0006: TLS, key
    generation, random numbers and everything else stay on `aws-lc-rs`.
-7. **Classic ADB over TCP first; TLS with pairing is a later change.** The crate tells a TV that
-   requires TLS apart, so the user gets a clear answer.
+7. **Classic ADB over TCP only; TLS with pairing is not supported.** The crate tells a TV that
+   requires TLS apart, so the user gets a clear answer. Wireless debugging is off after every
+   restart of such a TV and changes its port, so a driver could not keep its connection (device
+   checks of `adb-protocol`, 2026-12-21).
 
 ### Alternatives considered
 

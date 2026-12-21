@@ -718,8 +718,9 @@ when you no longer need it. Only classic ADB on port 5555 is supported.
 - **Philips and Sony TVs**: most sets have no separate network switch: USB debugging alone
   opens port 5555 in the network.
 - **Google TV Streamer and Chromecast with Google TV on Android 14**: only wireless debugging
-  (a pairing code and a port that changes), which is not supported yet. `adb info` says
-  `TLS required` for such a device.
+  (a pairing code and a port that changes), which is not supported: the TV turns it off at every
+  restart. Port 5555 stays closed, also with USB debugging on; `adb info` on the port of
+  wireless debugging says `TLS required`.
 
 `Settings → Developer options → Revoke USB debugging authorisations` makes the TV forget every
 allowed key, this one included.
@@ -782,7 +783,7 @@ An error is one line with what to do and its kind, for example
 ```text
 error: not authorised: the TV does not know the key and asks for it to be allowed; nothing was shown on the TV. Offer it and allow it on the TV: atv-probe adb authorise 192.168.1.20 (kind NotAuthorised)
 error: cannot reach ADB at 192.168.1.20 port 5555: connection failed: connection refused; check that network debugging (or USB debugging, on most Philips and Sony TVs) is on, and the port (kind ConnectionFailed)
-error: TLS required: the TV offers wireless debugging (with a pairing code) only, which is not supported yet. Turn on network debugging or USB debugging instead, if the TV has it (kind TlsRequired)
+error: TLS required: the TV offers wireless debugging (with a pairing code) only, which is not supported. Turn on network debugging or USB debugging instead, if the TV has it (kind TlsRequired)
 ```
 
 The output of `info` after `authorise`, here from the simulated TV of the tests; a TV prints its

@@ -301,7 +301,7 @@ fn failed(tv: &Tv, files: &Files, error: &AdbError) -> Error {
             "not confirmed: {error}. Run it again and allow the dialog on the TV: {authorise}"
         ),
         ErrorKind::TlsRequired => "TLS required: the TV offers wireless debugging (with a pairing \
-             code) only, which is not supported yet. Turn on network debugging or USB debugging \
+             code) only, which is not supported. Turn on network debugging or USB debugging \
              instead, if the TV has it"
             .to_owned(),
         ErrorKind::Lost => format!("the connection was lost: {error}"),
@@ -888,7 +888,7 @@ mod tests {
             .expect_err("TLS required")
             .to_string();
         assert!(error.contains("wireless debugging"), "{error}");
-        assert!(error.contains("not supported yet"), "{error}");
+        assert!(error.contains("not supported."), "{error}");
         assert!(error.ends_with("(kind TlsRequired)"), "{error}");
     }
 

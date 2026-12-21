@@ -30,7 +30,7 @@ so it can be checked on TVs before the driver uses it.
   - Several streams at once, with the protocol's flow control, a liveness check and bounds on
     every message, output and wait.
   - A TV that asks for the TLS form of ADB ("wireless debugging" with a pairing code) is told
-    apart; that form is a later change (design D5).
+    apart; that form is not supported (design D5).
 - **A simulated ADB device** in the test crate `fake-tv`, for end-to-end tests of the crate.
 - **`atv-probe adb`**, commands to check a TV before the driver uses ADB: `info`, `authorise`,
   `shell`, `push`, `watch`, and `report`, which collects what the following changes need to know

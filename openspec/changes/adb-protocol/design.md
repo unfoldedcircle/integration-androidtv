@@ -18,7 +18,7 @@ See proposal.md for why. Constraints:
   expert mode only.
 - Pure Rust: no `adb` program, no ADB server, no C library for the protocol.
 - The first version speaks classic ADB over TCP (port 5555, RSA authorisation). The design leaves
-  the place for TLS (D5); pairing for wireless debugging is a later change.
+  the place for TLS (D5); wireless debugging with pairing is not planned (D5).
 - `rsa` 0.10 is accepted as a dependency for the authorisation signature (D4).
 - A helper program on the TV (change `adb-helper`) reports app names, banners and media sessions.
 - Inputs become sources, device profiles get ADB commands, and the remote entity accepts a shell
@@ -209,6 +209,14 @@ pairing as a module of its own; callers of the crate do not change.
 AOSP's classic listener on port 5555 does not ask for TLS on any Android version. Whether a
 vendor's build does is device check 8.1.
 
+**Decided after the device checks (2026-12-21): wireless debugging is not supported, and no
+change for it is planned.** On a Chromecast with Google TV HD on Android TV 14, port 5555 stays
+closed also with USB debugging on, and the port of wireless debugging answers `STLS`. Wireless
+debugging is off after every restart of the TV and gets a new port when turned on again, so a
+driver could not keep its connection without the user turning it on at the TV after each
+restart or update. Such a TV ends as TLS required, and the probe and the driver say that it is
+not supported. The core keeps its place for TLS, should that change.
+
 ### D6 Streams and flow control
 
 - A stream is opened with `OPEN` and the client's stream number: a counter from 1, never reused
@@ -345,7 +353,7 @@ user reads them before attaching them to an issue. The probe's version becomes 0
 
 | Left out | Why |
 |---|---|
-| TLS and pairing for wireless debugging | A later change (D5): about 700 lines, a further dependency for SPAKE2, and ports that change. Google's own devices on Android 14 need it and turn debugging off at every start |
+| TLS and pairing for wireless debugging | Not planned (D5): about 700 lines, a further dependency for SPAKE2, and ports that change. Google's own devices on Android 14 need it and turn debugging off at every start, which device check 8.9 confirmed |
 | USB | The Remote reaches a TV over the network only |
 | Sync service, port forwarding, app installation, screen capture | Not needed; installation and screen capture do not belong in a remote |
 | Keys (`input keyevent`) as a function | Up to Android 11 every key starts a Java process on the TV, 0.5 to 1.5 s. The Android TV Remote protocol sends keys. A caller can still run the command |
@@ -416,7 +424,8 @@ Nothing is migrated; the driver does not change. Verification:
 ## Open Questions
 
 - Which TVs answer port 5555 with a request for TLS, or do not listen there at all? Device
-  check 8.1; it decides how urgent the TLS change is.
+  check 8.1. *Answered for Google TV on Android 14: port 5555 is closed; wireless debugging is
+  not supported (D5).*
 - Does the TV's dialog show a fingerprint the setup should show too? It is the MD5 of the public
   key on AOSP; the crate has no MD5 today.
 - One key per TV or one per installation, in the driver? Decided in `adb-features`; the crate
@@ -849,7 +858,7 @@ crate. These change what is seen from outside:
   content.
 - **One line per failed result, with what to do (D13, D10).** As the `shield` commands do: the
   result in words, what to do (not authorised: the `authorise` command line with the same
-  `--port`, `--dir` and `--key`; TLS required: wireless debugging is not supported yet;
+  `--port`, `--dir` and `--key`; TLS required: wireless debugging is not supported;
   connection failed: network debugging or, on most Philips and Sony TVs, USB debugging, and the
   port), and the kind.
 - **`push` reads the size back with `wc -c < '<path>'` (D13, task 6.1).** The path is quoted with
