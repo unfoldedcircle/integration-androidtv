@@ -1,7 +1,7 @@
 [package]
 name = "fake-tv"
 version = "0.1.0"
-description = "A simulated Android TV for tests: the remote service, the pairing port and Google Cast over TLS; a simulated SHIELD remote service"
+description = "A simulated Android TV for tests: the remote service, the pairing port and Google Cast over TLS; a simulated SHIELD remote service; a simulated ADB device"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -9,13 +9,18 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# The messages and the system description of the simulated ADB device; nothing of its core.
+adb-client = { workspace = true }
 androidtv-remote = { workspace = true }
 bytes = { workspace = true }
 google-cast = { workspace = true }
 prost = { workspace = true }
 rcgen = { workspace = true, features = ["aws_lc_rs"] }
+# The simulated ADB device verifies the signature of a token (design D4 of the change adb-protocol).
+rsa = { workspace = true, features = ["pkcs1v15"] }
 rustls = { workspace = true, features = ["aws_lc_rs", "std", "tls12"] }
 serde_json = { workspace = true }
+sha1 = { workspace = true, features = ["oid"] }
 sha2 = { workspace = true }
 shield-remote = { workspace = true }
 tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "rt", "macros"] }

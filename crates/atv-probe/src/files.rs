@@ -1,5 +1,6 @@
-//! Loading and storing the client identities: the Android TV Remote identity, and the identity
-//! a SHIELD issues with its client identifier and the fingerprint of its certificate.
+//! Loading and storing the client identities: the Android TV Remote identity, the identity a
+//! SHIELD issues with its client identifier and the fingerprint of its certificate, and the ADB
+//! key.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 use androidtv_remote::Identity;
 use shield_remote::{Fingerprint, Identity as ShieldIdentity};
 
+use crate::adb::Files as AdbFiles;
 use crate::shield::Files as ShieldFiles;
 use crate::{Error, IdentityFiles};
 
@@ -160,6 +162,27 @@ pub(crate) fn delete_shield(files: &ShieldFiles) -> Result<Vec<PathBuf>, Error> 
         }
     }
     Ok(deleted)
+}
+
+/// Loads an ADB key (PEM, PKCS#8 or PKCS#1); `None` if the file does not exist.
+pub(crate) fn load_adb_key(path: &Path) -> Result<Option<adb_client::Key>, Error> {
+    let Some(text) = read_text(path)? else {
+        return Ok(None);
+    };
+    adb_client::Key::from_pem(&text)
+        .map(Some)
+        // The error names no part of the file.
+        .map_err(|e| Error::Adb(format!("{}: {e}", path.display())))
+}
+
+/// Stores a new ADB key at `path` in the directory of `files`, in a private file.
+pub(crate) fn store_adb_key(
+    files: &AdbFiles,
+    path: &Path,
+    key: &adb_client::Key,
+) -> Result<(), Error> {
+    std::fs::create_dir_all(&files.dir).map_err(file_error(&files.dir))?;
+    write_new(path, key.to_pkcs8_pem().as_bytes(), true)
 }
 
 #[cfg(test)]

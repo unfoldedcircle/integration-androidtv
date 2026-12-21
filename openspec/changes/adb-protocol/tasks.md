@@ -11,98 +11,110 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 ## 1. Crate and messages
 
-- [ ] 1.1 Add `crates/adb-client` to the workspace (`adb-client = { path = … }`, `rsa` and `sha1`
+- [x] 1.1 Add `crates/adb-client` to the workspace (`adb-client = { path = … }`, `rsa` and `sha1`
   in `[workspace.dependencies]` without default features), with workspace lints, MPL-2.0 headers
   and a crate doc that states its scope and its bounds table (design D1, Bounds, ADR 0011);
   verify `cargo build -p adb-client` and `cargo deny --locked check licenses sources bans`
-- [ ] 1.2 The message header and commands: encode, and a decoder that does not depend on how
+- [x] 1.2 The message header and commands: encode, and a decoder that does not depend on how
   reads are cut, with the `magic` check, the length limit, the checksum for version `0x01000000`
   and the skip of an unknown command (design D2); unit tests for each command with its exact
   bytes, each check, both protocol versions
-- [ ] 1.3 The system description: the client's, and parsing the TV's properties and features
+- [x] 1.3 The system description: the client's, and parsing the TV's properties and features
   (design D2); unit tests with descriptions of Android 9, 11 and Fire OS, an empty one, unknown
   keys
-- [ ] 1.4 A property test: any sequence of messages, split at any points, decodes to the same
+- [x] 1.4 A property test: any sequence of messages, split at any points, decodes to the same
   sequence; verify with `proptest` in `cargo test`
 
 ## 2. The key
 
-- [ ] 2.1 The key type: generate (2048 bits, `rcgen` with `aws-lc-rs`), PKCS#8 PEM out, PKCS#8 and
+- [x] 2.1 The key type: generate (2048 bits, `rcgen` with `aws-lc-rs`), PKCS#8 PEM out, PKCS#8 and
   PKCS#1 PEM in, `Debug` without the key (design D3); unit tests for the round trip and for a
   PEM that is not an RSA key of 2048 bits
-- [ ] 2.2 The public form: Android's structure with `n0inv` and `rr`, Base64, the name and its
+- [x] 2.2 The public form: Android's structure with `n0inv` and `rr`, Base64, the name and its
   limits (design D3); unit test against a fixed test key whose public form was written by the
   `adb` program, committed as test data with its origin
-- [ ] 2.3 The signature of a token with `rsa` (design D4); unit tests: it verifies with the public
+- [x] 2.3 The signature of a token with `rsa` (design D4); unit tests: it verifies with the public
   key as PKCS#1 v1.5 with the SHA-1 prefix over the token as digest, and it equals the signature
   the `adb` program's library creates for the test key and a fixed token
 
 ## 3. Core without I/O
 
-- [ ] 3.1 The core's inputs (received bytes, requests, time) and outputs (bytes to send, events,
+- [x] 3.1 The core's inputs (received bytes, requests, time) and outputs (bytes to send, events,
   results, end with its kind) in the style of `shield-remote`, and the error type with its kinds
   (design D1, D10); unit tests of each kind; `tests/core_has_no_io.rs`
-- [ ] 3.2 Connecting and authorisation: no authorisation, a known key, a rejected signature
+- [x] 3.2 Connecting and authorisation: no authorisation, a known key, a rejected signature
   without and with the offer, the wait for the dialog, a second token after the public key, the
   10 s limits (design D4); unit tests for each path with time passed in
-- [ ] 3.3 `STLS` ends the attempt as "TLS required" and nothing more is sent (design D5); unit
+- [x] 3.3 `STLS` ends the attempt as "TLS required" and nothing more is sent (design D5); unit
   test
-- [ ] 3.4 Streams: open, refused, the stream numbers, one unacknowledged `WRTE` per stream, the
+- [x] 3.4 Streams: open, refused, the stream numbers, one unacknowledged `WRTE` per stream, the
   queue and its bound, acknowledgement after the caller read, close from both sides, a message
   for a stream that is not open, the limit of 8, the end of all streams with the connection
   (design D6); unit tests for each
-- [ ] 3.5 The packets of `shell_v2` in both directions, found across `WRTE` bodies (design D7);
+- [x] 3.5 The packets of `shell_v2` in both directions, found across `WRTE` bodies (design D7);
   unit tests and a property test over any split
-- [ ] 3.6 A short command: collected output and error text, exit code, cut, no answer; the
+- [x] 3.6 A short command: collected output and error text, exit code, cut, no answer; the
   fallback without `shell_v2`; the quoting function (design D7); unit tests for each, and for
   quoting a text with quotes, spaces and line ends
-- [ ] 3.7 A long-running command: events as they arrive, standard input and its close, the end
+- [x] 3.7 A long-running command: events as they arrive, standard input and its close, the end
   with the exit code, close by the caller (design D7); unit tests
-- [ ] 3.8 Writing a file: the command line, the path rule, the size limit, the confirmation, "not
+- [x] 3.8 Writing a file: the command line, the path rule, the size limit, the confirmation, "not
   supported" without `shell_v2` (design D8); unit tests
-- [ ] 3.9 Liveness: the round trip after 10 s of silence, its time as an event, lost after 25 s
+- [x] 3.9 Liveness: the round trip after 10 s of silence, its time as an event, lost after 25 s
   (design D9); unit tests with time passed in
 
 ## 4. Tokio layer
 
-- [ ] 4.1 `connect` with the limits of the Bounds table, `TCP_NODELAY`, the request queue of 16,
+From the review of the core (design, Deviations), for both tasks:
+- the end of file of the socket is `Input::ConnectionEnded`; a read of no bytes is not handed in;
+- one `Input::DataTaken` per received body, when the caller took every event of that stream from
+  the call; a `StreamId` is dropped with its connection;
+- `closed()` and `Drop` end the connection with `Input::Shutdown`, a request whose caller is gone
+  with `Request::Cancel`;
+- a write on a stream the TV does not acknowledge within "a write the TV does not take" ends
+  with `Request::Cancel`, as "no answer", and the connection stays; the core has no limit for it.
+  Only a write the socket does not take ends the connection (design, Deviations).
+
+- [x] 4.1 `connect` with the limits of the Bounds table, `TCP_NODELAY`, the request queue of 16,
   the stalled-write limit, `closed()` and `Drop` (design D1, Bounds); unit tests with Tokio's
   paused time against a scripted peer
-- [ ] 4.2 The caller's API: the connection information, `shell`, the long-running stream with its
+- [x] 4.2 The caller's API: the connection information, `shell`, the long-running stream with its
   two ends, the file write, the events (round-trip time); verify with the end-to-end tests of 5.3
+  (here with tests against the scripted peer of 4.1; 5.3 adds the simulated device)
 
 ## 5. Simulated ADB device (`fake-tv`)
 
-- [ ] 5.1 `fake_tv::adb::SimulatedAdb` with the configuration of design D12: authorisation with
+- [x] 5.1 `fake_tv::adb::SimulatedAdb` with the configuration of design D12: authorisation with
   signature verification and the scripted dialog, versions, features, "asks for TLS"; unit tests
   of the simulator's own message handling
-- [ ] 5.2 Scripted commands, the echo, the line writer, the endless command, the file store, and
+- [x] 5.2 Scripted commands, the echo, the line writer, the endless command, the file store, and
   the faults of design D12
-- [ ] 5.3 End-to-end tests in `crates/adb-client/tests/simulated_adb.rs`: every scenario of the
+- [x] 5.3 End-to-end tests in `crates/adb-client/tests/simulated_adb.rs`: every scenario of the
   spec delta, each test named after its requirement
-- [ ] 5.4 `crates/adb-client/tests/log.rs`: a run at trace level with authorisation, a command
+- [x] 5.4 `crates/adb-client/tests/log.rs`: a run at trace level with authorisation, a command
   and a file write; the log holds neither key, signature, token, output nor file content
   (design D11)
 
 ## 6. `atv-probe adb`
 
-- [ ] 6.1 The command group `adb` with `info`, `authorise`, `shell`, `push`, `watch` (design
+- [x] 6.1 The command group `adb` with `info`, `authorise`, `shell`, `push`, `watch` (design
   D13), the key as a private file and `--key`; unit tests of the argument parsing and the key
   file; tests against the simulated device for `info` and `authorise`
-- [ ] 6.2 `adb report --out <dir>`: the fixed list of commands of design D13, one file per
+- [x] 6.2 `adb report --out <dir>`: the fixed list of commands of design D13, one file per
   command, a summary file with the result of each; a test against the simulated device
-- [ ] 6.3 README: a section "ADB" with how to turn on debugging per kind of device, working
+- [x] 6.3 README: a section "ADB" with how to turn on debugging per kind of device, working
   examples, what `report` collects and that its files should be read before they are shared, and
   the security note of ADR 0011; version 0.9.0
 
 ## 7. Records
 
-- [ ] 7.1 `CHANGELOG.md`: the new crate and `atv-probe adb` under Unreleased
-- [ ] 7.2 `docs/adr`: ADR 0011, the amendment of ADR 0006 and the index row are merged with this
+- [x] 7.1 `CHANGELOG.md`: the new crate and `atv-probe adb` under Unreleased
+- [x] 7.2 `docs/adr`: ADR 0011, the amendment of ADR 0006 and the index row are merged with this
   change's proposal; verify the texts still fit what was built
-- [ ] 7.3 `THIRD-PARTY-LICENSES.md` regenerated for `rsa` and its dependencies; verify with the
+- [x] 7.3 `THIRD-PARTY-LICENSES.md` regenerated for `rsa` and its dependencies; verify with the
   licence check of CI
-- [ ] 7.4 Record deviations in design.md; `npx @fission-ai/openspec@2.4.1 validate --changes
+  *(2026-12-21: the driver does not depend on adb-client, but `cargo about` lists the whole workspace's crates, so CI's command adds `rsa` and 13 RustCrypto crates to the file; regenerated with it. The atv-probe archive's licence file, generated by its release workflow, lists `rsa` too.)*
+- [x] 7.4 Record deviations in design.md; `npx @fission-ai/openspec@2.4.1 validate --changes
   --strict`
 
 ## 8. Device checks (maintainers and community, `atv-probe adb`)
@@ -112,25 +124,57 @@ a Philips TV, a Sony TV, a SHIELD TV, a Fire TV, a Chromecast with Google TV.
 
 - [ ] 8.1 `info` on every device: does port 5555 answer, with a token, with `STLS`, or not at
   all; the version, largest body and features
+  *(2026-12-21, SHIELD TV (product `sif`), Android 11, build 7825199_4231.0265, network
+  debugging: a token for an unknown key, nothing shown on the TV. Version 0x01000001, largest body
+  256 KiB, `shell_v2`, `cmd`, `abb`, `sendrecv_v2`. The boxes of group 8 are ticked once the
+  other devices are checked.)*
+  *(2026-12-21, Chromecast with Google TV HD, Android TV 14: port 5555 is closed, also with USB
+  debugging on; the port of wireless debugging answers `STLS`, reported as TLS required.
+  onn 4K Pro, Android TV 14: the same. With ADB Auto-Enable on the onn (design D5): port 5555
+  answers, version 0x01000001, largest body 256 KiB, `shell_v2`, `cmd`, `abb`, `delayed_ack`.)*
 - [ ] 8.2 `authorise`: the dialog shows; with "Always allow" a second `info` is authorised without
   a dialog; without it, `info` ends as not authorised and shows no dialog
+  *(2026-12-21, SHIELD: passed. Allowed without "Always allow" after 7.4 s; the next `info` ends
+  as not authorised and shows no dialog. The main key, allowed with it, is known.)*
 - [ ] 8.3 `authorise` with the dialog denied, and left unanswered: the result and what the TV does
   on the next attempt
+  *(2026-12-21, SHIELD: the dialog has no Deny, only Cancel, and a cancel sends nothing: the
+  attempt ends as not confirmed when its wait passes, as an unanswered one does. The dialog stays
+  open after the client gives up; the next attempt shows it again. The probe's hint now says so.)*
 - [ ] 8.4 `shell`: `echo`, a command with exit code 3, a command with 1 MiB of output; the time
   of a short command
+  *(2026-12-21, SHIELD: passed. `echo` 33 ms, `exit 3` 13 ms with exit code 3, 1 MiB of output
+  in 247 ms.)*
 - [ ] 8.5 `push` of a file of 6000 random bytes to `/data/local/tmp`, read back and compared
+  *(2026-12-21, SHIELD: passed, 63 ms; the MD5 on the TV matches.)*
 - [ ] 8.6 `watch` for 10 minutes: every round trip is answered with a close and no process is
   started for it; the round-trip times
+  *(2026-12-21, SHIELD: passed. 59 of 59 round trips answered, 3 to 43 ms, 6 ms on average.)*
 - [ ] 8.7 `watch` while the `adb` program of a computer connects to the same TV: both stay
   connected, or which one is dropped
 - [ ] 8.8 `watch` while the TV goes to standby and is woken after 15 minutes: when the connection
   ends, how, and whether the TV reaches its standby as without ADB (power use or network
   presence)
+  *(2026-12-21, SHIELD: ADB stays up in standby; round trips are answered and a second
+  connection works (`mWakefulness=Asleep`). About 11 minutes after standby (670 s into the watch)
+  the TV reset the connection, which the client reported at once as lost. A new connection works
+  in standby and after waking. `adbd` was not restarted by standby or wake.)*
+  *(2026-12-21, onn 4K Pro with ADB Auto-Enable: standby after 70 s, woken after 15 minutes;
+  the connection stayed the whole time.)*
 - [ ] 8.9 After a restart of the TV, and after 8 days without a connection: is the key still
   allowed, is debugging still on
+  *(2026-12-21, SHIELD: after a restart the key is still known; 8 days not checked yet.
+  Chromecast with Google TV HD: wireless debugging is off after a restart and gets a new port
+  when turned on again; the onn 4K Pro (Android TV 14) the same. Decided not to support it
+  (design D5). With ADB Auto-Enable the onn answers on port 5555 after a restart and still knows
+  the key.)*
 - [ ] 8.10 The Android TV Remote session (`atv-probe connect`) and `adb watch` run at the same
   time without affecting each other
+  *(2026-12-21, SHIELD: passed.)*
 - [ ] 8.11 `report` on every device; the directories are collected for the change `adb-helper`
+  *(2026-12-21, SHIELD: home screen, SRF Play open and playing, YouTube open, playing and
+  paused, Plex playing, Spotify playing. onn 4K Pro (with ADB Auto-Enable): home screen, YouTube
+  playing and paused. Not committed: they hold titles of what played.)*
 
 ## Workflow follow-up
 

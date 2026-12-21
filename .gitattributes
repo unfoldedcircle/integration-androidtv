@@ -1,2 +1,4 @@
 # Generated with licence texts that contain CRLF line ends; stored and compared with LF everywhere.
 THIRD-PARTY-LICENSES.md text eol=lf
+# Test vectors of bytes: never converted, and not shown as text even without a zero byte.
+crates/adb-client/tests/data/*.bin binary

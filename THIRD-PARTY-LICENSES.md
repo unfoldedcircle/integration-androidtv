@@ -4,7 +4,7 @@ The program this file comes with, the Android TV integration driver or `atv-prob
 following third-party software. This file is generated from the dependencies of its build
 (`cargo about`, see `about.toml`); do not edit it.
 
-- Apache License 2.0 (147)
+- Apache License 2.0 (161)
 - MIT License (56)
 - Unicode License v3 (45)
 - BSD 3-Clause "New" or "Revised" License (4)
@@ -435,6 +435,8 @@ Used by:
 ## Apache License 2.0
 
 Used by:
+- [cmov 0.5.4](https://github.com/RustCrypto/utils)
+- [ctutils 0.4.9](https://github.com/RustCrypto/utils)
 - [utf16_iter 1.1.0](https://github.com/hsivonen/utf16_iter)
 - [utf8_iter 1.1.0](https://github.com/hsivonen/utf8_iter)
 - [utf_types 1.0.0](https://github.com/hsivonen/utf_types)
@@ -1070,6 +1072,7 @@ Used by:
 ## Apache License 2.0
 
 Used by:
+- [crypto-primes 0.7.2](https://github.com/entropyxyz/crypto-primes)
 - [rustls-platform-verifier 0.7.1](https://github.com/rustls/rustls-platform-verifier)
 - [unarray 0.1.4](https://github.com/cameron1024/unarray)
 - [zune-core 0.5.5](https://github.com/etemesi254/zune-image)
@@ -3811,6 +3814,7 @@ limitations under the License.
 Used by:
 - [core_detect 1.0.0](https://github.com/thomcc/core_detect)
 - [gif 0.14.2](https://github.com/image-rs/image-gif)
+- [rsa 0.10.0](https://github.com/RustCrypto/RSA)
 - [weezl 0.1.12](https://github.com/image-rs/weezl)
 
 ```
@@ -4499,15 +4503,25 @@ limitations under the License.
 ## Apache License 2.0
 
 Used by:
+- [base64ct 1.8.3](https://github.com/RustCrypto/formats)
 - [block-buffer 0.12.2](https://github.com/RustCrypto/utils)
 - [chacha20 0.10.2](https://github.com/RustCrypto/stream-ciphers)
 - [const-oid 0.10.3](https://github.com/RustCrypto/formats)
+- [cpubits 0.1.1](https://github.com/RustCrypto/utils)
 - [cpufeatures 0.3.2](https://github.com/RustCrypto/utils)
+- [crypto-bigint 0.7.12](https://github.com/RustCrypto/crypto-bigint)
 - [crypto-common 0.2.2](https://github.com/RustCrypto/traits)
+- [der 0.8.3](https://github.com/RustCrypto/formats)
 - [digest 0.11.3](https://github.com/RustCrypto/traits)
+- [hmac 0.13.0](https://github.com/RustCrypto/MACs)
 - [hybrid-array 0.4.16](https://github.com/RustCrypto/hybrid-array)
+- [pem-rfc7468 1.0.0](https://github.com/RustCrypto/formats)
+- [pkcs1 0.8.0](https://github.com/RustCrypto/formats)
+- [pkcs8 0.11.0](https://github.com/RustCrypto/formats)
 - [sha1 0.11.0](https://github.com/RustCrypto/hashes)
 - [sha2 0.11.3](https://github.com/RustCrypto/hashes)
+- [signature 3.0.0](https://github.com/RustCrypto/traits)
+- [spki 0.8.1](https://github.com/RustCrypto/formats)
 
 ```
                               Apache License

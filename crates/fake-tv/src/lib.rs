@@ -39,7 +39,13 @@
 //! pushes app reports, an update also as a removal followed by an addition. With
 //! [`ShieldConfig::banners`] it serves the banners of its apps from a [`banners`] server on a port
 //! of its own for each list and report, which stops 20 seconds after its last request.
+//!
+//! [`adb::SimulatedAdb`] is a TV's ADB daemon for the crate `adb-client`: authorisation by the
+//! signature of a token, the dialog for a public key, or a request for TLS; both protocol
+//! versions; streams with flow control; scripted commands with and without `shell_v2`; a small
+//! file store behind the command line that writes a file; and faults of the wire.
 
+pub mod adb;
 pub mod banners;
 mod cast;
 mod certificate;
@@ -49,6 +55,7 @@ mod simulated;
 mod text;
 mod wire;
 
+pub use adb::{AdbConfig, SimulatedAdb};
 pub use cast::{CastApp, CastMedia, CastMetadata, CastRecord, CastVolume, SimulatedCast};
 pub use certificate::{DEFAULT_MAC, DEFAULT_NAME, Rejection, TvCertificate};
 pub use scripted::FakeTv;

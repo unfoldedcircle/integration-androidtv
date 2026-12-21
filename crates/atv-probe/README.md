@@ -1,8 +1,8 @@
 # atv-probe
 
 A small command line tool that tests whether an Android TV works with the protocol client and the
-Google Cast client of the Rust driver, and an NVIDIA SHIELD with the client of its own remote
-service. It exists for devices the maintainers do not have: older TVs in particular, where it
+Google Cast client of the Rust driver, an NVIDIA SHIELD with the client of its own remote
+service, and the ADB service of a TV with the driver's ADB client. It exists for devices the maintainers do not have: older TVs in particular, where it
 is not known whether the TLS library of the driver can talk to them at all.
 
 It prints a report that can be pasted into an issue. The report contains no keys and no pairing
@@ -49,6 +49,7 @@ atv-probe text 192.168.1.20 "big buck bunny" --submit   # type into the focused 
 atv-probe voice 192.168.1.20 search.wav   # a spoken search; see below
 atv-probe cast 192.168.1.20        # the Google Cast receiver; needs no pairing; see below
 atv-probe shield info 192.168.1.20 # an NVIDIA SHIELD's own remote service; see below
+atv-probe adb info 192.168.1.20    # the ADB service (network debugging); optional, see below
 ```
 
 `pair` creates a client identity and stores it in `atv-probe-cert.pem` and `atv-probe-key.pem` in
@@ -626,7 +627,7 @@ The output of `info` after pairing and of `apps`, here from the simulated SHIELD
 SHIELD prints its own values:
 
 ```text
-atv-probe 0.8.0 — SHIELD report for 192.168.1.20
+atv-probe 0.9.0 — SHIELD report for 192.168.1.20
 identity: stored in .
 port 8987: TLS handshake ok
   protocol        TLSv1_3
@@ -648,7 +649,7 @@ host information
 ```
 
 ```text
-atv-probe 0.8.0 — SHIELD apps for 192.168.1.20
+atv-probe 0.9.0 — SHIELD apps for 192.168.1.20
 connected with the stored identity: TLSv1_3, access level full, SHIELD "SHIELD"
   package                        name     category  TV app  enabled  banner
   com.google.android.youtube.tv  YouTube  video     yes     yes      http://192.168.1.20:40123/com.google.android.youtube.tv
@@ -690,11 +691,224 @@ each check above the lines the probe printed and what you saw on the TV. Of `app
 line and a few rows are enough; say which apps were missing or doubled. The device identifier and
 the fingerprint identify the SHIELD; shorten them if you like.
 
+### ADB
+
+ADB (Android Debug Bridge) is the service of a TV for developers: once debugging is turned on,
+a client in the network can run commands on the TV. It gives what the Android TV Remote protocol
+cannot: the names of the installed apps, the app in the foreground, what plays, and the TV's
+inputs. The driver does not use it yet; `atv-probe adb` checks it on TVs first, and its `report`
+collects what the next steps are designed from. It is optional and meant for advanced users:
+debugging has to be turned on on the TV, and the TV has to allow this computer's key once. The
+commands above (`pair`, `connect`, `key`, …) do not need it.
+
+**Security.** With debugging on, every device in the network whose key the TV allowed can run
+commands on the TV, and anyone near the TV can allow a new one in the dialog. Turn debugging off
+when you no longer need it. Only classic ADB on port 5555 is supported.
+
+#### Turning on network debugging
+
+- **Android TV and Google TV**: Settings → Device Preferences → About → select Build 7 times
+  until "You are a developer" shows. Then Settings → Device Preferences → Developer options →
+  turn on USB debugging, and Network debugging (or ADB over network) if the TV lists it. The TV
+  shows its address there or under Settings → Network.
+- **NVIDIA SHIELD**: turn on Developer options as above (Settings → Device Preferences → About →
+  Build), then Developer options → Network debugging.
+- **Fire TV**: Settings → My Fire TV → Developer options → ADB debugging. If there are no
+  Developer options, select the name of the device 7 times under My Fire TV → About.
+- **Philips and Sony TVs**: most sets have no separate network switch: USB debugging alone
+  opens port 5555 in the network.
+- **Google TV on Android 14** (Google TV Streamer, Chromecast with Google TV, onn 4K Pro): only
+  wireless debugging (a pairing code and a port that changes), which is not supported: the TV
+  turns it off at every restart. Port 5555 stays closed, also with USB debugging on; `adb info`
+  on the port of wireless debugging says `TLS required`. A third-party app can open port 5555 on
+  such a TV; see below.
+
+`Settings → Developer options → Revoke USB debugging authorisations` makes the TV forget every
+allowed key, this one included.
+
+##### Port 5555 on Google TV with Android 14: ADB Auto-Enable
+
+[ADB Auto-Enable](https://github.com/mouldybread/adb-auto-enable) (MIT, not part of this project)
+is an Android app for the TV, Android 14 and later. At every start of the TV it turns wireless
+debugging on again, connects to the TV's own ADB, and switches ADB to the classic port 5555
+(`adb tcpip 5555`). The probe, and later the driver, then reach the TV on port 5555 as on any
+other TV, with the dialog to allow the key.
+
+**Tested on an onn 4K Pro with Android TV 14:** port 5555 answers after every restart, the
+allowed key stays known, and `adb watch` stays connected through 15 minutes of standby. Other
+devices are not tested yet. The app's own README describes the setup:
+
+1. Install the app's APK from its releases on the TV, and open it once: it shows an access code.
+2. In a browser, open `https://<TV address>:9093` (a self-signed certificate: accept the warning)
+   and enter the access code.
+3. On the TV: Developer options → Wireless debugging → Pair device with pairing code. Enter the
+   code and the pairing port in the app's web page and pair. Allow wireless debugging on this
+   network with "Always allow on this network".
+4. Optional, so the app can turn wireless debugging on by itself: grant it the permission to
+   change secure settings from a computer with the `adb` program:
+   `adb shell pm grant com.tpn.adbautoenable android.permission.WRITE_SECURE_SETTINGS`.
+5. Restart the TV, wait about a minute, then run `atv-probe adb info <TV address>` and, once,
+   `atv-probe adb authorise <TV address>`.
+
+Before you use it:
+
+- Port 5555 is classic ADB, unencrypted, and open to every device in the network that the TV once
+  allowed, as on other TVs with network debugging on. The app itself keeps full ADB rights on the
+  TV and a web page on port 9093. Use it only in a network you trust.
+- The app's README says port 5555 can be unreachable after the TV sleeps, depending on the TV's
+  power saving (on the onn it stayed); check it with `adb watch` across a standby (device
+  check 8.8).
+- Android 11 and later forget an allowed key after 7 days without a connection, unless the
+  developer option that disables this timeout is set.
+
+What to report when you try it: the TV's model and Android version, `adb info` after a restart,
+`adb watch` across a standby of 15 minutes, and `adb info` again after a few days.
+
+#### The commands
+
+```shell
+atv-probe adb info 192.168.1.20                       # what the TV answers on port 5555; shows nothing on the TV
+atv-probe adb authorise 192.168.1.20                  # offer the key; allow it on the TV within 60 s
+atv-probe adb authorise 192.168.1.20 --wait 300       # with more time to reach the TV
+atv-probe adb info 192.168.1.20                       # again: "the TV knows the key"
+atv-probe adb shell 192.168.1.20 getprop ro.build.version.release
+atv-probe adb shell 192.168.1.20 "dumpsys window | grep mCurrentFocus"
+atv-probe adb shell 192.168.1.20 --seconds 30 --max-output 2048 "dumpsys media_session"
+atv-probe adb push 192.168.1.20 test.bin /data/local/tmp/test.bin   # write a file and read its size back
+atv-probe adb watch 192.168.1.20 --seconds 1800       # stay connected for 30 minutes; for standby and wake
+atv-probe adb report 192.168.1.20 --out report-mytv   # the fixed list of read-only commands, into ./report-mytv
+atv-probe adb info 192.168.1.20 --port 5556           # a TV that listens on another port
+```
+
+`authorise` creates a key on its first run and stores it in `atv-probe-adb-key.pem` in the current
+directory, or in the directory of `--dir <DIR>`, which every `adb` command takes. Only the owner
+can read it; it is secret, and nothing prints it. `--key <FILE>` uses a key of the `adb` program
+instead, for example `~/.android/adbkey`, which a TV may know already; it is only read. Without
+a stored key and without `--key`, the other commands connect with a temporary key the TV does not
+know, which is enough for a TV that asks for no authorisation. `authorise --name <NAME>` sets the
+name stored with the key on the TV (`atv-probe` by default).
+
+On the TV, `authorise` brings up the dialog "Allow USB debugging?" with the fingerprint of the key.
+Tick "Always allow from this computer", then select Allow. Without the tick the TV allows the key
+for this connection only, and the next `info` ends as not authorised.
+
+What each command prints:
+
+- **`info`**: how the TV let the probe in (it did not ask, or it knows the key), the protocol
+  version (`0x01000000` with checksums, `0x01000001` without), the largest message, the
+  properties (product, model, device) and features, and whether the TV has `shell_v2` (separate
+  output and error text, exit codes; files need it). `info` never offers the key, so nothing shows
+  on the TV.
+- **`authorise`**: what to do on the TV, then `confirmed (KeyConfirmed)` after the dialog was
+  allowed, `known (KnownKey)` if the TV knew the key already, or `not confirmed` if the wait
+  passed. A cancelled dialog looks the same as an unanswered one: the TV sends nothing. The
+  dialog stays open on the TV after the probe gives up; close it there.
+- **`shell`**: the command, its output, its error text after `--- stderr ---`, the exit code and
+  the time it took. The probe ends with the command's exit code. Options go before the command;
+  everything after the address is the command. A command may take 10 seconds (`--seconds`, up to
+  3600) and write 256 KiB (`--max-output` in KiB, up to 4096); more ends it, and the output says
+  it was cut. The words of the command are joined with spaces, so quote a command that has
+  quotes, pipes or redirections of its own as one argument. A command gets no input.
+- **`push`**: the size, path and permission bits written (`--mode`, octal, 644 by default), the
+  time, and the size the TV reports for the file. A file may be 1 MiB; the path may hold letters,
+  digits, `.`, `_`, `-` and `/`. `/data/local/tmp` is the place a shell may write to.
+- **`watch`**: with the seconds since the start, the round-trip time after every 10 seconds
+  without traffic, and how the connection ended, for example when the TV went to standby; at the
+  end how many round trips with the shortest, longest and average time.
+- **`report`**: see below.
+
+An error is one line with what to do and its kind, for example
+
+```text
+error: not authorised: the TV does not know the key and asks for it to be allowed; nothing was shown on the TV. Offer it and allow it on the TV: atv-probe adb authorise 192.168.1.20 (kind NotAuthorised)
+error: cannot reach ADB at 192.168.1.20 port 5555: connection failed: connection refused; check that network debugging (or USB debugging, on most Philips and Sony TVs) is on, and the port (kind ConnectionFailed)
+error: TLS required: the TV offers wireless debugging (with a pairing code) only, which is not supported. Turn on network debugging or USB debugging instead, if the TV has it (kind TlsRequired)
+```
+
+The output of `info` after `authorise`, here from the simulated TV of the tests; a TV prints its
+own values:
+
+```text
+atv-probe 0.9.0 — ADB report for 192.168.1.20 port 5555
+key: stored in ./atv-probe-adb-key.pem
+authorisation     the TV knows the key
+  version         0x01000001 (without checksums)
+  largest body    262144 bytes
+  system type     device
+  product         sabrina
+  model           Chromecast
+  device          sabrina
+  features        shell_v2, cmd, stat_v2, ls_v2, fixed_push_mkdir, apex, abb, fixed_push_symlink_timestamp, abb_exec, remount_shell, track_app, sendrecv_v2
+  shell_v2        yes: output and error text apart, exit codes, files can be written
+```
+
+`-v` adds what the client logs: sizes, times, exit codes, the first word of a command and the
+TV's properties; never a key, a signature, the rest of a command or its output.
+
+#### `report`
+
+`report --out <DIR>` runs a fixed list of commands that only read, each for at most 20 seconds
+and 4 MiB, and saves the output of each in a file of its own in DIR (created if missing), the
+error text next to it as `.stderr.txt` if there is any. A command that fails does not stop the
+others. `summary.txt` holds the probe's version, what `info` prints, and per command its text,
+exit code, sizes and time; the probe prints it at the end.
+
+| File | Command |
+|---|---|
+| `01-properties.txt` | `getprop` of the Android version, SDK level, manufacturer, model and build fingerprint |
+| `02-activity.txt` | `dumpsys activity activities`, only the lines of the resumed activity |
+| `03-window.txt` | `dumpsys window`, only the lines of the focused window and app |
+| `04-media-session.txt` | `dumpsys media_session` |
+| `05-media-session-list.txt` | `cmd media_session list-sessions` |
+| `06-tv-input.txt` | `dumpsys tv_input` |
+| `07-launcher-apps.txt` | `cmd package query-activities` for the apps of the TV launcher |
+| `08-packages.txt` | `pm list packages -3`: the installed apps that are not part of the system |
+| `09-power.txt` | `dumpsys power`, only the wakefulness and display power lines |
+| `10-app-process.txt` | `ls -l /system/bin/app_process*` |
+| `11-id.txt` | `id`: the user and groups of the shell |
+| `12-tmp-writable.txt` | whether the shell may write in `/data/local/tmp` (a file is created and removed) |
+
+**Read the files before you attach them to an issue.** They hold the names of the installed apps,
+the title of what plays and the name of the TV's inputs, and the build fingerprint identifies the
+TV's software. Remove what you do not want to share.
+
+#### The device checks
+
+What the maintainers and testers check with `adb` before the driver uses it (change
+`adb-protocol`, tasks group 8), on a Philips TV, a Sony TV, a SHIELD TV, a Fire TV and a
+Chromecast with Google TV if possible:
+
+1. `info`: does port 5555 answer, with authorisation, with `TLS required`, or not at all; the
+   version, largest body and features.
+2. `authorise`: the dialog shows; with "Always allow" a second `info` knows the key without a
+   dialog; without it, `info` ends as not authorised and shows no dialog.
+3. `authorise` with the dialog denied, and left unanswered: the result, and what the TV does at
+   the next attempt.
+4. `shell`: `"echo hello"`, `"exit 3"`, a command with 1 MiB of output
+   (`--max-output 2048 "yes | head -c 1048576" > out.txt`, then the last lines of `out.txt`);
+   the time of a short command.
+5. `push` of a file of 6000 random bytes to `/data/local/tmp`; the size read back.
+6. `watch --seconds 600`: every round trip is answered; the times.
+7. `watch` while the `adb` program of a computer connects to the same TV: do both stay connected?
+8. `watch --seconds 1800` while the TV goes to standby and is woken after 15 minutes: when and how
+   the connection ends, and whether the TV reaches its standby as without ADB.
+9. After a restart of the TV, and after 8 days without a connection: is the key still allowed, is
+   debugging still on?
+10. `atv-probe connect <host> --watch 600` and `adb watch <host> --seconds 600` at the same time:
+    neither affects the other.
+11. `report` on every device.
+
+#### What to report
+
+The make and model of the TV, its Android or Fire OS version and how debugging was turned on,
+then for each check above the lines the probe printed and what you saw on the TV. For `report`,
+the directory as a zip file, after reading it.
+
 ## What to report
 
 Please send the output of `tls` and `connect` (and of `cast` for a Google TV or a device with
 Chromecast built-in, of the `voice` runs above for voice, of the `volume` runs above for the
-volume, of the text input runs above, and of the app launch runs above, and of `shield` for a SHIELD), with the make and model of the TV
+volume, of the text input runs above, and of the app launch runs above, of `shield` for a SHIELD, and of `adb` if you turned debugging on), with the make and model of the TV
 and its Android version. If a command fails, its error output is the interesting part.
 
 ## Optional: testing an identity of the Python driver
