@@ -130,7 +130,8 @@ a Philips TV, a Sony TV, a SHIELD TV, a Fire TV, a Chromecast with Google TV.
   other devices are checked.)*
   *(2026-12-21, Chromecast with Google TV HD, Android TV 14: port 5555 is closed, also with USB
   debugging on; the port of wireless debugging answers `STLS`, reported as TLS required.
-  onn 4K Pro, Android TV 14: the same.)*
+  onn 4K Pro, Android TV 14: the same. With ADB Auto-Enable on the onn (design D5): port 5555
+  answers, version 0x01000001, largest body 256 KiB, `shell_v2`, `cmd`, `abb`, `delayed_ack`.)*
 - [ ] 8.2 `authorise`: the dialog shows; with "Always allow" a second `info` is authorised without
   a dialog; without it, `info` ends as not authorised and shows no dialog
   *(2026-12-21, SHIELD: passed. Allowed without "Always allow" after 7.4 s; the next `info` ends
@@ -158,18 +159,22 @@ a Philips TV, a Sony TV, a SHIELD TV, a Fire TV, a Chromecast with Google TV.
   connection works (`mWakefulness=Asleep`). About 11 minutes after standby (670 s into the watch)
   the TV reset the connection, which the client reported at once as lost. A new connection works
   in standby and after waking. `adbd` was not restarted by standby or wake.)*
+  *(2026-12-21, onn 4K Pro with ADB Auto-Enable: standby after 70 s, woken after 15 minutes;
+  the connection stayed the whole time.)*
 - [ ] 8.9 After a restart of the TV, and after 8 days without a connection: is the key still
   allowed, is debugging still on
   *(2026-12-21, SHIELD: after a restart the key is still known; 8 days not checked yet.
   Chromecast with Google TV HD: wireless debugging is off after a restart and gets a new port
   when turned on again; the onn 4K Pro (Android TV 14) the same. Decided not to support it
-  (design D5).)*
+  (design D5). With ADB Auto-Enable the onn answers on port 5555 after a restart and still knows
+  the key.)*
 - [ ] 8.10 The Android TV Remote session (`atv-probe connect`) and `adb watch` run at the same
   time without affecting each other
   *(2026-12-21, SHIELD: passed.)*
 - [ ] 8.11 `report` on every device; the directories are collected for the change `adb-helper`
   *(2026-12-21, SHIELD: home screen, SRF Play open and playing, YouTube open, playing and
-  paused, Plex playing, Spotify playing. Not committed: they hold titles of what played.)*
+  paused, Plex playing, Spotify playing. onn 4K Pro (with ADB Auto-Enable): home screen, YouTube
+  playing and paused. Not committed: they hold titles of what played.)*
 
 ## Workflow follow-up
 

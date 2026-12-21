@@ -220,9 +220,11 @@ not supported. The core keeps its place for TLS, should that change.
 A third-party app on the TV, [ADB Auto-Enable](https://github.com/mouldybread/adb-auto-enable)
 (MIT), turns wireless debugging on at every start and switches ADB to the classic port 5555 with
 `tcpip:5555`, over its own paired connection to the TV. A TV prepared that way answers on port
-5555 like any other, with RSA authorisation, so it needs nothing of this crate. The probe's
-README describes it with its risks; it is not tested yet, and the driver change `adb-features`
-decides whether its setup mentions it.
+5555 like any other, with RSA authorisation, so it needs nothing of this crate. Tested on an
+onn 4K Pro with Android TV 14 (2026-12-21): port 5555 answers after every restart, the allowed
+key stays known, and a connection stays through 15 minutes of standby. The probe's README
+describes it with its risks; the driver change `adb-features` decides whether its setup mentions
+it.
 
 ### D6 Streams and flow control
 
@@ -464,7 +466,8 @@ Nothing is migrated; the driver does not change. Verification:
 - *Standby* (device check 8.8, SHIELD). ADB stays up while the SHIELD sleeps and accepts new
   connections, but the SHIELD resets an open one about 11 minutes after standby. The driver takes
   a lost connection while the TV is off as expected, not as a failure, and connects again when
-  the TV wakes; whether it keeps ADB open in standby at all is decided there.
+  the TV wakes; whether it keeps ADB open in standby at all is decided there. An onn 4K Pro
+  (Android TV 14, ADB Auto-Enable) kept the connection through 15 minutes of standby.
 
 **Notes for the change `adb-helper`** (device check 8.11, SHIELD, Android 11):
 - `dumpsys activity activities`, filtered on the TV, names the app in front in about 100 ms.
@@ -478,6 +481,21 @@ Nothing is migrated; the driver does not change. Verification:
   The line "Media button session is …" names the session the system picked last; a session
   without a title is not shown as media.
 - The SHIELD has only a 32-bit `app_process`; `/data/local/tmp` is writable for the shell.
+
+Android 14 (onn 4K Pro) prints differently, so the parsers read both forms:
+- The state carries its name: `state=PLAYING(3)`, `PAUSED(2)`, `NONE(0)`, `ERROR(7)`; a session
+  may have `state=null` (Netflix).
+- The app in front is `topResumedActivity=ActivityRecord{…}` (Android 11:
+  `mResumedActivity: ActivityRecord{…}`); the line `ResumedActivity: ActivityRecord{…}` is the
+  same in both.
+- `Display Power` prints an internal object, not `state=ON`; only `mWakefulness` says whether the
+  TV is awake.
+- More sessions are listed, also inactive ones (Bluetooth in `ERROR(7)`, Netflix without a
+  state); `cmd media_session list-sessions` lists only the active ones. The line "Media button
+  session is …" is there as on Android 11.
+- The home screen is `com.google.android.apps.tv.launcherx` on Google TV, and
+  `com.google.android.tvlauncher` on the SHIELD.
+- Also only a 32-bit `app_process`; `/data/local/tmp` is writable.
 
 ## Deviations found while implementing
 

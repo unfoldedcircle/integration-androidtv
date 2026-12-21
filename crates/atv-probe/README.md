@@ -734,7 +734,9 @@ debugging on again, connects to the TV's own ADB, and switches ADB to the classi
 (`adb tcpip 5555`). The probe, and later the driver, then reach the TV on port 5555 as on any
 other TV, with the dialog to allow the key.
 
-**Not tested by this project yet.** The app's own README describes the setup:
+**Tested on an onn 4K Pro with Android TV 14:** port 5555 answers after every restart, the
+allowed key stays known, and `adb watch` stays connected through 15 minutes of standby. Other
+devices are not tested yet. The app's own README describes the setup:
 
 1. Install the app's APK from its releases on the TV, and open it once: it shows an access code.
 2. In a browser, open `https://<TV address>:9093` (a self-signed certificate: accept the warning)
@@ -754,7 +756,8 @@ Before you use it:
   allowed, as on other TVs with network debugging on. The app itself keeps full ADB rights on the
   TV and a web page on port 9093. Use it only in a network you trust.
 - The app's README says port 5555 can be unreachable after the TV sleeps, depending on the TV's
-  power saving; check it with `adb watch` across a standby (device check 8.8).
+  power saving (on the onn it stayed); check it with `adb watch` across a standby (device
+  check 8.8).
 - Android 11 and later forget an allowed key after 7 days without a connection, unless the
   developer option that disables this timeout is set.
 
