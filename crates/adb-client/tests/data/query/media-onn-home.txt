@@ -1,0 +1,79 @@
+uptime 1750.00 6200.01
+MEDIA SESSION SERVICE (dumpsys media_session)
+
+8 sessions listeners.
+Global priority session is null
+User Records:
+Record for full_user=0, profile_user=10
+  Volume key long-press listener: null
+  Volume key long-press listener package: 
+  Media key listener: null
+  Media key listener package: 
+  OnMediaKeyEventDispatchedListener: added 0 listener(s)
+  OnMediaKeyEventSessionChangedListener: added 2 listener(s)
+    from com.android.bluetooth
+    from com.android.bluetooth
+  Last MediaButtonReceiver: null
+  Media button session is null
+  Sessions Stack - have 4 sessions:
+    BluetoothMediaBrowserService com.android.bluetooth/BluetoothMediaBrowserService (userId=0)
+      ownerPid=1090, ownerUid=1002, userId=0
+      package=com.android.bluetooth
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=false
+      flags=3
+      rating type=0
+      controllers: 0
+      state=PlaybackState {state=ERROR(7), position=0, buffered position=0, speed=0.0, updated=34847, actions=0, custom actions=[], active item id=-1, error=Bluetooth audio disconnected}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=LOCAL, controlType=ABSOLUTE, max=0, current=0, volumeControlId=null
+      metadata: null
+      queueTitle=Now Playing, size=0
+    BluetoothMediaBrowserService com.android.bluetooth/BluetoothMediaBrowserService (userId=0)
+      ownerPid=1090, ownerUid=1002, userId=0
+      package=com.android.bluetooth
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=false
+      flags=3
+      rating type=0
+      controllers: 0
+      state=PlaybackState {state=ERROR(7), position=0, buffered position=0, speed=0.0, updated=35698, actions=0, custom actions=[], active item id=-1, error=Bluetooth audio disconnected}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=LOCAL, controlType=ABSOLUTE, max=0, current=0, volumeControlId=null
+      metadata: null
+      queueTitle=Now Playing, size=0
+    androidx.media3.session.id. com.example.3/androidx.media3.session.id. (userId=0)
+      ownerPid=7698, ownerUid=10088, userId=0
+      package=com.example.3
+      launchIntent=PendingIntent{a00001: PendingIntentRecord{a00002 com.example.3 startActivity}}
+      mediaButtonReceiver=MBR {pi=null, componentName=ComponentInfo{com.example.3/androidx.media3.session.MediaButtonReceiver}, type=1, pkg=com.example.3}
+      active=true
+      flags=3
+      rating type=0
+      controllers: 4
+      state=PlaybackState {state=NONE(0), position=-1, buffered position=-1, speed=0.0, updated=1738339, actions=3124940, custom actions=[], active item id=0, error=null}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x1C00 tags= bundle=null
+      volumeType=LOCAL, controlType=ABSOLUTE, max=0, current=0, volumeControlId=null
+      metadata: null
+      queueTitle=null, size=1
+    Example media session com.example.4/Example media session (userId=0)
+      ownerPid=9312, ownerUid=10061, userId=0
+      package=com.example.4
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=false
+      flags=3
+      rating type=0
+      controllers: 0
+      state=null
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=LOCAL, controlType=ABSOLUTE, max=0, current=0, volumeControlId=null
+      metadata: null
+      queueTitle=null, size=0
+Audio playback (lastly played comes first)
+Media session config:
+  media_button_receiver_fgs_allowlist_duration_ms: [cur: 10000, def: 10000]
+  media_session_calback_fgs_allowlist_duration_ms: [cur: 10000, def: 10000]
+  media_session_callback_fgs_while_in_use_temp_allow_duration_ms: [cur: 10000, def: 10000]

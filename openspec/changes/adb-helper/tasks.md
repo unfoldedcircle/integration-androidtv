@@ -28,12 +28,12 @@ device, and every package that is not part of the TV's own software or of Androi
   design D1 in `core/model.rs` with their re-exports, and the crate doc's scope: the crate now
   reads what its own commands print (design D1); unit tests of `Wakefulness::in_use` and of the
   position worked out from position, update time, speed and clock, with the bounds of design D4
-- [ ] 1.2 `foreground`: the command text and the parser of design D3 (the three line forms in
+- [x] 1.2 `foreground`: the command text and the parser of design D3 (the three line forms in
   their order, the record, a short activity name, the wakefulness, "unrecognised" only without
   both lines); fixtures of the SHIELD and the Philips TV (Android 11), the Sony TV (12), the onn
   and a Hisense (14), each for the states reported, and invented ones for `Asleep`, `Dreaming` and
   `Dozing`; a unit test per fixture and per scenario of the requirement
-- [ ] 1.3 `media`: the command text and the parser of design D4 (the button session, the heading,
+- [x] 1.3 `media`: the command text and the parser of design D4 (the button session, the heading,
   both state forms, `state=null`, the state's fields in order up to `actions=`, the description
   cut at its last two `, `, `metadata: null`, the clock line, the position rule, at most 16
   sessions); fixtures of all five devices, among them: a session with custom actions that hold

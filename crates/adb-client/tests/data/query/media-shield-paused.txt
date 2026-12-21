@@ -1,0 +1,46 @@
+uptime 9720.10 33010.90
+MEDIA SESSION SERVICE (dumpsys media_session)
+
+8 sessions listeners.
+Global priority session is null
+User Records:
+Record for full_user=0
+  Volume key long-press listener: null
+  Volume key long-press listener package: 
+  Media key listener: null
+  Media key listener package: 
+  OnMediaKeyEventDispatchedListener: added 0 listener(s)
+  OnMediaKeyEventSessionChangedListener: added 1 listener(s)
+    from com.android.bluetooth
+  Last MediaButtonReceiver: null
+  Media button session is com.example.1/examplesession (userId=0)
+  Sessions Stack - have 2 sessions:
+    examplesession com.example.1/examplesession (userId=0)
+      ownerPid=7029, ownerUid=10074, userId=0
+      package=com.example.1
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=true
+      flags=3
+      rating type=0
+      controllers: 7
+      state=PlaybackState {state=2, position=47549, buffered position=0, speed=0.0, updated=9709645, actions=381, custom actions=[], active item id=-1, error=null}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=1, controlType=2, max=0, current=0
+      metadata: size=5, description=Kitchen Scales – How exact are they? | Example, Example Science, null
+      queueTitle=null, size=0
+    androidx.media3.session.id. com.example.3/androidx.media3.session.id. (userId=0)
+      ownerPid=4772, ownerUid=10088, userId=0
+      package=com.example.3
+      launchIntent=PendingIntent{a00001: PendingIntentRecord{a00002 com.example.3 startActivity (whitelist: a00003:+30s0ms)}}
+      mediaButtonReceiver=MBR {pi=PendingIntent{a00004: PendingIntentRecord{a00005 com.example.3 startForegroundService}}, type=3}
+      active=true
+      flags=3
+      rating type=0
+      controllers: 43
+      state=PlaybackState {state=2, position=63717, buffered position=0, speed=0.0, updated=9619797, actions=3125244, custom actions=[Action:mName='Shuffle (on, off), mIcon=2131232978, mExtras=Bundle[EMPTY_PARCEL], Action:mName='Keep, for later, mIcon=2131232972, mExtras=Bundle[EMPTY_PARCEL], Action:mName='Repeat [all, one], mIcon=2131232974, mExtras=Bundle[EMPTY_PARCEL], Action:mName='Radio {like this}, mIcon=2131232986, mExtras=Bundle[EMPTY_PARCEL]], active item id=0, error=null}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x1C00 tags= bundle=null
+      volumeType=1, controlType=2, max=0, current=0
+      metadata: size=24, description=A Quiet Example, Nobody Known, null
+      queueTitle=null, size=1
+Audio playback (lastly played comes first)

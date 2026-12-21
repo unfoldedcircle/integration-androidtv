@@ -1,0 +1,3 @@
+    topResumedActivity=ActivityRecord{a00001 u0 com.vt.tv.tvcenter/.LiveTVMainActivity t3642}
+  ResumedActivity: ActivityRecord{a00001 u0 com.vt.tv.tvcenter/.LiveTVMainActivity t3642}
+  mWakefulness=Awake

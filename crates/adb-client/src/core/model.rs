@@ -370,6 +370,19 @@ impl InputState {
     }
 }
 
+/// A text of the TV in a debug print: only its length, since titles, labels and the names of
+/// devices are not logged (design D17).
+pub(crate) struct Hidden<'a>(pub(crate) &'a Option<String>);
+
+impl fmt::Debug for Hidden<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(text) => write!(f, "Some({} characters)", text.chars().count()),
+            None => f.write_str("None"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,5 +561,14 @@ mod tests {
         assert_eq!(InputState::from_number(1), Some(InputState::Standby));
         assert_eq!(InputState::from_number(2), Some(InputState::Disconnected));
         assert_eq!(InputState::from_number(3), None);
+    }
+
+    #[test]
+    fn a_hidden_text_shows_its_length_only() {
+        assert_eq!(
+            format!("{:?}", Hidden(&Some("Größe".to_owned()))),
+            "Some(5 characters)"
+        );
+        assert_eq!(format!("{:?}", Hidden(&None)), "None");
     }
 }

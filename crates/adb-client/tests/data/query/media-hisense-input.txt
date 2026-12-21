@@ -1,0 +1,78 @@
+uptime 425820.87 1500400.33
+MEDIA SESSION SERVICE (dumpsys media_session)
+
+7 sessions listeners.
+Global priority session is null
+User Records:
+Record for full_user=0, profile_user=10
+  Volume key long-press listener: null
+  Volume key long-press listener package: 
+  Media key listener: null
+  Media key listener package: 
+  OnMediaKeyEventDispatchedListener: added 0 listener(s)
+  OnMediaKeyEventSessionChangedListener: added 1 listener(s)
+    from com.vt.remoteupgrade
+  Last MediaButtonReceiver: null
+  Media button session is com.vt.tv.tvcenter/com.vt.tv.tvcenter.LiveTVMainActivity (userId=0)
+  Sessions Stack - have 4 sessions:
+    com.vt.tv.tvcenter.LiveTVMainActivity com.vt.tv.tvcenter/com.vt.tv.tvcenter.LiveTVMainActivity (userId=0)
+      ownerPid=8217, ownerUid=1000, userId=0
+      package=com.vt.tv.tvcenter
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=true
+      flags=3
+      rating type=0
+      controllers: 3
+      state=PlaybackState {state=PLAYING(3), position=0, buffered position=0, speed=1.0, updated=425818872, actions=0, custom actions=[], active item id=-1, error=null}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=LOCAL, controlType=ABSOLUTE, max=0, current=0, volumeControlId=null
+      metadata: null
+      queueTitle=null, size=0
+    BluetoothMediaBrowserService com.android.bluetooth/BluetoothMediaBrowserService (userId=0)
+      ownerPid=1531, ownerUid=1002, userId=0
+      package=com.android.bluetooth
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=false
+      flags=3
+      rating type=0
+      controllers: 0
+      state=PlaybackState {state=ERROR(7), position=0, buffered position=0, speed=0.0, updated=22782, actions=0, custom actions=[], active item id=-1, error=Bluetooth audio disconnected}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=LOCAL, controlType=ABSOLUTE, max=0, current=0, volumeControlId=null
+      metadata: null
+      queueTitle=Now Playing, size=0
+    androidx.media3.session.id. com.example.10/androidx.media3.session.id. (userId=0)
+      ownerPid=22802, ownerUid=10124, userId=0
+      package=com.example.10
+      launchIntent=PendingIntent{a00001: PendingIntentRecord{a00002 com.example.10 startActivity}}
+      mediaButtonReceiver=MBR {pi=null, componentName=ComponentInfo{com.example.10/androidx.media3.session.MediaButtonReceiver}, type=1, pkg=com.example.10}
+      active=true
+      flags=3
+      rating type=0
+      controllers: 3
+      state=PlaybackState {state=NONE(0), position=-1, buffered position=-1, speed=0.0, updated=86779010, actions=3124940, custom actions=[Action:mName='Shuffle (on, off), mIcon=2131232978, mExtras=Bundle[EMPTY_PARCEL], Action:mName='Repeat [all, one], mIcon=2131232974, mExtras=Bundle[EMPTY_PARCEL]], active item id=0, error=null}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x1C00 tags= bundle=null
+      volumeType=LOCAL, controlType=ABSOLUTE, max=0, current=0, volumeControlId=null
+      metadata: null
+      queueTitle=null, size=1
+    removed_session com.example.10/removed_session (userId=0)
+      ownerPid=32497, ownerUid=10136, userId=0
+      package=com.example.10
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=false
+      flags=0
+      rating type=0
+      controllers: 0
+      state=null
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=LOCAL, controlType=ABSOLUTE, max=0, current=0, volumeControlId=null
+      metadata: null
+      queueTitle=null, size=0
+Audio playback (lastly played comes first)
+Media session config:
+  media_button_receiver_fgs_allowlist_duration_ms: [cur: 10000, def: 10000]
+  media_session_calback_fgs_allowlist_duration_ms: [cur: 10000, def: 10000]
+  media_session_callback_fgs_while_in_use_temp_allow_duration_ms: [cur: 10000, def: 10000]

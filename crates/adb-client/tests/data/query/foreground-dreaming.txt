@@ -1,0 +1,3 @@
+    mResumedActivity: ActivityRecord{a00001 u0 com.example.18/.ScreensaverActivity t4830}
+  ResumedActivity: ActivityRecord{a00001 u0 com.example.18/.ScreensaverActivity t4830}
+  mWakefulness=Dreaming

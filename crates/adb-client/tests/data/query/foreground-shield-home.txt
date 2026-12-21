@@ -1,0 +1,3 @@
+    mResumedActivity: ActivityRecord{a00001 u0 com.google.android.tvlauncher/.MainActivity t6258}
+  ResumedActivity: ActivityRecord{a00001 u0 com.google.android.tvlauncher/.MainActivity t6258}
+  mWakefulness=Awake
