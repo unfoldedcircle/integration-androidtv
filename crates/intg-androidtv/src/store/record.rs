@@ -62,6 +62,18 @@ pub const DEFAULT_RECONNECT_FACTOR_TENTHS: u8 = 20;
 /// The growth factors of the reconnection delay a TV can have, in tenths: 1.0 to 4.0.
 pub const RECONNECT_FACTOR_TENTHS: RangeInclusive<u8> = 10..=40;
 
+/// The most characters of a stored version of a TV; a longer one is cut (design D4 of the change
+/// voice-by-support).
+pub const MAX_VERSION_CHARS: usize = 64;
+
+/// A version of the TV, cut at [`MAX_VERSION_CHARS`] characters.
+fn cut_version(version: String) -> String {
+    match version.char_indices().nth(MAX_VERSION_CHARS) {
+        Some((end, _)) => version[..end].to_owned(),
+        None => version,
+    }
+}
+
 /// Why a stored identity cannot be used: the error of the protocol crate, which names the part
 /// that failed and never quotes the PEM text.
 pub type IdentityError = androidtv_remote::Error;
@@ -262,8 +274,6 @@ pub struct Options {
     volume_step: u8,
     /// App names and icons from the internet.
     pub internet_metadata: bool,
-    /// Voice commands.
-    pub voice: bool,
     long_press_ms: u16,
     connect_wait_ms: u16,
     reconnect_initial_ms: u16,
@@ -282,7 +292,6 @@ impl Default for Options {
             cast_volume: false,
             volume_step: DEFAULT_VOLUME_STEP,
             internet_metadata: false,
-            voice: false,
             long_press_ms: DEFAULT_LONG_PRESS_MS,
             connect_wait_ms: DEFAULT_CONNECT_WAIT_MS,
             reconnect_initial_ms: DEFAULT_RECONNECT_INITIAL_MS,
@@ -390,16 +399,17 @@ impl Options {
 /// What changed between two versions of a TV, for the followers of the store (design D11).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Changed {
-    /// The address, the identity, the option "voice" or the SHIELD pairing: what a connection
+    /// The address, the identity, the voice support or the SHIELD pairing: what a connection
     /// uses or asks the TV for (design D9 of the change voice-assistant, design D9 of the change
-    /// shield-apps).
+    /// shield-apps, design D2 of the change voice-by-support).
     pub connection: bool,
     /// The mark "needs pairing".
     pub mark: bool,
     /// Manufacturer or model.
     pub device_info: bool,
-    /// The name, an option or whether the TV offers push-to-talk: what the entities show
-    /// (design D17 of the change voice-assistant).
+    /// The name, an option, the voice support or whether the TV offers push-to-talk: what the
+    /// entities show (design D17 of the change voice-assistant, design D5 of the change
+    /// voice-by-support). A version of the TV is none of these.
     pub entities: bool,
 }
 
@@ -425,6 +435,16 @@ pub struct Tv {
     /// Whether the TV offers push-to-talk: device information, not an option (design D17 of the
     /// change voice-assistant).
     supports_push_to_talk: bool,
+    /// Whether the TV supports voice: device information, not an option (design D1 of the change
+    /// voice-by-support). A connection only sets it; the reading after a pairing sets and clears
+    /// it.
+    supports_voice: bool,
+    /// The version of the TV's Android TV Remote Service; empty while unknown (design D9 of the
+    /// change voice-by-support).
+    remote_service_version: String,
+    /// The TV's Android version; empty while unknown (design D9 of the change
+    /// voice-by-support).
+    os_version: String,
     needs_pairing: bool,
     options: Options,
     identity: Option<StoredIdentity>,
@@ -444,6 +464,9 @@ impl std::fmt::Debug for Tv {
             .field("manufacturer", &self.manufacturer)
             .field("model", &self.model)
             .field("supports_push_to_talk", &self.supports_push_to_talk)
+            .field("supports_voice", &self.supports_voice)
+            .field("remote_service_version", &self.remote_service_version)
+            .field("os_version", &self.os_version)
             .field("needs_pairing", &self.needs_pairing)
             .field("options", &self.options)
             .field("identity", &self.identity)
@@ -467,6 +490,9 @@ impl Tv {
             manufacturer: String::new(),
             model: String::new(),
             supports_push_to_talk: false,
+            supports_voice: false,
+            remote_service_version: String::new(),
+            os_version: String::new(),
             needs_pairing: false,
             options: Options::default(),
             identity: None,
@@ -512,6 +538,26 @@ impl Tv {
     #[must_use]
     pub fn supports_push_to_talk(&self) -> bool {
         self.supports_push_to_talk
+    }
+
+    /// Whether the TV supports voice, as the driver learned it; `false` until it is known. The
+    /// TV's voice-assistant entity follows it (design D5 of the change voice-by-support).
+    #[must_use]
+    pub fn supports_voice(&self) -> bool {
+        self.supports_voice
+    }
+
+    /// The version of the TV's Android TV Remote Service, such as `7.1.1035172387`; empty until
+    /// the TV reports it. It is not the TV's firmware.
+    #[must_use]
+    pub fn remote_service_version(&self) -> &str {
+        &self.remote_service_version
+    }
+
+    /// The TV's Android version; empty until the TV reports it.
+    #[must_use]
+    pub fn os_version(&self) -> &str {
+        &self.os_version
     }
 
     /// Whether the TV has to be paired again.
@@ -585,6 +631,22 @@ impl Tv {
         self.supports_push_to_talk = supports;
     }
 
+    /// Sets whether the TV supports voice.
+    pub fn set_supports_voice(&mut self, supports: bool) {
+        self.supports_voice = supports;
+    }
+
+    /// Sets the version of the TV's Android TV Remote Service, cut at [`MAX_VERSION_CHARS`]
+    /// characters.
+    pub fn set_remote_service_version(&mut self, version: impl Into<String>) {
+        self.remote_service_version = cut_version(version.into());
+    }
+
+    /// Sets the TV's Android version, cut at [`MAX_VERSION_CHARS`] characters.
+    pub fn set_os_version(&mut self, version: impl Into<String>) {
+        self.os_version = cut_version(version.into());
+    }
+
     /// Sets or removes the mark "needs pairing".
     pub fn set_needs_pairing(&mut self, needs_pairing: bool) {
         self.needs_pairing = needs_pairing;
@@ -615,12 +677,13 @@ impl Tv {
         Changed {
             connection: self.address != old.address
                 || self.identity != old.identity
-                || self.options.voice != old.options.voice
+                || self.supports_voice != old.supports_voice
                 || self.shield != old.shield,
             mark: self.needs_pairing != old.needs_pairing,
             device_info: self.manufacturer != old.manufacturer || self.model != old.model,
             entities: self.name != old.name
                 || self.options != old.options
+                || self.supports_voice != old.supports_voice
                 || self.supports_push_to_talk != old.supports_push_to_talk,
         }
     }
@@ -629,9 +692,9 @@ impl Tv {
     /// `DeviceSetup::merge` of the SDK. `before` is the TV as the setup took it, `stored` as
     /// it is stored now, `edited` as the setup leaves it.
     ///
-    /// - Address, manufacturer, model, push-to-talk support: the setup's value where it changed
-    ///   it against `before`, else the stored one, which the running driver may have changed
-    ///   meanwhile.
+    /// - Address, manufacturer, model, voice and push-to-talk support, the versions: the setup's
+    ///   value where it changed it against `before`, else the stored one, which the running
+    ///   driver may have changed meanwhile.
     /// - The mark: the setup's after a new pairing (another identity than the stored one),
     ///   else as the address.
     /// - Name, options, identity: the setup's.
@@ -656,13 +719,17 @@ impl Tv {
         let address = pick(|tv| &tv.address);
         let manufacturer = pick(|tv| &tv.manufacturer);
         let model = pick(|tv| &tv.model);
-        let supports_push_to_talk = if before
-            .is_some_and(|before| before.supports_push_to_talk != edited.supports_push_to_talk)
-        {
-            edited.supports_push_to_talk
-        } else {
-            stored.supports_push_to_talk
+        let remote_service_version = pick(|tv| &tv.remote_service_version);
+        let os_version = pick(|tv| &tv.os_version);
+        let pick_bool = |value: fn(&Tv) -> bool| {
+            if before.is_some_and(|before| value(before) != value(&edited)) {
+                value(&edited)
+            } else {
+                value(stored)
+            }
         };
+        let supports_push_to_talk = pick_bool(|tv| tv.supports_push_to_talk);
+        let supports_voice = pick_bool(|tv| tv.supports_voice);
         let mark_by_setup = edited.identity != stored.identity
             || before.is_some_and(|before| before.needs_pairing != edited.needs_pairing);
         let needs_pairing = if mark_by_setup {
@@ -689,6 +756,9 @@ impl Tv {
             manufacturer,
             model,
             supports_push_to_talk,
+            supports_voice,
+            remote_service_version,
+            os_version,
             needs_pairing,
             options: edited.options,
             identity: edited.identity,
@@ -874,11 +944,16 @@ mod member {
     pub const MANUFACTURER: &str = "manufacturer";
     pub const MODEL: &str = "model";
     pub const SUPPORTS_PUSH_TO_TALK: &str = "supports_push_to_talk";
+    pub const SUPPORTS_VOICE: &str = "supports_voice";
+    pub const REMOTE_SERVICE_VERSION: &str = "remote_service_version";
+    pub const OS_VERSION: &str = "os_version";
     pub const NEEDS_PAIRING: &str = "needs_pairing";
     pub const CAST_MEDIA_INFO: &str = "cast_media_info";
     pub const CAST_VOLUME: &str = "cast_volume";
     pub const VOLUME_STEP: &str = "volume_step";
     pub const INTERNET_METADATA: &str = "internet_metadata";
+    /// The voice option of an earlier version: read only while `supports_voice` is absent, never
+    /// written (design D3, D4 of the change voice-by-support).
     pub const VOICE: &str = "voice";
     pub const LONG_PRESS_MS: &str = "long_press_ms";
     pub const CONNECT_WAIT_MS: &str = "connect_wait_ms";
@@ -900,12 +975,14 @@ struct StoredForm<'a> {
     manufacturer: &'a str,
     model: &'a str,
     supports_push_to_talk: bool,
+    supports_voice: bool,
+    remote_service_version: &'a str,
+    os_version: &'a str,
     needs_pairing: bool,
     cast_media_info: bool,
     cast_volume: bool,
     volume_step: u8,
     internet_metadata: bool,
-    voice: bool,
     long_press_ms: u16,
     connect_wait_ms: u16,
     reconnect_initial_ms: u16,
@@ -940,12 +1017,14 @@ impl Serialize for Tv {
             manufacturer: &self.manufacturer,
             model: &self.model,
             supports_push_to_talk: self.supports_push_to_talk,
+            supports_voice: self.supports_voice,
+            remote_service_version: &self.remote_service_version,
+            os_version: &self.os_version,
             needs_pairing: self.needs_pairing,
             cast_media_info: self.options.cast_media_info,
             cast_volume: self.options.cast_volume,
             volume_step: self.options.volume_step,
             internet_metadata: self.options.internet_metadata,
-            voice: self.options.voice,
             long_press_ms: self.options.long_press_ms,
             connect_wait_ms: self.options.connect_wait_ms,
             reconnect_initial_ms: self.options.reconnect_initial_ms,
@@ -983,13 +1062,25 @@ impl Tv {
         tv.manufacturer = take_text(object, member::MANUFACTURER).or(String::new());
         tv.model = take_text(object, member::MODEL).or(String::new());
         tv.supports_push_to_talk = take_bool(object, member::SUPPORTS_PUSH_TO_TALK).or(false);
+        // A record of an earlier version has the voice option instead: on means supported, as the
+        // pairing turned it off for a TV without voice (design D3 of the change
+        // voice-by-support). It is taken out either way and not written again.
+        let voice_option = take_bool(object, member::VOICE);
+        tv.supports_voice = match take_bool(object, member::SUPPORTS_VOICE) {
+            Member::Valid(supports) => supports,
+            Member::Invalid => false,
+            Member::Absent => voice_option.or(false),
+        };
+        tv.set_remote_service_version(
+            take_text(object, member::REMOTE_SERVICE_VERSION).or(String::new()),
+        );
+        tv.set_os_version(take_text(object, member::OS_VERSION).or(String::new()));
         tv.needs_pairing = take_bool(object, member::NEEDS_PAIRING).or(false);
         tv.options = Options {
             cast_media_info: take_bool(object, member::CAST_MEDIA_INFO).or(false),
             cast_volume: take_bool(object, member::CAST_VOLUME).or(false),
             volume_step: take_volume_step(object, member::VOLUME_STEP).or(DEFAULT_VOLUME_STEP),
             internet_metadata: take_bool(object, member::INTERNET_METADATA).or(false),
-            voice: take_bool(object, member::VOICE).or(false),
             long_press_ms: take_millis(object, member::LONG_PRESS_MS, &LONG_PRESS_MS)
                 .or(DEFAULT_LONG_PRESS_MS),
             connect_wait_ms: take_millis(object, member::CONNECT_WAIT_MS, &CONNECT_WAIT_MS)
@@ -1076,12 +1167,14 @@ mod tests {
             "manufacturer": "Google",
             "model": "Chromecast HD",
             "supports_push_to_talk": true,
+            "supports_voice": true,
+            "remote_service_version": "7.1.1035172387",
+            "os_version": "12",
             "needs_pairing": true,
             "cast_media_info": true,
             "cast_volume": true,
             "volume_step": 5,
             "internet_metadata": true,
-            "voice": true,
             "long_press_ms": 1500,
             "connect_wait_ms": 3000,
             "reconnect_initial_ms": 2000,
@@ -1102,6 +1195,9 @@ mod tests {
         assert_eq!(tv.manufacturer(), "");
         assert_eq!(tv.model(), "");
         assert!(!tv.supports_push_to_talk());
+        assert!(!tv.supports_voice());
+        assert_eq!(tv.remote_service_version(), "");
+        assert_eq!(tv.os_version(), "");
         assert!(!tv.needs_pairing());
         assert_eq!(*tv.options(), Options::default());
         assert_eq!(tv.options().volume_step(), 10);
@@ -1132,6 +1228,9 @@ mod tests {
         assert_eq!(tv.name(), "Living room");
         assert!(tv.needs_pairing());
         assert!(tv.supports_push_to_talk());
+        assert!(tv.supports_voice());
+        assert_eq!(tv.remote_service_version(), "7.1.1035172387");
+        assert_eq!(tv.os_version(), "12");
         assert_eq!(tv.options().volume_step(), 5);
         assert_eq!(tv.identity(), Some(&pkcs1()));
         assert_eq!(serde_json::to_value(&tv).expect("JSON"), full());
@@ -1450,7 +1549,7 @@ mod tests {
     fn a_record_without_push_to_talk_support_reads_false() {
         let tv = read(json!({ "id": "A", "voice": true, "model": "SHIELD" }));
         assert!(!tv.supports_push_to_talk());
-        assert!(tv.options().voice);
+        assert!(tv.supports_voice());
         let written = serde_json::to_value(&tv).expect("JSON");
         assert_eq!(written["supports_push_to_talk"], false);
         let mut tv = tv;
@@ -1489,6 +1588,111 @@ mod tests {
         assert!(!merged.supports_push_to_talk());
     }
 
+    /// The table of design D3 of the change voice-by-support: a record of an earlier version
+    /// has the voice option instead of the support.
+    #[test]
+    fn voice_support_of_an_older_record_comes_from_its_voice_option() {
+        let supports = |value: Value| read(value).supports_voice();
+        // A record with the support: its value; the option is ignored.
+        assert!(supports(json!({ "id": "A", "supports_voice": true })));
+        assert!(!supports(json!({ "id": "A", "supports_voice": false })));
+        assert!(supports(
+            json!({ "id": "A", "supports_voice": true, "voice": false })
+        ));
+        assert!(!supports(
+            json!({ "id": "A", "supports_voice": false, "voice": true })
+        ));
+        // Without it: the option on is supported.
+        assert!(supports(json!({ "id": "A", "voice": true })));
+        // The option off, missing or not a boolean: not supported.
+        assert!(!supports(json!({ "id": "A", "voice": false })));
+        assert!(!supports(json!({ "id": "A" })));
+        assert!(!supports(json!({ "id": "A", "voice": "true" })));
+        assert!(!supports(json!({ "id": "A", "voice": null })));
+        // The versions of such a record are empty.
+        let tv = read(json!({ "id": "A", "voice": true }));
+        assert_eq!((tv.remote_service_version(), tv.os_version()), ("", ""));
+    }
+
+    /// The option is taken out of the record either way and never written again; the new
+    /// members are written always, after push-to-talk support (design D4 of the change
+    /// voice-by-support).
+    #[test]
+    fn the_voice_option_is_not_written_and_the_new_members_are() {
+        for record in [
+            json!({ "id": "A", "voice": true }),
+            json!({ "id": "A", "voice": false }),
+            json!({ "id": "A", "supports_voice": false, "voice": true }),
+        ] {
+            let written = serde_json::to_value(read(record)).expect("JSON");
+            assert_eq!(written.get("voice"), None, "{written}");
+            assert!(written["supports_voice"].is_boolean());
+            assert_eq!(written["remote_service_version"], "");
+            assert_eq!(written["os_version"], "");
+        }
+        let text = serde_json::to_string(&read(json!({ "id": "A", "voice": true }))).expect("JSON");
+        let at = |member: &str| text.find(&format!("\"{member}\"")).expect(member);
+        assert!(at("supports_push_to_talk") < at("supports_voice"));
+        assert!(at("supports_voice") < at("remote_service_version"));
+        assert!(at("remote_service_version") < at("os_version"));
+        assert!(at("os_version") < at("needs_pairing"));
+    }
+
+    /// An older record's unknown member stays next to the new members.
+    #[test]
+    fn voice_support_and_the_versions_are_kept_next_to_an_unknown_member_of_an_older_record() {
+        let mut tv = read(json!({ "id": "A", "voice": false, "later_option": [1] }));
+        tv.set_supports_voice(true);
+        tv.set_remote_service_version("7.1.1035172387");
+        tv.set_os_version("12");
+        let written = serde_json::to_value(&tv).expect("JSON");
+        assert_eq!(written["supports_voice"], true);
+        assert_eq!(written["remote_service_version"], "7.1.1035172387");
+        assert_eq!(written["os_version"], "12");
+        assert_eq!(written["later_option"], json!([1]));
+        assert_eq!(written.get("voice"), None);
+        let again = read(written);
+        assert_eq!(again, tv);
+    }
+
+    #[test]
+    fn a_version_is_cut_at_64_characters() {
+        let mut tv = Tv::new("A");
+        let long = "9".repeat(65);
+        tv.set_remote_service_version(long.clone());
+        tv.set_os_version(long.clone());
+        assert_eq!(tv.remote_service_version(), "9".repeat(64));
+        assert_eq!(tv.os_version(), "9".repeat(64));
+        let exact = "ä".repeat(64);
+        tv.set_os_version(exact.clone());
+        assert_eq!(tv.os_version(), exact, "characters, not bytes");
+        let read_back = read(json!({ "id": "A", "remote_service_version": long }));
+        assert_eq!(read_back.remote_service_version().len(), 64);
+    }
+
+    #[test]
+    fn merge_keeps_the_stored_voice_support_and_versions_unless_the_setup_changed_them() {
+        let before = tv(Some(&pkcs1()));
+        let mut stored = before.clone();
+        stored.set_supports_voice(true);
+        stored.set_remote_service_version("7.2");
+        stored.set_os_version("12");
+        // Learned by the driver during a configure: kept.
+        let merged = Tv::merge(Some(&before), &stored, before.clone());
+        assert!(merged.supports_voice());
+        assert_eq!(merged.remote_service_version(), "7.2");
+        assert_eq!(merged.os_version(), "12");
+        // Learned by the setup's reading after a pairing: the setup's.
+        let mut edited = stored.clone();
+        edited.set_supports_voice(false);
+        edited.set_remote_service_version("7.3");
+        edited.set_os_version("14");
+        let merged = Tv::merge(Some(&stored), &stored, edited);
+        assert!(!merged.supports_voice());
+        assert_eq!(merged.remote_service_version(), "7.3");
+        assert_eq!(merged.os_version(), "14");
+    }
+
     #[test]
     fn a_member_of_the_wrong_type_takes_its_default() {
         let tv = read(json!({
@@ -1497,6 +1701,9 @@ mod tests {
             "address": false,
             "needs_pairing": "yes",
             "voice": 1,
+            "supports_voice": "yes",
+            "remote_service_version": 7,
+            "os_version": ["12"],
             "identity": "text",
             "python_files": [1]
         }));
@@ -1504,6 +1711,10 @@ mod tests {
         // And it is not kept as an unknown member.
         let written = serde_json::to_value(&tv).expect("JSON");
         assert_eq!(written["needs_pairing"], false);
+        assert_eq!(written["supports_voice"], false);
+        assert_eq!(written["remote_service_version"], "");
+        assert_eq!(written["os_version"], "");
+        assert_eq!(written.get("voice"), None);
         assert_eq!(written.get("identity"), None);
     }
 
@@ -1843,12 +2054,12 @@ mod tests {
         stored.set_address("192.0.2.2");
         let mut edited = before.clone();
         edited.set_name("Living room");
-        edited.options_mut().voice = true;
+        edited.options_mut().internet_metadata = true;
         let merged = Tv::merge(Some(&before), &stored, edited);
         assert_eq!(merged.address(), "192.0.2.2");
         // Name and options come from the setup.
         assert_eq!(merged.name(), "Living room");
-        assert!(merged.options().voice);
+        assert!(merged.options().internet_metadata);
 
         // The connection wait comes from the setup too.
         let mut edited = before.clone();
@@ -1991,15 +2202,22 @@ mod tests {
         );
         check(|tv| tv.options_mut().set_reconnect(500, 5000, 15), entities);
         check(|tv| tv.set_supports_push_to_talk(true), entities);
-        // The option "voice" is asked of the TV when connecting, and shown by an entity.
+        // Voice support is asked of the TV when connecting, and decides an entity (design D2 of
+        // the change voice-by-support).
         check(
-            |tv| tv.options_mut().voice = true,
+            |tv| tv.set_supports_voice(true),
             Changed {
                 connection: true,
                 entities: true,
                 ..Changed::default()
             },
         );
+        // A version changes neither the connection nor the entities.
+        check(
+            |tv| tv.set_remote_service_version("7.1.1035172387"),
+            Changed::default(),
+        );
+        check(|tv| tv.set_os_version("12"), Changed::default());
         assert!(!old.changed(&old).any());
     }
 }

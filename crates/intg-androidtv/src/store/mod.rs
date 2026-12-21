@@ -29,8 +29,8 @@ pub(crate) use record::tenths;
 pub use record::{
     CONNECT_WAIT_MS, Changed, DEFAULT_CONNECT_WAIT_MS, DEFAULT_LONG_PRESS_MS,
     DEFAULT_RECONNECT_FACTOR_TENTHS, DEFAULT_RECONNECT_INITIAL_MS, DEFAULT_RECONNECT_MAX_MS,
-    DEFAULT_VOLUME_STEP, IdentityError, LONG_PRESS_MS, MAX_SHIELD_CLIENT_ID, Options,
-    RECONNECT_FACTOR_TENTHS, RECONNECT_INITIAL_MS, RECONNECT_MAX_MS, ShieldIdentityError,
+    DEFAULT_VOLUME_STEP, IdentityError, LONG_PRESS_MS, MAX_SHIELD_CLIENT_ID, MAX_VERSION_CHARS,
+    Options, RECONNECT_FACTOR_TENTHS, RECONNECT_INITIAL_MS, RECONNECT_MAX_MS, ShieldIdentityError,
     ShieldPairing, StoredIdentity, Tv, VOLUME_STEPS,
 };
 
@@ -112,9 +112,6 @@ pub struct DeviceInfo {
     pub manufacturer: String,
     /// The model.
     pub model: String,
-    /// Whether the TV supports voice; `Some(false)` turns the option off, anything else leaves
-    /// it as the user chose.
-    pub voice: Option<bool>,
 }
 
 impl TvStore {
@@ -242,7 +239,7 @@ impl TvStore {
     }
 
     /// Stores manufacturer and model the TV reported, only while the stored manufacturer is
-    /// empty; `voice: Some(false)` turns the voice option off. Returns whether the TV changed.
+    /// empty. Returns whether the TV changed.
     ///
     /// # Errors
     ///
@@ -259,9 +256,6 @@ impl TvStore {
             let before = tv.clone();
             tv.set_manufacturer(info.manufacturer);
             tv.set_model(info.model);
-            if info.voice == Some(false) {
-                tv.options_mut().voice = false;
-            }
             *tv != before
         })
         .await
@@ -281,6 +275,52 @@ impl TvStore {
             }
             tv.set_supports_push_to_talk(supports);
             true
+        })
+        .await
+    }
+
+    /// Stores that the TV supports voice, as a connection reported it (design D1 of the change
+    /// voice-by-support). It only adds support: a connection never removes it, only the reading
+    /// after a pairing does. Returns whether it changed; a TV stored as supporting voice writes
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] when the file cannot be written; the TV is then as it was.
+    pub async fn set_supports_voice(&self, id: &str) -> Result<bool, ConfigError> {
+        self.update(id, |tv| {
+            if tv.supports_voice() {
+                return false;
+            }
+            tv.set_supports_voice(true);
+            true
+        })
+        .await
+    }
+
+    /// Stores the versions the TV reported, of its Android TV Remote Service and of its Android
+    /// (design D9 of the change voice-by-support). An empty version leaves the stored one; a
+    /// version is cut as [`Tv::set_remote_service_version`] says. Returns whether the TV changed;
+    /// the same versions write nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] when the file cannot be written; the TV is then as it was.
+    pub async fn set_versions(
+        &self,
+        id: &str,
+        remote_service_version: &str,
+        os_version: &str,
+    ) -> Result<bool, ConfigError> {
+        self.update(id, |tv| {
+            let before = tv.clone();
+            if !remote_service_version.is_empty() {
+                tv.set_remote_service_version(remote_service_version);
+            }
+            if !os_version.is_empty() {
+                tv.set_os_version(os_version);
+            }
+            *tv != before
         })
         .await
     }
