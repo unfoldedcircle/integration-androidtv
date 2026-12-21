@@ -440,6 +440,28 @@ Nothing is migrated; the driver does not change. Verification:
   not acknowledge within 10 s ends as "no answer" and closes that command; the connection stays
   (Deviations, Bounds). The driver starts the command again if it needs it, and does not take
   it for a lost connection. Only a write the socket does not take ends the connection, as lost.
+- *A cancelled dialog says nothing* (device check 8.3, SHIELD). The SHIELD's dialog has Cancel
+  and no Deny, and a cancel sends nothing; the dialog stays open after the client gives up and
+  shows again at the next offer. The setup cannot tell a cancel from no answer: when its wait
+  passes it asks the user to close the dialog on the TV, and offers the key again only when the
+  user asks.
+- *Standby* (device check 8.8, SHIELD). ADB stays up while the SHIELD sleeps and accepts new
+  connections, but the SHIELD resets an open one about 11 minutes after standby. The driver takes
+  a lost connection while the TV is off as expected, not as a failure, and connects again when
+  the TV wakes; whether it keeps ADB open in standby at all is decided there.
+
+**Notes for the change `adb-helper`** (device check 8.11, SHIELD, Android 11):
+- `dumpsys activity activities`, filtered on the TV, names the app in front in about 100 ms.
+- `dumpsys media_session` gives per session the package, the state as a number (`state=3`),
+  the position with the time it was taken (`updated`, elapsed real time) and the speed, and of
+  the metadata only its description: title, subtitle and description, often `null`. No duration,
+  artist, album or artwork: the helper is needed for them, and for app labels, which the launcher
+  query does not give.
+- The session that matters is not the first listed: a stopped or paused session of another app
+  stays (Spotify with `state=0`), and YouTube reports `state=3` without a title while only open.
+  The line "Media button session is …" names the session the system picked last; a session
+  without a title is not shown as media.
+- The SHIELD has only a 32-bit `app_process`; `/data/local/tmp` is writable for the shell.
 
 ## Deviations found while implementing
 

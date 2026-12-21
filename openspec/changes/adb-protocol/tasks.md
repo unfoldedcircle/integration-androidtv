@@ -124,25 +124,47 @@ a Philips TV, a Sony TV, a SHIELD TV, a Fire TV, a Chromecast with Google TV.
 
 - [ ] 8.1 `info` on every device: does port 5555 answer, with a token, with `STLS`, or not at
   all; the version, largest body and features
+  *(2026-12-21, SHIELD TV (product `sif`), Android 11, build 7825199_4231.0265, network
+  debugging: a token for an unknown key, nothing shown on the TV. Version 0x01000001, largest body
+  256 KiB, `shell_v2`, `cmd`, `abb`, `sendrecv_v2`. The boxes of group 8 are ticked once the
+  other devices are checked.)*
 - [ ] 8.2 `authorise`: the dialog shows; with "Always allow" a second `info` is authorised without
   a dialog; without it, `info` ends as not authorised and shows no dialog
+  *(2026-12-21, SHIELD: passed. Allowed without "Always allow" after 7.4 s; the next `info` ends
+  as not authorised and shows no dialog. The main key, allowed with it, is known.)*
 - [ ] 8.3 `authorise` with the dialog denied, and left unanswered: the result and what the TV does
   on the next attempt
+  *(2026-12-21, SHIELD: the dialog has no Deny, only Cancel, and a cancel sends nothing: the
+  attempt ends as not confirmed when its wait passes, as an unanswered one does. The dialog stays
+  open after the client gives up; the next attempt shows it again. The probe's hint now says so.)*
 - [ ] 8.4 `shell`: `echo`, a command with exit code 3, a command with 1 MiB of output; the time
   of a short command
+  *(2026-12-21, SHIELD: passed. `echo` 33 ms, `exit 3` 13 ms with exit code 3, 1 MiB of output
+  in 247 ms.)*
 - [ ] 8.5 `push` of a file of 6000 random bytes to `/data/local/tmp`, read back and compared
+- [ ] 8.5 `push` of a file of 6000 random bytes to `/data/local/tmp`, read back and compared
+  *(2026-12-21, SHIELD: passed, 63 ms; the MD5 on the TV matches.)*
 - [ ] 8.6 `watch` for 10 minutes: every round trip is answered with a close and no process is
   started for it; the round-trip times
+  *(2026-12-21, SHIELD: passed. 59 of 59 round trips answered, 3 to 43 ms, 6 ms on average.)*
 - [ ] 8.7 `watch` while the `adb` program of a computer connects to the same TV: both stay
   connected, or which one is dropped
 - [ ] 8.8 `watch` while the TV goes to standby and is woken after 15 minutes: when the connection
   ends, how, and whether the TV reaches its standby as without ADB (power use or network
   presence)
+  *(2026-12-21, SHIELD: ADB stays up in standby; round trips are answered and a second
+  connection works (`mWakefulness=Asleep`). About 11 minutes after standby (670 s into the watch)
+  the TV reset the connection, which the client reported at once as lost. A new connection works
+  in standby and after waking. `adbd` was not restarted by standby or wake.)*
 - [ ] 8.9 After a restart of the TV, and after 8 days without a connection: is the key still
   allowed, is debugging still on
 - [ ] 8.10 The Android TV Remote session (`atv-probe connect`) and `adb watch` run at the same
   time without affecting each other
+  *(2026-12-21, SHIELD: passed.)*
 - [ ] 8.11 `report` on every device; the directories are collected for the change `adb-helper`
+- [ ] 8.11 `report` on every device; the directories are collected for the change `adb-helper`
+  *(2026-12-21, SHIELD: home screen, SRF Play open and playing, YouTube open, playing and
+  paused, Plex playing, Spotify playing. Not committed: they hold titles of what played.)*
 
 ## Workflow follow-up
 

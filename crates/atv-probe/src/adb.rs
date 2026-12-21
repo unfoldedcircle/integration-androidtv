@@ -477,8 +477,10 @@ pub(crate) async fn authorise(
         Err(e) if e.kind() == ErrorKind::NotConfirmed => {
             say!(
                 out,
-                "not confirmed: the dialog was not allowed within {} s. If no dialog appeared, \
-                 turn debugging off and on again on the TV, then run this again",
+                "not confirmed: the dialog was not allowed within {} s. The TV says nothing when \
+                 the dialog is cancelled, and the dialog stays open after the probe gives up: \
+                 close it on the TV. If no dialog appeared, turn debugging off and on again on \
+                 the TV, then run this again",
                 wait.as_secs()
             );
             return Err(failed(tv, files, &e));
@@ -1000,6 +1002,7 @@ mod tests {
         .to_string();
         let printed = text(out);
         assert!(printed.contains("not confirmed: the dialog was not allowed within 1 s"));
+        assert!(printed.contains("close it on the TV"), "{printed}");
         assert!(error.ends_with("(kind NotConfirmed)"), "{error}");
         assert_eq!(adb.record().dialogs, 1);
     }

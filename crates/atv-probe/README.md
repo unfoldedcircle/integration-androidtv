@@ -761,7 +761,8 @@ What each command prints:
   on the TV.
 - **`authorise`**: what to do on the TV, then `confirmed (KeyConfirmed)` after the dialog was
   allowed, `known (KnownKey)` if the TV knew the key already, or `not confirmed` if the wait
-  passed.
+  passed. A cancelled dialog looks the same as an unanswered one: the TV sends nothing. The
+  dialog stays open on the TV after the probe gives up; close it there.
 - **`shell`**: the command, its output, its error text after `--- stderr ---`, the exit code and
   the time it took. The probe ends with the command's exit code. Options go before the command;
   everything after the address is the command. A command may take 10 seconds (`--seconds`, up to
