@@ -22,7 +22,7 @@ configuration directory, a JSON array with one object per TV and the members `id
 
 A stored TV, a backup or a device list of the Python driver written before voice support was
 stored SHALL be read as supporting voice when its voice option was on, and as not supporting voice
-otherwise, until the TV is paired again. The driver SHALL NOT store the voice option again.
+otherwise, until a setup reads the TV. The driver SHALL NOT store the voice option again.
 
 #### Scenario: The option was on
 
@@ -35,7 +35,7 @@ otherwise, until the TV is paired again. The driver SHALL NOT store the voice op
 - **GIVEN** a backup, written by an earlier version, of a TV that supports voice and has the voice option off
 - **WHEN** the backup is restored and the driver connects to the TV
 - **THEN** the TV is stored as not supporting voice and has no voice-assistant entity
-- **AND** after the user pairs the TV again, it is stored as supporting voice and has its voice-assistant entity
+- **AND** after the user configures the TV in the setup, it is stored as supporting voice and has its voice-assistant entity
 
 #### Scenario: Imported without voice
 

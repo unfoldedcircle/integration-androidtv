@@ -20,11 +20,14 @@ No ADR is superseded; all eleven are in force. None names the voice option, so n
   support instead of the option, and still connects again when it changes (design D2). It learns
   nothing about voice.
 - docs/adr/0004-an-own-passive-google-cast-client.md - not affected.
-- docs/adr/0005-the-protocol-client-is-a-workspace-crate-with-a-core-without-io.md - not affected:
-  the crate is unchanged; it asks a TV only for the features the TV offers (design CSA).
+- docs/adr/0005-the-protocol-client-is-a-workspace-crate-with-a-core-without-io.md - followed: the
+  crate keeps one more field of a message it already reads, the TV's Android version, in its core
+  without I/O (design D12); it asks a TV only for the features the TV offers (design CSA).
 - docs/adr/0006-aws-lc-rs-is-the-only-crypto-provider.md - not affected.
 - docs/adr/0007-the-release-is-a-static-musl-executable-built-on-arm64.md - not affected.
-- docs/adr/0008-a-rebuilt-python-library-is-a-crate-that-tracks-its-parent.md - not applicable.
+- docs/adr/0008-a-rebuilt-python-library-is-a-crate-that-tracks-its-parent.md - followed: the
+  field the parent does not read is listed among the deliberate differences of the protocol
+  crate's `PARENT.md` (tasks 1.2).
 - docs/adr/0009-the-device-task-sequences-the-key-presses-of-a-tv.md - not affected: voice starts
   pass the sequencer as before.
 - docs/adr/0010-the-shield-service-is-an-optional-second-connection-in-its-own-crate.md - not
@@ -33,11 +36,13 @@ No ADR is superseded; all eleven are in force. None names the voice option, so n
 
 ## Repository-Level ADRs Created
 
-- None: no major durable architectural decisions were introduced by this change. Where voice
-  support is learned and how stored TVs are read are decisions of this change's design (D1 to D5).
+- None: no major durable architectural decisions were introduced by this change. Where what a TV
+  supports is learned, how its entities follow it, the device page of "Configure a device" and how
+  stored TVs are read are decisions of this change's design (D1 to D9).
 
 ## Notes
 
-Voice support is device information learned only in the setup (the maintainers' decision of
-2026-12-21); push-to-talk support keeps the rule of `voice-assistant` D17 (learned at the pairing
-and at every connection).
+What a TV supports is device information learned only when a setup reads the TV: after a pairing,
+after pairing again and when the user configures it (the maintainers' decisions of 2026-12-21).
+Push-to-talk support keeps the rule of `voice-assistant` D17 (learned at the pairing and at every
+connection).

@@ -2,12 +2,15 @@
 
 ## Context
 
-See proposal.md for why. Constraints: ADR 0003 (the machine of a TV decides what a connection asks
-for, from plain values of its `Target`), the change `voice-assistant` (open, implemented in #258,
-its device checks V.1 to V.7 wait; its D9 the session options per connection, D16 the profiles,
-D17 push-to-talk support as device information), `device-store` D3 (a member an earlier version
-does not know is kept), `setup-flow` (the settings page and the 15 catalogs), and the open change
-`shield-apps`, whose delta modifies "Options are off unless the user enables them".
+See proposal.md for why. Constraints: ADR 0002 (what the SDK does not provide is asked for), ADR
+0003 (the machine of a TV decides what a connection asks for, from plain values of its `Target`),
+ADR 0005 and ADR 0008 (the protocol crate owns the wire and tracks its parent, with a list of
+deliberate differences), the change `voice-assistant` (open, implemented in #258, its device checks
+V.1 to V.7 wait; its D9 the session options per connection, D16 the profiles, D17 push-to-talk
+support as device information), `device-store` D3 (a member an earlier version does not know is
+kept), `setup-flow` (the settings page, the menu and the 15 catalogs; open, its delta modifies "A
+reconfiguration offers the available actions"), and `shield-apps` (open, its delta modifies
+"Options are off unless the user enables them").
 
 ### Decisions of the maintainers (2026-12-21)
 
@@ -15,17 +18,20 @@ does not know is kept), `setup-flow` (the settings page and the 15 catalogs), an
 |---|---|---|
 | 1 | **Voice is a regular feature of the Rust driver.** It works reliably now. The option "Google voice commands" is removed from the settings page. | D6 |
 | 2 | **The voice-assistant entity of a TV is offered automatically if the TV supports voice.** | D1, D5 |
-| 3 | **Whether a TV supports voice is learned only in the setup**, by the reading of the TV after a pairing, never during normal operation. A connection activates voice for a TV stored as supporting it, as it does today for a TV with the option on; that is using the feature, not detecting it. | D1, D2 |
-| 4 | **TVs stored before, backups and the Python import:** a stored voice option that is on counts as supported; otherwise not supported, and no voice entity until the TV is set up again. Documented in `docs/settings.md` and in the migration plan. | D3, D4 |
-| 5 | **Support changes only through a setup.** A TV whose setup now finds no voice loses the entity; it was set up again on purpose. | D5 |
-| 6 | **Push-to-talk stays as it is** (`voice-assistant` D17: learned at the pairing and at every connection). | Non-Goals |
-| 7 | **The Python driver (`main`) is not changed.** It keeps its option "Preview feature: Enable Google voice commands". | Non-Goals |
+| 3 | **What a TV supports is learned only in the setup**, by reading the TV, never during normal operation. A connection activates voice for a TV stored as supporting it, as it does today for a TV with the option on; that is using the feature, not detecting it. | D1, D2 |
+| 4 | **Pairing the TV again is no way to get new entities.** New entities are made available automatically when "Configure a device" is chosen in the setup, as in the other integrations of the Remote. Later features, such as several sensor entities, follow the same rule. | D5, D8, D9 |
+| 5 | **"Configure a device" shows user-friendly information about the TV** where it would otherwise be empty, that is without the advanced setup: what the driver knows of the device. No serial number; the TV's software version and its Android version where available. A value the TV does not report is left out, not shown empty. What the reading gets but nothing stores is stored with the TV, written by the setup's reading only. No new request to the TV for it. | D8, D12 |
+| 6 | **TVs stored before, backups and the Python import:** a stored voice option that is on counts as supported; otherwise not supported until a setup reads the TV, which "Configure a device" does. | D3, D4 |
+| 7 | **Support changes only through a setup.** A TV whose setup now finds no voice loses the entity. | D5 |
+| 8 | **Push-to-talk stays as it is** (`voice-assistant` D17: learned at the pairing and at every connection). | Non-Goals, D1 |
+| 9 | **The Python driver (`main`) is not changed.** It keeps its option "Preview feature: Enable Google voice commands". | Non-Goals |
 
 ### Current State Analysis
 
-Measured against `rust` at `83f8963` (#291), with the SDK at its pin `4889755`. Paths are relative
-to `crates/intg-androidtv/` unless named otherwise. There is no Python code to replace; the Python
-driver's `use_voice` is only read by the import.
+Measured against `rust` at `83f8963` (#291), with the SDK `integration-rust-sdk` at `4889755`
+(pinned, `Cargo.toml:64-65`). Paths are relative to `crates/intg-androidtv/` unless named
+otherwise; SDK paths to `crates/ucr-integration/src/` of the SDK. There is no Python code to
+replace; the Python driver's `use_voice` is only read by the import.
 
 **The stored option.** `Options::voice: bool` (`src/store/record.rs:265-266`), off by default
 (`:285`). The member `voice` (`:882`) is written always (`:948`) and read with
@@ -39,20 +45,57 @@ push-to-talk support as an `entities` change (`:621-624`). The Python import set
 for `Some(false)` (`src/store/mod.rs:115-117`, `:244-266`); the device task always passes `None`
 (`src/device/task.rs:1802-1806`), so a running driver never changes the option.
 
-**The setup.** The TV is read only after a pairing: a new pairing (`src/setup/pairing.rs:102`) and
-"Pair a TV again" (`:171`), both through `read` (`:315-353`), which connects with the new identity
-and `Options { voice: true, ptt: false, .. }` (`src/setup/search.rs:220-242`) and returns
-`DeviceRead { voice: supported ∋ VOICE, push_to_talk: supported ∋ PTT_ASSISTANT }`. A reading that
-fails or runs out of time is logged and gives `None`: the TV is stored without the information
-(`pairing.rs:340-351`). `paired` (`:356-384`) turns the option off when the TV does not support
-voice (`:378-380`), stores push-to-talk support (`:381`) and records the support for the settings
-page with `setup.voice_supported_is` (`:382`). "Configure a device" does **not** read the TV:
-`settings_form` and `apply_settings` (`src/setup/mod.rs:147-159`) work on the stored record, with
-the set `no_voice` of the TVs that reported no voice since the driver started (`:57-58`,
-`:110-126`). The settings page shows the checkbox `voice` (`src/setup/settings.rs:33`) only when
-`voice_supported` (`:79-83`, `:112-118`), and `apply` sets the option only then (`:235-236`,
-`:296-298`). Text key `settings.voice` (`src/setup/texts.rs:130-131`), "Google voice commands" in
-`locales/en_US.json:75` and in each of the 15 catalogs.
+**The reading of a TV.** Only after a pairing: a new pairing (`src/setup/pairing.rs:102`) and
+"Pair a TV again" (`:171`), both through `read` (`:315-353`). It shows a waiting page, connects
+with the new identity, `CONNECT_TIMEOUT` = 10 s (`crates/androidtv-remote/src/core/session.rs:40`),
+and `Options { voice: true, ptt: false, .. }` (`src/setup/search.rs:220-242`, through
+`PairingNetwork::read_device`, `:96-102`, which takes a `GeneratedIdentity`), and returns
+`DeviceRead { manufacturer, model, voice: supported ∋ VOICE, push_to_talk: supported ∋
+PTT_ASSISTANT }`. A reading that fails or runs out of time is logged and gives `None`: the TV is
+stored without the information (`pairing.rs:340-351`). `paired` (`:356-384`) sets manufacturer
+and model where the reading has them, turns the option off when the TV does not support voice
+(`:378-380`), stores push-to-talk support (`:381`) and records the support for the settings page
+with `setup.voice_supported_is` (`:382`). The device task loads a stored identity with
+`StoredIdentity::load` (`src/device/task.rs:518-538`).
+
+**What the TV reports about itself.** The TV's configuration message carries a `RemoteDeviceInfo`
+with `model` (1), `vendor` (2), `os` (3), `os_version` (4), `package_name` (5) and `app_version` (6)
+(`crates/androidtv-remote/proto/remotemessage.proto:117-129`). The crate keeps `vendor` as
+`manufacturer`, `model`, and `app_version` as `software_version`, "the version of the Android TV
+Remote Service on the TV, for example `7.1.1035172387`" (`core/session.rs:230-240`, `:1055-1060`;
+test `:4065`); it drops `os` and `os_version`. `atv-probe connect` prints the remote service
+version (`crates/atv-probe/src/commands.rs:198`). No capture in the repository shows whether a TV
+fills `os_version`; the client's own message sets it to `"1"`. `DeviceRead` and the stored TV keep
+no version. The search (mDNS) and Google Cast give no version the driver reads.
+
+**"Configure a device" today.** The driver declares no settings pages of its own, so it has the
+SDK's default, one page `settings` (`setup/devices/mod.rs:176` of the SDK). The SDK offers
+`configure` in the menu only if `settings_form` returns a form for a configured TV, with
+`SettingsContext::new(false, expert)` (`setup/devices/runner.rs:241-262`, `:405-411` of the SDK).
+The driver's `settings::form` returns `None` without the advanced setup
+(`src/setup/settings.rs:184-193`): **without the advanced setup "Configure a device" is not
+offered at all**, and with it, the page shows the options only. `settings_form` has no I/O, since
+the SDK calls it to build the menu; `apply_settings` is async, gets no `SetupUi`, and may do I/O
+(`setup/devices/mod.rs:237-276` of the SDK). An `InvalidInput` error of `apply_settings` shows the
+same page again with its message, and the Remote keeps the values entered (`runner.rs:700-720` of
+the SDK). While a flow works, the SDK tells the Remote every 10 s that it is still working
+(`setup/mod.rs:42`, `:602-606` of the SDK). `SettingsContext::is_new` tells a page after a pairing
+from one of a configured TV (`setup/devices/ui.rs:227-240` of the SDK). `TvSetup` keeps the set
+`no_voice` of the TVs that reported no voice since the driver started (`src/setup/mod.rs:57-58`,
+`:110-126`); `settings_form` and `apply_settings` (`:147-159`) pass it on. The settings page shows
+the checkbox `voice` (`settings.rs:33`) only when `voice_supported` (`:79-83`, `:112-118`), and
+`apply` sets the option only then (`:235-236`, `:296-298`). Text key `settings.voice`
+(`src/setup/texts.rs:130-131`), "Google voice commands" in `locales/en_US.json:75` and in each of
+the 15 catalogs.
+
+**What the driver knows of a TV**, for a page about it: `Tv::id` (the identifier, from the TV's
+certificate at the pairing), `name`, `address` (kept up to date by the running driver when it
+finds the TV at a new address), `manufacturer` and `model` (from the TV's report after the pairing
+or at the first connection; empty while unknown) (`record.rs:482-510`), `supports_push_to_talk`
+(`:513`), `shield()` with its mark (`:537`; a SHIELD is recognised by its manufacturer,
+`src/shield/setup.rs:77-79`), and why the TV needs the user (`attention`, `src/setup/mod.rs:210-216`,
+from `src/store/checks.rs:30`). No serial number is known; the device profile is chosen by the
+entities, not by the setup.
 
 **The connection.** `Identities::target` puts `voice: tv.options().voice` and `push_to_talk:
 tv.supports_push_to_talk()` into the machine's `Target` (`src/device/task.rs:580-581`; the field
@@ -69,10 +112,16 @@ caller asks for, and the negotiation sends `active = requested & supported` (`:1
 by `features_are_intersected_with_the_device` (`:2305-2320`: voice asked for, not offered, not
 sent, and a voice start is refused without sending anything). The living spec
 `androidtv-remote-protocol` "Features are a bit set", scenario "TV without voice", says the same.
-The pairing reading asks every TV for voice today (`search.rs:225-233`), and every TV with the
-option on is asked for voice and push-to-talk at every connection. A TV that is asked for a voice
+The pairing reading asks every TV for voice today (`search.rs:225-233`). A TV that asks for a voice
 session nobody started is declined by the crate (`androidtv-remote-protocol` "A voice session
 nobody started is declined", logged at `debug`, `task.rs:1459`).
+
+**Two connections at once.** "Pair a TV again" reads the TV with a new identity while the device
+task may be connected with the old one, two clients of the TV. A reading with the **same** identity
+as a running connection has not been made so far; whether a TV accepts it, or closes the older
+connection, is not known. A connection that ends is retried by the machine, and a short
+interruption does not make the entities unavailable (`connection-lifecycle` "A short interruption
+does not make entities unavailable").
 
 **The entities.** A TV gets its voice-assistant entity with the option (`src/entities/mod.rs:4-5`,
 `:147-148`, `:373-375`). `follow_voice` adds, removes or redefines it after a change of the stored
@@ -88,68 +137,79 @@ ready ends the session with an error", scenario "Voice not granted").
 and `tests/device_task.rs:1700-1703` (a TV with the option); `tests/store.rs:108`, `:215-230`;
 `tests/backup.rs:105`, `:221`; `tests/fixtures/own/devices.json:14`, `:33`; the unit tests in
 `record.rs` (`:1451-1453`, `:1499`, `:1846-1851`, `:1994-2002`), `settings.rs` (`:473-513`,
-`:897-903`), `python.rs` (`:605-685`) and `machine.rs`.
+`:897-903`), `python.rs` (`:605-685`) and `machine.rs`. The menu without the advanced setup, with
+"configure" left out, is checked in `tests/setup_flow.rs`.
 
-**Docs.** `docs/settings.md:34-36` (the option in the list of the advanced setup), `:93-115`
+**Docs.** `docs/settings.md:34-36` (the option in the list of the advanced setup; "set the options
+of a TV, after the pairing or with *Configure a device*" under the advanced setup), `:93-115`
 ("Google voice commands": "With the option *Google voice commands* of a TV"; "The option asks the
 TV for voice when the driver connects"), `:135-136` (known issue "Voice commands are a recently
 reverse-engineered feature and may not work on all devices"); `README.md:33-37` ("if the option
 *Google voice commands* is enabled"); `CHANGELOG.md:25` ("for each TV with the option"), `:53`
 ("voice commands are no longer marked as a preview in the setup"); `docs/specs/rust-migration/PLAN.md`
-§10. No ADR names the option.
+§10. No ADR names the option or the menu.
 
-**Requirements that name the option.** Living: `voice-assistant` "A TV with voice has a
-voice-assistant entity" (and its Purpose, "marked as a preview", which `voice-assistant` removes at
-its archive); `driver-setup` "A TV has options in the advanced setup" and "Options are off unless
-the user enables them"; `device-configuration` "What is stored for a TV" and "The device list of
-the Python driver has a known form"; `device-pairing` "What the TV supports is determined after
-pairing"; `androidtv-remote-protocol` "Features are a bit set" ("when voice is enabled for the
-TV"). Open deltas: `voice-assistant` modifies the three of `driver-setup`, `device-configuration`
-and `device-pairing` named first; `shield-apps` modifies "Options are off unless the user enables
-them"; `protocol-crate` modifies "Features are a bit set"; `remote-entity` modifies "A TV has
-options" and "What is stored", and `voice-assistant`'s blocks build on its.
+**Requirements this change touches that open changes modify.** `voice-assistant` modifies
+`driver-setup` "A TV has options in the advanced setup", `device-configuration` "What is stored
+for a TV" and `device-pairing` "What the TV supports is determined after pairing"; `shield-apps`
+modifies `driver-setup` "Options are off unless the user enables them"; `setup-flow` modifies
+`driver-setup` "A reconfiguration offers the available actions" ("in the advanced setup configure
+a TV"); `protocol-crate` modifies `androidtv-remote-protocol` "Features are a bit set" ("for voice
+when voice is enabled for the TV"); `remote-entity` modifies "A TV has options" and "What is
+stored", and `voice-assistant`'s blocks build on its. The living `voice-assistant` "A TV with voice
+has a voice-assistant entity" and `device-configuration` "The device list of the Python driver has
+a known form" are modified by no open change.
 
 ## Goals / Non-Goals
 
 **Goals:**
 
 - Every TV whose setup found voice has its voice-assistant entity, without an option.
-- No option, no setting and no preview mark for voice.
+- New entities reach a configured TV through "Configure a device", in every setup, without pairing
+  again and without a restart; the same path serves later features such as sensors.
+- "Configure a device" always has a page that tells the user something useful about the TV.
 - What a TV supports is examined in the setup only; a normal connection uses what is stored.
 - An upgrade keeps every voice entity a user has.
 
 **Non-Goals:**
 
-- Learning voice support at a connection (decision 3).
-- Reading the TV in "Configure a device" (D3).
-- Changing push-to-talk support, its learning or the profiles (decision 6).
-- The Python driver (decision 7).
+- Learning what a TV supports at a connection (decision 3).
+- Changing push-to-talk support, its learning at every connection or the voice profiles
+  (decision 8).
+- A new request to the TV for its software or Android version (decision 5).
+- Sensor entities: this change only makes the rule general.
+- The Python driver (decision 9).
 - Anything of the voice session itself: audio, profiles, waits and errors stay as `voice-assistant`
   planned them.
 
 ## Decisions
 
-### D1 Voice support is device information, learned in the setup
+### D1 What the setup reads is device information, stored by the setup only
 
-- `Tv` gains `supports_voice: bool` beside `supports_push_to_talk`, with a getter and a setter. It
-  is device information, not an option: `Options::voice` goes.
-- `paired` sets it from the reading: `tv.set_supports_voice(read.voice)`. A reading that fails
-  (`None`) leaves it as stored; a new TV then has `false`. This holds for a new pairing and for
-  "Pair a TV again", the two places that read the TV.
-- Nothing else sets it: the device task and its machine do not learn it, `DeviceInfo::voice` goes,
-  and "Configure a device" does not change it.
-- `merge` takes it as push-to-talk support: the setup's value where the setup changed it against
+- `Tv` gains `supports_voice: bool` beside `supports_push_to_talk`, and `remote_service_version`
+  and `os_version` (texts, empty while unknown, D12), each with a getter and a setter. They are
+  device information, not options: `Options::voice` goes.
+- One function stores what a reading found, used after a pairing, after "Pair a TV again" and when
+  a TV is configured (D9): `supports_voice` and `supports_push_to_talk` from the reading;
+  manufacturer, model and the two versions where the reading has them (a value the TV does not
+  report leaves the stored one, as `paired` does today for manufacturer and model). A reading that
+  fails changes nothing; a new TV then has `false` and empty texts.
+- Nothing else sets `supports_voice` or the versions: the device task and its machine do not learn
+  them, and `DeviceInfo::voice` goes. Push-to-talk support is also still stored at every
+  connection (decision 8); manufacturer and model at the first connection while unknown, as today.
+- `merge` takes each as push-to-talk support: the setup's value where the setup changed it against
   `before`, else the stored one.
 - The reading keeps asking for voice (`search.rs:225-233`) and reads the TV's offer, as today.
 
 *Alternatives:*
 
-- **Learn it at every connection, as push-to-talk** (the first draft of this plan). Rejected by the
-  maintainers (decision 3): a connection would have to ask every TV for voice to find out, and what
-  a TV supports is examined in the setup.
+- **Learn voice support at every connection, as push-to-talk.** Rejected by the maintainers
+  (decision 3).
 - **Keep the option, on by default.** Rejected: decision 1 removes it.
-- **Offer the entity for a TV whose support is unknown.** Rejected: a TV without voice would show
-  an entity that always fails.
+- **Offer the entity while support is unknown.** Rejected: a TV without voice would show an entity
+  that always fails.
+- **Store the versions at every connection.** Rejected: decision 5, written by the setup's reading
+  only, like the rest of what the setup reads.
 
 ### D2 A connection uses voice for a TV stored as supporting it
 
@@ -158,14 +218,12 @@ The `Target` field `voice` is filled from `tv.supports_voice()` instead of the o
 exactly as for a TV with the option on today. A TV stored as not supporting voice is connected
 without voice, as with the option off. A change of `supports_voice` stays a `connection` change of
 `Tv::changed` and an `entities` change: only a setup or a restore makes it, and the machine
-connects again to ask for the new features (`machine.rs:1076-1101`, unchanged).
+connects again to ask for the new features (`machine.rs:1076-1101`, unchanged). A change of a
+version is neither: nothing reconnects and no entity changes for it.
 
 What the TV is asked for is harmless also when the stored support is wrong: the crate asks only for
 what the TV offers (CSA), so a TV that no longer offers voice is connected without it and a voice
 command ends with "service unavailable".
-
-Push-to-talk support is still read at every connection from the TV's offer, whatever was asked for
-(`network.rs:338`), and stored when it differs (decision 6).
 
 ### D3 TVs stored before, backups and the Python import
 
@@ -176,81 +234,85 @@ Push-to-talk support is still read at every connection from the TV's offer, what
 | A record without `supports_voice`, `voice` is `false`, missing or not a boolean | not supporting voice |
 | A device list of the Python driver, `use_voice` is `true` | supporting voice |
 | `use_voice` is `false`, missing or not a boolean | not supporting voice |
+| A record or a device list without the versions | empty: left out of the device page until a setup reads the TV |
 
 A stored `true` means supported: the pairing turned the option off for a TV that reported no voice
 (`pairing.rs:378-380`, and the Python driver did the same, living `device-pairing` "Voice asked for
 but not supported"). It could be wrong only for a TV whose reading failed at its pairing and whose
-user then ticked the option; such a TV had the entity before and keeps it (D5).
+user then ticked the option; such a TV had the entity before and keeps it until a setup reads it.
 
-A TV whose option was off, or that was imported with `use_voice` off, gets no voice entity, even if
-it supports voice, until the user pairs it again with "Pair a TV again" (outside the advanced setup
-too). "Configure a device" does not read the TV (CSA) and so does not help. `docs/settings.md` and
-the `CHANGELOG.md` entry say so.
+A TV whose option was off, or that was imported with `use_voice` off, gets its voice entity when
+the user opens the setup, chooses "Configure a device" and the TV, and continues with the reading
+checked (D9), in the normal or the advanced setup. `docs/settings.md` and the `CHANGELOG.md` entry
+say so.
 
-*Alternatives:*
-
-- **"Configure a device" reads the TV.** It would spare the code on the TV, but adds a connection
-  with a waiting page to the settings page, which has none today, and a second place that learns
-  support. Not in this change; a later change can add it if users ask for it.
-- **Learn it at the first connection after the upgrade.** Rejected by decision 3.
+*Alternative:* learn it at the first connection after the upgrade. Rejected by decision 3.
 
 ### D4 The stored members
 
-- `supports_voice`, a boolean, written always, after `supports_push_to_talk`.
+- `supports_voice`, a boolean, and `remote_service_version` and `os_version`, texts, written always
+  after `supports_push_to_talk`; read leniently (another type reads as `false` or empty).
 - `voice` is read only when `supports_voice` is absent (D3), taken out of the record either way, and
   no longer written: one member, one meaning. After the first write of a TV it is gone.
-- A backup carries `supports_voice`; a restore reads a backup as the store does (D3). A backup of an
+- A backup carries the new members; a restore reads a backup as the store does (D3). A backup of an
   older version with `voice: false` on a TV that supports voice gives a TV without the entity until
-  it is paired again.
-- An earlier version of the Rust driver keeps `supports_voice` as an unknown member and reads no
-  `voice`: its option is off until the user ticks it again. A downgrade among previews is not a
+  the TV is configured in the setup.
+- An earlier version of the Rust driver keeps the new members as unknown ones and reads no `voice`:
+  its option is off until the user ticks it again. A downgrade among previews is not a
   compatibility contract; the Python driver's files are not touched.
 
 *Alternative:* keep writing `voice` as a copy of `supports_voice`, for an earlier preview. Rejected:
 a second member with the same meaning, kept for a downgrade that costs one tick.
 
-### D5 The entity follows the stored support
+### D5 The entities follow what the setup read
+
+The general rule (spec `driver-setup` "The entities of a TV follow what the setup read"): each
+entity that depends on a feature of the TV is offered while the TV is stored as supporting that
+feature, and only a setup changes what is stored. Voice is the first such feature; a later feature
+(sensors, for example) adds its member next to `supports_voice`, is stored by the same reading
+(D1) and follows the same hook.
 
 - `TvEntities` adds the voice-assistant entity when the TV is registered and `supports_voice()` is
   set (`entities/mod.rs:373-375`), and `follow_voice` uses `supports_voice()` where it used the
   option: removed when it becomes `false`, added when it becomes `true`, redefined as before.
-- Support changes only through a setup or a restore (D1), so the entity changes only then:
+- What the user sees:
   - **A new TV with voice:** stored with `supports_voice` by the pairing; its three entities are
     added before the setup ends, as the SDK ends a setup once the driver has added a new TV's
     entities, so the Remote offers the voice entity with the others.
-  - **Paired again, voice found where there was none** (a TV stored before with the option off):
-    the entity is added; the Remote finds it in the available entities and the user adds it.
-  - **Paired again, no voice found:** the entity is removed. The Remote no longer finds it in the
-    available entities; where it was configured, the Remote keeps it without an entity of the
-    driver behind it, as today when the user unticks the option. The TV was set up again on
-    purpose (decision 5).
-  - **The TV stops offering voice, for example after an update, without a new setup:** nothing
-    changes in the store; the entity stays, a voice command ends with "service unavailable"
-    (D2). Pairing the TV again removes it.
-  - **The TV starts to offer voice without a new setup:** no entity until it is paired again.
-- No entity is configured on the Remote by the driver: the driver offers, the user adds.
+  - **Configured, voice found where there was none** (a TV stored before with the option off): the
+    entity is added when the setup stores the TV; the Remote finds it in the available entities
+    and the user adds it, as for a new TV. No restart, no pairing.
+  - **Configured or paired again, no voice found:** the entity is removed. The Remote no longer
+    finds it in the available entities; where it was configured, the Remote keeps it without an
+    entity of the driver behind it, as today when the user unticks the option.
+  - **The TV stops offering voice, for example after an update, without a setup:** nothing changes
+    in the store; the entity stays, a voice command ends with "service unavailable" (D2).
+    Configuring the TV removes it.
+  - **The TV starts to offer voice without a setup:** no entity until the TV is configured.
+- The driver offers entities; it never configures one on the Remote.
 
-### D6 The setup
+### D6 The options page
 
 - The checkbox `voice`, the text key `settings.voice` (in `texts.rs` and all 15 catalogs), the
-  parameter `voice_supported` of `settings` and `apply`, and `no_voice`, `voice_supported` and
-  `voice_supported_is` of `TvSetup` go. No new text: nothing replaces the option.
+  parameter `voice_supported` of `settings`, `form` and `apply`, and `no_voice`, `voice_supported`
+  and `voice_supported_is` of `TvSetup` go.
 - A settings page answered with a `voice` field (a page shown before the update) is read without it:
   `apply` reads only its own fields.
 - `entity.voice`, the name of the entity, stays.
 
 ### D7 Requirements that open changes modify are amended in place
 
-Four requirements that name the option are modified by open changes. This change's delta does not
-MODIFY them again; the implementation amends those deltas in place (tasks 5.1), as `connect-wait`
+Five requirements this change touches are modified by open changes. This change's delta does not
+MODIFY them again; the implementation amends those deltas in place (tasks 6.1), as `connect-wait`
 amended `voice-assistant` (its D5) and `reconnect-policy` amended `device-connection`:
 
 | Delta | Requirement | Amendment |
 |---|---|---|
 | `voice-assistant`, `driver-setup` | A TV has options in the advanced setup | "and voice, not marked as a preview feature" goes from the description; the scenario "Options of an advanced setup" offers "the three options" and adds "and no option for voice"; the scenario "Voice is not a preview" goes (this change's ADDED "Voice is not an option of a TV" says it) |
-| `voice-assistant`, `device-configuration` | What is stored for a TV | "whether it supports voice" joins the device information; "voice" leaves the list of options; the scenario "A stored TV without push-to-talk support" ends "until the driver next connects to it" (the voice clause goes; this change's ADDED requirement covers it) |
+| `voice-assistant`, `device-configuration` | What is stored for a TV | "whether it supports voice" and "the versions the TV reports of its remote service and its Android" join the device information; "voice" leaves the list of options; the scenario "A stored TV without push-to-talk support" ends "until the driver next connects to it" (the voice clause goes; this change's ADDED requirement covers it) |
 | `voice-assistant`, `device-pairing` | What the TV supports is determined after pairing | the scenario "Voice asked for but not supported" becomes "Voice not supported": WHEN a TV that does not support voice is paired, THEN the device is stored as not supporting voice |
 | `shield-apps`, `driver-setup` | Options are off unless the user enables them | the scenario "Defaults" lists "Google Cast, Google Cast volume and internet metadata disabled" |
+| `setup-flow`, `driver-setup` | A reconfiguration offers the available actions | "configure a TV" in every setup, not only in the advanced one; the scenario "Devices exist, normal setup" offers configure, add, remove, pair again and reset, with "configure" preselected |
 
 Why amend, not MODIFY here or wait:
 
@@ -260,94 +322,275 @@ Why amend, not MODIFY here or wait:
   advanced setup"). Amending keeps one block per requirement.
 - Amending in the implementation, not in this plan, keeps the open deltas true to the code until the
   code changes, and the device checks of `voice-assistant` run against the option until then.
-- Waiting for `voice-assistant` and `shield-apps` to be archived would hold the change for their
-  device checks, which the maintainers have not scheduled.
-- If either is archived before the implementation, the implementation adds the requirement as
-  MODIFIED to this change's delta instead (tasks 5.1).
+- Waiting for the three changes to be archived would hold this change for their device checks,
+  which the maintainers have not scheduled.
+- If one of them is archived before the implementation, the implementation adds the requirement as
+  MODIFIED to this change's delta instead (tasks 6.1).
 
 `androidtv-remote-protocol` "Features are a bit set" ("for voice when voice is enabled for the TV",
 modified by `protocol-crate`) is not amended: it describes the client, which asks for voice when
 its caller enables voice for the TV; the driver now does so for a TV stored as supporting voice.
 
-### D8 Logging
+### D8 The device page
 
-`paired` logs at `info`, with the TV, whether the reading found voice, and when a TV paired again
-changes its support, the old and the new value. The `debug` line of the session options
-(`task.rs:1178`) is unchanged. Nothing new at a connection.
+The driver declares two settings pages, `SETTINGS_PAGES = ["device", "settings"]`. The SDK shows
+them as `settings.device` and `settings.settings`.
+
+- `device` has a form only for a configured TV (`!ctx.is_new()`), in every setup. So the SDK
+  offers "Configure a device" in every setup (CSA), and after a pairing the page is not shown: the
+  pairing has just read the TV. `settings` keeps its form only in the advanced setup.
+- The page, titled "About this TV", shows read-only label fields with what the driver knows, built
+  without I/O from the stored TV. A value the driver does not have is left out, not shown empty:
+
+| Field | Source | Shown |
+|---|---|---|
+| Name | `Tv::name` | always |
+| Identifier | `Tv::id`, from the TV's certificate at the pairing | always |
+| Address | `Tv::address`, kept up to date by the running driver | when known |
+| Manufacturer | `Tv::manufacturer`, `vendor` of the TV's device information | when known |
+| Model | `Tv::model`, `model` of the TV's device information | when known |
+| Android version | `Tv::os_version`, `os_version` of the TV's device information (D12) | when the TV reported it |
+| Remote service version | `Tv::remote_service_version`, `app_version` of the TV's device information: the version of the Android TV Remote Service on the TV, such as `7.1.1035172387` (D12) | when the TV reported it |
+| Voice commands | `Tv::supports_voice` (D1): "supported" or "not supported" | always |
+| Push-to-talk | `Tv::supports_push_to_talk`: "offered" or "not offered" | for a TV that supports voice |
+| Entities | derived from the stored TV: media player, remote, and voice assistant with `supports_voice` | always |
+| Installed apps of the SHIELD | only for a SHIELD (`is_shield`): paired, paired but forgotten by the SHIELD (its mark), or not paired | for a SHIELD |
+| Needs attention | the text of `attention` (`setup-flow`) | for a marked TV |
+
+  Not shown: a serial number (the driver knows none; decision 5), the device profile (chosen by the
+  entities, not by the setup), the state of the connection.
+- One checkbox, `read`, "Read the TV again when I continue", checked (D9).
+- A note under the fields: "Continue to make new features of the TV available; its entities are
+  added without pairing again."
+
+*Alternatives:*
+
+- **A separate menu action "Read a TV again".** Rejected: the maintainers want "Configure a device",
+  as in the other integrations (decision 4).
+- **Fill the device page only without the advanced setup**, and in the advanced setup put the read
+  on the options page. Rejected: one page for one purpose, the same in both setups; the advanced
+  setup only adds the options page.
+
+### D9 Configuring a TV reads it again
+
+`apply_settings` of `device`:
+
+- With `read` unchecked: returns the TV as it is; the options page follows in the advanced setup.
+- With `read` checked: loads the TV's stored identity (`StoredIdentity::load`, as the device task
+  does), connects to the stored address with it, `read_device` as after a pairing
+  (`CONNECT_TIMEOUT`, 10 s), and stores what it found as D1 says. `PairingNetwork::read_device`
+  takes the protocol crate's `Identity` instead of a `GeneratedIdentity`, so the pairing and
+  configuring share it, and `DeviceRead` gains the two versions.
+- The Remote shows the SDK's working state while it reads; the page has no waiting page of its own
+  (`apply_settings` gets no `SetupUi`), and the SDK's progress every 10 s covers it.
+- On success the setup goes on to the options page (advanced) or ends and stores the TV; the stored
+  change of `supports_voice` adds or removes the entity (D5).
+
+**A TV that cannot be read** (switched off, unreachable, another device at the address, a TV that
+refuses the identity, a stored identity that cannot be loaded, or no answer in 10 s): `apply_settings`
+returns `InvalidInput` with a message, so the SDK shows the device page again with it and nothing
+is stored. The message says the TV could not be read, why in one phrase (not reachable, or it
+rejects the pairing: pair it again), and that the user can switch the TV on and continue again, or
+clear "Read the TV again" to continue with what is stored. The user is never stuck: clearing the
+checkbox leads to the options page or the end, and aborting changes nothing. The read is not tried
+again by itself. The warning is logged with the TV and the error, as after a pairing.
+
+*Alternatives for an unreachable TV:*
+
+- **Keep the stored values and continue, with a notice page after it.** Rejected: the user waits
+  10 s, learns that nothing was read, and has to start the setup again to retry; the retry on the
+  same page is one tap.
+- **End the setup with an error.** Rejected: the options page of the advanced setup would be out of
+  reach while the TV is off.
+
+**A reading while the driver is connected to the TV.** The reading uses the same identity as the
+device task's connection; whether the TV accepts a second connection of the same client, or closes
+the first, is not known (CSA). Either is tolerated: the machine retries a connection the TV closes,
+and a short interruption keeps the entities available; a TV that refuses the reading shows the
+message above. Device check 8.8 finds out which a TV does; if a TV refuses the reading while the
+driver is connected, the implementing pull request reports it and the maintainers decide (for
+example taking the TV's offer from the running connection through the device task) before the
+change is archived.
+
+*Alternative:* ask the running device task for the features the TV offered on its connection,
+instead of a second connection. Not chosen now: a channel from the setup to the task for one
+answer, and a reading that depends on whether the task is connected; the same reading as after a
+pairing is simpler and is what the pairing does today.
+
+### D10 Texts
+
+New keys in all 15 catalogs, below `settings.device`; "Android", "Android TV" and "SHIELD" are
+never translated. German and French are written with care, the other 12 are initial translations
+listed in the implementing pull request for review; no test counts languages or keys.
+
+| Key | English | German | French |
+|---|---|---|---|
+| `title` | About this TV | Über diesen Fernseher | À propos de ce téléviseur |
+| `name` | Name | Name | Nom |
+| `identifier` | Identifier | Kennung | Identifiant |
+| `address` | Address | Adresse | Adresse |
+| `manufacturer` | Manufacturer | Hersteller | Fabricant |
+| `model` | Model | Modell | Modèle |
+| `os_version` | Android version | Android-Version | Version d'Android |
+| `remote_service_version` | Android TV Remote Service version | Version des Android TV Remote Service | Version d'Android TV Remote Service |
+| `voice` | Voice commands | Sprachbefehle | Commandes vocales |
+| `push_to_talk` | Push-to-talk | Push-to-Talk | Push-to-talk |
+| `entities` | Entities | Entitäten | Entités |
+| `shield_apps` | Installed apps of the SHIELD | Installierte Apps des SHIELD | Applications installées du SHIELD |
+| `attention` | Needs attention | Erfordert Aufmerksamkeit | Nécessite une action |
+| `supported` / `not_supported` | supported / not supported | unterstützt / nicht unterstützt | prises en charge / non prises en charge |
+| `offered` / `not_offered` | offered / not offered | angeboten / nicht angeboten | proposé / non proposé |
+| `shield_paired` / `shield_forgotten` / `shield_not_paired` | paired / paired, but the SHIELD no longer knows the pairing / not paired | gekoppelt / gekoppelt, aber das SHIELD kennt die Kopplung nicht mehr / nicht gekoppelt | appairées / appairées, mais le SHIELD ne connaît plus l'appairage / non appairées |
+| `entity_media_player` / `entity_remote` / `entity_voice` | media player / remote / voice assistant | Mediaplayer / Fernbedienung / Sprachassistent | lecteur multimédia / télécommande / assistant vocal |
+| `read` | Read the TV again when I continue | Fernseher beim Fortfahren erneut auslesen | Relire le téléviseur en continuant |
+| `note` | Continue to make new features of the TV available; its entities are added without pairing again. | Fortfahren, um neue Funktionen des Fernsehers verfügbar zu machen; seine Entitäten werden ohne erneutes Koppeln hinzugefügt. | Continuez pour rendre disponibles les nouvelles fonctions du téléviseur ; ses entités sont ajoutées sans nouvel appairage. |
+| `unreachable` | The TV could not be read: it cannot be reached. Switch it on and continue to try again, or clear "Read the TV again when I continue" to keep what is stored. | Der Fernseher konnte nicht ausgelesen werden: Er ist nicht erreichbar. Schalte ihn ein und fahre fort, um es erneut zu versuchen, oder deaktiviere „Fernseher beim Fortfahren erneut auslesen“, um die gespeicherten Angaben zu behalten. | Le téléviseur n'a pas pu être lu : il est injoignable. Allumez-le et continuez pour réessayer, ou décochez « Relire le téléviseur en continuant » pour garder les informations enregistrées. |
+| `rejected` | The TV could not be read: it rejects the pairing. Pair it again with "Pair a TV again", or clear "Read the TV again when I continue" to keep what is stored. | Der Fernseher konnte nicht ausgelesen werden: Er lehnt die Kopplung ab. Kopple ihn mit „Einen Fernseher erneut koppeln“ neu, oder deaktiviere „Fernseher beim Fortfahren erneut auslesen“, um die gespeicherten Angaben zu behalten. | Le téléviseur n'a pas pu être lu : il refuse l'appairage. Appairez-le de nouveau avec « Appairer de nouveau un téléviseur », ou décochez « Relire le téléviseur en continuant » pour garder les informations enregistrées. |
+
+The menu entry "Pair a TV again" is quoted with its text in each catalog. Existing texts are
+reused where they fit (the attention texts of `setup-flow`).
+
+### D11 Logging
+
+`info` when a setup stores what a reading found, with the TV: whether the TV supports voice and
+offers push-to-talk, the two versions, and the old and the new value of each that changed. `warn`
+when a reading fails, with the TV and the error, as after a pairing. The `debug` line of the
+session options (`task.rs:1178`) is unchanged. Nothing new at a connection. No value of a setup
+field, no identity and no PEM text is logged.
+
+### D12 The versions: what the reading already gets
+
+The page shows two versions, both from the TV's device information in its configuration message,
+which every connection already receives (CSA). No request is added.
+
+- **Remote service version:** `app_version`, which the crate already reads as
+  `DeviceInfo::software_version`. It is the version of the Android TV Remote Service app on the TV,
+  not the TV's firmware; the page names it so. The driver has no other software or firmware version
+  of the TV.
+- **Android version:** `os_version`. The crate drops it today; it keeps it as
+  `DeviceInfo::os_version` (a text, empty when the TV leaves it out), together with `os` only to
+  check that it is an Android version: a value is kept only when `os` is Android or not sent. No
+  capture shows whether a TV fills it, so the page shows it only when it is not empty; device check
+  8.9 records which TVs report it. If none does, the field stays out of every page and nothing else
+  changes. The Android TV version is available from no other message the driver gets.
+- The crate's change is additive (a new field of `DeviceInfo`); the parent does not read the field,
+  which `PARENT.md` lists as a deliberate difference.
 
 ### Bounds
 
-No queue, buffer, timeout or retry is added or changed. The reading after the pairing keeps its
-limit (`CONNECT_TIMEOUT`); when it runs out, D1 keeps the stored value.
+| Bound | Value | When exceeded |
+|---|---|---|
+| The reading when a TV is configured | `CONNECT_TIMEOUT`, 10 s, as after a pairing | the device page again with the message; nothing stored |
+| Readings per continue | one | the user continues again to retry |
+| A stored version | at most 64 characters, as reported; longer is cut | — |
+
+No queue, buffer or retry is added. The device page is built without I/O.
 
 ### What the SDK does not provide
 
-Nothing is missing: adding, redefining and removing an entity of a running device are used today
-for the option (CSA).
+Nothing is missing:
+
+- several settings pages of a driver, one of them only for a configured device, and `configure`
+  offered while one has a form (`SETTINGS_PAGES`, `settings_form`, `SettingsContext::is_new`);
+- I/O in `apply_settings`, with `InvalidInput` showing the page again with a message;
+- adding, redefining and removing an entity of a running device, used today for the option.
+
+A waiting page while `apply_settings` reads is not offered (it gets no `SetupUi`); the SDK's
+working state covers 10 s. If the maintainers want a waiting page there, it is an SDK change, not a
+workaround here.
 
 ## Risks / Trade-offs
 
-Failure Mode Analysis (pairing, the TV connection, files written to the config directory, the setup
-flow):
+Failure Mode Analysis (pairing and identities, the TV connection, files written to the config
+directory, the setup flow):
 
-- [A TV stored before with the option off supports voice] → No entity until "Pair a TV again";
-  `docs/settings.md` and `CHANGELOG.md` say so (D3). Accepted by the maintainers (decision 4).
-- [The reading after the pairing fails] → A new TV is stored without voice, a TV paired again keeps
-  its stored support; the warning that the TV could not be read is logged as today. Pairing again
-  later reads it.
+- [A TV stored before with the option off supports voice] → No entity until the user configures the
+  TV in the setup; `docs/settings.md` and `CHANGELOG.md` say so (D3). Accepted by the maintainers
+  (decision 6).
+- [The TV is off or unreachable when the user configures it] → The device page again with a message
+  within 10 s; nothing stored; continue again or clear the reading (D9).
+- [The TV rejects the stored identity] → The message says to pair it again; nothing stored; the TV's
+  mark is set by the running driver as today, not by the setup.
+- [Another device answers at the stored address] → Its certificate does not name the TV: treated as
+  unreachable; the running driver finds the TV at its new address.
+- [The reading runs while the driver is connected with the same identity] → The TV may close the
+  older connection: the machine retries it at once and the entities stay available; or it may
+  refuse the reading: the message, and device check 8.8 decides the follow-up (D9).
+- [A stored identity that cannot be loaded] → Treated as a reading that failed; nothing stored.
+- [The user aborts while the setup reads] → The SDK drops the call; the connection of the reading is
+  dropped with it; nothing is stored.
+- [The reading is slow and the Remote waits] → At most 10 s; the SDK tells the Remote it is working.
+- [A TV reports no Android version, or an odd value] → The field is left out; a value is cut at 64
+  characters; nothing depends on it (D12).
 - [A TV stops offering voice after an update] → The crate asks only for what the TV offers; a voice
-  command ends with "service unavailable"; the entity stays until the TV is paired again (D5).
-- [A TV starts to offer voice after an update] → No entity until it is paired again (decision 3).
+  command ends with "service unavailable"; the entity stays until the TV is configured (D5).
+- [A TV starts to offer voice after an update] → No entity until it is configured (decision 3).
 - [More TVs are connected with voice active than today, since no option holds it back] → The same
   connection as for a TV with the option on today; a voice session the TV asks for unasked is
-  declined and logged at `debug`. Device check 7.6 confirms that the TV's own remote and its voice
+  declined and logged at `debug`. Device check 8.7 confirms that the TV's own remote and its voice
   button keep working.
-- [A setup that pairs a TV again removes an entity the Remote uses] → Only when the TV reports no
-  voice; the Remote's activities that use it lose it as when the option is unticked today; logged at
-  `info` (D8).
+- [A setup removes an entity the Remote uses] → Only when the reading finds no voice; the Remote's
+  activities that use it lose it as when the option is unticked today; logged at `info` (D11).
 - [A backup of an older version is restored] → Read by D3; a changed support connects the TV again
   and adds or removes the entity, as a changed option did.
 - [A record with both `supports_voice` and `voice`, for example written back by an earlier version]
   → `supports_voice` wins; `voice` is dropped (D4).
-- [A damaged `supports_voice` (not a boolean)] → Read as `false`, as `supports_push_to_talk`.
-- [A downgrade to an earlier preview] → Its voice option is off until ticked again; the kept
-  `supports_voice` is read again after an upgrade (D4).
+- [A damaged `supports_voice` or version (another type)] → Read as `false` or empty, as
+  `supports_push_to_talk`.
+- [A downgrade to an earlier preview] → Its voice option is off until ticked again; the kept members
+  are read again after an upgrade (D4).
 - [A settings page from before the update is answered with `voice`] → The field is ignored (D6).
+- [The menu now offers "configure" in the normal setup and preselects it] → As in the advanced setup
+  today; add stays one choice away. The amended `setup-flow` requirement says it (D7).
 - [The open changes are archived before the implementation] → The requirements of D7 are then
-  MODIFIED in this change's delta instead (tasks 5.1).
+  MODIFIED in this change's delta instead (tasks 6.1).
 
 ## Migration Plan
 
 Upgrade: every stored TV, backup and Python import is read by D3. A TV whose voice option was on
 keeps its voice-assistant entity, with the same identifier. A TV whose option was off has no voice
-entity after the update, even if it supports voice; the user pairs it again with "Pair a TV again"
-to get it, and its other entities, options and identifiers stay. The member `voice` is gone after
-the first write. Rollback: a revert of the implementing pull request; an earlier version finds no
-`voice` and shows its option off.
+entity after the update; the user opens the setup, chooses "Configure a device" and the TV, and
+continues with "Read the TV again" checked, in the normal or the advanced setup: a TV that supports
+voice then gets its entity without a restart and without pairing again, and its other entities,
+options and identifiers stay. The versions of a TV are shown once a setup has read it. The member
+`voice` is gone after the first write. Rollback: a revert of the implementing pull request; an
+earlier version finds no `voice` and shows its option off.
 
 Verification target:
 
-- **Unit tests:** the record (the table of D3; `supports_voice` written always and `voice` not
-  written; kept next to an unknown member; `merge`; `changed` reports a change of support as
-  `connection` and `entities`); the Python import (`use_voice` true, false, missing, not a
-  boolean); `paired` (a reading with voice, without voice, and none, for a new TV and a TV paired
-  again); the settings page (no voice field for any TV; a page answered with `voice` stores nothing
-  of it); the target and the session options (voice and push-to-talk asked for exactly when the TV
-  is stored as supporting voice); the machine (a changed support connects again; a connection to a
-  TV that offers voice stores nothing about voice).
-- **The SDK's test client (`TestRemote`)** with the simulated TV: a new pairing of a TV with voice
-  offers the voice-assistant entity with the others and shows no voice field; a TV without voice
-  has no voice entity; "Pair a TV again" of a TV stored without voice that now offers it adds the
-  entity without a restart, and of a TV with voice that no longer offers it removes the entity and
-  keeps the other two; a TV stored without voice that offers voice at a connection stays without an
-  entity and is not asked for voice; the backup: a backup of an older version with `voice: true`
-  and with `voice: false`.
+- **Unit tests:** the protocol crate (the TV's `os_version` kept, empty when absent, dropped for
+  another `os`; `software_version` unchanged); the record (the table of D3; the new members written
+  always and `voice` not written; kept next to an unknown member; `merge`; `changed` reports a
+  change of support as `connection` and `entities`, of a version as neither); the Python import
+  (`use_voice` true, false, missing, not a boolean); storing a reading (with voice, without, none,
+  with and without versions, for a new TV and a configured one); the device page (its fields for a
+  Chromecast with voice, push-to-talk and both versions, a TV without voice, a TV with unknown
+  manufacturer, model and versions, where the fields are left out, a SHIELD with apps paired,
+  forgotten and not paired, a marked TV; no form after a pairing; a form in the normal and the
+  advanced setup); `apply` of `device` (unchecked: unchanged; checked: the reading stored; a failed
+  reading: `InvalidInput` with the message of D10, nothing changed); the options page (no voice
+  field; a page answered with `voice` changes nothing); the target and the session options (voice
+  and push-to-talk asked for exactly when the TV is stored as supporting voice); the machine (a
+  changed support connects again; a connection to a TV that offers voice stores nothing about
+  voice or the versions).
+- **The SDK's test client (`TestRemote`)** with the simulated TV: the menu of the normal setup
+  offers "configure", preselected; configuring a TV stored without voice that offers it, in the
+  normal setup, shows the device page, reads the TV and adds the voice entity without a restart; in
+  the advanced setup, the options page follows; a TV that no longer offers voice loses the entity
+  and keeps the other two; a TV that cannot be reached shows the device page again with the
+  message, and with the reading cleared the setup ends with nothing changed; the reading while the
+  device task is connected with the same identity; a new pairing of a TV with voice offers the
+  voice entity with the others and shows no device page; a TV stored without voice that offers
+  voice at a connection stays without an entity and is not asked for voice; the backup: a backup of
+  an older version with `voice: true` and with `voice: false`.
 - **The suite three times**, clippy, fmt, docs, the header check, `cargo deny`, the parent and
   OpenSpec version checks, `openspec validate`.
-- **Device checks** (tasks group 7): a TV with voice paired fresh; a TV without voice; a TV
-  configured with an older version with the option off, before and after "Pair a TV again"; a
-  Python import; a SHIELD; a Chromecast.
+- **Device checks** (tasks group 8): a TV with voice paired fresh; a TV without voice; a TV
+  configured with an older version with the option off, configured in the normal and in the
+  advanced setup; configuring with the TV off; a Python import; a SHIELD; a Chromecast; a reading
+  while the driver is connected; which TVs report their Android version.
 
 ## Open Questions
 
-None. Whether "Configure a device" should also read the TV is a possible later change (D3).
+None for the plan. Device check 8.8 answers whether a TV accepts a second connection of the same
+client while the driver is connected (D9); 8.9 whether TVs report their Android version (D12).

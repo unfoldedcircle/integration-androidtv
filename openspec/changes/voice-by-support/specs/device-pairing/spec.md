@@ -2,12 +2,12 @@
 
 ## ADDED Requirements
 
-### Requirement: Voice support is learned only in the setup
+### Requirement: What a TV supports is learned only in the setup
 
-Whether a TV supports voice SHALL be learned only by the reading of the TV after a pairing, also
-when a TV is paired again, and stored with the TV. When that reading fails, the stored value SHALL
-stay; a new TV SHALL then count as not supporting voice. A connection outside the setup SHALL NOT
-change it. A connection SHALL ask the TV for voice only for a TV stored as supporting voice.
+Whether a TV supports a feature that decides its entities, voice today, SHALL be learned only when a
+setup reads the TV: after a pairing, after pairing again, and when the user configures the TV. It
+SHALL be stored with the TV. When the reading fails, the stored value SHALL stay; a new TV SHALL then
+count as not supporting the feature. A connection outside the setup SHALL NOT change it.
 
 #### Scenario: A TV with voice is paired
 
@@ -23,11 +23,23 @@ change it. A connection SHALL ask the TV for voice only for a TV stored as suppo
 #### Scenario: A connection does not change it
 
 - **GIVEN** a TV stored as not supporting voice
-- **WHEN** the driver connects to it and the TV offers voice
-- **THEN** the TV stays stored as not supporting voice, voice is not asked for, and there is no voice-assistant entity
+- **WHEN** the driver connects to it outside a setup and the TV offers voice
+- **THEN** the TV stays stored as not supporting voice, and there is no voice-assistant entity
+
+### Requirement: A connection uses voice only where it is supported
+
+A connection to a TV stored as supporting voice SHALL ask the TV for voice and push-to-talk, each
+only where the TV offers it. A connection to a TV stored as not supporting voice SHALL NOT ask for
+either.
 
 #### Scenario: Voice is used where it is supported
 
 - **GIVEN** a TV stored as supporting voice
 - **WHEN** the driver connects to it
 - **THEN** the driver asks the TV for voice and, where the TV offers it, push-to-talk
+
+#### Scenario: Not asked without support
+
+- **GIVEN** a TV stored as not supporting voice
+- **WHEN** the driver connects to it
+- **THEN** the driver does not ask the TV for voice or push-to-talk
