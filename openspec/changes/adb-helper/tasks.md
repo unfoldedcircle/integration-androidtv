@@ -22,7 +22,7 @@ device, and every package that is not part of the TV's own software or of Androi
 
 ## 1. Shell queries (`crates/adb-client`: `src/core/model.rs`, `src/core/query/`, `src/query.rs`)
 
-- [ ] 1.1 The skeleton, so later phases touch only their own files: declare the modules
+- [x] 1.1 The skeleton, so later phases touch only their own files: declare the modules
   `core::model`, `core::query`, `core::launch`, `core::helper`, `query`, `launch`, `helper` (the
   ones of later phases as documented, empty files with the MPL-2.0 header), the shared types of
   design D1 in `core/model.rs` with their re-exports, and the crate doc's scope: the crate now

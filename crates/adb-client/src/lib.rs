@@ -17,8 +17,11 @@
 //!   (ADR 0003). A connection ends with an [`Error`] whose [`Error::kind`] tells the owner what
 //!   to do: one of the six kinds of design D10, or "closed by the caller" when the owner ended
 //!   it itself ([`ErrorKind::ends_connection`]).
-//! - It does not depend on the SDK or on the other protocol crates, and does not interpret the
-//!   output of commands.
+//! - It does not depend on the SDK or on the other protocol crates.
+//! - It reads what its own commands print, and nothing else: the fixed queries of [`query`] and
+//!   the two switches of [`launch`] (change `adb-helper`, design D1). The output of a command the
+//!   caller gives ([`Client::shell`]) is returned as it is. What the values mean for the state of
+//!   a TV is the caller's rule.
 //! - ADB over TLS with pairing, USB, the sync service, port forwarding and app installation are
 //!   left out (design D14).
 //!
@@ -63,6 +66,19 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! # What a TV tells and does
+//!
+//! On top of the commands (change `adb-helper`), as functions that take the client's
+//! [`Requests`]:
+//!
+//! - [`query`] asks the TV's shell for the app in front with the wakefulness, the media sessions,
+//!   the inputs with the one being shown, and the launcher's apps;
+//! - [`launch`] shows an input and opens an app;
+//! - [`helper`] is the client of the helper program on the TV.
+//!
+//! The values both sources share are exported from the crate root: [`Component`],
+//! [`Wakefulness`], [`PlaybackState`], [`Position`], [`InputKind`] and [`InputState`].
 //!
 //! # Key
 //!
@@ -110,7 +126,10 @@
 pub mod client;
 pub mod core;
 mod error;
+pub mod helper;
 mod key;
+pub mod launch;
+pub mod query;
 
 pub use bytes::Bytes;
 pub use client::{
@@ -121,6 +140,7 @@ pub use core::command::{CommandLimits, CommandOutput};
 pub use core::connection::{Authorisation, ConnectionInfo, KeyOffer};
 pub use core::description::SystemDescription;
 pub use core::message::{Command, Decoder, Message};
+pub use core::model::{Component, InputKind, InputState, PlaybackState, Position, Wakefulness};
 pub use core::shell::{Channel, quote};
 pub use core::stream::StreamId;
 pub use error::{Error, ErrorKind, KeyError, NameError, ProtocolError};
