@@ -36,3 +36,5 @@ fake-tv = { workspace = true }
 proptest = { workspace = true }
 rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "test-util"] }
+# The log of the test that nothing secret is logged (task 5.4, design D11).
+tracing-subscriber = { workspace = true, features = ["fmt", "std"] }

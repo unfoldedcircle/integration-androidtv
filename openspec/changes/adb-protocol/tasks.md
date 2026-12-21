@@ -91,7 +91,7 @@ From the review of the core (design, Deviations), for both tasks:
   the faults of design D12
 - [x] 5.3 End-to-end tests in `crates/adb-client/tests/simulated_adb.rs`: every scenario of the
   spec delta, each test named after its requirement
-- [ ] 5.4 `crates/adb-client/tests/log.rs`: a run at trace level with authorisation, a command
+- [x] 5.4 `crates/adb-client/tests/log.rs`: a run at trace level with authorisation, a command
   and a file write; the log holds neither key, signature, token, output nor file content
   (design D11)
 
