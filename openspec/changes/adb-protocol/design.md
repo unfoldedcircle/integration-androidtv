@@ -355,7 +355,7 @@ user reads them before attaching them to an issue. The probe's version becomes 0
 
 | Bound | Value | When exceeded |
 |---|---|---|
-| TCP connect; the TV's first answer; the answer to a signature | 10 s each | connection failed |
+| TCP connect (or the caller's limit); the TV's first answer; the answer to a signature | 10 s each | connection failed |
 | The dialog on the TV | the caller's wait, at most 1 h | not confirmed; a longer wait is refused locally |
 | The public key sent again for a token while the dialog is awaited | 3 times | further tokens are not answered |
 | Largest body announced | 256 KiB | protocol error |
@@ -443,13 +443,65 @@ Nothing is migrated; the driver does not change. Verification:
 
 ## Deviations found while implementing
 
-Recorded with the crate (phases 1 to 4), with the review of its core, with the simulated
-device and its end-to-end tests (phase 5), and with `atv-probe adb` (phase 6). None contradicts the
-spec delta, so it stays as it is. Four are seen from outside: a TV gets the public key again
-for a further token, and the end of standard input for a short command; a connection its owner
-closed ends with a kind of its own, next to the six the spec lists for the ends the client
-makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
+Recorded while building the crate (phases 1 to 4: messages, key, core, Tokio layer), with the
+review of its core, with the simulated device and its end-to-end tests (phase 5) and with
+`atv-probe adb` (phase 6); ordered by design item, then Bounds, then the tests that have no design item. Most are details inside the
+crate. These change what is seen from outside:
+- *A TV sees* the checksum on the client's `CNXN` and `AUTH` before it said its version (D2),
+  the public key again for a further token, up to 3 times (D4), the end of standard input of a
+  short command (D7), the liveness stream beyond the caller's 8 (D9), and a stream closed when a
+  write on it is not acknowledged for 10 s (D6). None needs the spec delta: each is within what
+  a requirement says or below its level.
+- *The driver on a Remote sees* the kind "closed by the caller" (D10), in the spec delta since
+  this was found; a long-running command on a TV without `shell_v2` that runs with combined
+  output and no exit code (D7), now in the spec delta as well; requests refused locally that the
+  design did not name (an empty command, a time over 1 h, a key whose exponent is not 65537, an
+  empty name; D3, D7, Bounds); and a stream closed when its reader leaves more than 4 batches
+  unread (D6). These need no spec change: the spec delta leaves such limits to the bounds.
+- *A user of `atv-probe`* sees the options, the key only `authorise` stores and the lines of D13;
+  the probe has no spec.
 
+- **The check that the core reads no clock (D1, task 3.1).** `tests/core_has_no_io.rs` also
+  refuses `elapsed(`, everything of `SystemTime` and `UNIX_EPOCH`, and `std::io`, threads,
+  processes and the environment.
+- **The signature is made outside the core (D1, D4, task 3.2).** The core hands the TV's token
+  out (`Output::Sign`) and takes the signature back (`Input::Signature`); it never holds the
+  private key. Signing draws random numbers for its blinding and takes up to some tens of
+  milliseconds on the Remote: this way the core stays a function of its inputs, as ADR 0003 asks
+  of the jitter too, and the Tokio layer signs off its event loop, with `tokio::task::spawn_blocking`, and hands the
+  signature back as an input. The layer has 10 s for it; a signing thread that broke counts as
+  `KeyError::Signing`. A
+  signature that cannot be made, or one too long for a message, ends the attempt as a failed
+  connection that carries the cause (`Error::AttemptFailed`): the key's error has the kind
+  "refused locally", which is not a kind an attempt ends with (D10).
+- **The layer has the shape of `shield-remote`'s (D1, tasks 4.1, 4.2).** `Client::connect`,
+  a cloneable `Requests` handle with the queue of 16, `events()` as a broadcast, `closed()` and
+  `close()`. Where ADB needs otherwise:
+  - *The options* carry the key (as `Arc<Key>`, so an owner that reconnects does not copy it),
+    the offer and the limit for the TCP connection, which is the caller's (10 s by default).
+    `Options::offer_key` makes the core's `KeyOffer`, so a name that is not allowed is refused
+    with the options, before anything connects.
+  - *Dropping the client is closing it.* Both end the connection with `Input::Shutdown`: every
+    waiting request and every stream ends as "closed by the caller", nothing is sent, the socket
+    is closed. The task is not aborted; a stop signal ends whatever it waits for, also a write
+    the socket does not take, so nothing lingers. `close()` only waits for it in addition.
+  - *Requests are numbered by a counter* the handles and the task share, so a number is never
+    used twice on a connection, and a caller knows the number of its request to give it up.
+  - *A task that ended without a reason* (it broke) counts as a lost connection.
+- **Answers and events are handed out before the writes of a call (D1, task 4.1).** The core
+  returns what to do in order. The layer first hands out the answers, the events and the reason
+  of a close, without waiting, and then writes the messages in their order. A write can wait up
+  to 10 s, and the task can be stopped while it writes: this way no answer is lost with it. The
+  order on the wire does not change, and once the connection has ended nothing more is written.
+  When a write fails, the core gets `Input::ConnectionEnded` and what it returns is handed out
+  the same way.
+- **The layer's own rules (D1, ADR 0005 item 3).** The layer executes, with three rules of its own
+  that need a clock or a caller: the limit of a write on a stream, the bound of what a stream
+  keeps for its reader, and giving up for a caller that is gone. Each acts through a request
+  of the core (`Cancel`, `Close`); none reads or writes a message itself.
+- **`bytes::Bytes` is re-exported (D1, task 4.2).** The streams deliver it and take anything that
+  becomes it; a caller needs no dependency of its own to name the type. `tokio` is a dependency
+  of the crate now, with the features `net`, `io-util`, `time`, `sync`, `rt` and `macros`.
 - **The checksum before the TV's version is known (D2, task 1.2).** The TV's version arrives with
   its `CNXN`, after the client's `CNXN` and after an `AUTH` exchange. AOSP's daemon starts every
   connection at version `0x01000000`: a TV of that version verifies the checksum of the client's
@@ -465,12 +517,6 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
 - **A body longer than the connection allows is refused when the message is encoded (D2, D10).**
   The rule that the client never sends more than the TV announced is checked in one place, as
   "refused locally"; nothing is sent.
-- **A key with a public exponent other than 65537 is refused (D3, task 2.1).** Android's public
-  key structure of D3 is written with the exponent 65537; the `adb` program and `aws-lc-rs`
-  generate no other. A key that is refused tells why, as `KeyError` of the kind "refused
-  locally" (D10): no private key in the PEM (an encrypted one included), not RSA, not 2048 bits,
-  another exponent, or parts that do not fit together. The size is checked before `rsa` sees the
-  key, so every size is told as such.
 - **The `adb` program writes its `adbkey` as PKCS#8 (D3).** D3 names PKCS#1 as the form of that
   file. AOSP's client writes it with `PEM_write_PrivateKey` (`client/auth.cpp` today, and
   `adb_auth_host` of Android 4.2.2, 5.1.1 and 7.1.2), which writes PKCS#8 with OpenSSL 1.0 and
@@ -480,6 +526,17 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
 - **`rsa` also reads the key (D3, D4, task 2.1).** Its `encoding` feature decodes PKCS#1 and
   PKCS#8 and encodes PKCS#1 as PKCS#8; no ASN.1 is written by hand. `aws-lc-rs` still generates
   the key. The PEM section is found with `rustls-pki-types`, which skips text around it.
+- **A key with a public exponent other than 65537 is refused (D3, task 2.1).** Android's public
+  key structure of D3 is written with the exponent 65537; the `adb` program and `aws-lc-rs`
+  generate no other. A key that is refused tells why, as `KeyError` of the kind "refused
+  locally" (D10): no private key in the PEM (an encrypted one included), not RSA, not 2048 bits,
+  another exponent, or parts that do not fit together. The size is checked before `rsa` sees the
+  key, so every size is told as such.
+- **The name has 1 to 64 characters (D3).** An empty name is refused too: the form would end with
+  the space. A refused name is a `NameError` (empty, a character that is not allowed, too long)
+  of the kind "refused locally" (D10); it does not carry the name.
+- **`rr` and `n0inv` (D3).** `rr` is 1 doubled 4096 times modulo n with the integer type `rsa`
+  re-exports; `n0inv` is Newton's iteration on the lowest 32-bit word. No further dependency.
 - **The public form is compared with AOSP's own test data (D3, task 2.2).** There is no `adb`
   program where the crate is built, and none is installed for it. The fixed key is the encoded
   RSA key of 2048 bits of AOSP's `libcrypto_utils/tests/android_pubkey_test.cpp` (Apache-2.0),
@@ -488,11 +545,6 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
   bytes. A second test key with its private part has a public form calculated outside the crate
   with Python integers. `tests/data/README.md` names the origin of each file. A comparison with
   a key pair the `adb` program wrote is left to device check 8.2, where a TV accepts the form.
-- **`rr` and `n0inv` (D3).** `rr` is 1 doubled 4096 times modulo n with the integer type `rsa`
-  re-exports; `n0inv` is Newton's iteration on the lowest 32-bit word. No further dependency.
-- **The name has 1 to 64 characters (D3).** An empty name is refused too: the form would end with
-  the space. A refused name is a `NameError` (empty, a character that is not allowed, too long)
-  of the kind "refused locally" (D10); it does not carry the name.
 - **The signature is blinded (D4, task 2.3).** `rsa` 0.10 calculates with integers of constant
   time, and without a source of random numbers it signs unblinded. Its own default is to blind
   every private key operation (the base, the exponents and the primes of both halves), and its
@@ -514,14 +566,6 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
   (`pkeyutl -sign` with `digest:sha1`), the operation the `adb` program does with its library.
   A second test builds the encoded message of RFC 8017 by hand and raises it to the private
   exponent, without the signature code of `rsa`.
-- **The signature is made outside the core (D1, D4, task 3.2).** The core hands the TV's token
-  out (`Output::Sign`) and takes the signature back (`Input::Signature`); it never holds the
-  private key. Signing draws random numbers for its blinding and takes up to some tens of
-  milliseconds on the Remote: this way the core stays a function of its inputs, as ADR 0003 asks
-  of the jitter too, and the Tokio layer signs off its event loop. The layer has 10 s for it. A
-  signature that cannot be made, or one too long for a message, ends the attempt as a failed
-  connection that carries the cause (`Error::AttemptFailed`): the key's error has the kind
-  "refused locally", which is not a kind an attempt ends with (D10).
 - **The offer of the key belongs to the connection attempt (D4, task 3.2).** A connection is
   created with or without a `KeyOffer`: the public form under the caller's name, and the wait for
   the dialog. It is made from the key before connecting, so a name that is not allowed is refused
@@ -542,61 +586,6 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
   `client/auth.cpp`: with no key left to try, the public key). A client that drops this token
   gets no dialog and ends as "not confirmed". D4's sentence "answered once with the public key"
   is the first offer; the repeats are bounded (Bounds).
-- **A message that cannot come in a phase is a protocol error (D10, task 3.2).** Before the
-  connection is open: `OPEN`, `OKAY`, `WRTE`, `CLSE`, an `AUTH` that is not a token, and `CNXN`
-  while the token is being signed. On an open connection: `CNXN`, `AUTH` and `STLS`; the TV
-  started over, and the streams cannot be trusted. `STLS` at any time before the connection is
-  open is "TLS required".
-- **The limits of connecting (Bounds, task 3.2).** The limit for the first answer counts from the
-  client's `CNXN`, the one for the answer to the signature from the signature. Until the TV's
-  `CNXN` the client sends bodies of at most 4096 bytes, the least a TV takes; its own are smaller.
-- **The end of the connection before it is open is a failed connection (D10, task 3.1).** Also
-  while the dialog waits: only the caller's wait that passed is "not confirmed". What a TV does
-  when the user denies the dialog is device check 8.3. Once the connection is open, every end
-  the layer reports is "lost", with the layer's error inside. Before, an error of the layer
-  whose kind is not "connection failed" is carried by `Error::AttemptFailed`, which has that
-  kind.
-- **An end has a kind of an end (D10).** No connection and no attempt ends with "refused
-  locally", "refused" or "no answer": those tell of one request. Where the client's own error
-  ends a connection (a signature that cannot be made; a message that cannot be encoded, which
-  the streams never make), the reason carries it: `Error::AttemptFailed` before the connection
-  is open, `Error::Lost` after. `ErrorKind::ends_connection` names the kinds, and the core
-  checks it where a connection ends.
-- **The close is the last output, once (D10).** `Output::Close` is added in one place, at the
-  end of the call in which the connection ended, so no result and no event follows it: also not
-  the answer to a request that arrives after a limit has passed. Nothing is sent once the
-  connection has ended. Results a request collected are answered with the reason if the
-  connection ended while it was handled; no input of the machine reaches that today (a request
-  that sends a message with a body collects no result), a test inside the module forces it.
-- **Closed by the caller (D10).** `Input::Shutdown` ends a connection, open or not: every stream
-  and every waiting request ends with `Error::Closed`, and the reason of the end is the same,
-  of the kind "closed by the caller". Nothing is sent; the TV ends the streams when the socket
-  closes. Without it the layer could only report the end of the socket, which an open connection
-  tells as "lost", and the owner would reconnect a connection it closed itself. The kind is a
-  seventh row of D10's table. The spec lists six kinds for the ends the client makes; this one
-  the owner makes, so the spec delta is not changed.
-- **A request can be given up (D6, Bounds).** `Request::Cancel` names a request by its number. A
-  short command, a file write, an `Open` or a start the TV did not answer end with
-  `Error::Cancelled` (kind "refused locally"): the stream is closed, or forgotten if the TV did
-  not open it yet, and its late `OKAY` is answered with `CLSE`. A long-running command is
-  closed by the request that started it, also after it was answered, so a layer that gave the
-  request up need not know the stream. A write, or a close of standard input, the TV did not
-  acknowledge ends as cancelled and takes its stream with it (`Event::Closed` with the same
-  error): what the TV took of the write is not known, so nothing can follow it. The place of
-  the stream is free at once. The cancel is answered with `Reply::Cancelled`, also when there
-  was nothing to give up. After the cancel of a file the path holds the earlier file or none, or
-  the whole new one if the TV was done already, never a part; the temporary file may stay if the
-  TV kills the command.
-- **A write without the TV's `OKAY` has no limit in the core (D6, D9, Bounds).** A TV that
-  answers the round trips and does not acknowledge a `WRTE` keeps a `Write` or `CloseInput`
-  waiting. The core adds no timer: the write ends with the TV's `OKAY`, the close of its stream,
-  a cancel or the connection. The layer of phase 4 watches the limit and ends the write with
-  `Request::Cancel`: see "A write on a stream has a limit in the layer" below.
-- **The error kinds (D10, task 3.1).** As in the table of D10, "busy" has the kind "refused
-  locally". The kinds of a single stream are "refused" (the TV answered `OPEN` with `CLSE`, or
-  the stream of a request is closed) and "no answer". "Cut" is a result of a short command (task
-  3.6), not an error of the core. An I/O error is kept as its kind (`std::io::ErrorKind`), so
-  errors stay comparable and can be handed to every stream.
 - **Taking the TV's data is an input of the core (D6, task 3.4).** The core hands out the body
   of a `WRTE` as an event and sends `OKAY` when it is told that the caller took it
   (`Input::DataTaken`). One body per stream is outstanding at most: data of the TV before the
@@ -618,122 +607,24 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
   touched. A message without a number of the TV (0) is not answered: there is nothing to close.
   An `OPEN` of the TV is refused with `CLSE` from stream 0. A `CLSE` with 0 as the TV's number
   closes an open stream too: older daemons send it, and AOSP's client accepts it.
-- **The decoder's debug print (D11).** It showed the bytes it holds; it shows their number now.
-  The same for what the core keeps of a file being written (its content as packets) and of the
-  users of its streams, which printed their bytes through a derived `Debug`, and for the five
-  header bytes the packet decoder holds. None of them was reachable from a public type's print.
-- **The check that the core reads no clock (D1, task 3.1).** `tests/core_has_no_io.rs` also
-  refuses `elapsed(`, everything of `SystemTime` and `UNIX_EPOCH`, and `std::io`, threads,
-  processes and the environment.
-- **The packets of `shell_v2` are not held whole (D7, task 3.5).** Output is handed out in the
-  pieces it arrives in, as parts of the received body without a copy; only the five bytes of a
-  header are kept across bodies. A packet's length therefore needs no bound of its own: what the
-  TV sends at once is bounded by the largest body and the flow control (D6), what a command may
-  write by its caller. AOSP's reader does the same with a packet longer than its buffer. The exit
-  code is the first byte of its packet (AOSP sends one); an exit packet without data is a
-  protocol error (`ProtocolError::EmptyExit`) and ends the connection, as a state that cannot be
-  (D10). Packets of other kinds, the window size among them, are skipped with their data; the
-  client never sends one. Standard input is cut into packets of at most the largest body less
-  the header.
-- **What a short command returns (D7, task 3.6).** `Reply::CommandOutput` with the output, the
-  error text, the exit code, whether it was cut, and whether the TV has `shell_v2`. The limit
-  counts output and error text together, and a cut keeps exactly the limit. The command is done
-  at its exit packet: the core closes the stream then and does not wait for the TV's `CLSE`. A
-  TV with `shell_v2` that closes the stream without an exit packet gives the output without an
-  exit code, not an error. The caller's time counts from the request, so it covers the opening
-  of the stream too. A limit over 4 MiB is refused as an invalid request. The core takes the
-  data of the stream itself; a `DataTaken`, `Close` or `Write` of the caller for its number
-  changes nothing.
-- **A short command reads the end of standard input (D7, task 3.6).** With `shell_v2` the core
-  sends the packet that closes standard input as soon as the TV opened the stream. Without it a
-  command that reads its input (`cat`, `sh`, a `read`) waited until the caller's time; the `adb`
-  program closes the input of `adb shell <command> < /dev/null` the same way. The TV's `OKAY`
-  for the packet is not a result. Without `shell_v2` nothing can be sent, and such a command
-  ends with the caller's time.
-- **An empty command is refused (D7).** A command that is empty or white space only, for a
-  short or a long-running command, is an invalid request and nothing is sent: for a destination
-  without a command the TV starts an interactive shell, which never ends.
-- **The times a caller gives have a maximum (Bounds).** A short command's time and the wait for
-  the dialog are at most 1 h each; more is refused as an invalid request, when the request is
-  made and when the offer is created. A time without a bound, added to the current time, is a
-  time that cannot be, and ended the program. These two are the only times of a caller the core
-  adds to the clock; the others are constants.
-- **"Not supported" and the TV's answer to a file are errors of their own (D7, D8, D10).**
-  `Error::NotSupported`, of the kind "refused locally": a file, or closing standard input, on a
-  TV without `shell_v2`; and closing standard input on a stream of `Request::Open`, which is a
-  stream of bytes and not a command (its caller writes the close packet of `shell,v2` itself if
-  that is its destination). It was answered as "the stream is closed", which it is not.
-  `Error::FileNotWritten` with the exit code, of the kind "refused": the command that writes
-  the file ended with another code than 0, or without one.
-- **A long-running command (D7, task 3.7).** Its output comes as `Event::Output` with the
-  channel, its end as `Event::Exit` and then `Event::Closed`. One `DataTaken` covers all the
-  output of one received body; a body without output (an exit only, a window size) is
-  acknowledged by the core. `Request::Write` on its stream writes standard input (as packets
-  with `shell_v2`), `Request::CloseInput` closes it and is answered when the TV acknowledged it.
-  Without `shell_v2` the command runs as a raw stream: combined output as standard output, input
-  as it is, no exit event, and `CloseInput` is not supported; `Reply::CommandStarted` says so
-  with `separated: false`. Refusing it would leave Fire OS 5 without commands such as `logcat`,
-  and D7 already describes the combined output.
-- **The file write (D8, task 3.8).** The size is compared as `[ $(wc -c < '<path>.tmp') -eq
-  <size> ]`, without the quotes of the design: some `wc` put spaces before the number, which the
-  shell's word splitting removes and a quoted operand of `-eq` may not take; when `wc` fails,
-  `[` fails, and the temporary file is removed. Device check 8.5 confirms it. The path may in
-  addition not be empty, start with `-` (an option for `chmod` and `mv`) or end with `/`; the
-  permission bits are at most `0o7777` and written in octal. The write has a limit of 30 s from
-  the request, a new row of Bounds: liveness ends a TV that is gone, not one whose command
-  hangs; after it, the stream is closed and the result is "no answer". The content and the close
-  of standard input go as one write as soon as the TV opened the stream; with the packet headers
-  it fits the queue of a stream (D6) for every largest body. Output and error text of the
-  command are read and not kept. The path is logged at debug: it is limited to the characters of
-  the rule and chosen by the driver, not typed by a user. What the command line promises is
-  tried with the shell of the build host (`tests/file_command.rs`, on Unix): the whole content
-  gives exit code 0, the content and the permission bits; a part, nothing or too much gives exit
-  code 1, the earlier file as it was and no temporary file. The shell and tools of a TV (mksh,
-  toybox) stay device check 8.5.
-- **Liveness has a slot of its own (D9, task 3.9).** The round trip opens its stream beyond the 8
-  streams of the caller. Without the slot, eight quiet long-running commands would leave no room
-  for it, and a healthy connection would end as lost after 25 s; the caller never gets "busy"
-  because of the round trip. Bytes on any stream count as an answer, so a connection with
-  traffic needs no round trip. An `OKAY` to `ping:` answers too, and the stream is closed at
-  once. A round trip without an answer is given up after the limit for opening a stream (10 s);
-  the next one follows 10 s after the last was sent, so a silent TV gets round trips at 10 s and
-  20 s and is lost at 25 s. Unlike the other limits, the silence is checked after received
-  bytes are counted: bytes are proof of life however late the layer hands them to the core (a
-  busy event loop, a suspended process), and a connection that just spoke is not ended as idle.
-  The limits of requests still act before the input. The end is `Error::Idle` itself, of the
-  kind "lost". A write the TV does not take for 10 s is the Tokio layer's to see (task 4.1). An
-  open connection now always has a deadline.
-- **The tests of the core share their helpers (tasks 3.5 to 3.9).** `tests/common/mod.rs` holds
-  the machine with its time and the readers of its outputs, for `connection_core.rs` and
-  `commands_core.rs`. Four tests of tasks 3.2 and 3.4 waited 10 s or more on an open connection;
-  with liveness they now wait less or expect the round trip.
-- **The layer has the shape of `shield-remote`'s (D1, tasks 4.1, 4.2).** `Client::connect`,
-  a cloneable `Requests` handle with the queue of 16, `events()` as a broadcast, `closed()` and
-  `close()`. Where ADB needs otherwise:
-  - *The options* carry the key (as `Arc<Key>`, so an owner that reconnects does not copy it),
-    the offer and the limit for the TCP connection, which is the caller's (10 s by default).
-    `Options::offer_key` makes the core's `KeyOffer`, so a name that is not allowed is refused
-    with the options, before anything connects.
-  - *Dropping the client is closing it.* Both end the connection with `Input::Shutdown`: every
-    waiting request and every stream ends as "closed by the caller", nothing is sent, the socket
-    is closed. The task is not aborted; a stop signal ends whatever it waits for, also a write
-    the socket does not take, so nothing lingers. `close()` only waits for it in addition.
-  - *Requests are numbered by a counter* the handles and the task share, so a number is never
-    used twice on a connection, and a caller knows the number of its request to give it up.
-  - *The signature* is made with `tokio::task::spawn_blocking` and handed back as an input; a
-    signing thread that broke counts as `KeyError::Signing`.
-  - *A task that ended without a reason* (it broke) counts as a lost connection.
-- **Answers and events are handed out before the writes of a call (D1, task 4.1).** The core
-  returns what to do in order. The layer first hands out the answers, the events and the reason
-  of a close, without waiting, and then writes the messages in their order. A write can wait up
-  to 10 s, and the task can be stopped while it writes: this way no answer is lost with it. The
-  order on the wire does not change, and once the connection has ended nothing more is written.
-  When a write fails, the core gets `Input::ConnectionEnded` and what it returns is handed out
-  the same way.
-- **A write on a stream has a limit in the layer (D6, D9, Bounds; tasks.md group 4).** A TV
-  that does not acknowledge a `WRTE` is not gone: a command that does not read its input leaves
-  its standard input unacknowledged once its pipe is full, while the TV answers everything
-  else. The row "a write the TV does not take" is therefore two rows. *On the socket*, 10 s:
+- **A request can be given up (D6, Bounds).** `Request::Cancel` names a request by its number. A
+  short command, a file write, an `Open` or a start the TV did not answer end with
+  `Error::Cancelled` (kind "refused locally"): the stream is closed, or forgotten if the TV did
+  not open it yet, and its late `OKAY` is answered with `CLSE`. A long-running command is
+  closed by the request that started it, also after it was answered, so a layer that gave the
+  request up need not know the stream. A write, or a close of standard input, the TV did not
+  acknowledge ends as cancelled and takes its stream with it (`Event::Closed` with the same
+  error): what the TV took of the write is not known, so nothing can follow it. The place of
+  the stream is free at once. The cancel is answered with `Reply::Cancelled`, also when there
+  was nothing to give up. After the cancel of a file the path holds the earlier file or none, or
+  the whole new one if the TV was done already, never a part; the temporary file may stay if the
+  TV kills the command.
+- **A write on a stream has a limit in the layer, not in the core (D6, D9, Bounds; tasks 3.4,
+  4.1).** A TV that answers the round trips and does not acknowledge a `WRTE` is not gone: a
+  command that does not read its input leaves its standard input unacknowledged once its pipe is
+  full, while the TV answers everything else. The core adds no timer: a `Write` or `CloseInput`
+  ends with the TV's `OKAY`, the close of its stream, a cancel or the connection. The row "a
+  write the TV does not take" of D9 is therefore two rows. *On the socket*, 10 s:
   the connection ends as lost (`Error::WriteStalled`). *On a stream*, 10 s from the moment the
   task takes the request to the TV's acknowledgement of all of its data: the layer gives the
   write up with `Request::Cancel`, the write ends as `Error::NoAnswer`, and the connection
@@ -763,28 +654,124 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
   close. Messages without output (an exit packet) are acknowledged by the core itself, so a TV
   can send more of them; the fifth ends the stream (`Request::Close`, the reader gets "the
   stream is closed" after what was kept), not the connection. New row of Bounds.
+- **The packets of `shell_v2` are not held whole (D7, task 3.5).** Output is handed out in the
+  pieces it arrives in, as parts of the received body without a copy; only the five bytes of a
+  header are kept across bodies. A packet's length therefore needs no bound of its own: what the
+  TV sends at once is bounded by the largest body and the flow control (D6), what a command may
+  write by its caller. AOSP's reader does the same with a packet longer than its buffer. The exit
+  code is the first byte of its packet (AOSP sends one); an exit packet without data is a
+  protocol error (`ProtocolError::EmptyExit`) and ends the connection, as a state that cannot be
+  (D10). Packets of other kinds, the window size among them, are skipped with their data; the
+  client never sends one. Standard input is cut into packets of at most the largest body less
+  the header.
+- **What a short command returns (D7, task 3.6).** `Reply::CommandOutput` with the output, the
+  error text, the exit code, whether it was cut, and whether the TV has `shell_v2`. The limit
+  counts output and error text together, and a cut keeps exactly the limit. The command is done
+  at its exit packet: the core closes the stream then and does not wait for the TV's `CLSE`. A
+  TV with `shell_v2` that closes the stream without an exit packet gives the output without an
+  exit code, not an error. The caller's time counts from the request, so it covers the opening
+  of the stream too. A limit over 4 MiB is refused as an invalid request. The core takes the
+  data of the stream itself; a `DataTaken`, `Close` or `Write` of the caller for its number
+  changes nothing.
+- **A short command reads the end of standard input (D7, task 3.6).** With `shell_v2` the core
+  sends the packet that closes standard input as soon as the TV opened the stream. Without it a
+  command that reads its input (`cat`, `sh`, a `read`) waited until the caller's time; the `adb`
+  program closes the input of `adb shell <command> < /dev/null` the same way. The TV's `OKAY`
+  for the packet is not a result. Without `shell_v2` nothing can be sent, and such a command
+  ends with the caller's time.
+- **An empty command is refused (D7).** A command that is empty or white space only, for a
+  short or a long-running command, is an invalid request and nothing is sent: for a destination
+  without a command the TV starts an interactive shell, which never ends.
+- **A long-running command (D7, task 3.7).** Its output comes as `Event::Output` with the
+  channel, its end as `Event::Exit` and then `Event::Closed`. One `DataTaken` covers all the
+  output of one received body; a body without output (an exit only, a window size) is
+  acknowledged by the core. `Request::Write` on its stream writes standard input (as packets
+  with `shell_v2`), `Request::CloseInput` closes it and is answered when the TV acknowledged it.
+  Without `shell_v2` the command runs as a raw stream: combined output as standard output, input
+  as it is, no exit event, and `CloseInput` is not supported; `Reply::CommandStarted` says so
+  with `separated: false`. Refusing it would leave Fire OS 5 without commands such as `logcat`,
+  and D7 already describes the combined output. The spec delta's requirement of a long-running
+  command says so too.
 - **The end of a stream is what reading it returns (D7, task 4.2).** `CommandStream::recv`
   gives output and the exit code as events, then `Ok(None)` when the TV closed the stream, or
   the error it ended with; the end is told again by every later call. `RawStream::recv` gives
   the bytes of a stream of `Request::Open` the same way. Both have `writer()`, a cloneable
   handle for the write side that does not keep the stream open, for a task that writes while
   another reads.
-- **The layer's own rules (ADR 0005 item 3).** The layer executes, with three rules of its own
-  that need a clock or a caller: the limit of a write on a stream, the bound of what a stream
-  keeps for its reader, and giving up for a caller that is gone. Each acts through a request
-  of the core (`Cancel`, `Close`); none reads or writes a message itself.
-- **The tests of the layer (task 4.1).** They run against a scripted TV in the test, on the
-  loopback interface, on the real clock: a paused clock that runs by itself jumps to the next
-  limit whenever the tasks wait, also for bytes that are on their way, and ends connections as
-  idle. Where a limit has to pass, the clock is paused, advanced by the limit and resumed. No
-  address takes a TCP connection and never answers on every build host, so the limit of
-  connecting is tried on the function that connects, with a connection that is never made;
-  "refused" is tried on a closed port. For the write the socket does not take, the TV stops
-  reading and every stream writes its largest message, 2 MiB together: macOS takes about
-  400 KiB on the loopback interface whatever buffer sizes are asked for.
-- **`bytes::Bytes` is re-exported (task 4.2).** The streams deliver it and take anything that
-  becomes it; a caller needs no dependency of its own to name the type. `tokio` is a dependency
-  of the crate now, with the features `net`, `io-util`, `time`, `sync`, `rt` and `macros`.
+- **"Not supported" and the TV's answer to a file are errors of their own (D7, D8, D10).**
+  `Error::NotSupported`, of the kind "refused locally": a file, or closing standard input, on a
+  TV without `shell_v2`; and closing standard input on a stream of `Request::Open`, which is a
+  stream of bytes and not a command (its caller writes the close packet of `shell,v2` itself if
+  that is its destination). It was answered as "the stream is closed", which it is not.
+  `Error::FileNotWritten` with the exit code, of the kind "refused": the command that writes
+  the file ended with another code than 0, or without one.
+- **The file write (D8, task 3.8).** The size is compared as `[ $(wc -c < '<path>.tmp') -eq
+  <size> ]`, without the quotes of the design: some `wc` put spaces before the number, which the
+  shell's word splitting removes and a quoted operand of `-eq` may not take; when `wc` fails,
+  `[` fails, and the temporary file is removed. Device check 8.5 confirms it. The path may in
+  addition not be empty, start with `-` (an option for `chmod` and `mv`) or end with `/`; the
+  permission bits are at most `0o7777` and written in octal. The write has a limit of 30 s from
+  the request, a new row of Bounds: liveness ends a TV that is gone, not one whose command
+  hangs; after it, the stream is closed and the result is "no answer". The content and the close
+  of standard input go as one write as soon as the TV opened the stream; with the packet headers
+  it fits the queue of a stream (D6) for every largest body. Output and error text of the
+  command are read and not kept. The path is logged at debug: it is limited to the characters of
+  the rule and chosen by the driver, not typed by a user. What the command line promises is
+  tried with the shell of the build host (`tests/file_command.rs`, on Unix): the whole content
+  gives exit code 0, the content and the permission bits; a part, nothing or too much gives exit
+  code 1, the earlier file as it was and no temporary file. The shell and tools of a TV (mksh,
+  toybox) stay device check 8.5.
+- **Liveness has a slot of its own (D9, task 3.9).** The round trip opens its stream beyond the 8
+  streams of the caller. Without the slot, eight quiet long-running commands would leave no room
+  for it, and a healthy connection would end as lost after 25 s; the caller never gets "busy"
+  because of the round trip. Bytes on any stream count as an answer, so a connection with
+  traffic needs no round trip. An `OKAY` to `ping:` answers too, and the stream is closed at
+  once. A round trip without an answer is given up after the limit for opening a stream (10 s);
+  the next one follows 10 s after the last was sent, so a silent TV gets round trips at 10 s and
+  20 s and is lost at 25 s. Unlike the other limits, the silence is checked after received
+  bytes are counted: bytes are proof of life however late the layer hands them to the core (a
+  busy event loop, a suspended process), and a connection that just spoke is not ended as idle.
+  The limits of requests still act before the input. The end is `Error::Idle` itself, of the
+  kind "lost". A write the TV does not take for 10 s is the Tokio layer's to see (task 4.1). An
+  open connection now always has a deadline.
+- **A message that cannot come in a phase is a protocol error (D10, task 3.2).** Before the
+  connection is open: `OPEN`, `OKAY`, `WRTE`, `CLSE`, an `AUTH` that is not a token, and `CNXN`
+  while the token is being signed. On an open connection: `CNXN`, `AUTH` and `STLS`; the TV
+  started over, and the streams cannot be trusted. `STLS` at any time before the connection is
+  open is "TLS required".
+- **How a connection ends, and with which kind (D10, task 3.1).** The end of the connection
+  before it is open is a failed connection, also while the dialog waits: only the caller's wait
+  that passed is "not confirmed". What a TV does when the user denies the dialog is device check
+  8.3. Once the connection is open, every end the layer reports is "lost", with the layer's error
+  inside. No connection and no attempt ends with "refused locally", "refused" or "no answer":
+  those tell of one request. Where an error of another kind ends a connection (an error of the
+  layer before the connection is open; the client's own: a signature that cannot be made, a
+  message that cannot be encoded, which the streams never make), the reason carries it:
+  `Error::AttemptFailed`, of the kind "connection failed", before the connection is open,
+  `Error::Lost` after. `ErrorKind::ends_connection` names the kinds, and the core checks it where
+  a connection ends.
+- **The close is the last output, once (D10).** `Output::Close` is added in one place, at the
+  end of the call in which the connection ended, so no result and no event follows it: also not
+  the answer to a request that arrives after a limit has passed. Nothing is sent once the
+  connection has ended. Results a request collected are answered with the reason if the
+  connection ended while it was handled; no input of the machine reaches that today (a request
+  that sends a message with a body collects no result), a test inside the module forces it.
+- **Closed by the caller (D10).** `Input::Shutdown` ends a connection, open or not: every stream
+  and every waiting request ends with `Error::Closed`, and the reason of the end is the same,
+  of the kind "closed by the caller". Nothing is sent; the TV ends the streams when the socket
+  closes. Without it the layer could only report the end of the socket, which an open connection
+  tells as "lost", and the owner would reconnect a connection it closed itself. The kind is a
+  seventh row of D10's table, and the spec delta names it: a connection its owner closes ends as
+  closed, which is not a failure.
+- **The error kinds (D10, task 3.1).** As in the table of D10, "busy" has the kind "refused
+  locally". The kinds of a single stream are "refused" (the TV answered `OPEN` with `CLSE`, or
+  the stream of a request is closed) and "no answer". "Cut" is a result of a short command (task
+  3.6), not an error of the core. An I/O error is kept as its kind (`std::io::ErrorKind`), so
+  errors stay comparable and can be handed to every stream.
+- **The decoder's debug print (D11).** It showed the bytes it holds; it shows their number now.
+  The same for what the core keeps of a file being written (its content as packets) and of the
+  users of its streams, which printed their bytes through a derived `Debug`, and for the five
+  header bytes the packet decoder holds. None of them was reachable from a public type's print.
 - **The simulated device in `fake-tv` (D12, tasks 5.1, 5.2).** `fake_tv::adb::SimulatedAdb` takes
   the messages, the decoder and the system description of `adb-client`, and nothing of its core;
   `fake-tv` depends on `adb-client`, which takes `fake-tv` for its tests only, as `shield-remote`
@@ -812,7 +799,7 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
   - *The file store.* `cat` creates the temporary file with the permission bits 0644 and writes
     to it as standard input arrives, so it stays with a part of the content when the connection
     is lost, as on a TV; the path keeps the earlier file.
-- **The end-to-end tests (task 5.3).** `tests/simulated_adb.rs` has a module per requirement of
+- **The end-to-end tests (D12, task 5.3).** `tests/simulated_adb.rs` has a module per requirement of
   the spec delta, named after it, with its title in the doc comment, and a test per scenario; a
   few tests add what a requirement says beyond its scenarios (a wrong `magic`, an unknown
   command, bodies within what the TV announced, the further token of Android 5 to 10, a denied
@@ -838,7 +825,7 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
   created with `create_new` and the bits 0600, as the other identities; a file of `--key` is only
   read. A key that cannot be read is told by its file and the kind of `KeyError`, never by its
   content.
-- **One line per failed result, with what to do (D10, D13).** As the `shield` commands do: the
+- **One line per failed result, with what to do (D13, D10).** As the `shield` commands do: the
   result in words, what to do (not authorised: the `authorise` command line with the same
   `--port`, `--dir` and `--key`; TLS required: wireless debugging is not supported yet;
   connection failed: network debugging or, on most Philips and Sony TVs, USB debugging, and the
@@ -855,10 +842,31 @@ makes; and a stream whose write the TV does not acknowledge for 10 s is closed.
   `<NN>-<name>.txt`, with `<NN>-<name>.stderr.txt` only for error text; a command without an
   answer has neither, and `summary.txt` says why. The summary holds the probe's version and what
   `info` prints, so a directory tells which TV it came from.
-- **The tests of the probe (tasks 6.1, 6.2).** As the `shield` commands: the functions behind the
+- **The tests of the probe (D13, tasks 6.1, 6.2).** As the `shield` commands: the functions behind the
   commands write into a buffer and run against `fake_tv::adb::SimulatedAdb`, with the test key
   of `adb-client` as the stored key where the TV has to know it. `authorise` is tried with a new
   key that the simulated TV stores ("Always allow") and knows at the next `authorise` and `info`,
   and with a dialog left unanswered. The command of `report` without an answer has its 20 s
   skipped on a paused clock after the simulator saw the stream and its opening was answered.
   The round-trip summary of `shield watch` is shared with `adb watch`.
+- **The limits of connecting (Bounds, task 3.2).** The limit for the first answer counts from the
+  client's `CNXN`, the one for the answer to the signature from the signature. Until the TV's
+  `CNXN` the client sends bodies of at most 4096 bytes, the least a TV takes; its own are smaller.
+- **The times a caller gives have a maximum (Bounds).** A short command's time and the wait for
+  the dialog are at most 1 h each; more is refused as an invalid request, when the request is
+  made and when the offer is created. A time without a bound, added to the current time, is a
+  time that cannot be, and ended the program. These two are the only times of a caller the core
+  adds to the clock; the others are constants.
+- **The tests of the core share their helpers (tasks 3.5 to 3.9).** `tests/common/mod.rs` holds
+  the machine with its time and the readers of its outputs, for `connection_core.rs` and
+  `commands_core.rs`. Four tests of tasks 3.2 and 3.4 waited 10 s or more on an open connection;
+  with liveness they now wait less or expect the round trip.
+- **The tests of the layer (task 4.1).** They run against a scripted TV in the test, on the
+  loopback interface, on the real clock: a paused clock that runs by itself jumps to the next
+  limit whenever the tasks wait, also for bytes that are on their way, and ends connections as
+  idle. Where a limit has to pass, the clock is paused, advanced by the limit and resumed. No
+  address takes a TCP connection and never answers on every build host, so the limit of
+  connecting is tried on the function that connects, with a connection that is never made;
+  "refused" is tried on a closed port. For the write the socket does not take, the TV stops
+  reading and every stream writes its largest message, 2 MiB together: macOS takes about
+  400 KiB on the loopback interface whatever buffer sizes are asked for.

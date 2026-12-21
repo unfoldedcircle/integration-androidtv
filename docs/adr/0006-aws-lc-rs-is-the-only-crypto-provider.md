@@ -5,7 +5,7 @@
 | **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-16                                                                          |
-| **Amended**    | 2026-12-20: item 5, the signature of classic ADB is made with the crate `rsa` (change `adb-protocol`, design D4; ADR 0011) |
+| **Amended**    | 2026-12-20: item 5, the signature of classic ADB is made with the crate `rsa` (change `adb-protocol`, design D4; ADR 0011); 2026-12-21: item 5, `rsa` also reads and writes the key's PKCS#1 and PKCS#8 forms, and the signature is blinded with random numbers of `aws-lc-rs` (change `adb-protocol`, design D3, D4) |
 | **Deciders**   | integration-androidtv maintainers                                                   |
 | **Related**    | ADR 0004, ADR 0005; [migration plan](../specs/rust-migration/PLAN.md) §6, spikes S1 and S3; baseline disposition D-RP-1; SDK ADR 0007 (the driver installs the crypto provider) and SDK change `media-artwork` |
 
@@ -51,8 +51,10 @@ Remote's Buildroot toolchain (gcc 10.3, glibc 2.33) is not tried yet.
    `oxicast`, which ADR 0004 rejects for this reason.
 5. **One signature is made outside the provider.** Classic ADB authorises a client by an RSA
    PKCS#1 v1.5 signature with the SHA-1 prefix, which `aws-lc-rs` does not create. The crate
-   `adb-client` makes it with the crate `rsa`, 0.10 or later (ADR 0011). `rsa` is not a `rustls`
-   provider and is used for nothing else: keys are generated, and TLS is done, with `aws-lc-rs`.
+   `adb-client` makes it with the crate `rsa`, 0.10 or later (ADR 0011), blinded with random
+   numbers of `aws-lc-rs`. `rsa` is not a `rustls` provider; besides the signature it only reads
+   and writes the key's PKCS#1 and PKCS#8 forms. Keys are generated, random numbers drawn and TLS
+   is done with `aws-lc-rs`.
 
 ### Alternatives considered
 

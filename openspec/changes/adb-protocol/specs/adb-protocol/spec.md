@@ -151,7 +151,8 @@ the client SHALL return the combined output without an exit code and say so.
 The client SHALL keep a command open for as long as the caller wants, deliver what the command
 writes as it arrives, let the caller write to the command's standard input and close it, and
 report the command's end with its exit code. Closing the stream by the caller SHALL end it on the
-TV.
+TV. On a TV without the feature for separated output, the client SHALL deliver the combined output
+and report the end without an exit code, and closing standard input is not supported.
 
 #### Scenario: Lines from a running command
 
