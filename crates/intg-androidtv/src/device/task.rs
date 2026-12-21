@@ -577,10 +577,13 @@ impl Identities {
             cast: tv.options().cast_media_info,
             needs_pairing: tv.needs_pairing(),
             manufacturer_known: !tv.manufacturer().is_empty(),
-            voice: tv.options().voice,
+            // The stored support, not an option (design D2 of the change voice-by-support).
+            voice: tv.supports_voice(),
             push_to_talk: tv.supports_push_to_talk(),
             shield,
             shield_needs_pairing: tv.shield().is_some_and(ShieldPairing::needs_pairing),
+            remote_service_version: tv.remote_service_version().to_owned(),
+            os_version: tv.os_version().to_owned(),
             // The delays of all connections of the TV (design D1 of the change
             // reconnect-policy).
             reconnect: Reconnect::from_millis(
@@ -1774,6 +1777,8 @@ impl<N: Network, V: TvView> Runner<N, V> {
             Store::Address(_) => "the address",
             Store::DeviceInfo { .. } => "the manufacturer and the model",
             Store::PushToTalk(_) => "the push-to-talk support",
+            Store::SupportsVoice => "the voice support",
+            Store::Versions { .. } => "the versions",
             Store::ShieldNeedsPairing { .. } => "the mark of the SHIELD pairing",
         };
         let written = match store {
@@ -1802,7 +1807,6 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 let info = DeviceInfo {
                     manufacturer,
                     model,
-                    voice: None,
                 };
                 tokio::time::timeout(STORE_LIMIT, self.store.complete_device_info(id, info)).await
             }
@@ -1810,6 +1814,49 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 info!(tv = %id, supports, "the push-to-talk support of the TV changed");
                 let write = self.store.set_push_to_talk(id, supports);
                 tokio::time::timeout(STORE_LIMIT, write).await
+            }
+            Store::SupportsVoice => {
+                let written =
+                    tokio::time::timeout(STORE_LIMIT, self.store.set_supports_voice(id)).await;
+                if matches!(written, Ok(Ok(true))) {
+                    info!(tv = %id, "the TV supports voice: its voice entity is added");
+                }
+                written
+            }
+            Store::Versions {
+                remote_service_version,
+                os_version,
+            } => {
+                let (old_service, old_os) = {
+                    let tv = self.target.borrow();
+                    (
+                        tv.remote_service_version().to_owned(),
+                        tv.os_version().to_owned(),
+                    )
+                };
+                let write = self
+                    .store
+                    .set_versions(id, &remote_service_version, &os_version);
+                let written = tokio::time::timeout(STORE_LIMIT, write).await;
+                if matches!(written, Ok(Ok(true))) {
+                    if !remote_service_version.is_empty() && remote_service_version != old_service {
+                        info!(
+                            tv = %id,
+                            old = %old_service,
+                            new = %remote_service_version,
+                            "the remote service version of the TV changed"
+                        );
+                    }
+                    if !os_version.is_empty() && os_version != old_os {
+                        info!(
+                            tv = %id,
+                            old = %old_os,
+                            new = %os_version,
+                            "the Android version of the TV changed"
+                        );
+                    }
+                }
+                written
             }
             Store::ShieldNeedsPairing { identity } => {
                 let Some(used) = self.identities.find_shield(identity) else {
@@ -2266,9 +2313,11 @@ async fn guarded(voice: &mut Option<OpenVoice>) -> bool {
 }
 
 /// The options of a connection to the stored TV (design D9, D11 of the change voice-assistant):
-/// voice and push-to-talk as the option "voice" says, and the settle time of its device profile.
+/// voice and push-to-talk when the TV is stored as supporting voice (design D2 of the change
+/// voice-by-support), and the settle time of its device profile. The protocol crate asks only
+/// for what the TV offers.
 fn session_options(tv: &Tv, profiles: &Profiles) -> Options {
-    let voice = tv.options().voice;
+    let voice = tv.supports_voice();
     Options {
         voice,
         ptt: voice,
@@ -2465,6 +2514,9 @@ mod tests {
                         voice: options.voice,
                         push_to_talk: options.ptt,
                         offers_push_to_talk: true,
+                        offers_voice: options.voice,
+                        remote_service_version: String::new(),
+                        os_version: String::new(),
                     },
                     requests: StubRequests(calls),
                     state,
@@ -3021,16 +3073,22 @@ mod tests {
         );
     }
 
-    /// Design D9, D11 of the change voice-assistant.
+    /// Design D9, D11 of the change voice-assistant; design D2 of the change voice-by-support:
+    /// voice and push-to-talk are asked for exactly when the TV is stored as supporting voice.
     #[test]
-    fn the_options_of_a_connection_follow_the_voice_option_and_the_device_profile() {
+    fn the_options_of_a_connection_follow_the_voice_support_and_the_device_profile() {
         let mut tv = Tv::new(ID);
         let off = session_options(&tv, &Profiles::built_in());
         assert!(!off.voice && !off.ptt, "{off:?}");
         assert_eq!(off.settle, androidtv_remote::session::START_SETTLE);
         assert_eq!(off.timeout, Options::default().timeout);
 
-        tv.options_mut().voice = true;
+        // Push-to-talk support alone asks for nothing.
+        tv.set_supports_push_to_talk(true);
+        let ptt_only = session_options(&tv, &Profiles::built_in());
+        assert!(!ptt_only.voice && !ptt_only.ptt, "{ptt_only:?}");
+
+        tv.set_supports_voice(true);
         tv.set_manufacturer("Acme");
         let profile = br#"{"manufacturer": "Acme", "settle_ms": 0}"#;
         let profile = crate::profiles::parse("acme.json", profile).expect("a profile");

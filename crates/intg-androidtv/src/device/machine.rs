@@ -109,8 +109,10 @@ pub struct Target {
     pub needs_pairing: bool,
     /// Whether the record knows the manufacturer; if not, it is stored at the next connection.
     pub manufacturer_known: bool,
-    /// The option "voice": a connection asks the TV for voice and push-to-talk with it, and a
-    /// change connects again (design D9 of the change voice-assistant).
+    /// Whether the record says that the TV supports voice: a connection asks the TV for voice and
+    /// push-to-talk with it, and a change connects again (design D9 of the change
+    /// voice-assistant, design D2 of the change voice-by-support). A connection whose TV offers
+    /// voice while it is not set stores the support; the machine does not set it itself.
     pub voice: bool,
     /// Whether the record says that the TV offers push-to-talk; compared at every connection
     /// (design D17 of the change voice-assistant).
@@ -121,6 +123,11 @@ pub struct Target {
     pub shield: Option<Fingerprint>,
     /// The stored mark of the SHIELD pairing: the SHIELD no longer knows it.
     pub shield_needs_pairing: bool,
+    /// The stored version of the TV's Android TV Remote Service; empty while unknown. Compared at
+    /// every connection (design D9 of the change voice-by-support).
+    pub remote_service_version: String,
+    /// The stored Android version of the TV; empty while unknown. Compared at every connection.
+    pub os_version: String,
     /// The reconnection settings of the TV: the delays of all its connections (design D1 of the
     /// change reconnect-policy).
     pub reconnect: Reconnect,
@@ -175,6 +182,13 @@ pub struct TvInfo {
     pub push_to_talk: bool,
     /// Whether the TV offers push-to-talk, whether or not it was asked for.
     pub offers_push_to_talk: bool,
+    /// Whether the TV offers voice, whether or not it was asked for (design D1 of the change
+    /// voice-by-support).
+    pub offers_voice: bool,
+    /// The version of its Android TV Remote Service the TV reports; empty if it reports none.
+    pub remote_service_version: String,
+    /// The Android version the TV reports; empty if it reports none.
+    pub os_version: String,
 }
 
 /// What the TV reported on the current session: only the fields that changed.
@@ -347,6 +361,17 @@ pub enum Store {
     /// Whether the TV offers push-to-talk, when it differs from the record (design D17 of the
     /// change voice-assistant).
     PushToTalk(bool),
+    /// The TV offers voice and the record says it does not support it: store that it does
+    /// (design D1 of the change voice-by-support). There is no effect that removes it.
+    SupportsVoice,
+    /// The versions the TV reported, when one that is not empty differs from the record (design
+    /// D9 of the change voice-by-support). An empty version leaves the stored one.
+    Versions {
+        /// The version of the TV's Android TV Remote Service.
+        remote_service_version: String,
+        /// The TV's Android version.
+        os_version: String,
+    },
     /// Set the mark of the SHIELD pairing, only while the stored SHIELD identity is still the
     /// one with this fingerprint (design D2 of the change shield-apps).
     ShieldNeedsPairing {
@@ -1073,8 +1098,9 @@ impl Machine {
         }
         let identity_changed = old.identity != self.target.identity;
         let address_changed = old.address != self.target.address;
-        // Another option "voice" asks the TV for other features (design D9 of the change
-        // voice-assistant): a ready session or a running attempt is replaced.
+        // Other stored voice support asks the TV for other features (design D9 of the change
+        // voice-assistant, design D2 of the change voice-by-support): a ready session or a
+        // running attempt is replaced. Support a connection added connects once more this way.
         let voice_changed = old.voice != self.target.voice;
         if identity_changed {
             // A new pairing: the record's mark belongs to it, and its problems are logged anew.
@@ -1178,6 +1204,30 @@ impl Machine {
         if info.offers_push_to_talk != self.target.push_to_talk {
             self.target.push_to_talk = info.offers_push_to_talk;
             out.push(Effect::Store(Store::PushToTalk(info.offers_push_to_talk)));
+        }
+        // A connection only adds voice support, never removes it; the record's change connects
+        // again, asking for voice (design D1, D2 of the change voice-by-support).
+        if info.offers_voice && !self.target.voice {
+            out.push(Effect::Store(Store::SupportsVoice));
+        }
+        let reported = |reported: &str, stored: &str| !reported.is_empty() && reported != stored;
+        if reported(
+            &info.remote_service_version,
+            &self.target.remote_service_version,
+        ) || reported(&info.os_version, &self.target.os_version)
+        {
+            if !info.remote_service_version.is_empty() {
+                self.target
+                    .remote_service_version
+                    .clone_from(&info.remote_service_version);
+            }
+            if !info.os_version.is_empty() {
+                self.target.os_version.clone_from(&info.os_version);
+            }
+            out.push(Effect::Store(Store::Versions {
+                remote_service_version: info.remote_service_version.clone(),
+                os_version: info.os_version.clone(),
+            }));
         }
         if let Some(identifier) = info.identifier
             && !self.target.identifier.is_empty()
@@ -2051,6 +2101,8 @@ mod tests {
             push_to_talk: false,
             shield: None,
             shield_needs_pairing: false,
+            remote_service_version: String::new(),
+            os_version: String::new(),
             reconnect: defaults(),
         }
     }
@@ -2357,10 +2409,11 @@ mod tests {
         assert!(stored(&succeed(&mut tv, generation, &offering)).is_empty());
     }
 
-    /// A changed option "voice" connects again, so that the TV is asked for the new features
-    /// (design D9 of the change voice-assistant); a running attempt is replaced.
+    /// Other stored voice support connects again, so that the TV is asked for the new features
+    /// (design D9 of the change voice-assistant, design D2 of the change voice-by-support); a
+    /// running attempt is replaced.
     #[test]
-    fn a_changed_voice_option_connects_again() {
+    fn a_changed_voice_support_connects_again() {
         let mut tv = Tv::new(target());
         let generation = tv.connected();
         tv.wait(secs(60));
@@ -2405,6 +2458,180 @@ mod tests {
             None => connect_of(&tv.next()).expect("an attempt after the gap"),
         };
         assert_ne!(next, attempt);
+    }
+
+    /// The store effects of a ready session about voice support and the versions.
+    fn voice_and_versions(effects: &[Effect]) -> Vec<Store> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Store(store @ (Store::SupportsVoice | Store::Versions { .. })) => {
+                    Some(store.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn succeed_with(tv: &mut Tv, generation: Generation, info: &TvInfo) -> Vec<Effect> {
+        tv.on(Event::AttemptSucceeded {
+            generation,
+            info: info.clone(),
+        })
+    }
+
+    /// A connection only adds voice support (design D1 of the change voice-by-support): a TV
+    /// stored without it that offers voice emits `SupportsVoice`, at every such connection until
+    /// the record says so; one stored with it emits nothing, offered or not; no report removes
+    /// it. The machine does not set `Target::voice` itself.
+    #[test]
+    fn a_connection_that_offers_voice_stores_the_support_and_never_removes_it() {
+        let offering = TvInfo {
+            offers_voice: true,
+            ..info()
+        };
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert_eq!(
+            voice_and_versions(&succeed_with(&mut tv, generation, &offering)),
+            [Store::SupportsVoice]
+        );
+        assert!(!tv.m.target.voice, "the record decides");
+        // Reported again before the record arrived: emitted again; the store writes nothing.
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let generation = connect_of(&tv.next()).expect("the immediate attempt");
+        assert_eq!(
+            voice_and_versions(&succeed_with(&mut tv, generation, &offering)),
+            [Store::SupportsVoice]
+        );
+        // Stored with it: nothing, whether the TV offers voice or not.
+        for offered in [&offering, &info()] {
+            let mut tv = Tv::new(Target {
+                voice: true,
+                ..target()
+            });
+            let generation = connect_of(&tv.wake()).expect("an attempt");
+            let effects = succeed_with(&mut tv, generation, offered);
+            assert!(voice_and_versions(&effects).is_empty(), "{effects:?}");
+        }
+        // Stored without it, not offered: nothing.
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert!(voice_and_versions(&succeed_with(&mut tv, generation, &info())).is_empty());
+    }
+
+    /// Support added by a connection reaches the machine as a `Configured` with `voice`, which
+    /// connects once more, asking for voice; the next report of voice emits nothing (design D2
+    /// of the change voice-by-support).
+    #[test]
+    fn added_voice_support_connects_once_more() {
+        let offering = TvInfo {
+            offers_voice: true,
+            ..info()
+        };
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        succeed_with(&mut tv, generation, &offering);
+        tv.wait(secs(1));
+        let effects = tv.on(Event::Configured(Target {
+            voice: true,
+            ..target()
+        }));
+        assert!(
+            effects.contains(&Effect::Stop { generation }),
+            "{effects:?}"
+        );
+        let next = match connect_of(&effects) {
+            Some(next) => next,
+            None => connect_of(&tv.next()).expect("an attempt after the gap"),
+        };
+        assert!(voice_and_versions(&succeed_with(&mut tv, next, &offering)).is_empty());
+        // The same record again: nothing more.
+        let effects = tv.on(Event::Configured(Target {
+            voice: true,
+            ..target()
+        }));
+        assert!(effects.is_empty(), "{effects:?}");
+    }
+
+    /// The versions the TV reports are stored when one that is not empty differs from the
+    /// record; the same or empty ones emit nothing, and a `Configured` with other versions does
+    /// nothing (design D9 of the change voice-by-support).
+    #[test]
+    fn the_versions_are_stored_when_they_differ() {
+        let reporting = |service: &str, os: &str| TvInfo {
+            remote_service_version: service.to_owned(),
+            os_version: os.to_owned(),
+            ..info()
+        };
+        let versions = |service: &str, os: &str| Store::Versions {
+            remote_service_version: service.to_owned(),
+            os_version: os.to_owned(),
+        };
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert_eq!(
+            voice_and_versions(&succeed_with(
+                &mut tv,
+                generation,
+                &reporting("7.1.1035172387", "12")
+            )),
+            [versions("7.1.1035172387", "12")]
+        );
+        // The same at the next connection: nothing.
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let generation = connect_of(&tv.next()).expect("the immediate attempt");
+        assert!(
+            voice_and_versions(&succeed_with(
+                &mut tv,
+                generation,
+                &reporting("7.1.1035172387", "12")
+            ))
+            .is_empty()
+        );
+        // None reported: nothing.
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let generation = connect_of(&tv.next()).expect("the immediate attempt");
+        assert!(
+            voice_and_versions(&succeed_with(&mut tv, generation, &reporting("", ""))).is_empty()
+        );
+        // An update of the remote service, without the Android version.
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let generation = connect_of(&tv.next()).expect("the immediate attempt");
+        assert_eq!(
+            voice_and_versions(&succeed_with(
+                &mut tv,
+                generation,
+                &reporting("7.2.1100000000", "")
+            )),
+            [versions("7.2.1100000000", "")]
+        );
+        // The record with other versions: no effect, the session stays.
+        let effects = tv.on(Event::Configured(Target {
+            remote_service_version: "7.2.1100000000".to_owned(),
+            os_version: "12".to_owned(),
+            ..target()
+        }));
+        assert!(effects.is_empty(), "{effects:?}");
+        // A record that knows them: nothing.
+        let mut tv = Tv::new(Target {
+            remote_service_version: "7.1.1035172387".to_owned(),
+            os_version: "12".to_owned(),
+            ..target()
+        });
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert!(
+            voice_and_versions(&succeed_with(
+                &mut tv,
+                generation,
+                &reporting("7.1.1035172387", "12")
+            ))
+            .is_empty()
+        );
     }
 
     #[test]
@@ -5179,6 +5406,8 @@ mod tests {
                     _ => Some(SHIELD),
                 },
                 shield_needs_pairing: shield_marked,
+                remote_service_version: String::new(),
+                os_version: String::new(),
                 reconnect: defaults(),
             }
         }

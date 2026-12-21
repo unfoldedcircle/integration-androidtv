@@ -238,6 +238,8 @@ struct Script {
     found: Vec<String>,
     sessions: Vec<ScriptedSession>,
     push_to_talk: bool,
+    voice: bool,
+    versions: (String, String),
 }
 
 /// Whether the TVs ask for a voice session after the key; they do at once while `true`.
@@ -298,6 +300,18 @@ impl ScriptedNetwork {
     /// voice and push-to-talk when it is asked for them.
     pub fn offer_push_to_talk(&self, offers: bool) {
         self.script().push_to_talk = offers;
+    }
+
+    /// Whether the TVs offer voice from now on; they do not by default. A session grants voice
+    /// only when the TV offers it and it is asked for, as the protocol crate does.
+    pub fn offer_voice(&self, offers: bool) {
+        self.script().voice = offers;
+    }
+
+    /// The versions the TVs report from now on: of the remote service and of Android. Empty by
+    /// default.
+    pub fn report_versions(&self, remote_service: &str, os: &str) {
+        self.script().versions = (remote_service.to_owned(), os.to_owned());
     }
 
     /// Whether the TVs ask for the voice session after the key: at once while `true` (the
@@ -524,11 +538,17 @@ impl Network for ScriptedNetwork {
                 r.options.push(options);
             });
             let mut dropped = Dropped(Some(record.clone()));
-            let (answer, identifier, offers_push_to_talk) = {
+            let (answer, identifier, offers_push_to_talk, offers_voice, versions) = {
                 let script = script.lock().unwrap_or_else(PoisonError::into_inner);
                 let answer = script.answers.get(&address).copied();
                 let identifier = script.certificates.get(&address).cloned();
-                (answer, identifier, script.push_to_talk)
+                (
+                    answer,
+                    identifier,
+                    script.push_to_talk,
+                    script.voice,
+                    script.versions.clone(),
+                )
             };
             let result = match answer.unwrap_or(Answer::Refuse) {
                 Answer::Refuse => Err(Error::Io(std::sync::Arc::new(
@@ -560,8 +580,8 @@ impl Network for ScriptedNetwork {
                         record: record.clone(),
                     };
                     let granted = Options {
-                        voice: options.voice,
-                        ptt: options.voice && options.ptt && offers_push_to_talk,
+                        voice: options.voice && offers_voice,
+                        ptt: options.voice && offers_voice && options.ptt && offers_push_to_talk,
                         ..options
                     };
                     script
@@ -582,6 +602,9 @@ impl Network for ScriptedNetwork {
                             voice: granted.voice,
                             push_to_talk: granted.ptt,
                             offers_push_to_talk,
+                            offers_voice,
+                            remote_service_version: versions.0,
+                            os_version: versions.1,
                         },
                         requests: ScriptedRequests {
                             open,
