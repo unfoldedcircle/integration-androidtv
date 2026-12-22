@@ -84,6 +84,24 @@ pub fn from_system() -> Result<String, ClientNameError> {
     client_name(variable.as_deref(), hostname.as_deref())
 }
 
+/// The name a TV stores with the driver's ADB key (design D11 of the change adb-features): the
+/// client name of the pairings with a `-` for each space, since the name of a key has none, and cut
+/// at [`adb_client::NAME_MAX_LEN`] characters. [`FALLBACK`] for a client name that cannot be shown.
+#[must_use]
+pub fn adb_key_name(client_name: &str) -> String {
+    let name = |text: &str| -> String {
+        let characters = text.trim().chars();
+        let characters = characters.map(|c| if c == ' ' { '-' } else { c });
+        characters
+            .filter(char::is_ascii_graphic)
+            .take(adb_client::NAME_MAX_LEN)
+            .collect()
+    };
+    Some(name(client_name))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| name(FALLBACK))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +151,21 @@ mod tests {
         let error = client_name(Some("Küche"), None).expect_err("not ASCII");
         assert!(error.to_string().contains(VARIABLE), "{error}");
         assert!(client_name(None, Some("wohnzimmer-fernseh-ü")).is_err());
+    }
+
+    #[test]
+    fn the_name_of_the_adb_key_is_the_client_name_without_spaces() {
+        assert_eq!(adb_key_name("remote-3 (Preview)"), "remote-3-(Preview)");
+        assert_eq!(adb_key_name(" Kitchen Remote\n"), "Kitchen-Remote");
+        for unusable in ["", " ", "\t", "ü"] {
+            assert_eq!(adb_key_name(unusable), "Unfolded-Circle-Remote");
+        }
+        let long = adb_key_name(&"a b".repeat(60));
+        assert_eq!(long.len(), adb_client::NAME_MAX_LEN);
+        let key = adb_client::Key::generate().expect("a key");
+        for name in [long, adb_key_name(""), adb_key_name("remote-3 (Preview)")] {
+            assert!(key.public_form(&name).is_ok(), "{name}");
+        }
     }
 
     #[test]

@@ -60,6 +60,16 @@ pub fn other_key() -> &'static TestKey {
     KEY.get_or_init(TestKey::generate)
 }
 
+/// Every part of the key and of its public form that would tell it.
+pub fn secrets(key: &TestKey) -> Vec<&str> {
+    let pem = key.pem.lines().filter(|line| !line.starts_with("-----"));
+    let public = key.public_form.split(' ').next().expect("the key");
+    // The public form is one long text: a cut one counts, too.
+    let parts = public.as_bytes().chunks(32);
+    let parts = parts.map(|part| std::str::from_utf8(part).expect("ASCII"));
+    pem.chain(parts).filter(|part| part.len() >= 16).collect()
+}
+
 /// A TV at `address` with ADB and the key of the tests.
 pub fn adb_tv(id: &str, address: &str) -> Tv {
     let mut tv = tv(id, address);

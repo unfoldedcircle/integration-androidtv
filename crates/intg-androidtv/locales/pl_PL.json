@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} pyta „Zezwolić na debugowanie USB?”. Zaznacz „Zawsze zezwalaj z tego komputera”, a potem zezwól. Masz dwie minuty.",
+      "once_only": "Telewizor zezwolił na połączenie tylko raz. Pyta ponownie: tym razem zaznacz „Zawsze zezwalaj z tego komputera”.",
+      "title": "Zezwól na połączenie na telewizorze"
+    },
+    "connecting": {
+      "message": "Łączenie z urządzeniem {name} przez ADB. Telewizor musi być włączony.",
+      "title": "Łączenie z telewizorem"
+    },
+    "given_up": "ADB nie zostało skonfigurowane: w trzech próbach nie zezwolono na stałe na połączenie na telewizorze. Nic nie zostało zmienione. Jeśli telewizor nadal wyświetla pytanie, zamknij je, zanim zaczniesz od nowa.",
+    "problem": {
+      "failed": "Połączenie ADB z telewizorem nie powiodło się. Spróbuj ponownie.",
+      "not_allowed": "Nie zezwolono na połączenie na telewizorze. Jeśli telewizor nadal wyświetla pytanie, zamknij je. Następnie wybierz Dalej, a telewizor zapyta ponownie.",
+      "port_range": "Port to liczba całkowita od 1 do 65535.",
+      "tls": "Na porcie {port} telewizor oferuje tylko debugowanie bezprzewodowe z kodem parowania. Nie jest to obsługiwane. Instrukcja tej integracji podaje, co jeszcze jest możliwe.",
+      "unreachable": "ADB nie odpowiada na porcie {port} telewizora. Włącz debugowanie sieciowe na telewizorze i sprawdź port. Po ponownym uruchomieniu telewizor może potrzebować kilku minut."
+    },
+    "setup": {
+      "note": "Dzięki ADB (debugowaniu sieciowemu) wejścia i zainstalowane aplikacje urządzenia {name} stają się źródłami.\n\nKażde urządzenie w sieci, na które raz zezwolono na telewizorze, może w pełni sterować telewizorem. Połączenie nie jest szyfrowane. Kopie zapasowe tej integracji zawierają klucz.",
+      "port": "Port ADB telewizora",
+      "prepare": "Włącz opcje programisty: w ustawieniach telewizora otwórz informacje o urządzeniu i wybierz siedem razy pozycję z numerem kompilacji. Następnie włącz debugowanie sieciowe w opcjach programisty. Na wielu telewizorach nazywa się ono debugowaniem USB. Więcej informacji zawiera instrukcja tej integracji.",
+      "prepare_label": "Najpierw na telewizorze",
+      "title": "Konfiguracja ADB"
+    }
+  },
   "address": {
     "invalid": "To nie jest ani adres IP, ani nazwa hosta.",
     "no_answer": "Pod adresem {address} nie odpowiedział żaden Android TV. Sprawdź adres i upewnij się, że telewizor jest włączony."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Sparuj ponownie telewizor",
-    "pair_shield": "Sparuj aplikacje urządzenia SHIELD"
+    "pair_shield": "Sparuj aplikacje urządzenia SHIELD",
+    "setup_adb": "Skonfiguruj ADB dla telewizora"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {Znaleziono {names}, ale urządzenie nie odpowiedziało.} few {Znaleziono {names}, ale urządzenia nie odpowiedziały.} many {Znaleziono {names}, ale urządzenia nie odpowiedziały.} other {Znaleziono {names}, ale urządzenia nie odpowiedziały.}} Zamknij otwarte okno parowania na telewizorze lub uruchom go ponownie, a następnie wybierz Dalej, aby wyszukać ponownie."
   },
   "settings": {
+    "adb": "ADB: wejścia i zainstalowane aplikacje (odznacz, aby wyłączyć ADB)",
     "cast_media_info": "Wersja zapoznawcza: informacje o multimediach z Google Cast",
     "cast_volume": "Wersja zapoznawcza: głośność przez Google Cast",
     "connect_wait": "Czas oczekiwania na połączenie z telewizorem po wybudzeniu urządzenia Remote, w milisekundach (0: bez oczekiwania)",
     "connect_wait_range": "Czas oczekiwania na połączenie z telewizorem to liczba całkowita od 0 do 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "skonfigurowane, ale telewizor nie rozpoznaje już klucza",
+      "adb_set_up": "skonfigurowane",
       "address": "Adres",
       "attention": "Wymaga uwagi",
       "entities": "Encje",

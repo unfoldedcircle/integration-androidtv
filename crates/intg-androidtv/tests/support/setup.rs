@@ -1,6 +1,6 @@
 //! Helpers of the tests of the setup: a network that routes documentation addresses to simulated
-//! TVs and SHIELDs on the loopback interface, identities generated once per test program, and an
-//! mDNS provider with a fixed list for the SDK's discovery.
+//! TVs, SHIELDs and ADB devices on the loopback interface, identities generated once per test
+//! program, and an mDNS provider with a fixed list for the SDK's discovery.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -17,11 +17,15 @@ use androidtv_remote::pairing::Pairing;
 use androidtv_remote::session::{Options, Requests, Session};
 use androidtv_remote::{DeviceCertificate, Error, Identity};
 use fake_tv::SimulatedTv;
+use fake_tv::adb::SimulatedAdb;
 use fake_tv::shield::SimulatedShield;
 
+use super::adb::{key, other_key};
 use super::devices::FakeCast;
 use intg_androidtv::device::network::{Connection, Network, NoAdb, ShieldConnector, TvNetwork};
-use intg_androidtv::setup::search::{Announced, DeviceRead, PairingNetwork, SetupNetwork};
+use intg_androidtv::setup::search::{
+    AdbOffer, Announced, DeviceRead, PairingNetwork, SetupNetwork,
+};
 use intg_androidtv::setup::{TvSetup, texts};
 use intg_androidtv::store::TvStore;
 use ucr_integration::discovery::{
@@ -73,8 +77,29 @@ enum ShieldRoute {
     Hang,
 }
 
+/// What a port of an address of the [`Routed`] network is for ADB.
+#[derive(Debug, Clone, Copy)]
+enum AdbRoute {
+    /// A simulated device on its port.
+    Device(u16),
+    /// Takes the connection and never answers.
+    Hang,
+}
+
+/// An attempt of the setup to reach ADB.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdbAttempt {
+    pub address: String,
+    pub port: u16,
+    /// Whether and how the key was offered to the TV.
+    pub offer: Option<AdbOffer>,
+}
+
 #[derive(Debug, Default)]
 struct Inner {
+    adb: Mutex<HashMap<(String, u16), AdbRoute>>,
+    adb_attempts: Mutex<Vec<AdbAttempt>>,
+    adb_keys: AtomicUsize,
     routes: Mutex<HashMap<String, Route>>,
     shields: Mutex<HashMap<String, ShieldRoute>>,
     shield_attempts: Mutex<Vec<String>>,
@@ -128,6 +153,37 @@ impl Routed {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// ADB at `port` of `address` is the simulated device; without a route it is refused.
+    pub fn route_adb(&self, address: &str, port: u16, adb: &SimulatedAdb) {
+        self.adb()
+            .insert((address.to_owned(), port), AdbRoute::Device(adb.port()));
+    }
+
+    /// `port` of `address` takes the connection and never answers.
+    pub fn hang_adb(&self, address: &str, port: u16) {
+        self.adb()
+            .insert((address.to_owned(), port), AdbRoute::Hang);
+    }
+
+    /// The setup's attempts to reach ADB so far.
+    pub fn adb_attempts(&self) -> Vec<AdbAttempt> {
+        self.adb_tried().clone()
+    }
+
+    /// How many ADB keys were made.
+    pub fn adb_keys_made(&self) -> usize {
+        self.0.adb_keys.load(Ordering::SeqCst)
+    }
+
+    fn adb(&self) -> std::sync::MutexGuard<'_, HashMap<(String, u16), AdbRoute>> {
+        self.0.adb.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn adb_tried(&self) -> std::sync::MutexGuard<'_, Vec<AdbAttempt>> {
+        let attempts = self.0.adb_attempts.lock();
+        attempts.unwrap_or_else(PoisonError::into_inner)
     }
 
     fn shields(&self) -> std::sync::MutexGuard<'_, HashMap<String, ShieldRoute>> {
@@ -300,6 +356,45 @@ impl PairingNetwork for Routed {
                         .await
                 }
                 None => std::future::pending().await,
+            }
+        }
+    }
+
+    /// The keys of [`super::adb`] in turn: making one takes a while.
+    fn generate_adb_key(
+        &self,
+    ) -> impl Future<Output = Result<adb_client::Key, adb_client::Error>> + Send + 'static {
+        let made = self.0.adb_keys.fetch_add(1, Ordering::SeqCst);
+        let key = if made.is_multiple_of(2) {
+            key()
+        } else {
+            other_key()
+        };
+        std::future::ready(adb_client::Key::from_pem(&key.pem))
+    }
+
+    fn connect_adb(
+        &self,
+        address: String,
+        port: u16,
+        key: Arc<adb_client::Key>,
+        offer: Option<AdbOffer>,
+    ) -> impl Future<Output = Result<adb_client::Client, adb_client::Error>> + Send + 'static {
+        self.adb_tried().push(AdbAttempt {
+            address: address.clone(),
+            port,
+            offer: offer.clone(),
+        });
+        let route = self.adb().get(&(address, port)).copied();
+        async move {
+            match route {
+                Some(AdbRoute::Device(port)) => {
+                    SetupNetwork::new()
+                        .connect_adb(LOOPBACK.to_owned(), port, key, offer)
+                        .await
+                }
+                Some(AdbRoute::Hang) => std::future::pending().await,
+                None => Err(adb_client::Error::Io(std::io::ErrorKind::ConnectionRefused)),
             }
         }
     }

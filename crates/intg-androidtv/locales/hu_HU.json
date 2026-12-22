@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "A(z) {name} ezt kérdezi: „Engedélyezi az USB-hibakeresést?”. Jelöld be a „Mindig engedélyezze erről a számítógépről” lehetőséget, majd engedélyezd. Két perced van rá.",
+      "once_only": "A tévé csak egyszer engedélyezte a kapcsolatot. Újra kérdez: most jelöld be a „Mindig engedélyezze erről a számítógépről” lehetőséget.",
+      "title": "Engedélyezd a kapcsolatot a tévén"
+    },
+    "connecting": {
+      "message": "Csatlakozás a(z) {name} eszközhöz ADB-n keresztül. A tévének bekapcsolva kell lennie.",
+      "title": "Csatlakozás a tévéhez"
+    },
+    "given_up": "Az ADB nincs beállítva: a kapcsolatot három próbálkozás alatt sem engedélyezték tartósan a tévén. Semmi sem változott. Ha a tévé még mutatja a kérdést, zárd be, mielőtt újrakezded.",
+    "problem": {
+      "failed": "Az ADB-kapcsolat a tévével nem sikerült. Próbáld újra.",
+      "not_allowed": "A kapcsolatot nem engedélyezték a tévén. Ha a tévé még mutatja a kérdést, zárd be. Ezután válaszd a Tovább lehetőséget, és a tévé újra kérdez.",
+      "port_range": "A port 1 és 65535 közötti egész szám.",
+      "tls": "A tévé a(z) {port} porton csak a párosítási kódos vezeték nélküli hibakeresést kínálja. Ez nem támogatott. Az integráció útmutatója leírja, mi más lehetséges.",
+      "unreachable": "Az ADB nem válaszol a tévé {port} portján. Kapcsold be a hálózati hibakeresést a tévén, és ellenőrizd a portot. Újraindítás után egy tévének több percre is szüksége lehet."
+    },
+    "setup": {
+      "note": "Az ADB (hálózati hibakeresés) segítségével a(z) {name} bemenetei és telepített alkalmazásai forrásokká válnak.\n\nA hálózat minden olyan eszköze, amelyet a tévén egyszer engedélyeztek, teljesen vezérelheti a tévét. A kapcsolat nem titkosított. Az integráció biztonsági mentései tartalmazzák a kulcsot.",
+      "port": "A tévé ADB-portja",
+      "prepare": "Kapcsold be a fejlesztői beállításokat: a tévé beállításaiban nyisd meg az eszköz adatait, és válaszd ki hétszer a buildszám bejegyzését. Ezután kapcsold be a hálózati hibakeresést a fejlesztői beállításokban. Sok tévén USB-hibakeresés a neve. Az integráció útmutatója többet mond erről.",
+      "prepare_label": "Először a tévén",
+      "title": "ADB beállítása"
+    }
+  },
   "address": {
     "invalid": "Ez se nem IP-cím, se nem gépnév.",
     "no_answer": "A(z) {address} címen nem válaszolt Android TV. Ellenőrizd a címet, és győződj meg róla, hogy a tévé be van kapcsolva."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Tévé újbóli párosítása",
-    "pair_shield": "Egy SHIELD alkalmazásainak párosítása"
+    "pair_shield": "Egy SHIELD alkalmazásainak párosítása",
+    "setup_adb": "ADB beállítása egy tévéhez"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {A keresés megtalálta ezt: {names}, de nem válaszolt.} other {A keresés megtalálta ezeket: {names}, de nem válaszoltak.}} Zárd be a tévén nyitva lévő párosítási ablakot, vagy indítsd újra a tévét, majd válaszd a Tovább gombot az újbóli kereséshez."
   },
   "settings": {
+    "adb": "ADB: bemenetek és telepített alkalmazások (töröld a jelölést az ADB kikapcsolásához)",
     "cast_media_info": "Előzetes: médiainformációk a Google Castból",
     "cast_volume": "Előzetes: hangerő a Google Caston keresztül",
     "connect_wait": "Várakozás a tévé kapcsolatára a Remote felébredésekor, ezredmásodpercben (0: nincs várakozás)",
     "connect_wait_range": "A tévé kapcsolatára való várakozás 0 és 5000 közötti egész szám.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "beállítva, de a tévé már nem ismeri a kulcsot",
+      "adb_set_up": "beállítva",
       "address": "Cím",
       "attention": "Beavatkozást igényel",
       "entities": "Entitások",

@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} asks \"Allow USB debugging?\". Tick \"Always allow from this computer\", then allow it. You have two minutes.",
+      "once_only": "The TV allowed the connection only once. It asks again: tick \"Always allow from this computer\" this time.",
+      "title": "Allow the connection on the TV"
+    },
+    "connecting": {
+      "message": "Connecting to {name} over ADB. The TV has to be on.",
+      "title": "Connecting to the TV"
+    },
+    "given_up": "ADB was not set up: the connection was not allowed for good on the TV in three attempts. Nothing was changed. If the TV still shows the question, close it before you start again.",
+    "problem": {
+      "failed": "The ADB connection to the TV failed. Try again.",
+      "not_allowed": "The connection was not allowed on the TV. If the TV still shows the question, close it. Then select Next, and the TV asks again.",
+      "port_range": "The port is a whole number from 1 to 65535.",
+      "tls": "The TV offers only wireless debugging with a pairing code at port {port}. This is not supported. The guide of this integration tells what else is possible.",
+      "unreachable": "ADB does not answer at port {port} of the TV. Turn on network debugging on the TV and check the port. After a restart, a TV can take several minutes."
+    },
+    "setup": {
+      "note": "With ADB (network debugging), the inputs and the installed apps of {name} become sources.\n\nEvery device in the network that the TV once allowed can control the TV completely. The connection is not encrypted. Backups of this integration hold the key.",
+      "port": "ADB port of the TV",
+      "prepare": "Turn on the developer options: in the TV's settings, open the information about the device and select the entry for the build seven times. Then turn on network debugging in the developer options. Many TVs call it USB debugging. The guide of this integration tells more.",
+      "prepare_label": "On the TV first",
+      "title": "Set up ADB"
+    }
+  },
   "address": {
     "invalid": "This is not an IP address or a host name.",
     "no_answer": "No Android TV answered at {address}. Check the address and make sure the TV is on."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Pair a TV again",
-    "pair_shield": "Pair the apps of a SHIELD"
+    "pair_shield": "Pair the apps of a SHIELD",
+    "setup_adb": "Set up ADB for a TV"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {{names} was found but did not answer.} other {{names} were found but did not answer.}} Close an open pairing dialog on the TV or restart the TV, then select Next to search again."
   },
   "settings": {
+    "adb": "ADB: inputs and installed apps (clear to turn ADB off)",
     "cast_media_info": "Preview: Media information from Google Cast",
     "cast_volume": "Preview: Volume through Google Cast",
     "connect_wait": "Wait for the TV's connection when the Remote wakes up, in milliseconds (0: no wait)",
     "connect_wait_range": "The wait for the TV's connection is a whole number from 0 to 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "set up, but the TV no longer knows the key",
+      "adb_set_up": "set up",
       "address": "Address",
       "attention": "Needs attention",
       "entities": "Entities",

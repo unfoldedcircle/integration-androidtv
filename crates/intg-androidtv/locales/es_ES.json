@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} pregunta «¿Permitir depuración por USB?». Marca «Permitir siempre desde este ordenador» y después permítelo. Tienes dos minutos.",
+      "once_only": "El televisor ha permitido la conexión solo una vez. Pregunta de nuevo: marca esta vez «Permitir siempre desde este ordenador».",
+      "title": "Permite la conexión en el televisor"
+    },
+    "connecting": {
+      "message": "Conectando con {name} por ADB. El televisor tiene que estar encendido.",
+      "title": "Conectando con el televisor"
+    },
+    "given_up": "ADB no se ha configurado: la conexión no se ha permitido de forma permanente en el televisor en tres intentos. No se ha cambiado nada. Si el televisor todavía muestra la pregunta, ciérrala antes de empezar de nuevo.",
+    "problem": {
+      "failed": "La conexión ADB con el televisor ha fallado. Inténtalo de nuevo.",
+      "not_allowed": "La conexión no se ha permitido en el televisor. Si el televisor todavía muestra la pregunta, ciérrala. Después selecciona Siguiente y el televisor preguntará de nuevo.",
+      "port_range": "El puerto es un número entero de 1 a 65535.",
+      "tls": "El televisor solo ofrece en el puerto {port} la depuración inalámbrica con un código de emparejamiento. No es compatible. La guía de esta integración explica qué otras posibilidades hay.",
+      "unreachable": "ADB no responde en el puerto {port} del televisor. Activa la depuración de red en el televisor y comprueba el puerto. Después de reiniciarse, un televisor puede tardar varios minutos."
+    },
+    "setup": {
+      "note": "Con ADB (depuración de red), las entradas y las apps instaladas de {name} pasan a ser fuentes.\n\nCualquier dispositivo de la red que se haya permitido una vez en el televisor puede controlarlo por completo. La conexión no está cifrada. Las copias de seguridad de esta integración contienen la clave.",
+      "port": "Puerto ADB del televisor",
+      "prepare": "Activa las opciones para desarrolladores: en los ajustes del televisor, abre la información del dispositivo y selecciona siete veces la entrada de la compilación. Después activa la depuración de red en las opciones para desarrolladores. En muchos televisores se llama depuración por USB. La guía de esta integración explica más.",
+      "prepare_label": "Primero en el televisor",
+      "title": "Configurar ADB"
+    }
+  },
   "address": {
     "invalid": "No es una dirección IP ni un nombre de host.",
     "no_answer": "Ningún Android TV ha respondido en {address}. Comprueba la dirección y asegúrate de que el televisor está encendido."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Emparejar de nuevo un televisor",
-    "pair_shield": "Emparejar las apps de un SHIELD"
+    "pair_shield": "Emparejar las apps de un SHIELD",
+    "setup_adb": "Configurar ADB para un televisor"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {Se ha encontrado {names}, pero no ha respondido.} other {Se han encontrado {names}, pero no han respondido.}} Cierra el diálogo de emparejamiento abierto en el televisor o reinícialo y selecciona Siguiente para buscar de nuevo."
   },
   "settings": {
+    "adb": "ADB: entradas y apps instaladas (desmarcar para desactivar ADB)",
     "cast_media_info": "Vista previa: información multimedia de Google Cast",
     "cast_volume": "Vista previa: volumen a través de Google Cast",
     "connect_wait": "Espera de la conexión con el televisor al despertar el Remote, en milisegundos (0: sin espera)",
     "connect_wait_range": "La espera de la conexión con el televisor es un número entero de 0 a 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "configurado, pero el televisor ya no reconoce la clave",
+      "adb_set_up": "configurado",
       "address": "Dirección",
       "attention": "Requiere atención",
       "entities": "Entidades",

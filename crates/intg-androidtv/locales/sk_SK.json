@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} sa pýta „Povoliť ladenie cez USB?“. Označte „Vždy povoliť z tohto počítača“ a potom ho povoľte. Máte na to dve minúty.",
+      "once_only": "Televízor povolil pripojenie iba raz. Pýta sa znova: tentoraz označte „Vždy povoliť z tohto počítača“.",
+      "title": "Povoľte pripojenie na televízore"
+    },
+    "connecting": {
+      "message": "Pripájanie k zariadeniu {name} cez ADB. Televízor musí byť zapnutý.",
+      "title": "Pripájanie k televízoru"
+    },
+    "given_up": "ADB nebolo nastavené: pripojenie nebolo na televízore ani na tri pokusy natrvalo povolené. Nič sa nezmenilo. Ak televízor otázku ešte zobrazuje, zatvorte ju, kým začnete znova.",
+    "problem": {
+      "failed": "Pripojenie ADB k televízoru zlyhalo. Skúste to znova.",
+      "not_allowed": "Pripojenie nebolo na televízore povolené. Ak televízor otázku ešte zobrazuje, zatvorte ju. Potom vyberte Ďalej a televízor sa opýta znova.",
+      "port_range": "Port je celé číslo od 1 do 65535.",
+      "tls": "Televízor ponúka na porte {port} iba bezdrôtové ladenie s kódom párovania. To nie je podporované. Čo iné je možné, sa dočítate v príručke tejto integrácie.",
+      "unreachable": "ADB neodpovedá na porte {port} televízora. Zapnite na televízore ladenie cez sieť a skontrolujte port. Po reštarte to môže televízoru trvať niekoľko minút."
+    },
+    "setup": {
+      "note": "Vďaka ADB (ladeniu cez sieť) sa vstupy a nainštalované aplikácie zariadenia {name} stanú zdrojmi.\n\nKaždé zariadenie v sieti, ktoré bolo raz na televízore povolené, môže televízor úplne ovládať. Pripojenie nie je šifrované. Zálohy tejto integrácie obsahujú kľúč.",
+      "port": "Port ADB televízora",
+      "prepare": "Zapnite možnosti pre vývojárov: v nastaveniach televízora otvorte informácie o zariadení a sedemkrát vyberte položku s číslom zostavy. Potom v možnostiach pre vývojárov zapnite ladenie cez sieť. Na mnohých televízoroch sa volá ladenie cez USB. Viac sa dočítate v príručke tejto integrácie.",
+      "prepare_label": "Najprv na televízore",
+      "title": "Nastavenie ADB"
+    }
+  },
   "address": {
     "invalid": "Toto nie je IP adresa ani názov hostiteľa.",
     "no_answer": "Na adrese {address} neodpovedal žiadny Android TV. Skontrolujte adresu a uistite sa, že televízor je zapnutý."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Znova spárovať televízor",
-    "pair_shield": "Spárovať aplikácie zariadenia SHIELD"
+    "pair_shield": "Spárovať aplikácie zariadenia SHIELD",
+    "setup_adb": "Nastaviť ADB pre televízor"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {Našlo sa zariadenie {names}, ale neodpovedalo.} few {Našli sa zariadenia {names}, ale neodpovedali.} many {Našli sa zariadenia {names}, ale neodpovedali.} other {Našli sa zariadenia {names}, ale neodpovedali.}} Zatvorte otvorené okno párovania na televízore alebo televízor reštartujte a potom vyberte Ďalej a vyhľadajte znova."
   },
   "settings": {
+    "adb": "ADB: vstupy a nainštalované aplikácie (zrušte označenie na vypnutie ADB)",
     "cast_media_info": "Predbežná verzia: informácie o médiách z Google Cast",
     "cast_volume": "Predbežná verzia: hlasitosť cez Google Cast",
     "connect_wait": "Čakanie na pripojenie k televízoru po prebudení zariadenia Remote, v milisekundách (0: bez čakania)",
     "connect_wait_range": "Čakanie na pripojenie k televízoru je celé číslo od 0 do 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "nastavené, ale televízor už nepozná kľúč",
+      "adb_set_up": "nastavené",
       "address": "Adresa",
       "attention": "Vyžaduje pozornosť",
       "entities": "Entity",

@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} vraagt \"USB-foutopsporing toestaan?\". Vink \"Altijd toestaan vanaf deze computer\" aan en sta het dan toe. Je hebt twee minuten.",
+      "once_only": "De tv heeft de verbinding maar één keer toegestaan. Hij vraagt het opnieuw: vink deze keer \"Altijd toestaan vanaf deze computer\" aan.",
+      "title": "Sta de verbinding toe op de tv"
+    },
+    "connecting": {
+      "message": "Verbinden met {name} via ADB. De tv moet aanstaan.",
+      "title": "Verbinden met de tv"
+    },
+    "given_up": "ADB is niet ingesteld: de verbinding is op de tv in drie pogingen niet blijvend toegestaan. Er is niets gewijzigd. Als de tv de vraag nog toont, sluit die dan voordat je opnieuw begint.",
+    "problem": {
+      "failed": "De ADB-verbinding met de tv is mislukt. Probeer het opnieuw.",
+      "not_allowed": "De verbinding is op de tv niet toegestaan. Als de tv de vraag nog toont, sluit die dan. Kies daarna Volgende, dan vraagt de tv het opnieuw.",
+      "port_range": "De poort is een geheel getal van 1 tot 65535.",
+      "tls": "De tv biedt op poort {port} alleen draadloze foutopsporing met een koppelcode aan. Dat wordt niet ondersteund. In de handleiding van deze integratie staat wat er nog meer mogelijk is.",
+      "unreachable": "ADB antwoordt niet op poort {port} van de tv. Zet netwerkfoutopsporing aan op de tv en controleer de poort. Na een herstart kan het bij een tv enkele minuten duren."
+    },
+    "setup": {
+      "note": "Met ADB (netwerkfoutopsporing) worden de ingangen en de geïnstalleerde apps van {name} bronnen.\n\nElk apparaat in het netwerk dat op de tv ooit is toegestaan, kan de tv volledig bedienen. De verbinding is niet versleuteld. Back-ups van deze integratie bevatten de sleutel.",
+      "port": "ADB-poort van de tv",
+      "prepare": "Zet de ontwikkelaarsopties aan: open in de instellingen van de tv de informatie over het apparaat en selecteer het item voor de build zeven keer. Zet daarna netwerkfoutopsporing aan in de ontwikkelaarsopties. Op veel tv's heet het USB-foutopsporing. In de handleiding van deze integratie staat meer.",
+      "prepare_label": "Eerst op de tv",
+      "title": "ADB instellen"
+    }
+  },
   "address": {
     "invalid": "Dit is geen IP-adres en geen hostnaam.",
     "no_answer": "Op {address} heeft geen Android TV geantwoord. Controleer het adres en zorg dat de tv aanstaat."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Een tv opnieuw koppelen",
-    "pair_shield": "De apps van een SHIELD koppelen"
+    "pair_shield": "De apps van een SHIELD koppelen",
+    "setup_adb": "ADB instellen voor een tv"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {{names} is gevonden, maar heeft niet geantwoord.} other {{names} zijn gevonden, maar hebben niet geantwoord.}} Sluit een open koppelvenster op de tv of start de tv opnieuw op, en kies daarna Volgende om opnieuw te zoeken."
   },
   "settings": {
+    "adb": "ADB: ingangen en geïnstalleerde apps (uitvinken om ADB uit te zetten)",
     "cast_media_info": "Preview: media-informatie van Google Cast",
     "cast_volume": "Preview: volume via Google Cast",
     "connect_wait": "Wachttijd op de verbinding met de tv wanneer de Remote ontwaakt, in milliseconden (0: niet wachten)",
     "connect_wait_range": "De wachttijd op de verbinding met de tv is een geheel getal van 0 tot 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "ingesteld, maar de tv kent de sleutel niet meer",
+      "adb_set_up": "ingesteld",
       "address": "Adres",
       "attention": "Vereist aandacht",
       "entities": "Entiteiten",

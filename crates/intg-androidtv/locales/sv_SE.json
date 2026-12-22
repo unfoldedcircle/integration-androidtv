@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} frågar ”Vill du tillåta USB-felsökning?”. Markera ”Tillåt alltid från den här datorn” och tillåt sedan. Du har två minuter.",
+      "once_only": "Tv:n tillät anslutningen bara en gång. Den frågar igen: markera ”Tillåt alltid från den här datorn” den här gången.",
+      "title": "Tillåt anslutningen på tv:n"
+    },
+    "connecting": {
+      "message": "Ansluter till {name} via ADB. Tv:n måste vara på.",
+      "title": "Ansluter till tv:n"
+    },
+    "given_up": "ADB konfigurerades inte: anslutningen tilläts inte permanent på tv:n på tre försök. Inget ändrades. Om tv:n fortfarande visar frågan stänger du den innan du börjar om.",
+    "problem": {
+      "failed": "ADB-anslutningen till tv:n misslyckades. Försök igen.",
+      "not_allowed": "Anslutningen tilläts inte på tv:n. Om tv:n fortfarande visar frågan stänger du den. Välj sedan Nästa, så frågar tv:n igen.",
+      "port_range": "Porten är ett heltal från 1 till 65535.",
+      "tls": "Tv:n erbjuder bara trådlös felsökning med en parkopplingskod på port {port}. Det stöds inte. Guiden till den här integrationen berättar vad som annars är möjligt.",
+      "unreachable": "ADB svarar inte på tv:ns port {port}. Slå på nätverksfelsökning på tv:n och kontrollera porten. Efter en omstart kan det ta flera minuter för en tv."
+    },
+    "setup": {
+      "note": "Med ADB (nätverksfelsökning) blir ingångarna och de installerade apparna på {name} källor.\n\nVarje enhet i nätverket som tv:n har tillåtit en gång kan styra tv:n helt. Anslutningen är inte krypterad. Säkerhetskopior av den här integrationen innehåller nyckeln.",
+      "port": "Tv:ns ADB-port",
+      "prepare": "Slå på utvecklaralternativen: öppna informationen om enheten i tv:ns inställningar och välj posten för versionsnumret sju gånger. Slå sedan på nätverksfelsökning i utvecklaralternativen. På många tv-apparater heter det USB-felsökning. Guiden till den här integrationen berättar mer.",
+      "prepare_label": "Först på tv:n",
+      "title": "Konfigurera ADB"
+    }
+  },
   "address": {
     "invalid": "Det här är varken en IP-adress eller ett värdnamn.",
     "no_answer": "Ingen Android TV svarade på {address}. Kontrollera adressen och se till att tv:n är på."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Parkoppla en tv igen",
-    "pair_shield": "Parkoppla apparna på en SHIELD"
+    "pair_shield": "Parkoppla apparna på en SHIELD",
+    "setup_adb": "Konfigurera ADB för en tv"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {{names} hittades men svarade inte.} other {{names} hittades men svarade inte.}} Stäng en öppen parkopplingsdialog på tv:n eller starta om tv:n och välj sedan Nästa för att söka igen."
   },
   "settings": {
+    "adb": "ADB: ingångar och installerade appar (avmarkera för att stänga av ADB)",
     "cast_media_info": "Förhandsversion: medieinformation från Google Cast",
     "cast_volume": "Förhandsversion: volym via Google Cast",
     "connect_wait": "Väntetid på anslutningen till tv:n när Remote vaknar, i millisekunder (0: ingen väntan)",
     "connect_wait_range": "Väntetiden på anslutningen till tv:n är ett heltal från 0 till 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "konfigurerat, men tv:n känner inte längre till nyckeln",
+      "adb_set_up": "konfigurerat",
       "address": "Adress",
       "attention": "Kräver åtgärd",
       "entities": "Entiteter",

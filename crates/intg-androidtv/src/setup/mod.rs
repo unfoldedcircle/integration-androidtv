@@ -3,7 +3,8 @@
 //! device" (the change voice-by-support), "pair again", the mark of a TV
 //! that needs the user, the check of a backup, and the texts of all of it; the pairing of a
 //! SHIELD's apps after the pairing and in the action "Pair the apps of a SHIELD" (the change
-//! shield-apps, [`crate::shield::setup`]).
+//! shield-apps, [`crate::shield::setup`]); the action "Set up ADB for a TV" of the advanced setup
+//! (the change adb-features, [`crate::adb::setup`]).
 //!
 //! [`TvSetup`] is the driver's `DeviceSetup`; [`flow`] makes the SDK's flow of it (design D1).
 //! The setup never stores and never talks to a device task: the SDK stores what it returns in
@@ -35,6 +36,7 @@ use ucr_integration::setup::{
 use self::client_name::ClientNameError;
 use self::search::{Found, PairingNetwork, SetupNetwork};
 use self::texts::keys;
+use crate::adb::setup as adb;
 use crate::shield::setup::{Conversation, PAIR_SHIELD, is_shield};
 use crate::store::{Attention, Tv, check_backup};
 
@@ -150,19 +152,27 @@ impl<N: PairingNetwork> DeviceSetup for TvSetup<N> {
         attention(&self.texts, tv)
     }
 
-    /// "Pair again", and "Pair the apps of a SHIELD" (design D8 of the change shield-apps). The
-    /// SDK leaves the second out while no configured TV is a SHIELD ([`Self::action_applies`]).
+    /// "Pair again", "Pair the apps of a SHIELD" (design D8 of the change shield-apps), and in the
+    /// advanced setup "Set up ADB for a TV" (design D11 of the change adb-features). The SDK leaves
+    /// out an action that applies to no configured TV ([`Self::action_applies`]).
     fn menu_actions(&self) -> Vec<MenuAction> {
         vec![
             MenuAction::for_device(pairing::PAIR_AGAIN, self.texts.text(keys::MENU_PAIR_AGAIN)),
             MenuAction::for_device(PAIR_SHIELD, self.texts.text(keys::MENU_PAIR_SHIELD)),
+            MenuAction::for_device(adb::SETUP_ADB, self.texts.text(keys::MENU_SETUP_ADB))
+                .advanced(),
         ]
     }
 
     /// "Pair the apps of a SHIELD" applies only to the TVs that are SHIELDs, so the device page
-    /// lists only those (design D8 of the change shield-apps); "Pair again" to every TV.
+    /// lists only those (design D8 of the change shield-apps); "Set up ADB for a TV" not to a TV
+    /// that is too old for it (design D11 of the change adb-features); "Pair again" to every TV.
     fn action_applies(&self, action: &str, tv: &Tv) -> bool {
-        action != PAIR_SHIELD || is_shield(tv)
+        match action {
+            PAIR_SHIELD => is_shield(tv),
+            adb::SETUP_ADB => adb::applies(tv),
+            _ => true,
+        }
     }
 
     async fn action(
@@ -171,14 +181,20 @@ impl<N: PairingNetwork> DeviceSetup for TvSetup<N> {
         action: &str,
         tv: Option<Tv>,
     ) -> Result<Option<Tv>, SetupError> {
+        let client_name = || {
+            let name = self.client_name.as_deref();
+            name.map_err(|error| search::client_name_error(&self.texts, error))
+        };
         match (action, tv) {
             (pairing::PAIR_AGAIN, Some(tv)) => pairing::pair_again(self, ui, tv).await.map(Some),
-            (PAIR_SHIELD, Some(tv)) => {
-                let client_name = self
-                    .client_name
-                    .as_deref()
-                    .map_err(|error| search::client_name_error(&self.texts, error))?;
-                self.shield(client_name).action(ui, tv).await
+            (PAIR_SHIELD, Some(tv)) => self.shield(client_name()?).action(ui, tv).await,
+            (adb::SETUP_ADB, Some(tv)) => {
+                let conversation = adb::Conversation {
+                    network: &self.network,
+                    texts: &self.texts,
+                    key_name: client_name::adb_key_name(client_name()?),
+                };
+                conversation.action(ui, tv).await.map(Some)
             }
             _ => Err(SetupError::not_supported()),
         }

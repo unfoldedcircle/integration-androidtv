@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} chiede \"Consentire debug USB?\". Seleziona \"Consenti sempre da questo computer\", poi consenti. Hai due minuti.",
+      "once_only": "Il televisore ha consentito la connessione solo una volta. Chiede di nuovo: questa volta seleziona \"Consenti sempre da questo computer\".",
+      "title": "Consenti la connessione sul televisore"
+    },
+    "connecting": {
+      "message": "Connessione a {name} tramite ADB. Il televisore deve essere acceso.",
+      "title": "Connessione al televisore"
+    },
+    "given_up": "ADB non è stato configurato: la connessione non è stata consentita in modo permanente sul televisore in tre tentativi. Nulla è stato modificato. Se il televisore mostra ancora la domanda, chiudila prima di ricominciare.",
+    "problem": {
+      "failed": "La connessione ADB al televisore non è riuscita. Riprova.",
+      "not_allowed": "La connessione non è stata consentita sul televisore. Se il televisore mostra ancora la domanda, chiudila. Poi seleziona Avanti e il televisore chiederà di nuovo.",
+      "port_range": "La porta è un numero intero da 1 a 65535.",
+      "tls": "Sulla porta {port} il televisore offre solo il debug wireless con un codice di associazione. Non è supportato. La guida di questa integrazione dice cos'altro è possibile.",
+      "unreachable": "ADB non risponde sulla porta {port} del televisore. Attiva il debug di rete sul televisore e controlla la porta. Dopo un riavvio, un televisore può impiegare diversi minuti."
+    },
+    "setup": {
+      "note": "Con ADB (debug di rete), gli ingressi e le app installate di {name} diventano sorgenti.\n\nOgni dispositivo della rete consentito una volta sul televisore può controllarlo completamente. La connessione non è crittografata. I backup di questa integrazione contengono la chiave.",
+      "port": "Porta ADB del televisore",
+      "prepare": "Attiva le opzioni sviluppatore: nelle impostazioni del televisore apri le informazioni sul dispositivo e seleziona sette volte la voce della build. Poi attiva il debug di rete nelle opzioni sviluppatore. Su molti televisori si chiama debug USB. La guida di questa integrazione dice di più.",
+      "prepare_label": "Prima sul televisore",
+      "title": "Configura ADB"
+    }
+  },
   "address": {
     "invalid": "Questo non è né un indirizzo IP né un nome host.",
     "no_answer": "Nessun Android TV ha risposto all'indirizzo {address}. Controlla l'indirizzo e assicurati che il televisore sia acceso."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Associa di nuovo un televisore",
-    "pair_shield": "Associa le app di uno SHIELD"
+    "pair_shield": "Associa le app di uno SHIELD",
+    "setup_adb": "Configura ADB per un televisore"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {{names} è stato trovato ma non ha risposto.} other {{names} sono stati trovati ma non hanno risposto.}} Chiudi la finestra di associazione aperta sul televisore o riavvialo, poi seleziona Avanti per cercare di nuovo."
   },
   "settings": {
+    "adb": "ADB: ingressi e app installate (deseleziona per disattivare ADB)",
     "cast_media_info": "Anteprima: informazioni multimediali da Google Cast",
     "cast_volume": "Anteprima: volume tramite Google Cast",
     "connect_wait": "Attesa della connessione al televisore al risveglio del Remote, in millisecondi (0: nessuna attesa)",
     "connect_wait_range": "L'attesa della connessione al televisore è un numero intero da 0 a 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "configurato, ma il televisore non riconosce più la chiave",
+      "adb_set_up": "configurato",
       "address": "Indirizzo",
       "attention": "Richiede attenzione",
       "entities": "Entità",
