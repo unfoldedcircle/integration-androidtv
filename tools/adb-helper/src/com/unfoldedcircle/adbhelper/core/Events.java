@@ -29,6 +29,7 @@ public final class Events implements Runnable {
 
     private final Output out;
     private final Clock clock;
+    private final Gone gone;
     private final Object lock = new Object();
     /**
      * Held while a line is decided and written. The end of a watch takes it too, so it waits for a line
@@ -54,6 +55,7 @@ public final class Events implements Runnable {
     public Events(Output out, Clock clock) {
         this.out = out;
         this.clock = clock;
+        this.gone = new Gone(out.exit());
     }
 
     /** Sets where the state is read. Before the thread starts. */
@@ -218,6 +220,7 @@ public final class Events implements Runnable {
             state = from.media(id);
         } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
             // A session that cannot be read has no line.
+            gone.check(e);
         }
         String same = state == null ? null : Lines.media(state, false);
         synchronized (gate) {
@@ -241,7 +244,9 @@ public final class Events implements Runnable {
         try {
             now = from.front();
         } catch (Exception | LinkageError e) {
-            // No line this time; the next check asks again.
+            // No line this time; the next check asks again. Not when Android's system process is
+            // gone: the next check would fail as well, for good.
+            gone.check(e);
         }
         synchronized (gate) {
             boolean write;

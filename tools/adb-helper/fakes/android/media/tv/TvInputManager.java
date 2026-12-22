@@ -14,6 +14,7 @@ import java.util.List;
 
 public final class TvInputManager {
     public List<TvInputInfo> getTvInputList() {
+        World.system();
         synchronized (World.class) {
             return new ArrayList<TvInputInfo>(World.inputs);
         }

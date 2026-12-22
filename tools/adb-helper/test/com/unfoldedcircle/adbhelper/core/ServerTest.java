@@ -38,6 +38,13 @@ final class ServerTest {
         }
 
         @Override
+        public void alive() throws Exception {
+            if (fails != null) {
+                throw fails;
+            }
+        }
+
+        @Override
         public List<App> apps() throws Exception {
             ask("apps");
             return apps;
@@ -387,6 +394,41 @@ final class ServerTest {
         Check.equal("[]", run.run("1 ping\n2 ping\n").toString());
         Check.equal(Exit.DONE, run.exit.code());
         Check.equal(null, run.exit.reason());
+    }
+
+    /** Android's system process is gone: the helper ends, where another failure fails its request only. */
+    static void testARequestThatFailsBecauseTheSystemIsGoneEndsTheHelper() {
+        Run run = Run.all();
+        run.tv.fails = new IllegalStateException("another failure");
+        Check.equal("[1 error code=failed, 2 error code=failed]", run.run("1 apps\n2 foreground\n").toString());
+        Check.equal(Exit.DONE, run.exit.code());
+
+        for (String request : new String[] {"apps", "inputs", "foreground", "image package=a kind=icon",
+            "watch media=1 foreground=0", "artwork id=1 hash=0123456789abcdef"}) {
+            run = Run.all();
+            run.tv.fails = new RuntimeException(new android.os.DeadSystemException());
+            run.run("1 " + request + "\n");
+            Check.equal(Exit.SYSTEM_GONE, run.exit.code(), request);
+            Check.that(run.exit.reason().startsWith("the system process of Android is gone: "), run.exit.reason());
+        }
+    }
+
+    /** A helper that only waits for changes learns it with the client's sign of life. */
+    static void testAPingAsksWhetherTheSystemIsThere() {
+        Run run = Run.all();
+        Check.equal("[1 ok]", run.run("1 ping\n").toString());
+        Check.equal(Exit.DONE, run.exit.code());
+
+        // Another failure of the question is none of the ping.
+        run = Run.all();
+        run.tv.fails = new SecurityException("refused");
+        Check.equal("[1 ok]", run.run("1 ping\n").toString());
+        Check.equal(Exit.DONE, run.exit.code());
+
+        run = Run.all();
+        run.tv.fails = new RuntimeException(new android.os.DeadObjectException());
+        run.run("1 ping\n");
+        Check.equal(Exit.SYSTEM_GONE, run.exit.code());
     }
 
     /** Standard output is a PrintStream, which keeps a failure instead of throwing it. */

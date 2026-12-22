@@ -15,6 +15,7 @@ import java.util.List;
 
 public class ActivityManager {
     public List<RunningTaskInfo> getRunningTasks(int maxNum) {
+        World.system();
         synchronized (World.class) {
             return new ArrayList<RunningTaskInfo>(World.tasks.subList(0, Math.min(maxNum, World.tasks.size())));
         }

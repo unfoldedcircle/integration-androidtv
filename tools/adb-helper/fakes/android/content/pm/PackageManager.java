@@ -28,6 +28,8 @@ public abstract class PackageManager {
 
     public abstract Resources getResourcesForApplication(ApplicationInfo app) throws NameNotFoundException;
 
+    public abstract boolean isSafeMode();
+
     public static class NameNotFoundException extends Exception {
         private static final long serialVersionUID = 1L;
     }

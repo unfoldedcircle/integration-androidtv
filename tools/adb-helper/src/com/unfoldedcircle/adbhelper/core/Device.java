@@ -12,6 +12,12 @@ import java.util.List;
  * code; anything else it throws is answered as {@code failed}.
  */
 public interface Device {
+    /**
+     * Asks Android's system process a small question, and throws what the call threw: when that process
+     * is gone, nothing else tells a helper that only waits for changes.
+     */
+    void alive() throws Exception;
+
     /** The activities of the TV's launcher. */
     List<App> apps() throws Exception;
 

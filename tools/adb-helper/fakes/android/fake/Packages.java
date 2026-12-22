@@ -24,6 +24,7 @@ public final class Packages extends PackageManager {
     @Override
     public List<ResolveInfo> queryIntentActivities(Intent intent, int flags) {
         World.call("queryIntentActivities " + intent.action + " " + intent.categories + " " + flags);
+        World.system();
         synchronized (World.class) {
             return new ArrayList<ResolveInfo>(World.launcher);
         }
@@ -72,6 +73,12 @@ public final class Packages extends PackageManager {
             info.icon = World.resource(World.icons, packageName);
             return info;
         }
+    }
+
+    @Override
+    public boolean isSafeMode() {
+        World.system();
+        return false;
     }
 
     @Override

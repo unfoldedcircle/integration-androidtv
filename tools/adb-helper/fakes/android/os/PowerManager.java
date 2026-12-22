@@ -12,6 +12,7 @@ import android.fake.World;
 
 public final class PowerManager {
     public boolean isInteractive() {
+        World.system();
         synchronized (World.class) {
             return World.interactive;
         }

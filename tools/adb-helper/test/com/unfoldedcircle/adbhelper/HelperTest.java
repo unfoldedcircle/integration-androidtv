@@ -138,6 +138,13 @@ public final class HelperTest {
             Check.that(!thread.isAlive(), "the helper goes on after bye");
             Check.equal(Exit.DONE, exit.code());
         }
+
+        /** Ends a helper that a test made exit for a reason of its own: here the exit only records. */
+        void stop() throws Exception {
+            toHelper.close();
+            thread.join(5000);
+            Check.that(!thread.isAlive(), "the helper goes on after the end of its input");
+        }
     }
 
     private static Run tv() throws Exception {
@@ -709,6 +716,56 @@ public final class HelperTest {
         Check.equal("- hello v=1 helper=0.1.0 sdk=34 " + NO_TASK + "1 ok\n", result[1]);
         Check.equal("70", result[0]);
         Check.equal("uc-adb-helper: a line of the client does not start with a request number\n", result[2]);
+    }
+
+    /**
+     * Android's system process ends while the helper runs (design D8): the check of the app in front
+     * fails within a second, and the helper ends instead of asking again for ever.
+     */
+    static void testTheHelperEndsWhenTheSystemProcessIsGoneWhileTheForegroundIsWatched() throws Exception {
+        World.reset();
+        final Run run = tv();
+        Check.equal("[ok]", run.ask("watch media=0 foreground=1").toString());
+        run.events(1, 1);
+        Check.that(!run.exit.called(), "an exit while Android answers");
+        synchronized (World.class) {
+            World.systemGone = true;
+        }
+        Check.soon(new Check.Condition() {
+            @Override
+            public boolean holds() {
+                return run.exit.called();
+            }
+        }, "the exit");
+        Check.equal(Exit.SYSTEM_GONE, run.exit.code());
+        Check.that(run.exit.reason().startsWith("the system process of Android is gone: "), run.exit.reason());
+        run.stop();
+    }
+
+    /** A helper that only watches the media sessions makes no call that fails: it learns it with a ping. */
+    static void testTheHelperEndsWhenTheSystemProcessIsGoneWithTheNextPing() throws Exception {
+        World.reset();
+        World.sessions.add(new Session("com.example.video"));
+        final Run run = tv();
+        Check.equal("[ok]", run.ask("watch media=1 foreground=0").toString());
+        run.events(1, 1);
+        Check.equal("[ok]", run.ask("ping").toString());
+        Check.that(!run.exit.called(), "an exit while Android answers");
+        synchronized (World.class) {
+            World.systemGone = true;
+        }
+        run.ask("ping");
+        Check.equal(Exit.SYSTEM_GONE, run.exit.code());
+        run.stop();
+    }
+
+    /** With a system process that is gone from the start, the helper does not greet with nothing it can do. */
+    static void testTheProcessExitsWith69AndOneLineWhenTheSystemProcessIsGone() throws Exception {
+        String[] result = process("1 ping\n", "-Dfake.systemgone=true");
+        Check.equal("", result[1]);
+        Check.equal("69", result[0]);
+        Check.equal("uc-adb-helper: the system process of Android is gone: java.lang.RuntimeException: "
+                + "android.os.DeadSystemException; caused by android.os.DeadSystemException\n", result[2]);
     }
 
     static void testTheProcessExitsWith71AndOneLineWithoutAContext() throws Exception {

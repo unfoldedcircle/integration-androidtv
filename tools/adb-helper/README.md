@@ -17,12 +17,41 @@ change `adb-helper`, design D8 to D14).
 **It only reads** (ADR 0012 item 2). It reports state of the TV to its client and does nothing
 else: no network socket, no file, no setting, no key or command to an app, no activity started, no
 permission asked for. It runs as the shell user of ADB with the rights that user has on the TV.
-It ends with its ADB stream, and by itself after 90 s without a line from its client.
+It ends with its ADB stream, by itself after 90 s without a line from its client, and when
+Android's system process is gone.
 
 A change that adds a call to Android is reviewed against that rule first, call by call. The review
 of this version is in the design of the change `adb-helper`: "Review of the helper against ADR
 0012", and for the calls added after it "Phase 3 review", which also lists what is still most
 likely to fail on a TV. Every class of Android the helper calls is in the table of its D9.
+
+## How it ends
+
+| Exit code | When | Error text |
+|---|---|---|
+| 0 | its standard input ended, the client said `bye`, a write failed, or it read no line for 90 s | none |
+| 69 | a call into Android failed because Android's system process is gone (`core/Gone.java`): it restarted, and everything the helper held of it is dead. A new helper works once Android has started again | one line |
+| 70 | an error it cannot handle: a line of the client it cannot answer, or a fault of its own | one line |
+| 71 | it got no context as the shell user | one line |
+
+Another code is `app_process`'s or the shell's. The helper learns that the system process is gone
+with its next call into Android: within a second while the app in front is watched, and with the
+client's `ping` otherwise, which makes it ask Android one small question
+(`PackageManager.isSafeMode`). The client reads 69 as an end it may follow with another start,
+70 and 71 before the greeting as a TV the helper cannot run on.
+
+## What it writes of the TV's names
+
+The helper filters what Android tells with the rule of its client (`core/Text.java`), so that it
+writes no line its client would leave out:
+
+- an identifier (an input, its parent, the package of a session) is 1 to 255 bytes without a
+  control character;
+- a package and the class of an activity are that, without white space and without a `/`;
+- an app, an input or a session with another one is not written, and an app in front without both
+  names is written as none;
+- a text (a label, a title) is cut to 200 characters and written as the TV has it; its client
+  replaces control characters.
 
 ## Layout
 
@@ -101,7 +130,8 @@ Of the parts without Android (`core`):
 - every line of `testdata/lines.txt`: each line from the helper is written exactly from its
   values, each line to the helper is read into its values;
 - the request loop: `ping`, `bye`, unknown kinds, bad requests, missing capabilities, the limits of
-  the lists, images in `data` lines, the end of standard input, a write that fails;
+  the lists, names its client would not take, images in `data` lines, the end of standard input,
+  a write that fails, and a call that fails because Android's system process is gone;
 - the events: one line per media session in 250 ms, one pending line per session while the client
   does not read, `media-gone`, the check of the app in front;
 - the exit after 90 s without a line;
@@ -111,7 +141,8 @@ Of the parts without Android (`core`):
 Of the whole helper, with the pretend Android of `fakes/` in place of a TV (`HelperTest`): the
 context and the greeting with each reason for a missing capability, apps, images, inputs with and
 without the user's labels, the pushed foreground, media sessions with state, metadata, artwork,
-ranks and the mark of the media keys, and the process itself with its exit codes 0, 70 and 71.
+ranks and the mark of the media keys, the end when Android's system process is gone, and the
+process itself with its exit codes 0, 69, 70 and 71.
 
 **These tests show that the helper's own logic holds together, not what a TV answers.** The
 pretend Android behaves as the tests say; there is no Android in CI. What a TV does is checked on

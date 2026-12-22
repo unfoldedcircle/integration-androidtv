@@ -18,6 +18,7 @@ final class EventsTest {
         private final Map<Integer, Long> positions = new HashMap<Integer, Long>();
         private Front front = new Front("com.example.home", "com.example.home.Main", true);
         private boolean frontFails;
+        private RuntimeException frontError = new IllegalStateException("refused");
         private int frontCalls;
         private boolean hold;
         private boolean held;
@@ -57,6 +58,11 @@ final class EventsTest {
             this.front = front;
         }
 
+        synchronized void frontFails(RuntimeException error) {
+            frontError = error;
+            frontFails = true;
+        }
+
         synchronized void frontFails(boolean fails) {
             frontFails = fails;
         }
@@ -86,7 +92,7 @@ final class EventsTest {
             waitWhileHeld();
             frontCalls++;
             if (frontFails) {
-                throw new IllegalStateException("refused");
+                throw frontError;
             }
             return front;
         }
@@ -304,6 +310,22 @@ final class EventsTest {
         clock.advanceMillis(1000);
         run.events.wake();
         run.lines(1);
+        run.end();
+    }
+
+    /** A check that fails because Android's system process is gone is not asked again: the helper ends. */
+    static void testAForegroundThatCannotBeReadBecauseTheSystemIsGoneEndsTheHelper() throws Exception {
+        final Run run = new Run(new Check.ManualClock());
+        run.tv.frontFails(new RuntimeException(new android.os.DeadSystemException()));
+        run.events.watchFront(true);
+        Check.soon(new Check.Condition() {
+            @Override
+            public boolean holds() {
+                return run.exit.called();
+            }
+        }, "the exit");
+        Check.equal(Exit.SYSTEM_GONE, run.exit.code());
+        Check.equal(0, run.capture.count());
         run.end();
     }
 

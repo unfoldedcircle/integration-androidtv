@@ -16,6 +16,7 @@ import android.graphics.drawable.Drawable;
 import android.media.session.MediaSessionManager;
 import android.media.tv.TvInputInfo;
 import android.os.Build;
+import android.os.DeadSystemException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -46,6 +47,8 @@ public final class World {
     /** The bytes a bitmap is encoded to, by the number of its pixels: {@code pixels * bytesPerPixel}. */
     public static int bytesPerPixel;
     public static boolean interactive;
+    /** Whether the system process is gone: every question to it fails as Android makes it fail. */
+    public static boolean systemGone;
     public static long elapsed;
     public static final List<ActivityManager.RunningTaskInfo> tasks = new ArrayList<ActivityManager.RunningTaskInfo>();
     public static final List<ResolveInfo> launcher = new ArrayList<ResolveInfo>();
@@ -84,6 +87,7 @@ public final class World {
         noBitmaps = false;
         bytesPerPixel = 1;
         interactive = true;
+        systemGone = Boolean.getBoolean("fake.systemgone");
         elapsed = 1000000;
         tasks.clear();
         launcher.clear();
@@ -153,6 +157,16 @@ public final class World {
 
     public static synchronized void call(String what) {
         calls.add(what);
+    }
+
+    /**
+     * A question to the system process: fails when it is gone, as a manager of Android does, with a
+     * {@code RuntimeException} that was caused by a {@code DeadSystemException}.
+     */
+    public static synchronized void system() {
+        if (systemGone) {
+            throw new RuntimeException(new DeadSystemException());
+        }
     }
 
     public static synchronized List<String> calls() {

@@ -29,8 +29,8 @@ public final class Tests {
 
     private static final Class<?>[] CLASSES = {
         TextTest.class, LinesTest.class, RequestTest.class, LineReaderTest.class, PicturesTest.class,
-        CapsTest.class, CoalescerTest.class, EventsTest.class, WatchdogTest.class, ServerTest.class,
-        DexTest.class, HelperTest.class,
+        CapsTest.class, CoalescerTest.class, EventsTest.class, WatchdogTest.class, GoneTest.class,
+        ServerTest.class, DexTest.class, HelperTest.class,
     };
 
     private Tests() {

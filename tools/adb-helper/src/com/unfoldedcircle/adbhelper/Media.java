@@ -16,6 +16,7 @@ import android.os.Handler;
 import android.os.SystemClock;
 
 import com.unfoldedcircle.adbhelper.core.Events;
+import com.unfoldedcircle.adbhelper.core.Gone;
 import com.unfoldedcircle.adbhelper.core.MediaState;
 import com.unfoldedcircle.adbhelper.core.Picture;
 import com.unfoldedcircle.adbhelper.core.Text;
@@ -39,6 +40,7 @@ final class Media implements MediaSessionManager.OnActiveSessionsChangedListener
     private final MediaSessionManager manager;
     private final Handler handler;
     private final Events events;
+    private final Gone gone;
     /** Whether the TV tells which session gets the media keys (API 33 and later). */
     private final boolean button;
     /** Whether artwork can be encoded on this TV. */
@@ -111,12 +113,13 @@ final class Media implements MediaSessionManager.OnActiveSessionsChangedListener
         }
     }
 
-    Media(Context context, MediaSessionManager manager, Handler handler, Events events, boolean button,
-            boolean artwork) {
+    Media(Context context, MediaSessionManager manager, Handler handler, Events events, Gone gone,
+            boolean button, boolean artwork) {
         this.context = context;
         this.manager = manager;
         this.handler = handler;
         this.events = events;
+        this.gone = gone;
         this.button = button;
         this.artwork = artwork;
     }
@@ -150,6 +153,7 @@ final class Media implements MediaSessionManager.OnActiveSessionsChangedListener
             follow(manager.getActiveSessions(null));
         } catch (RuntimeException | LinkageError e) {
             // The sessions followed so far stay; the next change of the list is another try.
+            gone.check(e);
         }
         events.mediaAgain();
     }
@@ -227,6 +231,7 @@ final class Media implements MediaSessionManager.OnActiveSessionsChangedListener
             nextId++;
             return session;
         } catch (RuntimeException | LinkageError e) {
+            gone.check(e);
             if (session != null) {
                 close(session);
             }
@@ -304,6 +309,7 @@ final class Media implements MediaSessionManager.OnActiveSessionsChangedListener
         try {
             token = manager.getMediaKeyEventSession();
         } catch (RuntimeException | LinkageError e) {
+            gone.check(e);
             return;
         }
         for (Session session : sessions) {

@@ -21,6 +21,7 @@ import com.unfoldedcircle.adbhelper.core.Device;
 import com.unfoldedcircle.adbhelper.core.Events;
 import com.unfoldedcircle.adbhelper.core.Failure;
 import com.unfoldedcircle.adbhelper.core.Front;
+import com.unfoldedcircle.adbhelper.core.Gone;
 import com.unfoldedcircle.adbhelper.core.Input;
 import com.unfoldedcircle.adbhelper.core.MediaState;
 import com.unfoldedcircle.adbhelper.core.Picture;
@@ -30,6 +31,8 @@ import java.util.List;
 /**
  * Tries every capability once, each inside a guard: what Android refuses, lacks or throws turns that
  * capability off and nothing else. A request for a capability that is off never reaches this class.
+ * One error is not a capability that is off: when Android's system process is gone, the helper ends
+ * ({@link Gone}).
  */
 final class Tv implements Device, Events.Source {
     /** Android 13, the first version that tells the session of the media keys. */
@@ -37,14 +40,16 @@ final class Tv implements Device, Events.Source {
 
     private final Context context;
     private final Events events;
+    private final Gone gone;
     private Apps apps;
     private Inputs inputs;
     private Foreground foreground;
     private Media media;
 
-    Tv(Context context, Events events) {
+    Tv(Context context, Events events, Gone gone) {
         this.context = context;
         this.events = events;
+        this.gone = gone;
     }
 
     /** Finds out what works on this TV. Call once, before the first request. */
@@ -55,12 +60,13 @@ final class Tv implements Device, Events.Source {
             if (packages == null) {
                 caps.missing(Caps.APPS, Caps.NO_SERVICE);
             } else {
-                Apps tried = new Apps(packages);
+                Apps tried = new Apps(packages, gone);
                 tried.query();
                 apps = tried;
                 caps.works(Caps.APPS);
             }
         } catch (Throwable error) {
+            gone.check(error);
             caps.missing(Caps.APPS, Caps.reason(error));
         }
 
@@ -71,6 +77,7 @@ final class Tv implements Device, Events.Source {
                 Draw.tryPng();
                 caps.works(Caps.IMAGES);
             } catch (Throwable error) {
+                gone.check(error);
                 caps.missing(Caps.IMAGES, Caps.reason(error));
             }
         }
@@ -82,10 +89,11 @@ final class Tv implements Device, Events.Source {
             } else {
                 TvInputManager manager = (TvInputManager) service;
                 manager.getTvInputList();
-                inputs = new Inputs(context, manager);
+                inputs = new Inputs(context, manager, gone);
                 caps.works(Caps.INPUTS);
             }
         } catch (Throwable error) {
+            gone.check(error);
             caps.missing(Caps.INPUTS, Caps.reason(error));
         }
 
@@ -106,6 +114,7 @@ final class Tv implements Device, Events.Source {
                 }
             }
         } catch (Throwable error) {
+            gone.check(error);
             caps.missing(Caps.FOREGROUND, Caps.reason(error));
         }
 
@@ -128,10 +137,11 @@ final class Tv implements Device, Events.Source {
                 boolean button = Build.VERSION.SDK_INT >= API_33 && tellsButton(manager);
                 HandlerThread thread = new HandlerThread("uc-adb-helper-callbacks");
                 thread.start();
-                media = new Media(context, manager, new Handler(thread.getLooper()), events, button, jpeg);
+                media = new Media(context, manager, new Handler(thread.getLooper()), events, gone, button, jpeg);
                 caps.works(Caps.MEDIA);
             }
         } catch (Throwable error) {
+            gone.check(error);
             caps.missing(Caps.MEDIA, Caps.reason(error));
         }
 
@@ -170,6 +180,15 @@ final class Tv implements Device, Events.Source {
         } catch (Throwable error) {
             Shell.swap(manager, before);
             return false;
+        }
+    }
+
+    @Override
+    public void alive() {
+        PackageManager packages = context.getPackageManager();
+        if (packages != null) {
+            // A question the system process answers from what it has, and that changes nothing.
+            packages.isSafeMode();
         }
     }
 

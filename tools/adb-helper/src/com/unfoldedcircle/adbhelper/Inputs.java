@@ -9,6 +9,7 @@ import android.content.Context;
 import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
 
+import com.unfoldedcircle.adbhelper.core.Gone;
 import com.unfoldedcircle.adbhelper.core.Input;
 import com.unfoldedcircle.adbhelper.core.Server;
 
@@ -25,10 +26,12 @@ final class Inputs {
      * out for good.
      */
     private boolean userValues = true;
+    private final Gone gone;
 
-    Inputs(Context context, TvInputManager manager) {
+    Inputs(Context context, TvInputManager manager, Gone gone) {
         this.context = context;
         this.manager = manager;
+        this.gone = gone;
     }
 
     synchronized List<Input> list() {
@@ -51,6 +54,7 @@ final class Inputs {
                 label = loaded == null ? "" : loaded.toString();
             } catch (RuntimeException | LinkageError e) {
                 // An input whose label cannot be read is listed without one.
+                gone.check(e);
             }
             String custom = null;
             Boolean hidden = null;
@@ -60,6 +64,7 @@ final class Inputs {
                     custom = loaded == null ? null : loaded.toString();
                     hidden = Boolean.valueOf(info.isHidden(context));
                 } catch (RuntimeException | LinkageError e) {
+                    gone.check(e);
                     userValues = false;
                     custom = null;
                     hidden = null;

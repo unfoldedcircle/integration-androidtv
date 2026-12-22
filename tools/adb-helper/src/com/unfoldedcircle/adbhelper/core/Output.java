@@ -20,6 +20,11 @@ public final class Output {
         this.exit = exit;
     }
 
+    /** How the process ends: for the parts that end it for a reason of their own. */
+    public Exit exit() {
+        return exit;
+    }
+
     /**
      * Writes one line and its end. Blocks while the client does not read.
      *

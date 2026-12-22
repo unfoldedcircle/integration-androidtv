@@ -37,6 +37,7 @@ public final class MediaSessionManager {
     }
 
     public List<MediaController> getActiveSessions(ComponentName notificationListener) {
+        World.system();
         if (World.mediaRefused) {
             throw new SecurityException("Missing permission to control media.");
         }
@@ -59,6 +60,7 @@ public final class MediaSessionManager {
 
     public MediaSession.Token getMediaKeyEventSession() {
         World.call("getMediaKeyEventSession as " + mContext.getPackageName());
+        World.system();
         if (Build.VERSION.SDK_INT < 33) {
             throw new NoSuchMethodError("getMediaKeyEventSession");
         }

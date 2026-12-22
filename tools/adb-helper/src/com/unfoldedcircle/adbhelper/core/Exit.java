@@ -9,6 +9,11 @@ package com.unfoldedcircle.adbhelper.core;
 public interface Exit {
     /** Its connection ended, the client said {@code bye}, or it heard nothing for 90 s. */
     int DONE = 0;
+    /**
+     * Android's system process is gone ({@link Gone}): what the helper holds of Android is dead. A new
+     * helper works again once Android has started again.
+     */
+    int SYSTEM_GONE = 69;
     /** An error the helper cannot handle. */
     int ERROR = 70;
     /** No context as the shell user. */

@@ -12,6 +12,7 @@ import com.unfoldedcircle.adbhelper.core.Caps;
 import com.unfoldedcircle.adbhelper.core.Clock;
 import com.unfoldedcircle.adbhelper.core.Events;
 import com.unfoldedcircle.adbhelper.core.Exit;
+import com.unfoldedcircle.adbhelper.core.Gone;
 import com.unfoldedcircle.adbhelper.core.Lines;
 import com.unfoldedcircle.adbhelper.core.Output;
 import com.unfoldedcircle.adbhelper.core.Server;
@@ -27,8 +28,8 @@ import java.io.InputStream;
  *
  * <p>It only reads the state of the TV (ADR 0012 item 2): it opens no socket, creates and writes no file,
  * changes no setting, sends no key and no command to an app, starts no activity and asks for no
- * permission. It ends when its standard input ends, when a write fails, when the ADB daemon ends it, and
- * when it has read no line for 90 s.
+ * permission. It ends when its standard input ends, when a write fails, when the ADB daemon ends it,
+ * when it has read no line for 90 s, and when Android's system process is gone ({@link Gone}).
  */
 public final class Main {
     /** The version of the helper, told in the greeting. */
@@ -52,7 +53,8 @@ public final class Main {
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
             @Override
             public void uncaughtException(Thread thread, Throwable error) {
-                exit.exit(Exit.ERROR, Text.describe(error));
+                // Also on a thread of Android's callbacks, where no part of the helper catches it.
+                exit.exit(Gone.is(error) ? Exit.SYSTEM_GONE : Exit.ERROR, Text.describe(error));
             }
         });
         Clock clock = new Clock() {
@@ -82,7 +84,7 @@ public final class Main {
      */
     static void serve(Context context, InputStream in, Output out, Clock clock, Watchdog watchdog, Exit exit) {
         Events events = new Events(out, clock);
-        Tv tv = new Tv(context, events);
+        Tv tv = new Tv(context, events, new Gone(exit));
         Caps caps = tv.probe();
         events.attach(tv);
         out.line(Lines.hello(VERSION, Build.VERSION.SDK_INT, caps));

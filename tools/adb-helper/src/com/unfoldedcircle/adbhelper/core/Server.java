@@ -23,6 +23,7 @@ public final class Server {
     private final Events events;
     private final Watchdog watchdog;
     private final Exit exit;
+    private final Gone gone;
 
     public Server(Output out, Caps caps, Device device, Events events, Watchdog watchdog, Exit exit) {
         this.out = out;
@@ -31,6 +32,7 @@ public final class Server {
         this.events = events;
         this.watchdog = watchdog;
         this.exit = exit;
+        this.gone = new Gone(exit);
     }
 
     /**
@@ -74,6 +76,7 @@ public final class Server {
         try {
             switch (request.kind) {
                 case "ping":
+                    alive();
                     out.line(Lines.ok(n));
                     return true;
                 case "bye":
@@ -105,10 +108,27 @@ public final class Server {
         } catch (Stopped stopped) {
             throw stopped;
         } catch (Throwable error) {
-            // Whatever Android threw: this request failed, the helper goes on.
+            // Whatever Android threw: this request failed, the helper goes on. Unless Android's
+            // system process is gone: then every further request would fail too.
+            gone.check(error);
             out.line(Lines.error(n, Failure.FAILED));
         }
         return true;
+    }
+
+    /**
+     * With the client's sign of life, the helper asks for Android's: a helper that only waits for changes
+     * makes no call that would tell it that Android's system process is gone.
+     */
+    private void alive() {
+        try {
+            device.alive();
+        } catch (Stopped stopped) {
+            throw stopped;
+        } catch (Throwable error) {
+            // Any other error says nothing: the ping is the client's question, and is answered.
+            gone.check(error);
+        }
     }
 
     private void need(String capability) throws Failure {

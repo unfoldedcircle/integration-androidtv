@@ -31,6 +31,9 @@ public abstract class PackageManager {
 
     public abstract Resources getResourcesForApplication(ApplicationInfo app) throws NameNotFoundException;
 
+    /** SDK, API 3: whether the TV was started in safe mode. A question to the system process. */
+    public abstract boolean isSafeMode();
+
     /** SDK, API 1. */
     public static class NameNotFoundException extends Exception {
         private static final long serialVersionUID = 1L;

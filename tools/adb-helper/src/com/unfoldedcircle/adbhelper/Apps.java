@@ -15,6 +15,7 @@ import android.content.res.Resources;
 import android.graphics.drawable.Drawable;
 
 import com.unfoldedcircle.adbhelper.core.App;
+import com.unfoldedcircle.adbhelper.core.Gone;
 import com.unfoldedcircle.adbhelper.core.Picture;
 import com.unfoldedcircle.adbhelper.core.Pictures;
 import com.unfoldedcircle.adbhelper.core.Server;
@@ -30,9 +31,11 @@ final class Apps {
     static final int ICON_DENSITY = 640;
 
     private final PackageManager packages;
+    private final Gone gone;
 
-    Apps(PackageManager packages) {
+    Apps(PackageManager packages, Gone gone) {
         this.packages = packages;
+        this.gone = gone;
     }
 
     /** Asks which activities the launcher of a TV offers. The intent is a question: it is never sent. */
@@ -65,6 +68,7 @@ final class Apps {
                 banner = activity.getBannerResource() != 0;
             } catch (RuntimeException | LinkageError e) {
                 // An app whose resources cannot be read is listed without a name.
+                gone.check(e);
             }
             apps.add(new App(activity.packageName, activity.name, label, banner));
         }
