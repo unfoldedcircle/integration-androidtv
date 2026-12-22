@@ -4,12 +4,12 @@
 
 ### Requirement: What is stored for a TV
 
-The driver SHALL store for every configured TV: its identifier, its name, its network address,
-its manufacturer and model, whether it offers push-to-talk, whether it needs pairing, its options
-(Google Cast media information, Google Cast volume with its volume step, app names and icons from
-the internet, voice, the long-press duration), and the client identity the TV was paired with.
-The identity SHALL be part of the stored TV, so that a backup of the configured TVs holds the
-pairing.
+The driver SHALL store for every configured TV: its identifier, name, network address,
+manufacturer and model, whether it supports voice and offers push-to-talk, the versions of its
+remote service and its Android, whether it needs pairing, its options (Google Cast media
+information, Google Cast volume with its volume step, app names and icons from the internet, the
+long-press duration), and the client identity it was paired with, as part of the stored TV, so
+that a backup holds the pairing.
 
 #### Scenario: Restart
 
@@ -33,7 +33,7 @@ pairing.
 
 - **GIVEN** a stored TV, a backup, or a device list of the Python driver, written before push-to-talk support was stored
 - **WHEN** the driver reads or imports it
-- **THEN** the TV counts as not offering push-to-talk until the driver next connects to it, and its voice option is as stored
+- **THEN** the TV counts as not offering push-to-talk until the driver next connects to it
 
 ## ADDED Requirements
 

@@ -1,5 +1,5 @@
-//! The setup of the driver end to end (tasks 6.4 and 7.1 of the change setup-flow): the SDK's
-//! standard flow with the driver's part, run by the SDK's test client against simulated TVs that
+//! The setup of the driver end to end (tasks 6.4 and 7.1 of the change setup-flow, task 4.5 of the
+//! change voice-by-support): the SDK's standard flow with the driver's part, run by the SDK's test client against simulated TVs that
 //! pair, with the registry of the device tasks following the store, and the media players of the
 //! TVs the setup stores.
 //!
@@ -58,6 +58,20 @@ async fn shield_tv(name: &str, id: &str) -> SimulatedTv {
 }
 
 async fn simulated_tv(name: &str, id: &str, manufacturer: &str, model: &str) -> SimulatedTv {
+    simulated_tv_with(name, id, manufacturer, model, TvConfig::default().features).await
+}
+
+/// The feature bits of the protocol for voice and push-to-talk.
+const VOICE_FEATURES: i32 = 1 << 3 | 1 << 4;
+
+/// A simulated TV that pairs, with the feature bits `features`.
+async fn simulated_tv_with(
+    name: &str,
+    id: &str,
+    manufacturer: &str,
+    model: &str,
+    features: i32,
+) -> SimulatedTv {
     let mac = id
         .as_bytes()
         .chunks(2)
@@ -69,11 +83,22 @@ async fn simulated_tv(name: &str, id: &str, manufacturer: &str, model: &str) -> 
         mac,
         manufacturer: manufacturer.to_owned(),
         model: model.to_owned(),
+        features,
+        software_version: "7.1.1035172387".to_owned(),
+        os_version: "12".to_owned(),
         ..TvConfig::default()
     })
     .await;
     tv.set_pairing(PairingMode::Pairs);
     tv
+}
+
+/// Passes the device page of "Configure a device" (design D7 of the change voice-by-support),
+/// which has nothing to answer; the page as it was shown.
+async fn about(setup: &mut SetupSession<'_>) -> SetupPage {
+    let shown = page(setup, "About this TV").await;
+    setup.answer(json!({})).await.expect("answered");
+    shown
 }
 
 /// The driver with its setup flow, the store and the registry of the device tasks with their
@@ -328,7 +353,6 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
             "volume_step",
             "internet_metadata",
             "internet_metadata_note",
-            "voice",
             "long_press",
             "connect_wait",
             "reconnect_initial",
@@ -361,18 +385,12 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
         let label = field["label"]["en"].as_str().expect("a text");
         assert!(!label.contains("Preview"), "{label}");
     }
-    // Voice is no longer a preview (task 7.1 of the change voice-assistant).
-    let voice = settings.field("voice").expect("the voice field");
-    let label = &voice["label"];
-    assert_eq!(label["en"], "Google voice commands", "{voice}");
-    assert_eq!(label["de_DE"], "Google-Sprachbefehle", "{voice}");
-    for (language, word) in [("en", "Preview"), ("de_DE", "Vorschau")] {
-        let text = label[language].as_str().expect("a text");
-        assert!(!text.contains(word), "{text}");
-    }
+    // Voice is not an option (spec `driver-setup` "Voice is not an option of a TV"); no device
+    // page after a pairing.
+    assert!(settings.field("voice").is_none());
     // Out of range: the page again with the message.
     setup
-        .answer(json!({ "cast_volume": "true", "volume_step": "70", "voice": "true" }))
+        .answer(json!({ "cast_volume": "true", "volume_step": "70" }))
         .await
         .expect("answered");
     let again = page(&mut setup, "TV options").await;
@@ -394,7 +412,6 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
         .answer(json!({
             "cast_volume": "true",
             "volume_step": "5",
-            "voice": "true",
             "long_press": "1500",
             "connect_wait": "3000"
         }))
@@ -403,7 +420,9 @@ async fn an_advanced_first_setup_shows_the_settings_page_and_stores_its_values()
     assert_eq!(result(&mut setup).await, SetupResult::Completed);
 
     let options = *running.get(LIVING).options();
-    assert!(options.cast_volume && options.voice && !options.cast_media_info);
+    assert!(options.cast_volume && !options.cast_media_info);
+    // The reading after the pairing found voice.
+    assert!(running.get(LIVING).supports_voice());
     assert_eq!(options.volume_step(), 5);
     assert_eq!(options.long_press_ms(), 1500);
     assert_eq!(options.connect_wait_ms(), 3000);
@@ -424,6 +443,7 @@ async fn the_reconnection_settings_are_refused_out_of_range_and_stored_in_range(
         .answer(json!({ "uc.action": "configure" }))
         .await
         .expect("configure");
+    about(&mut setup).await;
     let settings = page(&mut setup, "TV options").await;
     let number = &settings.field("reconnect_max").expect("the field")["field"]["number"];
     assert_eq!(number["value"].as_f64(), Some(5000.0), "{number}");
@@ -501,6 +521,7 @@ async fn the_connection_wait_is_refused_out_of_range_and_stored_in_range() {
         .answer(json!({ "uc.action": "configure" }))
         .await
         .expect("configure");
+    about(&mut setup).await;
     let settings = page(&mut setup, "TV options").await;
     let number = &settings.field("connect_wait").expect("the field")["field"]["number"];
     assert_eq!(number["value"].as_f64(), Some(1500.0), "{number}");
@@ -570,7 +591,8 @@ async fn configure_changes_the_options_without_a_code_and_the_task_gets_the_chan
         .answer(json!({ "uc.action": "configure" }))
         .await
         .expect("configure");
-    // One TV: no device page.
+    // One TV: no page to choose it; the page about it, then its options.
+    about(&mut setup).await;
     page(&mut setup, "TV options").await;
     setup
         .answer(json!({ "internet_metadata": "true", "volume_step": "10" }))
@@ -683,11 +705,13 @@ async fn the_menu_offers_the_actions_of_the_normal_and_the_advanced_setup() {
     let mut remote = running.remote().await;
     let mut setup = remote.start_setup(true, json!({})).await.expect("started");
     let menu = page(&mut setup, "Configuration mode").await;
+    // "Configure a device" in every setup (spec `driver-setup` "Configuring a TV is offered in
+    // every setup").
     assert_eq!(
         menu.items("uc.action"),
-        ["add", "remove", "reset", "pair_again"]
+        ["configure", "add", "remove", "reset", "pair_again"]
     );
-    assert_eq!(dropdown(&menu, "uc.action").1, "add");
+    assert_eq!(dropdown(&menu, "uc.action").1, "configure");
     setup.abort().await.expect("aborted");
     drop(remote);
 
@@ -1048,6 +1072,7 @@ async fn configuring_google_cast_reaches_the_media_player_without_a_restart() {
         .answer(json!({ "uc.action": "configure" }))
         .await
         .expect("configure");
+    about(&mut setup).await;
     page(&mut setup, "TV options").await;
     setup
         .answer(json!({
@@ -1225,4 +1250,236 @@ async fn every_page_of_the_driver_is_shown_in_polish_and_in_italian() {
         drop(remote);
         running.stop().await;
     }
+}
+
+// "Configure a device" and voice support (task 4.5 of the change voice-by-support).
+
+/// The English text of a label field of a page.
+fn shown(page: &SetupPage, id: &str) -> String {
+    let field = page.field(id).unwrap_or_else(|| panic!("no field {id}"));
+    field["field"]["label"]["value"]["en"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// A paired Chromecast stored as supporting voice and push-to-talk, with its versions.
+fn chromecast(id: &str, name: &str, address: &str, n: usize) -> Tv {
+    let mut tv = paired(id, name, address, n);
+    tv.set_manufacturer("Google");
+    tv.set_model("Chromecast HD");
+    tv.set_remote_service_version("7.1.1035172387");
+    tv.set_supports_voice(true);
+    tv.set_supports_push_to_talk(true);
+    tv
+}
+
+/// Spec `driver-setup` "Normal setup", "A Chromecast with voice", "Not reported" and "The TV is
+/// switched off": the menu of the normal setup offers "configure", preselected; the page about
+/// the TV shows what is stored, at once, and the setup ends without a connection to the TV and
+/// without an options page.
+#[tokio::test]
+async fn the_normal_setup_configures_a_tv_with_the_page_about_it_only() {
+    let tv = pairing_tv("Living room", LIVING).await;
+    let network = Routed::new();
+    network.route(A, &tv);
+    let stored = chromecast(LIVING, "Living room", A, 0);
+    let running = Running::start(vec![stored.clone()], &network).await;
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+    let menu = page(&mut setup, "Configuration mode").await;
+    assert_eq!(dropdown(&menu, "uc.action").1, "configure", "preselected");
+    setup
+        .answer(json!({ "uc.action": "configure" }))
+        .await
+        .expect("configure");
+    let about = about(&mut setup).await;
+    assert_eq!(
+        about.field_ids(),
+        [
+            "name",
+            "identifier",
+            "address",
+            "manufacturer",
+            "model",
+            "remote_service_version",
+            "voice",
+            "push_to_talk",
+            "entities",
+            "note"
+        ],
+        "no Android version: it was never reported"
+    );
+    assert_eq!(shown(&about, "name"), "Living room");
+    assert_eq!(shown(&about, "identifier"), LIVING);
+    assert_eq!(shown(&about, "address"), A);
+    assert_eq!(shown(&about, "manufacturer"), "Google");
+    assert_eq!(shown(&about, "model"), "Chromecast HD");
+    assert_eq!(shown(&about, "remote_service_version"), "7.1.1035172387");
+    assert_eq!(shown(&about, "voice"), "supported");
+    assert_eq!(shown(&about, "push_to_talk"), "offered");
+    assert_eq!(
+        shown(&about, "entities"),
+        "media player, remote, voice assistant"
+    );
+    let label = &about.field("remote_service_version").expect("the field")["label"];
+    assert_eq!(label["en"], "Android TV Remote Service version");
+    assert_eq!(label["de_DE"], "Version des Android TV Remote Service");
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert_eq!(running.get(LIVING), stored, "nothing changed");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let record = tv.record();
+    assert_eq!(
+        (record.sessions, record.pairing_connections),
+        (0, 0),
+        "no connection to the TV"
+    );
+    running.stop().await;
+}
+
+/// Spec `driver-setup` "Advanced setup" and "Settings of a TV with voice": the page about the TV
+/// first, then the options, without a field for voice; the TV keeps its voice support.
+#[tokio::test]
+async fn the_advanced_setup_shows_the_page_about_the_tv_then_the_options_without_voice() {
+    let network = Routed::new();
+    let mut stored = paired(LIVING, "Living room", A, 0);
+    stored.set_supports_voice(true);
+    stored.set_os_version("12");
+    let running = Running::start(vec![stored], &network).await;
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(true, advanced()).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "configure" }))
+        .await
+        .expect("configure");
+    let about = about(&mut setup).await;
+    assert_eq!(shown(&about, "os_version"), "12");
+    assert_eq!(shown(&about, "push_to_talk"), "not offered");
+    assert!(about.field("manufacturer").is_none(), "not known: left out");
+    let settings = page(&mut setup, "TV options").await;
+    assert!(
+        settings.field("voice").is_none(),
+        "{:?}",
+        settings.field_ids()
+    );
+    // A page of an earlier version answered with `voice`: ignored.
+    setup
+        .answer(json!({ "volume_step": "10", "voice": "false" }))
+        .await
+        .expect("answered");
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert!(running.get(LIVING).supports_voice());
+    running.stop().await;
+}
+
+/// The voice-assistant entity of `id` as a Remote gets it; `null` when it is not there.
+async fn voice_entity(remote: &mut TestRemote, id: &str) -> Value {
+    let response = remote
+        .request("get_available_entities", None)
+        .await
+        .expect("entities");
+    let voice = format!("voice_assistant.{id}");
+    response["msg_data"]["available_entities"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|entity| entity["entity_id"] == voice)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Spec `voice-assistant` "Paired again without voice": the reading after "Pair a TV again"
+/// finds no voice, so the voice-assistant entity is removed and the media-player and remote
+/// entities stay.
+#[tokio::test]
+async fn pairing_again_a_tv_that_no_longer_offers_voice_removes_its_voice_entity() {
+    let tv = simulated_tv_with(
+        "Bedroom",
+        BEDROOM,
+        "Philips",
+        "Android TV 4K",
+        TvConfig::default().features & !VOICE_FEATURES,
+    )
+    .await;
+    let network = Routed::new();
+    network.route(C, &tv);
+    let mut stored = paired(BEDROOM, "Bedroom", C, 1);
+    stored.set_supports_voice(true);
+    let running = Running::with_media_players(vec![stored], &network).await;
+    let mut remote = running.remote().await;
+    assert_eq!(
+        voice_entity(&mut remote, BEDROOM).await["entity_type"],
+        "voice_assistant"
+    );
+
+    let mut setup = remote.start_setup(true, json!({})).await.expect("started");
+    page(&mut setup, "Configuration mode").await;
+    setup
+        .answer(json!({ "uc.action": "pair_again" }))
+        .await
+        .expect("pair again");
+    enter_code(&mut setup, &tv).await;
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert!(!running.get(BEDROOM).supports_voice());
+    for _ in 0..250 {
+        if voice_entity(&mut remote, BEDROOM).await.is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(voice_entity(&mut remote, BEDROOM).await.is_null());
+    let player = media_player(&mut remote, BEDROOM, |entity| !entity.is_null()).await;
+    assert_eq!(player["entity_type"], "media_player");
+    let remote_id = format!("remote.{BEDROOM}");
+    let remote_entity = media_player(&mut remote, &remote_id, |entity| !entity.is_null()).await;
+    assert_eq!(remote_entity["entity_type"], "remote");
+    running.stop().await;
+}
+
+/// Spec `device-pairing` "A TV with voice is paired": stored as supporting voice, with the
+/// versions it reported, and its voice-assistant entity is offered with the others when the
+/// setup ends; no page about the TV after a pairing.
+#[tokio::test]
+async fn a_new_pairing_of_a_tv_with_voice_offers_its_voice_entity_with_the_others() {
+    let tv = pairing_tv("Living room", LIVING).await;
+    let network = Routed::new();
+    network.route(A, &tv);
+    network.announce("Living room", A);
+    let running = Running::with_media_players(Vec::new(), &network).await;
+    let mut remote = running.remote().await;
+    let mut setup = remote.start_setup(false, json!({})).await.expect("started");
+    page(&mut setup, "Select your device").await;
+    setup
+        .answer(json!({ "uc.choice": LIVING }))
+        .await
+        .expect("chosen");
+    enter_code(&mut setup, &tv).await;
+    // `result` fails on any page but a wait: no page about the TV.
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    let stored = running.get(LIVING);
+    assert!(stored.supports_voice());
+    assert!(stored.supports_push_to_talk());
+    assert_eq!(stored.remote_service_version(), "7.1.1035172387");
+    assert_eq!(stored.os_version(), "12");
+
+    // At once: the SDK ends a setup once the driver added the new TV's entities.
+    let response = remote
+        .request("get_available_entities", None)
+        .await
+        .expect("entities");
+    let ids: Vec<&str> = response["msg_data"]["available_entities"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(|entity| entity["entity_id"].as_str())
+        .collect();
+    for id in [
+        LIVING.to_owned(),
+        format!("remote.{LIVING}"),
+        format!("voice_assistant.{LIVING}"),
+    ] {
+        assert!(ids.contains(&id.as_str()), "{id} in {ids:?}");
+    }
+    running.stop().await;
 }

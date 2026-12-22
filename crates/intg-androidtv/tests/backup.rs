@@ -102,7 +102,7 @@ fn two_tvs() -> Vec<Tv> {
     options.cast_media_info = true;
     options.cast_volume = true;
     options.set_volume_step(5);
-    options.voice = true;
+    first.set_supports_voice(true);
 
     let mut second = Tv::new("0A1B2C3D4E07");
     second.set_name("Bedroom");
@@ -218,7 +218,11 @@ async fn a_backup_of_an_earlier_version_takes_the_defaults() {
         .expect("restored");
     let tv = store.get("AABBCCDDEEFF").expect("restored");
     assert!(tv.options().cast_media_info);
-    assert!(!tv.options().cast_volume && !tv.options().voice && !tv.options().internet_metadata);
+    assert!(!tv.options().cast_volume && !tv.options().internet_metadata);
+    // Without the voice option, not supporting voice until a connection reports it (design D3
+    // of the change voice-by-support).
+    assert!(!tv.supports_voice());
+    assert_eq!((tv.remote_service_version(), tv.os_version()), ("", ""));
     assert_eq!(tv.options().volume_step(), 10);
     assert!(!tv.needs_pairing());
     // Not known until the first connection (design D17 of the change voice-assistant).
@@ -525,4 +529,72 @@ async fn the_push_to_talk_support_is_kept_through_a_backup_and_a_restore() {
             .expect("restored")
             .supports_push_to_talk()
     );
+}
+
+/// Voice support and the versions of a TV are kept through a backup and a restore (design D4 of
+/// the change voice-by-support).
+#[tokio::test]
+async fn the_voice_support_and_the_versions_are_kept_through_a_backup_and_a_restore() {
+    let dir = TestDir::new();
+    let (store, mut remote) = driver(&dir).await;
+    let mut tvs = two_tvs();
+    tvs[0].set_remote_service_version("7.1.1035172387");
+    tvs[0].set_os_version("12");
+    store.devices().replace(tvs.clone()).await.expect("stored");
+    let backup = take_backup(&mut remote).await;
+    let parsed: Value = serde_json::from_str(&backup).expect("JSON");
+    assert_eq!(parsed[0]["supports_voice"], true);
+    assert_eq!(parsed[0]["remote_service_version"], "7.1.1035172387");
+    assert_eq!(parsed[0]["os_version"], "12");
+    assert_eq!(parsed[1]["supports_voice"], false);
+    assert_eq!(parsed[0].get("voice"), None, "the option is not written");
+    store.devices().clear().await.expect("cleared");
+    restore(&mut remote, &backup).await.expect("restored");
+    assert_eq!(store.all(), tvs);
+}
+
+/// A backup of an earlier version has the voice option: on is restored as supporting voice, off
+/// as not supporting it; neither is refused (design D3 of the change voice-by-support).
+#[tokio::test]
+async fn a_backup_with_the_voice_option_is_restored_as_voice_support() {
+    let dir = TestDir::new();
+    let (store, mut remote) = driver(&dir).await;
+    let backup = json!([
+        {
+            "id": "AABBCCDDEEFF",
+            "name": "Living room",
+            "address": "192.0.2.20",
+            "voice": true,
+            "identity": {
+                "certificate": fixture_text("v0.4-single", "androidtv_remote_cert.pem"),
+                "key": fixture_text("v0.4-single", "androidtv_remote_key.pem"),
+            },
+        },
+        {
+            "id": "0A1B2C3D4E07",
+            "name": "Bedroom",
+            "address": "192.0.2.51",
+            "voice": false,
+        },
+    ]);
+    restore(&mut remote, &backup.to_string())
+        .await
+        .expect("restored");
+    assert!(
+        store
+            .get("AABBCCDDEEFF")
+            .expect("restored")
+            .supports_voice()
+    );
+    assert!(
+        !store
+            .get("0A1B2C3D4E07")
+            .expect("restored")
+            .supports_voice()
+    );
+    let written = std::fs::read_to_string(dir.path().join("devices.json")).expect("stored");
+    let written: Value = serde_json::from_str(&written).expect("JSON");
+    assert_eq!(written[0]["supports_voice"], true);
+    assert_eq!(written[1]["supports_voice"], false);
+    assert_eq!(written[0].get("voice"), None);
 }

@@ -336,6 +336,11 @@ impl Network for TvNetwork {
                 voice: negotiated.active.contains(Features::VOICE),
                 push_to_talk: negotiated.active.contains(Features::PTT_ASSISTANT),
                 offers_push_to_talk: negotiated.supported.contains(Features::PTT_ASSISTANT),
+                // The TV reports what it supports whatever was asked for (design D1 of the
+                // change voice-by-support).
+                offers_voice: negotiated.supported.contains(Features::VOICE),
+                remote_service_version: device.software_version.clone(),
+                os_version: device.os_version.clone(),
             };
             let requests = session.requests();
             let state = session.state();

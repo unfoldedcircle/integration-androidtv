@@ -27,7 +27,7 @@ configured TVs, and changing the log level. Without that choice the setup SHALL 
 ### Requirement: A reconfiguration offers the available actions
 
 A reconfiguration SHALL offer at least: add a TV; remove a TV; pair a TV again; reset the
-configuration; and in the advanced setup configure a TV. Every action but add SHALL only be offered
+configuration; and configure a TV, in every setup. Every action but add SHALL only be offered
 with at least one configured TV. Configure SHALL be preselected when offered, add otherwise. An action for one TV
 SHALL apply to the TV the user chooses; with a single configured TV it SHALL apply to that TV,
 and only a removal SHALL still be confirmed by choosing it.
@@ -43,7 +43,7 @@ and only a removal SHALL still be confirmed by choosing it.
 
 - **GIVEN** two configured TVs
 - **WHEN** the user opens the setup of the configured integration without the advanced setup
-- **THEN** add, remove, pair again and reset are offered, with "add" preselected
+- **THEN** configure, add, remove, pair again and reset are offered, with "configure" preselected
 - **AND** neither back up, restore nor the log level is offered
 
 #### Scenario: No devices

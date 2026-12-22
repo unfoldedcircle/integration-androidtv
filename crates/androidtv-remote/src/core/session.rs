@@ -237,6 +237,20 @@ pub struct DeviceInfo {
     /// Version of the Android TV Remote Service on the TV, for example `7.1.1035172387`
     /// (`device_info.app_version` of its configuration).
     pub software_version: String,
+    /// Android version of the TV (`device_info.os_version` of its configuration), empty when the
+    /// TV leaves it out or names another operating system than Android. The parent does not read
+    /// it (design D9 of `voice-by-support`).
+    pub os_version: String,
+}
+
+/// The Android version of the TV's device information: kept only when the TV names Android as its
+/// operating system or names none.
+fn android_version(os: Option<i32>, os_version: Option<String>) -> String {
+    match os {
+        None => os_version.unwrap_or_default(),
+        Some(os) if os == Os::Android as i32 => os_version.unwrap_or_default(),
+        Some(_) => String::new(),
+    }
 }
 
 /// Volume as the TV reports it: the state of the audio output device the TV plays on.
@@ -1057,6 +1071,7 @@ impl SessionMachine {
                         manufacturer: device.vendor.unwrap_or_default(),
                         model: device.model.unwrap_or_default(),
                         software_version: device.app_version.unwrap_or_default(),
+                        os_version: android_version(device.os, device.os_version),
                     },
                     supported,
                     active,
@@ -1987,6 +2002,7 @@ mod tests {
                     manufacturer: "NVIDIA".into(),
                     model: "SHIELD Android TV".into(),
                     software_version: "1.2.3".into(),
+                    os_version: String::new(),
                 },
                 supported: ALL,
                 active: Options::default().features(),
@@ -2297,6 +2313,7 @@ mod tests {
                 manufacturer: "NVIDIA".into(),
                 model: "SHIELD Android TV".into(),
                 software_version: "1.2.3".into(),
+                os_version: String::new(),
             }
         );
     }
@@ -4063,6 +4080,59 @@ mod tests {
         assert_eq!(codec_name(1), "LC3");
         assert_eq!(codec_name(5), "codec 5");
         assert_eq!(ready.device.software_version, "7.1.1035172387");
+    }
+
+    /// The device information of a ready session, for a configuration whose device information
+    /// `change` adjusted.
+    fn device_with(change: impl FnOnce(&mut RemoteDeviceInfo)) -> DeviceInfo {
+        let now = t0();
+        let mut m = SessionMachine::new(Options::default(), now);
+        let mut configure = configure_msg(ALL.0);
+        if let Some(FromTv::RemoteConfigure(c)) = configure.message_type.as_mut()
+            && let Some(info) = c.device_info.as_mut()
+        {
+            change(info);
+        }
+        m.handle(frame(&configure), now);
+        m.handle(frame(&start_msg(true)), now);
+        let out = settle(&mut m, now);
+        let Some(Report::Ready(ready)) = reports(&out).into_iter().next() else {
+            panic!("ready first");
+        };
+        ready.device
+    }
+
+    #[test]
+    fn the_android_version_of_the_tv_is_kept() {
+        let device = device_with(|info| info.os_version = Some("12".into()));
+        assert_eq!(device.os_version, "12");
+        assert_eq!(
+            device.software_version, "1.2.3",
+            "the service version unchanged"
+        );
+        let device = device_with(|info| {
+            info.os = Some(Os::Android.into());
+            info.os_version = Some("14".into());
+        });
+        assert_eq!(device.os_version, "14");
+    }
+
+    #[test]
+    fn the_android_version_is_empty_when_the_tv_leaves_it_out() {
+        assert_eq!(device_with(|_| {}).os_version, "");
+        assert_eq!(
+            device_with(|info| info.os = Some(Os::Android.into())).os_version,
+            ""
+        );
+    }
+
+    #[test]
+    fn another_operating_system_gives_no_android_version() {
+        let device = device_with(|info| {
+            info.os = Some(Os::Ios.into());
+            info.os_version = Some("17".into());
+        });
+        assert_eq!(device.os_version, "");
     }
 
     #[test]

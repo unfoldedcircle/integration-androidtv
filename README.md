@@ -31,8 +31,8 @@ development.
   button as one long press, and a proposed button mapping and pages.
   See [the remote entity](docs/command_mapping.md#remote-entity) for its command names.
 - A [voice-assistant entity](https://unfoldedcircle.github.io/core-api/entities/entity_voice_assistant.html)
-  is exposed per Android TV device to the Remote if the option *Google voice commands* is enabled in the device
-  configuration. What is said is streamed to the TV's voice search at 16 kHz while the microphone button is held. The
+  is exposed for every Android TV device that supports voice. The driver adds it when a TV reports voice, at the
+  pairing or at a later connection, without a setup. What is said is streamed to the TV's voice search at 16 kHz while the microphone button is held. The
   entity offers the voice profiles *Push-to-talk* (only where the TV offers it) and *Voice search*, chosen on the Remote
   in the Web Configurator. See [Google voice commands](docs/settings.md#google-voice-commands).
 - Device profiles allow device-specific support and custom key bindings, for example, double-click or long-press actions.  

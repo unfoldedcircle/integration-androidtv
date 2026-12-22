@@ -12,7 +12,7 @@ page with a message, and nothing SHALL be stored.
 #### Scenario: Defaults
 
 - **WHEN** a user adds a TV without touching the options
-- **THEN** the TV is stored with Google Cast, Google Cast volume, internet metadata and voice disabled and a volume step of 10
+- **THEN** the TV is stored with Google Cast, Google Cast volume and internet metadata disabled and a volume step of 10
 
 #### Scenario: Volume step out of range
 
