@@ -39,11 +39,12 @@ use crate::shield::setup::{Conversation, PAIR_SHIELD, is_shield};
 use crate::store::{Attention, Tv, check_backup};
 
 /// The targets of the driver's own code, for the log level "debug for this driver only".
-pub const DRIVER_TARGETS: [&str; 4] = [
+pub const DRIVER_TARGETS: [&str; 5] = [
     "intg_androidtv",
     "androidtv_remote",
     "google_cast",
     "shield_remote",
+    "adb_client",
 ];
 
 /// The setup of the driver: how a TV is found, paired and configured.

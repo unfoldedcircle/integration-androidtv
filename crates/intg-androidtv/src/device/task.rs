@@ -9,7 +9,8 @@
 //!
 //! Its inputs: the stored TV, `wanted` and `woken`, the remote session, Google Cast (design D2 of
 //! the change cast-media-info) and the SHIELD's app service with what the [`Keeper`] of its list
-//! publishes (design D2, D4 of the change shield-apps), the lookups, the commands and their
+//! publishes (design D2, D4 of the change shield-apps), ADB (design D2 of the change
+//! adb-features), the lookups, the commands and their
 //! results, abandoned replies, the guard of the open voice session, and the deadlines. It ends
 //! when the registry closes the stored TV's channel or the SDK stops. It keeps the open voice
 //! session (design D5 of the change voice-assistant) and ends it when its [`VoiceLink`] is
@@ -29,6 +30,8 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
+use adb_client::launch::{self, Category, InputMethod, Launched};
+use adb_client::query::QueryError;
 use androidtv_remote::keycode::Direction;
 use androidtv_remote::session::{Event as TvEvent, Options, State, VoiceEvent};
 use androidtv_remote::{Error, ErrorKind, Identity};
@@ -41,14 +44,14 @@ use ucr_integration::artwork::ArtworkStore;
 use ucr_integration::{DeviceConnection, DeviceHandle, Wanted};
 
 use super::commands::{
-    Command, CommandError, CommandReceiver, LinkEnds, Queued, Run, Ticket, VoiceAudio, VoiceEnd,
-    VoiceLink,
+    AdbCommand, Command, CommandError, CommandReceiver, LinkEnds, Queued, Run, Ticket, VoiceAudio,
+    VoiceEnd, VoiceLink,
 };
 use super::machine::{
-    CommandId, Effect, Event, Fingerprint, Generation, Link, Machine, Notice, Present, Reason,
-    Reconnect, Rejection, Report, Route, Store, Target,
+    AdbTarget, CommandId, Effect, Event, Fingerprint, Generation, Link, Machine, Notice, Present,
+    Reason, Reconnect, Rejection, Report, Route, Store, Target,
 };
-use super::network::{Connection, Network, ShieldConnector, TvRequests, TvSession};
+use super::network::{AdbConnector, Connection, Network, ShieldConnector, TvRequests, TvSession};
 use super::retry;
 use super::sequencer::{self, Payload, ReplyId, Sequencer, StepId};
 use super::view::TvView;
@@ -57,7 +60,7 @@ use crate::installed::list::InstalledApps;
 use crate::profiles::Profiles;
 use crate::shield::keeper::{self, Keeper};
 use crate::shield::reports::Report as AppReport;
-use crate::store::{DeviceInfo, ShieldPairing, StoredIdentity, Tv, TvStore};
+use crate::store::{Adb, DeviceInfo, ShieldPairing, StoredIdentity, Tv, TvStore};
 
 /// How long a write into the stored TV may take. A write that fails or takes longer is logged;
 /// the machine keeps its value and the next change writes again.
@@ -75,6 +78,10 @@ pub const CAST_COMMAND_LIMIT: Duration = Duration::from_secs(5);
 /// How long the launch of a SHIELD app may take before it is answered "timeout" (design D5 of
 /// the change shield-apps): below the SDK's command limit of 10 s, as [`CAST_COMMAND_LIMIT`].
 pub const SHIELD_COMMAND_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long one ADB command may take before it is answered "timeout" (design D6 of the change
+/// adb-features): below the SDK's command limit of 10 s, as [`CAST_COMMAND_LIMIT`].
+pub const ADB_COMMAND_LIMIT: Duration = Duration::from_secs(5);
 
 /// The identities the task remembers, to tell the store which one an attempt used: the current
 /// one and the one before.
@@ -267,6 +274,10 @@ enum Input<R, S, C> {
     ShieldList(Result<shield_remote::AppList, shield_remote::Error>),
     /// The keeper published another list.
     ShieldApps,
+    /// The ADB attempt of this generation returned.
+    AdbAttempt(Generation, Result<adb_client::Client, adb_client::Error>),
+    /// The ADB connection of this generation ended.
+    AdbEnded(Generation, adb_client::Error),
     /// An identification or the search returned.
     Found(Found),
     /// A command of an entity.
@@ -321,6 +332,17 @@ struct ShieldLive {
     client: shield_remote::Client,
     /// Its reports; `None` once the sender is gone.
     events: Option<broadcast::Receiver<shield_remote::Event>>,
+}
+
+/// A boxed ADB attempt, dropped to abort it.
+type AdbAttempt =
+    Pin<Box<dyn Future<Output = Result<adb_client::Client, adb_client::Error>> + Send>>;
+
+/// The ADB connection of a generation (design D2 of the change adb-features).
+struct AdbLive {
+    generation: Generation,
+    /// Dropping it ends the connection at once.
+    client: adb_client::Client,
 }
 
 /// The Google Cast session of a generation.
@@ -406,6 +428,10 @@ struct Io<R, S, C> {
     /// The address of the last SHIELD attempt: the host the banners of its connection come
     /// from.
     shield_address: String,
+    adb_attempt: Option<(Generation, AdbAttempt)>,
+    adb: Option<AdbLive>,
+    /// Why the last ADB attempt or connection ended, for the log.
+    adb_end: Option<String>,
     lookups: JoinSet<Found>,
     looking: HashMap<tokio::task::Id, Spawned>,
     sending: JoinSet<Sent>,
@@ -425,6 +451,9 @@ impl<R, S, C> Default for Io<R, S, C> {
             shield_read: None,
             shield_end: None,
             shield_address: String::new(),
+            adb_attempt: None,
+            adb: None,
+            adb_end: None,
             lookups: JoinSet::new(),
             looking: HashMap::new(),
             sending: JoinSet::new(),
@@ -491,6 +520,21 @@ impl<R, S, C: CastSession> Io<R, S, C> {
             // Closed gracefully in a task of its own; the crate bounds the close.
             tokio::spawn(live.client.close());
         }
+        if self
+            .adb_attempt
+            .as_ref()
+            .is_some_and(|(current, _)| *current == generation)
+        {
+            self.adb_attempt = None;
+        }
+        if self
+            .adb
+            .as_ref()
+            .is_some_and(|live| live.generation == generation)
+        {
+            // ADB has no goodbye: dropping the client closes the connection at once.
+            self.adb = None;
+        }
         for spawned in self.looking.values().chain(self.sent.values()) {
             if spawned.generation == generation {
                 spawned.abort.abort();
@@ -512,6 +556,10 @@ struct Identities {
     shield: Option<ShieldPairing>,
     /// It loaded, for the SHIELD's connections.
     shield_loaded: Option<Arc<shield_remote::Identity>>,
+    /// The stored ADB member the target was made of (design D2 of the change adb-features).
+    adb: Option<Adb>,
+    /// Its key loaded, for the ADB connections.
+    adb_loaded: Option<Arc<adb_client::Key>>,
 }
 
 impl Identities {
@@ -569,6 +617,7 @@ impl Identities {
             (Some(pairing), Some(_)) => Some(shield_fingerprint(pairing)),
             _ => None,
         };
+        let adb = self.adb_target(tv);
         Target {
             address: tv.address().to_owned(),
             identifier: tv.id().to_owned(),
@@ -583,6 +632,7 @@ impl Identities {
             push_to_talk: tv.supports_push_to_talk(),
             shield,
             shield_needs_pairing: tv.shield().is_some_and(ShieldPairing::needs_pairing),
+            adb,
             remote_service_version: tv.remote_service_version().to_owned(),
             os_version: tv.os_version().to_owned(),
             // The delays of all connections of the TV (design D1 of the change
@@ -593,6 +643,42 @@ impl Identities {
                 tv.options().reconnect_factor_tenths(),
             ),
         }
+    }
+
+    /// What the machine needs of the ADB member of `tv`. Loads its key if it is another one; a
+    /// key that cannot be used is no ADB.
+    fn adb_target(&mut self, tv: &Tv) -> Option<AdbTarget> {
+        let same_key = match (tv.adb(), &self.adb) {
+            (Some(new), Some(old)) => new.same_key(old),
+            (new, old) => new.is_none() && old.is_none(),
+        };
+        if !same_key {
+            self.adb_loaded = None;
+            if let Some(adb) = tv.adb() {
+                match adb.load() {
+                    Ok(key) => self.adb_loaded = Some(Arc::new(key)),
+                    // The error names what is wrong and never quotes the PEM text.
+                    Err(failed) => error!(
+                        tv = tv.id(),
+                        error = %failed,
+                        "the stored ADB key of the TV cannot be used: ADB has to be set up again"
+                    ),
+                }
+            }
+        }
+        // The port and the mark are the record's; the key is the same.
+        self.adb = tv.adb().cloned();
+        let adb = self.adb.as_ref().filter(|_| self.adb_loaded.is_some())?;
+        Some(AdbTarget {
+            key: adb_fingerprint(adb),
+            port: adb.port(),
+            needs_authorisation: adb.needs_authorisation(),
+        })
+    }
+
+    /// The stored ADB member whose key has this fingerprint, if it is the current one.
+    fn find_adb(&self, key: Fingerprint) -> Option<&Adb> {
+        self.adb.as_ref().filter(|adb| adb_fingerprint(adb) == key)
     }
 
     /// The stored SHIELD pairing with this fingerprint, if it is the current one.
@@ -639,6 +725,12 @@ fn shield_fingerprint(pairing: &ShieldPairing) -> Fingerprint {
     unmarked.set_needs_pairing(false);
     let bytes = serde_json::to_vec(&unmarked).unwrap_or_default();
     Fingerprint(KEYS.get_or_init(RandomState::new).hash_one(bytes))
+}
+
+/// A hash of the ADB key without the port and the mark, as [`fingerprint`].
+fn adb_fingerprint(adb: &Adb) -> Fingerprint {
+    static KEYS: OnceLock<RandomState> = OnceLock::new();
+    Fingerprint(adb.hash_key(KEYS.get_or_init(RandomState::new)))
 }
 
 /// The running task.
@@ -877,6 +969,14 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 io.shield_read = None;
                 Input::ShieldList(result)
             },
+            (generation, result) = attempt_adb(&mut io.adb_attempt) => {
+                io.adb_attempt = None;
+                Input::AdbAttempt(generation, result)
+            },
+            (generation, reason) = ended_adb(&io.adb) => {
+                io.adb = None;
+                Input::AdbEnded(generation, reason)
+            },
             published = published(keeper) => match published {
                 Ok(()) => Input::ShieldApps,
                 // The keeper ended: what it published last stays.
@@ -1094,6 +1194,32 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 }
                 None
             }
+            Input::AdbAttempt(generation, Ok(client)) => {
+                debug!(
+                    tv = %self.id,
+                    %generation,
+                    authorisation = ?client.info().authorisation,
+                    "the ADB attempt is connected"
+                );
+                self.io.adb = Some(AdbLive { generation, client });
+                Some(Event::AdbConnected { generation })
+            }
+            Input::AdbAttempt(generation, Err(failed)) => {
+                debug!(tv = %self.id, %generation, error = %failed, "the ADB attempt failed");
+                self.io.adb_end = Some(failed.to_string());
+                Some(Event::AdbEnded {
+                    generation,
+                    kind: failed.kind(),
+                })
+            }
+            Input::AdbEnded(generation, reason) => {
+                debug!(tv = %self.id, %generation, reason = %reason, "the ADB connection ended");
+                self.io.adb_end = Some(reason.to_string());
+                Some(Event::AdbEnded {
+                    generation,
+                    kind: reason.kind(),
+                })
+            }
             Input::Found(Found::Identified {
                 generation,
                 address,
@@ -1264,6 +1390,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                         Rejection::NotConnected => CommandError::NotConnected,
                         Rejection::NeedsPairing => CommandError::NeedsPairing,
                         Rejection::ShieldNotConnected => CommandError::ShieldNotConnected,
+                        Rejection::AdbNotConnected => CommandError::AdbNotConnected,
                     };
                     self.step_done(step, Err(answer));
                 }
@@ -1294,6 +1421,19 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     None => Box::pin(std::future::ready(Err(shield_remote::Error::NoIdentity))),
                 };
                 self.io.shield_attempt = Some((generation, attempt));
+            }
+            Effect::OpenAdb {
+                generation,
+                address,
+                port,
+            } => {
+                debug!(tv = %self.id, %generation, address, port, "connecting ADB");
+                let attempt: AdbAttempt = match &self.identities.adb_loaded {
+                    Some(key) => Box::pin(self.network.adb().connect(address, port, key.clone())),
+                    // The machine opens none without a loaded key.
+                    None => Box::pin(std::future::ready(Err(adb_client::Error::NotReady))),
+                };
+                self.io.adb_attempt = Some((generation, attempt));
             }
             Effect::Notice(notice) => self.notice(notice),
         }
@@ -1524,8 +1664,8 @@ impl<N: Network, V: TvView> Runner<N, V> {
         }
     }
 
-    /// Sends the step on the session of the generation: the remote session or the Google Cast
-    /// session. A check sends nothing: the machine let it pass.
+    /// Sends the step on the connection of the generation: the remote session, or the Google
+    /// Cast, SHIELD or ADB connection. A check sends nothing: the machine let it pass.
     fn send(&mut self, generation: Generation, id: CommandId) {
         let Some((step, payload)) = self.pending.remove(&id) else {
             return;
@@ -1548,6 +1688,15 @@ impl<N: Network, V: TvView> Runner<N, V> {
             self.send_shield(generation, step, payload);
             return;
         }
+        if self
+            .io
+            .adb
+            .as_ref()
+            .is_some_and(|live| live.generation == generation)
+        {
+            self.send_adb(generation, step, payload);
+            return;
+        }
         let command = match payload {
             Payload::Check => None,
             Payload::Command(command) => Some(command),
@@ -1557,7 +1706,8 @@ impl<N: Network, V: TvView> Runner<N, V> {
 
     /// Sends the step on the remote session of the generation; `None` is a check, which sends
     /// nothing: the machine let it pass. The launch of a SHIELD app opens its fallback (design D5
-    /// of the change shield-apps).
+    /// of the change shield-apps), and an ADB command does its fallback (design D6 of the change
+    /// adb-features).
     fn send_remote(&mut self, generation: Generation, step: StepId, command: Option<Command>) {
         let Some(live) = self
             .io
@@ -1585,6 +1735,15 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     "the SHIELD's app service is not connected: the app is opened by its fallback"
                 );
                 Command::LaunchApp(fallback)
+            }
+            Command::Adb(command) => {
+                let Some(fallback) = command.fallback() else {
+                    // The machine sends a command without a fallback over ADB only.
+                    self.step_done(step, Err(CommandError::AdbNotConnected));
+                    return;
+                };
+                debug!(tv = %self.id, ?command, "ADB is not connected: the fallback is used");
+                fallback
             }
             command => command,
         };
@@ -1654,6 +1813,52 @@ impl<N: Network, V: TvView> Runner<N, V> {
         let abort = self.io.sending.spawn(async move {
             let result = launch_shield(&requests, &package).await;
             debug!(tv, package, ?result, "SHIELD launch");
+            (step, result.map(|()| Done::Handed))
+        });
+        self.io.sent.insert(
+            abort.id(),
+            Spawned {
+                generation,
+                address: None,
+                step: Some(step),
+                abort,
+            },
+        );
+    }
+
+    /// Sends an ADB command on the ADB connection of the generation, at most
+    /// [`ADB_COMMAND_LIMIT`] (design D6 of the change adb-features). A connection that has ended
+    /// before the command was sent uses the fallback on the remote session, as when ADB is not
+    /// connected; once sent, a command has none.
+    fn send_adb(&mut self, generation: Generation, step: StepId, payload: Payload) {
+        let Some(live) = self.io.adb.as_ref() else {
+            self.step_done(step, Err(CommandError::AdbNotConnected));
+            return;
+        };
+        let Payload::Command(Command::Adb(command)) = payload else {
+            // The machine sends only ADB commands there; a check passes.
+            let result = match payload {
+                Payload::Check => Ok(()),
+                Payload::Command(_) => Err(CommandError::NotConnected),
+            };
+            self.step_done(step, result);
+            return;
+        };
+        if now_or_never(live.client.closed()).is_some() {
+            // Not sent: as when ADB is not connected.
+            let remote = self.io.session.as_ref().map(|live| live.generation);
+            match remote {
+                Some(remote) => self.send_remote(remote, step, Some(Command::Adb(command))),
+                None => self.step_done(step, Err(CommandError::NotConnected)),
+            }
+            return;
+        }
+        let requests = live.client.requests();
+        let tv = self.id.clone();
+        let abort = self.io.sending.spawn(async move {
+            let started = Instant::now();
+            let result = send_adb(&requests, &command).await;
+            debug!(tv, ?command, ?result, time = ?started.elapsed(), "ADB command");
             (step, result.map(|()| Done::Handed))
         });
         self.io.sent.insert(
@@ -1781,6 +1986,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
             Store::SupportsVoice => "the voice support",
             Store::Versions { .. } => "the versions",
             Store::ShieldNeedsPairing { .. } => "the mark of the SHIELD pairing",
+            Store::AdbNeedsAuthorisation { .. } => "the mark of ADB",
         };
         let written = match store {
             Store::NeedsPairing { needs, identity } => {
@@ -1867,6 +2073,14 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 let write = self.store.mark_shield_needs_pairing(id, used);
                 tokio::time::timeout(STORE_LIMIT, write).await
             }
+            Store::AdbNeedsAuthorisation { key } => {
+                let Some(used) = self.identities.find_adb(key) else {
+                    debug!(tv = %id, "the ADB key of the attempt is not stored anymore");
+                    return;
+                };
+                let write = self.store.mark_adb_needs_authorisation(id, used);
+                tokio::time::timeout(STORE_LIMIT, write).await
+            }
         };
         match written {
             Ok(Ok(_)) => debug!(tv = %id, what, "stored"),
@@ -1874,6 +2088,15 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 warn!(tv = %id, what, error = %failed, "the TV cannot be stored");
             }
             Err(_) => warn!(tv = %id, what, "the TV was not stored in time"),
+        }
+    }
+
+    /// Why the last ADB attempt or connection ended, for the log.
+    fn adb_end(&self, took_too_long: bool) -> &str {
+        if took_too_long {
+            "the attempt took too long"
+        } else {
+            self.io.adb_end.as_deref().unwrap_or("unknown")
         }
     }
 
@@ -1970,6 +2193,48 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 tv,
                 "the SHIELD no longer knows the pairing of its apps: they have to be paired again"
             ),
+            Notice::AdbConnected => info!(tv, "ADB is connected"),
+            Notice::AdbFailed { first, kind } => {
+                let reason = self.adb_end(kind.is_none());
+                if first {
+                    info!(
+                        tv,
+                        ?kind,
+                        reason,
+                        "ADB cannot be reached: it is tried again"
+                    );
+                } else {
+                    debug!(
+                        tv,
+                        ?kind,
+                        reason,
+                        "ADB cannot be reached: it is tried again"
+                    );
+                }
+            }
+            Notice::AdbLost { kind, stable } => {
+                let reason = self.adb_end(false);
+                info!(tv, ?kind, reason, stable, "the ADB connection was lost");
+            }
+            Notice::AdbAsleep { kind } => {
+                let reason = self.adb_end(kind.is_none());
+                debug!(
+                    tv,
+                    ?kind,
+                    reason,
+                    "ADB ended while the TV is off: it is connected when the TV is on"
+                );
+            }
+            Notice::AdbNotAuthorised => warn!(
+                tv,
+                "the TV does not know the ADB key: ADB has to be set up again, the remote control \
+                 keeps working"
+            ),
+            Notice::AdbTlsRequired => info!(
+                tv,
+                "the ADB port of the TV asks for an encrypted connection (wireless debugging), \
+                 which is not supported: it is tried again with the next connection to the TV"
+            ),
         }
     }
 }
@@ -2028,6 +2293,8 @@ async fn send<R: TvRequests>(
             Some(fallback) => requests.launch_app(fallback).await,
             None => return Err(CommandError::ShieldNotConnected),
         },
+        // As above: the task sends the fallback.
+        Command::Adb(_) => return Err(CommandError::AdbNotConnected),
         // The fallback of a volume command (design D3 of the change cast-media-info).
         Command::Volume { key, .. } => requests.key(key, Direction::Short).await,
         // The machine sends them on Google Cast only.
@@ -2066,6 +2333,38 @@ async fn launch_shield(
         }
         Ok(Err(_)) => Err(CommandError::ShieldNotConnected),
         Err(_) => Err(CommandError::Timeout),
+    }
+}
+
+/// Does an ADB command, at most [`ADB_COMMAND_LIMIT`] (design D6 of the change adb-features): "not
+/// found" when the TV did not start the app or the input, "timeout" without an answer, and
+/// "service unavailable" when the connection ended meanwhile, without a fallback: the TV may have
+/// done it.
+async fn send_adb(
+    requests: &adb_client::Requests,
+    command: &AdbCommand,
+) -> Result<(), CommandError> {
+    let launched = async {
+        match command {
+            AdbCommand::OpenApp {
+                package, activity, ..
+            } => {
+                let category = Category::LeanbackLauncher;
+                launch::open_app(requests, package, activity.as_deref(), category).await
+            }
+            AdbCommand::ShowInput { id, .. } => {
+                let shown = launch::show_input(requests, id, InputMethod::Passthrough).await;
+                shown.map_err(QueryError::from)
+            }
+        }
+    };
+    match tokio::time::timeout(ADB_COMMAND_LIMIT, launched).await {
+        Ok(Ok(Launched::Started)) => Ok(()),
+        Ok(Ok(_)) => Err(CommandError::AdbNotStarted),
+        Ok(Err(QueryError::Client(failed))) => Err(CommandError::Adb(failed.kind())),
+        // The TV's list of activities is not one the client knows, or too long.
+        Ok(Err(_)) => Err(CommandError::Adb(adb_client::ErrorKind::Refused)),
+        Err(_) => Err(CommandError::Adb(adb_client::ErrorKind::NoAnswer)),
     }
 }
 
@@ -2236,6 +2535,24 @@ async fn shield_event(
             Err(broadcast::error::RecvError::Lagged(_)) => return None,
             Err(broadcast::error::RecvError::Closed) => *events = None,
         }
+    }
+}
+
+/// The result of the ADB attempt in the slot; waits forever without one.
+async fn attempt_adb(
+    slot: &mut Option<(Generation, AdbAttempt)>,
+) -> (Generation, Result<adb_client::Client, adb_client::Error>) {
+    match slot {
+        Some((generation, attempt)) => (*generation, attempt.await),
+        None => std::future::pending().await,
+    }
+}
+
+/// The end of the ADB connection in the slot; waits forever without one. Cancel-safe.
+async fn ended_adb(slot: &Option<AdbLive>) -> (Generation, adb_client::Error) {
+    match slot {
+        Some(live) => (live.generation, live.client.closed().await),
+        None => std::future::pending().await,
     }
 }
 
@@ -2680,9 +2997,10 @@ mod tests {
             Effect::OpenCast { .. } => 9,
             Effect::Notice(_) => 10,
             Effect::OpenShield { .. } => 11,
+            Effect::OpenAdb { .. } => 12,
         }
     }
-    const VARIANTS: usize = 12;
+    const VARIANTS: usize = 13;
 
     /// The next command, past the reports of the session.
     async fn next_command(runner: &mut Runner<Stub, Recorded>) -> Queued {
@@ -2723,8 +3041,10 @@ mod tests {
     async fn every_effect_is_executed() {
         let identity = generated();
         let mut setup = setup(&identity).await;
-        let [first, second, third, fourth, fifth, sixth] = generations(&identity, 6)[..] else {
-            panic!("six generations");
+        let [first, second, third, fourth, fifth, sixth, seventh, eighth] =
+            generations(&identity, 8)[..]
+        else {
+            panic!("eight generations");
         };
         let fingerprint = setup.runner.last_target.identity.expect("an identity");
         let runner = &mut setup.runner;
@@ -2941,6 +3261,39 @@ mod tests {
             })
         );
 
+        // ADB: an attempt that is stopped; then one without a key, which fails at once. The machine
+        // opens none without a loaded key.
+        let open = |generation| Effect::OpenAdb {
+            generation,
+            address: "192.0.2.1".to_owned(),
+            port: 5555,
+        };
+        run(runner, open(seventh)).await;
+        assert!(runner.io.adb_attempt.is_some());
+        run(
+            runner,
+            Effect::Stop {
+                generation: seventh,
+            },
+        )
+        .await;
+        assert!(runner.io.adb_attempt.is_none());
+        run(runner, open(eighth)).await;
+        let ended = loop {
+            match runner.next().await {
+                input @ Input::AdbAttempt(..) => break runner.event(input).await,
+                Input::Report(_) | Input::Nothing => {}
+                _ => panic!("the ADB attempt"),
+            }
+        };
+        assert_eq!(
+            ended,
+            Some(Event::AdbEnded {
+                generation: eighth,
+                kind: adb_client::ErrorKind::RefusedLocally
+            })
+        );
+
         // A notice is a line.
         run(runner, Effect::Notice(Notice::Searching)).await;
 
@@ -3077,6 +3430,63 @@ mod tests {
             2,
             "{calls:?}"
         );
+    }
+
+    /// Design D2, D13 of the change adb-features: the machine gets the port and the mark of the
+    /// record with a fingerprint of the key alone; the key is loaded once; one that does not load
+    /// is no ADB and a line without its content.
+    #[test]
+    fn the_adb_member_of_a_tv_becomes_its_target() {
+        let log = capture_async_log();
+        let key = || {
+            let key = adb_client::Key::generate().expect("a key");
+            key.to_pkcs8_pem().to_string()
+        };
+        let (first, second) = (key(), key());
+        let with = |adb: Adb| {
+            let mut tv = Tv::new(ID);
+            tv.set_adb(Some(adb));
+            tv
+        };
+        let mut identities = Identities::default();
+        assert_eq!(identities.target(&Tv::new(ID)).adb, None);
+
+        let stored = Adb::new(first.clone(), 5555);
+        let target = identities.target(&with(stored.clone())).adb.expect("ADB");
+        assert_eq!((target.port, target.needs_authorisation), (5555, false));
+        let loaded = identities.adb_loaded.clone().expect("loaded");
+        assert_eq!(identities.find_adb(target.key), Some(&stored));
+
+        // Another port and the mark: the same key, not loaded again.
+        let mut moved = Adb::new(first.clone(), 5556);
+        moved.set_needs_authorisation(true);
+        let changed = identities.target(&with(moved)).adb.expect("ADB");
+        assert_eq!((changed.port, changed.needs_authorisation), (5556, true));
+        assert_eq!(changed.key, target.key);
+        let again = identities.adb_loaded.clone().expect("loaded");
+        assert!(Arc::ptr_eq(&loaded, &again));
+
+        // Another key: another fingerprint, and the old one is not the stored key anymore.
+        let other = identities.target(&with(Adb::new(second.clone(), 5555)));
+        let other = other.adb.expect("ADB");
+        assert_ne!(other.key, target.key);
+        assert_eq!(identities.find_adb(target.key), None);
+
+        // A key that does not load, and no member.
+        let broken = Adb::new("-----BEGIN PRIVATE KEY-----\nc2VjcmV0", 5555);
+        assert_eq!(identities.target(&with(broken)).adb, None);
+        assert!(identities.adb_loaded.is_none());
+        let text = log.text();
+        assert_eq!(
+            text.matches("the stored ADB key of the TV cannot be used")
+                .count(),
+            1,
+            "{text}"
+        );
+        assert!(!text.contains("c2VjcmV0"), "{text}");
+        assert!(!text.contains("BEGIN"), "{text}");
+        assert_eq!(identities.target(&Tv::new(ID)).adb, None);
+        assert!(identities.find_adb(other.key).is_none());
     }
 
     /// Design D9, D11 of the change voice-assistant; design D2 of the change voice-by-support:

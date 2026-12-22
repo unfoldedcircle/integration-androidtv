@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use adb_client::ErrorKind as AdbErrorKind;
 use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::session::VoiceStart;
 use androidtv_remote::{Error, ErrorKind};
@@ -93,6 +94,9 @@ pub enum Command {
         /// The link or package the remote service opens instead; `None`: none.
         fallback: Option<String>,
     },
+    /// Ask the TV over ADB, or do the command's fallback on the remote service while ADB is not
+    /// connected (design D6 of the change adb-features).
+    Adb(AdbCommand),
     /// Start a voice session on the TV (design D4 of the change voice-assistant), answered with
     /// a [`VoiceLink`] through [`DeviceCommands::voice`].
     Voice {
@@ -101,6 +105,48 @@ pub enum Command {
         /// The link's place in the task, from [`DeviceCommands::voice`].
         ticket: Ticket,
     },
+}
+
+/// A command over ADB (design D6 of the change adb-features). The source list of a TV with ADB
+/// sends them (phase 4 of that change); the user's own commands are a further kind (phase 7).
+///
+/// The fallback is used only while ADB is not connected, decided when the command is sent. Once it
+/// was sent over ADB there is no second way: the TV may have done it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AdbCommand {
+    /// Open an app as the TV's launcher does.
+    OpenApp {
+        /// The package of the app.
+        package: String,
+        /// The activity of the app, from the list; `None`: the TV is asked for it first.
+        activity: Option<String>,
+        /// The link or package the remote service opens instead (`installed::list::fallback`);
+        /// every app of ADB's list has one.
+        fallback: String,
+    },
+    /// Show an input of the TV.
+    ShowInput {
+        /// The TV's identifier of the input.
+        id: String,
+        /// The key pressed instead; `None` for an input without one.
+        fallback: Option<KeyCode>,
+    },
+}
+
+impl AdbCommand {
+    /// What the remote service is asked for instead: a link or a short key press; `None`: there
+    /// is no other way.
+    #[must_use]
+    pub fn fallback(&self) -> Option<Command> {
+        match self {
+            AdbCommand::OpenApp { fallback, .. } => Some(Command::LaunchApp(fallback.clone())),
+            AdbCommand::ShowInput { fallback, .. } => fallback.map(|key| Command::Key {
+                key,
+                direction: Direction::Short,
+            }),
+        }
+    }
 }
 
 /// The number that ties a voice start to the link it is answered with.
@@ -143,6 +189,8 @@ impl Command {
             Command::LaunchShield { fallback, .. } => Route::ShieldOrLink {
                 fallback: fallback.is_some(),
             },
+            Command::Adb(command) if command.fallback().is_some() => Route::AdbOrRemote,
+            Command::Adb(_) => Route::Adb,
         }
     }
 }
@@ -302,6 +350,15 @@ pub enum CommandError {
     /// The remote connection is up, but the SHIELD's app service is not, and the launch has no
     /// fallback.
     ShieldNotConnected,
+    /// The remote connection is up, but ADB is not, and the command has no other way (design D6 of
+    /// the change adb-features).
+    AdbNotConnected,
+    /// The TV answered over ADB that it did not start the app or the input: it has none of that
+    /// kind anymore.
+    AdbNotStarted,
+    /// ADB failed the command; the kind tells why. Without an answer in time the TV may have done
+    /// it.
+    Adb(AdbErrorKind),
 }
 
 impl fmt::Display for CommandError {
@@ -324,6 +381,9 @@ impl fmt::Display for CommandError {
             CommandError::ShieldNotConnected => {
                 f.write_str("the app service of the SHIELD is not connected")
             }
+            CommandError::AdbNotConnected => f.write_str("ADB of the TV is not connected"),
+            CommandError::AdbNotStarted => f.write_str("the TV did not start the app or the input"),
+            CommandError::Adb(kind) => write!(f, "the ADB command failed: {kind:?}"),
         }
     }
 }
@@ -336,13 +396,22 @@ impl From<CommandError> for entity::CommandError {
     /// the change cast-media-info): 500 when Google Cast refused it, did not answer it or plays
     /// nothing, 400 for a value it cannot take, 503 when the connection ended meanwhile. A
     /// SHIELD launch (design D5 of the change shield-apps): 404 for an app the SHIELD does not
-    /// have, 408 without an answer in time.
+    /// have, 408 without an answer in time. An ADB command (design D6 of the change adb-features):
+    /// 404 for an app or an input the TV did not start, 408 without an answer in time, 503 when
+    /// the connection ended meanwhile, 500 when the TV or the client refused it.
     fn from(error: CommandError) -> Self {
         let text = error.to_string();
         match error {
             CommandError::NeedsPairing => entity::CommandError::Conflict(text),
-            CommandError::AppNotFound => entity::CommandError::NotFound(text),
-            CommandError::Timeout => entity::CommandError::Timeout,
+            CommandError::AppNotFound | CommandError::AdbNotStarted => {
+                entity::CommandError::NotFound(text)
+            }
+            CommandError::Timeout | CommandError::Adb(AdbErrorKind::NoAnswer) => {
+                entity::CommandError::Timeout
+            }
+            CommandError::Adb(kind) if !kind.ends_connection() => {
+                entity::CommandError::Failed(text)
+            }
             CommandError::Failed(ErrorKind::InvalidRequest)
             | CommandError::Cast(CastErrorKind::InvalidRequest) => {
                 entity::CommandError::BadRequest(text)
@@ -717,6 +786,26 @@ mod tests {
         assert_eq!(status(CommandError::Timeout), 408);
         assert_eq!(status(CommandError::LaunchRefused(2)), 500);
         assert_eq!(status(CommandError::ShieldNotConnected), 503);
+        assert_eq!(status(CommandError::AdbNotConnected), 503);
+        assert_eq!(status(CommandError::AdbNotStarted), 404);
+    }
+
+    /// Design D6 of the change adb-features: "timeout" without an answer, "service unavailable"
+    /// when the connection ended meanwhile.
+    #[test]
+    fn the_answers_of_a_failed_adb_command() {
+        let status = |kind| entity::CommandError::from(CommandError::Adb(kind)).status();
+        assert_eq!(status(AdbErrorKind::NoAnswer), 408);
+        for kind in [
+            AdbErrorKind::Lost,
+            AdbErrorKind::Protocol,
+            AdbErrorKind::Closed,
+        ] {
+            assert_eq!(status(kind), 503, "{kind:?}");
+        }
+        for kind in [AdbErrorKind::Refused, AdbErrorKind::RefusedLocally] {
+            assert_eq!(status(kind), 500, "{kind:?}");
+        }
     }
 
     #[test]
@@ -742,6 +831,7 @@ mod tests {
 
     #[test]
     fn each_command_names_its_connection() {
+        let hdmi: KeyCode = "TV_INPUT_HDMI_1".parse().expect("a key");
         let volume_up = Command::Volume {
             change: VolumeChange::Up(5),
             key: "VOLUME_UP".parse().expect("a key"),
@@ -774,8 +864,57 @@ mod tests {
                 },
                 Route::ShieldOrLink { fallback: true },
             ),
+            (
+                Command::Adb(AdbCommand::OpenApp {
+                    package: "org.xbmc.kodi".to_owned(),
+                    activity: None,
+                    fallback: "org.xbmc.kodi".to_owned(),
+                }),
+                Route::AdbOrRemote,
+            ),
+            (
+                Command::Adb(AdbCommand::ShowInput {
+                    id: "com.example.tvinput/.Hdmi/HW5".to_owned(),
+                    fallback: Some(hdmi),
+                }),
+                Route::AdbOrRemote,
+            ),
+            (
+                Command::Adb(AdbCommand::ShowInput {
+                    id: "com.example.tvinput/.Tuner/HW0".to_owned(),
+                    fallback: None,
+                }),
+                Route::Adb,
+            ),
         ] {
             assert_eq!(command.route(), route, "{command:?}");
         }
+    }
+
+    /// Design D6 of the change adb-features: an app has its link, an input its key or nothing.
+    #[test]
+    fn the_fallback_of_an_adb_command_is_a_link_or_a_key() {
+        let hdmi: KeyCode = "TV_INPUT_HDMI_2".parse().expect("a key");
+        let open = AdbCommand::OpenApp {
+            package: "com.netflix.ninja".to_owned(),
+            activity: Some("com.netflix.ninja.MainActivity".to_owned()),
+            fallback: "netflix://".to_owned(),
+        };
+        assert_eq!(
+            open.fallback(),
+            Some(Command::LaunchApp("netflix://".to_owned()))
+        );
+        let show = |fallback| AdbCommand::ShowInput {
+            id: "com.example.tvinput/.Hdmi/HW6".to_owned(),
+            fallback,
+        };
+        assert_eq!(
+            show(Some(hdmi)).fallback(),
+            Some(Command::Key {
+                key: hdmi,
+                direction: Direction::Short
+            })
+        );
+        assert_eq!(show(None).fallback(), None);
     }
 }

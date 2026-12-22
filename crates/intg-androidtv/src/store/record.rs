@@ -8,6 +8,7 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+use std::hash::BuildHasher;
 use std::ops::RangeInclusive;
 
 use androidtv_remote::Identity;
@@ -327,6 +328,13 @@ impl Adb {
     #[must_use]
     pub fn same_key(&self, other: &Adb) -> bool {
         self.key == other.key
+    }
+
+    /// A hash of the key alone, whatever the port and the mark, to tell two keys apart without
+    /// holding one.
+    #[must_use]
+    pub(crate) fn hash_key(&self, keys: &impl BuildHasher) -> u64 {
+        keys.hash_one(&self.key)
     }
 
     /// The key for a connection to the TV's ADB service.

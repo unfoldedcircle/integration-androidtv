@@ -4,14 +4,14 @@
 //! One [`Machine`] per TV decides everything that is policy for its connections: when to connect,
 //! wait, retry, verify a rejection, search for a new address or stop; the mark "needs pairing";
 //! what the SDK is told about the connection; whether a command can be sent; and the Google Cast
-//! connection and the connection to the app service of an NVIDIA SHIELD (design D2 of the change
-//! shield-apps), which both follow the remote connection. It owns no socket, task, timer or
-//! clock: the
+//! connection, the connection to the app service of an NVIDIA SHIELD (design D2 of the change
+//! shield-apps) and the ADB connection (design D2 of the change adb-features), which all follow
+//! the remote connection. It owns no socket, task, timer or clock: the
 //! device task hands it [`Event`]s with the current time and executes the [`Effect`]s it returns,
 //! in order, and sleeps until [`Machine::deadline`] to hand it an [`Event::Tick`].
 //!
-//! Every remote attempt, verification, search, Google Cast attempt and SHIELD attempt gets a new
-//! [`Generation`].
+//! Every remote attempt, verification, search, Google Cast attempt, SHIELD attempt and ADB attempt
+//! gets a new [`Generation`].
 //! An event carries the generation of the I/O it comes from, and an event of a generation that is
 //! not the current one of its part changes nothing, so a late result of an ended connection cannot
 //! act.
@@ -22,6 +22,7 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use adb_client::ErrorKind as AdbErrorKind;
 use androidtv_remote::ErrorKind;
 use androidtv_remote::session::Volume;
 use shield_remote::ErrorKind as ShieldErrorKind;
@@ -53,9 +54,13 @@ pub const CAST_ATTEMPT_LIMIT: Duration = Duration::from_secs(10);
 /// of the change shield-apps).
 pub const SHIELD_ATTEMPT_LIMIT: Duration = Duration::from_secs(10);
 
+/// How long one ADB attempt may take: TCP, the TV's answer and the proof of the key (design D2 of
+/// the change adb-features).
+pub const ADB_ATTEMPT_LIMIT: Duration = Duration::from_secs(10);
+
 /// The generation of one piece of I/O: a remote attempt and the session it leads to, a
-/// verification, a search with its identifications, a Google Cast attempt and its connection, or a
-/// SHIELD attempt and its connection.
+/// verification, a search with its identifications, a Google Cast attempt and its connection, a
+/// SHIELD attempt and its connection, or an ADB attempt and its connection.
 /// Generations increase and are never reused within a machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Generation(u64);
@@ -123,6 +128,9 @@ pub struct Target {
     pub shield: Option<Fingerprint>,
     /// The stored mark of the SHIELD pairing: the SHIELD no longer knows it.
     pub shield_needs_pairing: bool,
+    /// What is stored for ADB (design D2 of the change adb-features). `None`: the TV has no ADB,
+    /// or its key cannot be used, and ADB is not connected.
+    pub adb: Option<AdbTarget>,
     /// The stored version of the TV's Android TV Remote Service; empty while unknown. Compared at
     /// every connection (design D9 of the change voice-by-support).
     pub remote_service_version: String,
@@ -131,6 +139,18 @@ pub struct Target {
     /// The reconnection settings of the TV: the delays of all its connections (design D1 of the
     /// change reconnect-policy).
     pub reconnect: Reconnect,
+}
+
+/// What the machine needs to know of the stored ADB member of a TV (design D2 of the change
+/// adb-features).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdbTarget {
+    /// The fingerprint of the stored key.
+    pub key: Fingerprint,
+    /// The TV's ADB port.
+    pub port: u16,
+    /// The stored mark: the TV does not know the key.
+    pub needs_authorisation: bool,
 }
 
 /// The reconnection settings of a TV as plain values, from which the machine builds the SDK's
@@ -221,6 +241,11 @@ pub enum Route {
         /// Whether the command has a link or a package to open on the remote service.
         fallback: bool,
     },
+    /// ADB only: a command without another way (design D6 of the change adb-features).
+    Adb,
+    /// ADB while it is connected, else the remote service: a command that has a key or a link for
+    /// it (design D6 of the change adb-features).
+    AdbOrRemote,
 }
 
 /// What happened, for [`Machine::on_event`].
@@ -319,6 +344,19 @@ pub enum Event {
         /// `Error::kind()` of the SHIELD's protocol crate.
         kind: ShieldErrorKind,
     },
+    /// The ADB attempt of this generation is connected: the TV knows the key (design D2 of the
+    /// change adb-features).
+    AdbConnected {
+        /// The generation of the ADB attempt.
+        generation: Generation,
+    },
+    /// The ADB attempt or connection of this generation failed or ended.
+    AdbEnded {
+        /// The generation of the ADB attempt.
+        generation: Generation,
+        /// `Error::kind()` of the ADB client.
+        kind: AdbErrorKind,
+    },
     /// The deadline passed.
     Tick,
     /// The task ends. Every later event gives no effect.
@@ -378,6 +416,12 @@ pub enum Store {
         /// The SHIELD identity the attempt used.
         identity: Fingerprint,
     },
+    /// Set the mark of the ADB member, only while the stored key is still the one with this
+    /// fingerprint (design D2 of the change adb-features).
+    AdbNeedsAuthorisation {
+        /// The key the attempt used.
+        key: Fingerprint,
+    },
 }
 
 /// What the task passes to the view of the entities (design D13), in order.
@@ -411,6 +455,9 @@ pub enum Rejection {
     /// The remote connection is up, but the SHIELD's app service is not connected and the
     /// command has no fallback (503 service unavailable, design D5 of the change shield-apps).
     ShieldNotConnected,
+    /// The remote connection is up, but ADB is not connected and the command has no other way
+    /// (503 service unavailable, design D6 of the change adb-features).
+    AdbNotConnected,
 }
 
 /// Why an attempt failed, for a log line.
@@ -516,6 +563,34 @@ pub enum Notice {
     },
     /// The SHIELD answered "not paired": no attempt until it is paired again (info).
     ShieldNotPaired,
+    /// ADB is connected (info).
+    AdbConnected,
+    /// An ADB attempt failed while the TV is on: the first in a row (info), or a further one
+    /// (debug), since a TV without ADB is tried without an end.
+    AdbFailed {
+        /// Whether it is the first failure since ADB was connected or its settings changed.
+        first: bool,
+        /// Why: `None` when it took longer than [`ADB_ATTEMPT_LIMIT`].
+        kind: Option<AdbErrorKind>,
+    },
+    /// An established ADB connection ended while the TV is on (info).
+    AdbLost {
+        /// Why it ended.
+        kind: AdbErrorKind,
+        /// Whether it was up long enough to start the delays over.
+        stable: bool,
+    },
+    /// An ADB attempt or connection ended while the TV is off: no failure, and nothing follows
+    /// before the TV is on (debug).
+    AdbAsleep {
+        /// Why: `None` when an attempt took longer than [`ADB_ATTEMPT_LIMIT`].
+        kind: Option<AdbErrorKind>,
+    },
+    /// The TV does not know the ADB key: no attempt until ADB is set up again (warn).
+    AdbNotAuthorised,
+    /// The TV's ADB port asks for TLS: no attempt until the remote connection is opened the next
+    /// time (info).
+    AdbTlsRequired,
 }
 
 /// What the task does, in the order returned.
@@ -531,8 +606,8 @@ pub enum Effect {
         address: String,
     },
     /// End every piece of I/O of this generation: an attempt, a session, a verification, a
-    /// search with its identifications, a Google Cast or SHIELD attempt or connection, and the
-    /// commands in flight on it.
+    /// search with its identifications, a Google Cast, SHIELD or ADB attempt or connection, and
+    /// the commands in flight on it.
     Stop {
         /// The generation.
         generation: Generation,
@@ -555,7 +630,7 @@ pub enum Effect {
     Present(Present),
     /// Send the command on the connection of this generation.
     Execute {
-        /// The generation of the session or Google Cast connection.
+        /// The generation of the session, or of the Google Cast, SHIELD or ADB connection.
         generation: Generation,
         /// The command.
         id: CommandId,
@@ -581,6 +656,16 @@ pub enum Effect {
         generation: Generation,
         /// The address of the remote connection.
         address: String,
+    },
+    /// Open an ADB connection to this address with the stored key, without offering the key to the
+    /// TV (design D2 of the change adb-features).
+    OpenAdb {
+        /// The generation of the ADB attempt and its connection.
+        generation: Generation,
+        /// The address of the remote connection.
+        address: String,
+        /// The TV's ADB port.
+        port: u16,
     },
     /// Write a log line.
     Notice(Notice),
@@ -671,8 +756,6 @@ struct Cast {
     state: CastState,
     failed: u32,
     last_end: Option<Instant>,
-    /// The TV reported that it is off, on the current remote connection.
-    tv_off: bool,
     /// Whether the connected Google Cast can change the volume now (design D3 of the change
     /// cast-media-info).
     volume: bool,
@@ -728,13 +811,76 @@ impl Shield {
     }
 }
 
+/// Why ADB is not tried anymore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AdbStop {
+    /// The TV does not know the key, or the stored member carries the mark: until a changed
+    /// member.
+    NotAuthorised,
+    /// The TV's port asks for TLS: until the remote connection is opened the next time, or a
+    /// changed member.
+    TlsRequired,
+}
+
+/// The ADB connection (design D2 of the change adb-features).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AdbState {
+    /// Not wanted: no ADB member, or the remote connection is not up.
+    Off,
+    Connecting {
+        generation: Generation,
+        started: Instant,
+        /// The key of this attempt: the only one its result may mark.
+        key: Fingerprint,
+    },
+    Connected {
+        generation: Generation,
+        since: Instant,
+    },
+    /// After a failure, or the gap to the end of the last attempt. Never while the TV is off.
+    Waiting {
+        until: Instant,
+    },
+    /// The connection ended, failed or was not opened while the TV is off: opened when the TV
+    /// reports that it is on.
+    Asleep,
+    Stopped(AdbStop),
+}
+
+#[derive(Debug)]
+struct Adb {
+    state: AdbState,
+    failed: u32,
+    last_end: Option<Instant>,
+    /// Whether attempts failed since ADB was last connected, for the log.
+    failing: bool,
+}
+
+impl Adb {
+    fn new(target: &Target) -> Self {
+        Self {
+            state: Self::unopened(target.adb),
+            failed: 0,
+            last_end: None,
+            failing: false,
+        }
+    }
+
+    /// The state before anything was opened for this member.
+    fn unopened(member: Option<AdbTarget>) -> AdbState {
+        match member {
+            Some(member) if member.needs_authorisation => AdbState::Stopped(AdbStop::NotAuthorised),
+            _ => AdbState::Off,
+        }
+    }
+}
+
 impl Default for Cast {
     fn default() -> Self {
         Self {
             state: CastState::Off,
             failed: 0,
             last_end: None,
-            tv_off: false,
             volume: false,
             shown: false,
             failing: false,
@@ -769,8 +915,12 @@ pub struct Machine {
     /// Whether the identity's problem was logged already.
     noticed: bool,
     search: Search,
+    /// The TV reported that it is off, on the current remote connection: Google Cast and ADB are
+    /// not opened then.
+    tv_off: bool,
     cast: Cast,
     shield: Shield,
+    adb: Adb,
     /// After [`Event::Shutdown`].
     ended: bool,
 }
@@ -786,6 +936,7 @@ impl fmt::Debug for Machine {
             .field("search", &self.search)
             .field("cast", &self.cast)
             .field("shield", &self.shield)
+            .field("adb", &self.adb)
             .field("ended", &self.ended)
             .finish_non_exhaustive()
     }
@@ -800,6 +951,7 @@ impl Machine {
         Self {
             marked: target.needs_pairing,
             shield: Shield::new(&target),
+            adb: Adb::new(&target),
             policy: target.reconnect.policy(),
             target,
             jitter: Box::new(jitter),
@@ -813,6 +965,7 @@ impl Machine {
             link: None,
             noticed: false,
             search: Search::default(),
+            tv_off: false,
             cast: Cast::default(),
             ended: false,
         }
@@ -866,6 +1019,12 @@ impl Machine {
             Event::ShieldEnded { generation, kind } => {
                 self.on_shield_ended(generation, kind, now, &mut out);
             }
+            Event::AdbConnected { generation } => {
+                self.on_adb_connected(generation, now, &mut out);
+            }
+            Event::AdbEnded { generation, kind } => {
+                self.on_adb_ended(generation, kind, now, &mut out);
+            }
             Event::Tick => {}
             Event::Shutdown => {
                 self.shutdown(now, &mut out);
@@ -878,7 +1037,7 @@ impl Machine {
 
     /// When the machine wants the next [`Event::Tick`]: the earliest of the attempt limit, the end
     /// of the delay, the verification limit, the next search, and the attempt limits and delays
-    /// of Google Cast and the SHIELD. `None` when nothing is timed, and after
+    /// of Google Cast, the SHIELD and ADB. `None` when nothing is timed, and after
     /// [`Event::Shutdown`].
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
@@ -901,7 +1060,15 @@ impl Machine {
             ShieldState::Waiting { until } => Some(until),
             ShieldState::Off | ShieldState::Connected { .. } | ShieldState::Stopped => None,
         };
-        [remote, self.search_due(), cast, shield]
+        let adb = match self.adb.state {
+            AdbState::Connecting { started, .. } => Some(started + ADB_ATTEMPT_LIMIT),
+            AdbState::Waiting { until } => Some(until),
+            AdbState::Off
+            | AdbState::Connected { .. }
+            | AdbState::Asleep
+            | AdbState::Stopped(_) => None,
+        };
+        [remote, self.search_due(), cast, shield, adb]
             .into_iter()
             .flatten()
             .min()
@@ -1060,6 +1227,7 @@ impl Machine {
         let was_connected = self.is_connected();
         self.stop_cast(now, out);
         self.stop_shield(now, out);
+        self.stop_adb(now, out);
         self.stop_search(out);
         self.stop_remote(now, out);
         if was_connected {
@@ -1079,6 +1247,7 @@ impl Machine {
         let was_connected = self.is_connected();
         self.stop_cast(now, out);
         self.stop_shield(now, out);
+        self.stop_adb(now, out);
         self.stop_search(out);
         self.stop_remote(now, out);
         if was_connected {
@@ -1112,6 +1281,7 @@ impl Machine {
                 Remote::Connected { .. } => {
                     self.stop_cast(now, out);
                     self.stop_shield(now, out);
+                    self.stop_adb(now, out);
                     self.stop_remote(now, out);
                     self.failed = 0;
                     // The entities keep their state through the new attempt.
@@ -1135,6 +1305,7 @@ impl Machine {
                 Remote::Connected { .. } => {
                     self.stop_cast(now, out);
                     self.stop_shield(now, out);
+                    self.stop_adb(now, out);
                     self.stop_remote(now, out);
                     self.failed = 0;
                     // The entities keep their state through the attempt with the new identity.
@@ -1159,6 +1330,7 @@ impl Machine {
             }
         }
         self.shield_configured(&old, now, out);
+        self.adb_configured(old.adb, now, out);
     }
 
     fn on_succeeded(
@@ -1239,9 +1411,10 @@ impl Machine {
             out.push(Effect::Notice(Notice::Reachable));
         }
         self.stop_search(out);
-        self.cast.tv_off = false;
+        self.tv_off = false;
         self.start_cast(now, out);
         self.start_shield(now, out);
+        self.start_adb(now, out);
     }
 
     fn on_failed(
@@ -1342,6 +1515,7 @@ impl Machine {
         self.unsuccessful_since.get_or_insert(now);
         self.stop_cast(now, out);
         self.stop_shield(now, out);
+        self.stop_adb(now, out);
         let stable = self.policy.is_stable(now.duration_since(since));
         out.push(Effect::Notice(Notice::Lost {
             reason: kind,
@@ -1389,7 +1563,9 @@ impl Machine {
         let power = report.power;
         out.push(Effect::Present(Present::Report(report)));
         if let Some(on) = power {
+            self.tv_off = !on;
             self.cast_power(on, now, out);
+            self.adb_power(on, now, out);
         }
     }
 
@@ -1397,7 +1573,9 @@ impl Machine {
     /// with "Google Cast volume" goes to Google Cast while it can change the volume, and to the
     /// remote service otherwise, at the moment it is sent. The launch of a SHIELD app goes to the
     /// SHIELD's service while it is connected, and to the remote service with its fallback
-    /// otherwise (design D5 of the change shield-apps).
+    /// otherwise (design D5 of the change shield-apps). An ADB command goes to ADB while it is
+    /// connected, and to the remote service otherwise if it has a key or a link for it (design D6
+    /// of the change adb-features).
     fn on_command(&mut self, id: CommandId, route: Route, out: &mut Vec<Effect>) {
         let remote = match &self.remote {
             Remote::Connected { generation, .. } => Some(*generation),
@@ -1412,25 +1590,29 @@ impl Machine {
             ShieldState::Connected { generation, .. } => Some(generation),
             _ => None,
         };
+        let adb = match self.adb.state {
+            AdbState::Connected { generation, .. } => Some(generation),
+            _ => None,
+        };
         let generation = match route {
             Route::Remote => remote,
             Route::Cast => cast,
             Route::CastVolume => volume,
             Route::CastVolumeOrKey => volume.or(remote),
             Route::ShieldOrLink { fallback } => shield.or(remote.filter(|_| fallback)),
+            Route::Adb => adb,
+            Route::AdbOrRemote => adb.or(remote),
         };
         let effect = match generation {
             Some(generation) => Effect::Execute { generation, id },
-            None if remote.is_some() && matches!(route, Route::ShieldOrLink { .. }) => {
-                Effect::Answer {
-                    id,
-                    rejection: Rejection::ShieldNotConnected,
-                }
+            None => {
+                let rejection = match route {
+                    Route::ShieldOrLink { .. } if remote.is_some() => Rejection::ShieldNotConnected,
+                    Route::Adb if remote.is_some() => Rejection::AdbNotConnected,
+                    _ => self.rejection(),
+                };
+                Effect::Answer { id, rejection }
             }
-            None => Effect::Answer {
-                id,
-                rejection: self.rejection(),
-            },
         };
         out.push(effect);
     }
@@ -1459,6 +1641,7 @@ impl Machine {
             }
             self.expire_cast(now, out);
             self.expire_shield(now, out);
+            self.expire_adb(now, out);
         }
     }
 
@@ -1662,7 +1845,7 @@ impl Machine {
             return;
         }
         self.cast.failed = 0;
-        if self.cast.tv_off {
+        if self.tv_off {
             self.cast.state = CastState::Asleep;
         } else {
             self.open_cast(now, out);
@@ -1727,7 +1910,6 @@ impl Machine {
 
     /// The TV reported whether it is on.
     fn cast_power(&mut self, on: bool, now: Instant, out: &mut Vec<Effect>) {
-        self.cast.tv_off = !on;
         match self.cast.state {
             CastState::Waiting { .. } | CastState::Asleep if on => {
                 // At once, without the rest of a delay.
@@ -1743,7 +1925,7 @@ impl Machine {
     /// is off.
     fn cast_failed(&mut self, from: Instant, now: Instant) {
         self.cast.failed += 1;
-        if self.cast.tv_off {
+        if self.tv_off {
             self.cast.state = CastState::Asleep;
             return;
         }
@@ -1816,7 +1998,7 @@ impl Machine {
                 out.push(Effect::Notice(Notice::CastLost { stable }));
                 if stable {
                     self.cast.failed = 0;
-                    if self.cast.tv_off {
+                    if self.tv_off {
                         self.cast.state = CastState::Asleep;
                         self.cast_lost(out);
                     } else {
@@ -2042,6 +2224,220 @@ impl Machine {
             _ => {}
         }
     }
+
+    // --- ADB (design D2 of the change adb-features) ---------------------------------------------
+
+    /// The remote connection is up, or a changed ADB member is stored: open ADB, or sleep while
+    /// the TV is off.
+    fn start_adb(&mut self, now: Instant, out: &mut Vec<Effect>) {
+        if self.target.adb.is_none() || !self.is_connected() || self.adb.state != AdbState::Off {
+            return;
+        }
+        self.adb.failed = 0;
+        if self.tv_off {
+            self.adb.state = AdbState::Asleep;
+        } else {
+            self.open_adb(now, out);
+        }
+    }
+
+    /// Opens ADB at the address of the remote connection, or waits for the gap to the end of the
+    /// last attempt. Called only while the TV is not reported as off.
+    fn open_adb(&mut self, now: Instant, out: &mut Vec<Effect>) {
+        let (Remote::Connected { address, .. }, Some(member)) = (&self.remote, self.target.adb)
+        else {
+            self.adb.state = Adb::unopened(self.target.adb);
+            return;
+        };
+        let address = address.clone();
+        if let Some(end) = self.adb.last_end
+            && now < end + self.policy.min_gap()
+        {
+            self.adb.state = AdbState::Waiting {
+                until: end + self.policy.min_gap(),
+            };
+            return;
+        }
+        let generation = self.generation();
+        self.adb.state = AdbState::Connecting {
+            generation,
+            started: now,
+            key: member.key,
+        };
+        out.push(Effect::OpenAdb {
+            generation,
+            address,
+            port: member.port,
+        });
+    }
+
+    /// Ends ADB: the remote connection ended or was released, or the member changed. A stop
+    /// because of the key stays; one because of TLS ends here, so that the next remote connection
+    /// tries again.
+    fn stop_adb(&mut self, now: Instant, out: &mut Vec<Effect>) {
+        if let AdbState::Connecting { generation, .. } | AdbState::Connected { generation, .. } =
+            self.adb.state
+        {
+            out.push(Effect::Stop { generation });
+            self.adb.last_end = Some(now);
+        }
+        if self.adb.state != AdbState::Stopped(AdbStop::NotAuthorised) {
+            self.adb.state = AdbState::Off;
+        }
+        self.adb.failed = 0;
+    }
+
+    /// A new record. Another key or port, a member that comes or goes, or a mark that was taken
+    /// away (the user set ADB up again with the same key) starts over; the mark stops. The same
+    /// member changes nothing: a record written before the mark was stored does not lead out of
+    /// `Stopped`.
+    fn adb_configured(&mut self, old: Option<AdbTarget>, now: Instant, out: &mut Vec<Effect>) {
+        let new = self.target.adb;
+        let changed = match (old, new) {
+            (Some(old), Some(new)) => {
+                let authorised = old.needs_authorisation && !new.needs_authorisation;
+                old.key != new.key || old.port != new.port || authorised
+            }
+            (old, new) => old.is_some() != new.is_some(),
+        };
+        let marked = new.is_some_and(|member| member.needs_authorisation);
+        if changed || (marked && self.adb.state != AdbState::Stopped(AdbStop::NotAuthorised)) {
+            self.stop_adb(now, out);
+            self.adb.state = Adb::unopened(new);
+            self.adb.failing = false;
+            self.start_adb(now, out);
+        }
+    }
+
+    /// The TV reported whether it is on. An open connection and a running attempt go on while it
+    /// is off; a wait ends, since nothing is opened then.
+    fn adb_power(&mut self, on: bool, now: Instant, out: &mut Vec<Effect>) {
+        match self.adb.state {
+            AdbState::Asleep if on => {
+                self.adb.failed = 0;
+                self.open_adb(now, out);
+            }
+            AdbState::Waiting { .. } if !on => self.adb.state = AdbState::Asleep,
+            _ => {}
+        }
+    }
+
+    /// The next attempt after a failure: the delay of the TV's reconnection settings from `from`.
+    fn delay_adb(&mut self, from: Instant, now: Instant) {
+        self.adb.failed += 1;
+        let delay = self.delay(self.adb.failed);
+        let until = (from + delay).max(now + self.policy.min_gap());
+        self.adb.state = AdbState::Waiting { until };
+    }
+
+    /// An attempt or a connection ended while the TV is off: no failure (design D2, "Standby").
+    fn sleep_adb(&mut self, kind: Option<AdbErrorKind>, out: &mut Vec<Effect>) {
+        self.adb.state = AdbState::Asleep;
+        out.push(Effect::Notice(Notice::AdbAsleep { kind }));
+    }
+
+    /// An attempt that began at `started` failed; `None`: it took too long. Logged at the first
+    /// failure in a row.
+    fn adb_attempt_failed(
+        &mut self,
+        kind: Option<AdbErrorKind>,
+        started: Instant,
+        now: Instant,
+        out: &mut Vec<Effect>,
+    ) {
+        if self.tv_off {
+            self.sleep_adb(kind, out);
+            return;
+        }
+        out.push(Effect::Notice(Notice::AdbFailed {
+            first: !self.adb.failing,
+            kind,
+        }));
+        self.adb.failing = true;
+        self.delay_adb(started, now);
+    }
+
+    fn on_adb_connected(&mut self, generation: Generation, now: Instant, out: &mut Vec<Effect>) {
+        if let AdbState::Connecting {
+            generation: current,
+            ..
+        } = self.adb.state
+            && current == generation
+        {
+            self.adb.state = AdbState::Connected {
+                generation,
+                since: now,
+            };
+            self.adb.failing = false;
+            out.push(Effect::Notice(Notice::AdbConnected));
+        }
+    }
+
+    /// The end of an attempt or a connection. An attempt whose key the TV does not know stops and
+    /// marks that key; one the TV answered with TLS stops; every other end waits the delay, or
+    /// sleeps while the TV is off. A connection that was up for long starts the delays over.
+    fn on_adb_ended(
+        &mut self,
+        generation: Generation,
+        kind: AdbErrorKind,
+        now: Instant,
+        out: &mut Vec<Effect>,
+    ) {
+        match self.adb.state {
+            AdbState::Connecting {
+                generation: current,
+                started,
+                key,
+            } if current == generation => {
+                self.adb.last_end = Some(now);
+                match kind {
+                    AdbErrorKind::NotAuthorised => {
+                        self.adb.state = AdbState::Stopped(AdbStop::NotAuthorised);
+                        out.push(Effect::Notice(Notice::AdbNotAuthorised));
+                        out.push(Effect::Store(Store::AdbNeedsAuthorisation { key }));
+                    }
+                    AdbErrorKind::TlsRequired => {
+                        self.adb.state = AdbState::Stopped(AdbStop::TlsRequired);
+                        out.push(Effect::Notice(Notice::AdbTlsRequired));
+                    }
+                    kind => self.adb_attempt_failed(Some(kind), started, now, out),
+                }
+            }
+            AdbState::Connected {
+                generation: current,
+                since,
+            } if current == generation => {
+                self.adb.last_end = Some(now);
+                let stable = self.policy.is_stable(now.duration_since(since));
+                if stable {
+                    self.adb.failed = 0;
+                }
+                if self.tv_off {
+                    self.sleep_adb(Some(kind), out);
+                } else {
+                    out.push(Effect::Notice(Notice::AdbLost { kind, stable }));
+                    self.delay_adb(now, now);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn expire_adb(&mut self, now: Instant, out: &mut Vec<Effect>) {
+        match self.adb.state {
+            AdbState::Connecting {
+                generation,
+                started,
+                ..
+            } if now >= started + ADB_ATTEMPT_LIMIT => {
+                out.push(Effect::Stop { generation });
+                self.adb.last_end = Some(now);
+                self.adb_attempt_failed(None, started, now, out);
+            }
+            AdbState::Waiting { until } if now >= until => self.open_adb(now, out),
+            _ => {}
+        }
+    }
 }
 
 /// Whether two identifiers name the same device: the MAC address without separators, in any case.
@@ -2101,6 +2497,7 @@ mod tests {
             push_to_talk: false,
             shield: None,
             shield_needs_pairing: false,
+            adb: None,
             remote_service_version: String::new(),
             os_version: String::new(),
             reconnect: defaults(),
@@ -4995,6 +5392,752 @@ mod tests {
         assert!(effects.contains(&failed(true)), "{effects:?}");
     }
 
+    // --- ADB (design D2, D6 of the change adb-features) ----------------------------------------
+
+    const ADB_KEY: Fingerprint = Fingerprint(90);
+    const ADB_PORT: u16 = 5555;
+
+    /// The kinds after which ADB is tried again: every one but "not authorised" and "TLS
+    /// required", also those no attempt ends with today.
+    const ADB_RETRIED: [AdbErrorKind; 8] = [
+        AdbErrorKind::ConnectionFailed,
+        AdbErrorKind::Lost,
+        AdbErrorKind::Protocol,
+        AdbErrorKind::NotConfirmed,
+        AdbErrorKind::Closed,
+        AdbErrorKind::RefusedLocally,
+        AdbErrorKind::Refused,
+        AdbErrorKind::NoAnswer,
+    ];
+
+    fn member() -> AdbTarget {
+        AdbTarget {
+            key: ADB_KEY,
+            port: ADB_PORT,
+            needs_authorisation: false,
+        }
+    }
+
+    fn with_member(adb: AdbTarget) -> Target {
+        Target {
+            adb: Some(adb),
+            ..target()
+        }
+    }
+
+    fn with_adb() -> Target {
+        with_member(member())
+    }
+
+    /// The record as it comes back after the mark was stored.
+    fn with_marked_adb() -> Target {
+        with_member(AdbTarget {
+            needs_authorisation: true,
+            ..member()
+        })
+    }
+
+    fn open_adb_of(effects: &[Effect]) -> Option<Generation> {
+        effects.iter().find_map(|effect| match effect {
+            Effect::OpenAdb { generation, .. } => Some(*generation),
+            _ => None,
+        })
+    }
+
+    fn adb_ended(generation: Generation, kind: AdbErrorKind) -> Event {
+        Event::AdbEnded { generation, kind }
+    }
+
+    impl Tv {
+        /// Connected with the ADB attempt started; returns the generations of the session and of
+        /// the attempt.
+        fn connected_with_adb(&mut self) -> (Generation, Generation) {
+            let generation = connect_of(&self.wake()).expect("an attempt");
+            let adb = open_adb_of(&self.succeed(generation)).expect("ADB");
+            (generation, adb)
+        }
+
+        /// As [`connected_with_adb`](Self::connected_with_adb), with ADB connected.
+        fn with_adb_ready(target: Target) -> (Self, Generation, Generation) {
+            let mut tv = Tv::new(target);
+            let (generation, adb) = tv.connected_with_adb();
+            tv.on(Event::AdbConnected { generation: adb });
+            (tv, generation, adb)
+        }
+
+        fn adb_waits(&self) -> Option<Duration> {
+            match self.m.adb.state {
+                AdbState::Waiting { until } => Some(until - self.now),
+                _ => None,
+            }
+        }
+
+        /// Every effect of an event, with the notices.
+        fn all(&mut self, event: Event) -> Vec<Effect> {
+            self.m.on_event(event, self.now)
+        }
+    }
+
+    /// Row "Off": ADB opens with the remote connection, at its address and the port of the
+    /// member, and only for a TV with a member. Row "Connecting": limited to 10 s. Row
+    /// "Connected": nothing is timed.
+    #[test]
+    fn adb_opens_with_the_remote_connection_and_only_with_a_member() {
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert!(open_adb_of(&tv.succeed(generation)).is_none());
+        assert_eq!(tv.m.adb.state, AdbState::Off);
+
+        let mut tv = Tv::new(with_adb());
+        let effects = tv.wake();
+        assert!(
+            open_adb_of(&effects).is_none(),
+            "not before the remote connection"
+        );
+        let generation = connect_of(&effects).expect("an attempt");
+        let effects = tv.succeed(generation);
+        let adb = open_adb_of(&effects).expect("ADB");
+        assert_eq!(
+            effects.last(),
+            Some(&Effect::OpenAdb {
+                generation: adb,
+                address: ADDRESS.to_owned(),
+                port: ADB_PORT,
+            })
+        );
+        assert_eq!(tv.until_deadline(), Some(ADB_ATTEMPT_LIMIT));
+        let effects = tv.all(Event::AdbConnected { generation: adb });
+        assert_eq!(effects, [Effect::Notice(Notice::AdbConnected)]);
+        assert_eq!(tv.m.deadline(), None);
+    }
+
+    /// Spec "Remote in standby": closed with the remote connection, whatever ended it, and opened
+    /// again with the next one.
+    #[test]
+    fn adb_is_closed_with_the_remote_connection() {
+        let (mut tv, generation, adb) = Tv::with_adb_ready(with_adb());
+        let effects = tv.release();
+        assert!(effects.contains(&Effect::Stop { generation: adb }));
+        assert!(effects.contains(&Effect::Stop { generation }));
+        assert_eq!(tv.on(adb_ended(adb, AdbErrorKind::Lost)), []);
+        assert_eq!(tv.m.deadline(), None);
+
+        tv.wait(secs(1));
+        let (generation, adb) = tv.connected_with_adb();
+        tv.wait(secs(60));
+        let effects = tv.end(generation, ErrorKind::Lost);
+        assert!(effects.contains(&Effect::Stop { generation: adb }));
+        assert!(open_adb_of(&effects).is_none());
+        assert_eq!(tv.m.adb.state, AdbState::Off);
+        let again = tv.next_attempt();
+        assert!(open_adb_of(&tv.succeed(again)).is_some());
+
+        // A wait for the next attempt ends with it, too.
+        let mut tv = Tv::new(with_adb());
+        let (_, adb) = tv.connected_with_adb();
+        tv.on(adb_ended(adb, AdbErrorKind::ConnectionFailed));
+        tv.release();
+        assert_eq!(tv.m.adb.state, AdbState::Off);
+        assert_eq!(tv.m.deadline(), None);
+
+        // The remote connection is replaced: another identity, other voice support.
+        for changed in [
+            Target {
+                identity: Some(Fingerprint(8)),
+                ..with_adb()
+            },
+            Target {
+                voice: true,
+                ..with_adb()
+            },
+        ] {
+            let (mut tv, _, adb) = Tv::with_adb_ready(with_adb());
+            let effects = tv.on(Event::Configured(changed));
+            assert!(effects.contains(&Effect::Stop { generation: adb }));
+            assert!(open_adb_of(&effects).is_none());
+            assert_eq!(tv.m.adb.state, AdbState::Off);
+        }
+
+        // Shutdown.
+        let (mut tv, _, adb) = Tv::with_adb_ready(with_adb());
+        assert!(
+            tv.on(Event::Shutdown)
+                .contains(&Effect::Stop { generation: adb })
+        );
+    }
+
+    /// Row "Waiting", for each kind of error that does not stop: the delay from the start of the
+    /// attempt, no mark, and a further attempt.
+    #[test]
+    fn a_failed_adb_attempt_waits_the_delay_whatever_its_error() {
+        for kind in ADB_RETRIED {
+            let mut tv = Tv::new(with_adb());
+            let (_, adb) = tv.connected_with_adb();
+            tv.wait(ms(200));
+            let effects = tv.all(adb_ended(adb, kind));
+            assert_eq!(
+                effects,
+                [Effect::Notice(Notice::AdbFailed {
+                    first: true,
+                    kind: Some(kind)
+                })],
+                "{kind:?}"
+            );
+            assert_eq!(tv.adb_waits(), Some(ms(300)), "{kind:?}");
+            assert!(open_adb_of(&tv.next()).is_some(), "{kind:?}");
+        }
+    }
+
+    /// Spec "A TV that starts ADB late": the delays of the TV's reconnection settings, 0.5 s
+    /// doubling to 5 s by default, without an end; six minutes later the next attempt is still one
+    /// delay away, and nothing was marked.
+    #[test]
+    fn adb_is_tried_without_an_end_by_the_tvs_reconnection_settings() {
+        let mut tv = Tv::new(with_adb());
+        let (_, mut adb) = tv.connected_with_adb();
+        let start = tv.now;
+        let mut waits = Vec::new();
+        while tv.now < start + secs(6 * 60) {
+            let effects = tv.on(adb_ended(adb, AdbErrorKind::ConnectionFailed));
+            assert_eq!(effects, [], "no mark, no link");
+            waits.push(tv.adb_waits().expect("a delay").as_millis());
+            adb = open_adb_of(&tv.next()).expect("the next attempt");
+        }
+        assert_eq!(waits[..5], [500, 1000, 2000, 4000, 5000]);
+        assert!(waits[5..].iter().all(|wait| *wait == 5000), "{waits:?}");
+        assert!(waits.len() > 60, "{}", waits.len());
+        tv.on(Event::AdbConnected { generation: adb });
+        assert!(matches!(tv.m.adb.state, AdbState::Connected { .. }));
+
+        // Other settings, also from the next delay after they changed.
+        let mut tv = Tv::new(with_adb());
+        let (_, mut adb) = tv.connected_with_adb();
+        tv.on(adb_ended(adb, AdbErrorKind::ConnectionFailed));
+        let changed = Target {
+            reconnect: other(),
+            ..with_adb()
+        };
+        assert_eq!(tv.all(Event::Configured(changed)), []);
+        let mut waits = Vec::new();
+        for _ in 0..4 {
+            waits.push(tv.adb_waits().expect("a delay").as_millis());
+            adb = open_adb_of(&tv.next()).expect("the next attempt");
+            tv.on(adb_ended(adb, AdbErrorKind::ConnectionFailed));
+        }
+        assert_eq!(waits, [500, 3000, 4500, 6750]);
+    }
+
+    /// Row "Connected": a connection that is lost while the TV is on waits the delay as well; one
+    /// that was up for long starts the delays over, one that ends soon does not.
+    #[test]
+    fn a_lost_adb_connection_waits_the_delay() {
+        for kind in ADB_RETRIED {
+            let (mut tv, _, adb) = Tv::with_adb_ready(with_adb());
+            tv.wait(secs(31));
+            let effects = tv.all(adb_ended(adb, kind));
+            let lost = Notice::AdbLost { kind, stable: true };
+            assert_eq!(effects, [Effect::Notice(lost)], "{kind:?}");
+            assert_eq!(tv.adb_waits(), Some(ms(500)), "{kind:?}");
+        }
+        // A connection that is not told by its end that the key is unknown: tried again, and the
+        // next attempt tells.
+        let (mut tv, _, adb) = Tv::with_adb_ready(with_adb());
+        assert_eq!(tv.on(adb_ended(adb, AdbErrorKind::NotAuthorised)), []);
+        assert!(tv.adb_waits().is_some());
+
+        let (mut tv, _, mut adb) = Tv::with_adb_ready(with_adb());
+        let mut waits = Vec::new();
+        for _ in 0..3 {
+            tv.wait(secs(1));
+            tv.on(adb_ended(adb, AdbErrorKind::Lost));
+            waits.push(tv.adb_waits().expect("a delay").as_millis());
+            adb = open_adb_of(&tv.next()).expect("the next attempt");
+            tv.on(Event::AdbConnected { generation: adb });
+        }
+        assert_eq!(waits, [500, 1000, 2000]);
+        tv.wait(secs(31));
+        tv.on(adb_ended(adb, AdbErrorKind::Lost));
+        assert_eq!(tv.adb_waits(), Some(ms(500)), "the delays start over");
+    }
+
+    #[test]
+    fn an_adb_attempt_is_limited_in_time() {
+        let mut tv = Tv::new(with_adb());
+        let (_, adb) = tv.connected_with_adb();
+        tv.now += ADB_ATTEMPT_LIMIT;
+        let effects = tv.all(Event::Tick);
+        assert_eq!(
+            effects,
+            [
+                Effect::Stop { generation: adb },
+                Effect::Notice(Notice::AdbFailed {
+                    first: true,
+                    kind: None
+                })
+            ]
+        );
+        assert_eq!(tv.adb_waits(), Some(policy().min_gap()));
+        // A late answer of the attempt changes nothing, also not "not authorised".
+        assert_eq!(tv.on(Event::AdbConnected { generation: adb }), []);
+        assert_eq!(tv.on(adb_ended(adb, AdbErrorKind::NotAuthorised)), []);
+        assert!(tv.adb_waits().is_some());
+    }
+
+    /// Row "Stopped", spec "Key removed on the TV": the mark is stored for the key of the attempt,
+    /// the remote connection stays, and nothing but a changed member leads out.
+    #[test]
+    fn a_tv_that_does_not_know_the_adb_key_stops_until_a_changed_member() {
+        let stopped = || {
+            let mut tv = Tv::new(with_adb());
+            let (generation, adb) = tv.connected_with_adb();
+            let effects = tv.all(adb_ended(adb, AdbErrorKind::NotAuthorised));
+            assert_eq!(
+                effects,
+                [
+                    Effect::Notice(Notice::AdbNotAuthorised),
+                    Effect::Store(Store::AdbNeedsAuthorisation { key: ADB_KEY }),
+                ]
+            );
+            assert_eq!(tv.m.deadline(), None);
+            assert!(tv.m.is_connected());
+            (tv, generation)
+        };
+
+        let (mut tv, generation) = stopped();
+        // A record from before the mark was stored, changed by something else: still stopped.
+        let stale = Target {
+            push_to_talk: true,
+            reconnect: other(),
+            ..with_adb()
+        };
+        assert_eq!(tv.all(Event::Configured(stale)), []);
+        // The mark comes back with the record; so does another option later.
+        assert_eq!(tv.all(Event::Configured(with_marked_adb())), []);
+        let other_option = Target {
+            reconnect: other(),
+            ..with_marked_adb()
+        };
+        assert_eq!(tv.all(Event::Configured(other_option)), []);
+        // The TV goes off and on.
+        for on in [false, true] {
+            assert!(open_adb_of(&tv.on(power(generation, on))).is_none());
+        }
+        assert_eq!(tv.m.deadline(), None);
+        // A wake of a Remote, and the next remote connection.
+        assert_eq!(tv.on(tv_wake_event()), []);
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let again = tv.next_attempt();
+        assert!(open_adb_of(&tv.succeed(again)).is_none());
+        assert_eq!(tv.m.adb.state, AdbState::Stopped(AdbStop::NotAuthorised));
+        // ADB set up again with the same key: the mark is gone.
+        let effects = tv.on(Event::Configured(with_adb()));
+        assert!(open_adb_of(&effects).is_some());
+
+        // Another key, or another port, also before the mark came back with the record.
+        for changed in [
+            AdbTarget {
+                key: Fingerprint(91),
+                ..member()
+            },
+            AdbTarget {
+                port: 5556,
+                ..member()
+            },
+        ] {
+            let (mut tv, _) = stopped();
+            let effects = tv.on(Event::Configured(with_member(changed)));
+            assert!(open_adb_of(&effects).is_none(), "after the gap");
+            assert!(open_adb_of(&tv.next()).is_some(), "{changed:?}");
+        }
+        // Another port with the mark: the TV still does not know the key.
+        let (mut tv, _) = stopped();
+        let moved = AdbTarget {
+            port: 5556,
+            needs_authorisation: true,
+            ..member()
+        };
+        assert_eq!(tv.all(Event::Configured(with_member(moved))), []);
+        assert_eq!(tv.m.adb.state, AdbState::Stopped(AdbStop::NotAuthorised));
+    }
+
+    /// "So that a key stored meanwhile is never marked": the end of the attempt with the old key
+    /// comes after the new member.
+    #[test]
+    fn a_key_stored_while_an_attempt_runs_is_not_marked() {
+        let mut tv = Tv::new(with_adb());
+        let (_, old) = tv.connected_with_adb();
+        let new_key = AdbTarget {
+            key: Fingerprint(91),
+            ..member()
+        };
+        let effects = tv.on(Event::Configured(with_member(new_key)));
+        assert_eq!(effects, [Effect::Stop { generation: old }]);
+        assert_eq!(tv.on(adb_ended(old, AdbErrorKind::NotAuthorised)), []);
+        let new = open_adb_of(&tv.next()).expect("the new key");
+        assert_eq!(tv.on(adb_ended(old, AdbErrorKind::NotAuthorised)), []);
+        // The new key is marked by its own attempt only.
+        assert_eq!(
+            tv.on(adb_ended(new, AdbErrorKind::NotAuthorised)),
+            [Effect::Store(Store::AdbNeedsAuthorisation {
+                key: Fingerprint(91)
+            })]
+        );
+    }
+
+    /// A member with the mark opens nothing; a mark that comes with the record of the same key
+    /// ends a running connection.
+    #[test]
+    fn a_marked_adb_member_is_not_connected() {
+        let mut tv = Tv::new(with_marked_adb());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert!(open_adb_of(&tv.succeed(generation)).is_none());
+        assert_eq!(tv.m.adb.state, AdbState::Stopped(AdbStop::NotAuthorised));
+
+        let (mut tv, _, adb) = Tv::with_adb_ready(with_adb());
+        let effects = tv.on(Event::Configured(with_marked_adb()));
+        assert_eq!(effects, [Effect::Stop { generation: adb }]);
+        assert_eq!(tv.m.adb.state, AdbState::Stopped(AdbStop::NotAuthorised));
+    }
+
+    /// Spec "Wireless debugging only": no further attempt while the remote connection stays up,
+    /// also not when the TV goes off and on; no mark; tried again with the next remote connection,
+    /// or with a changed member.
+    #[test]
+    fn a_tv_that_asks_for_tls_is_tried_again_with_the_next_remote_connection() {
+        let stopped = || {
+            let mut tv = Tv::new(with_adb());
+            let (generation, adb) = tv.connected_with_adb();
+            let effects = tv.all(adb_ended(adb, AdbErrorKind::TlsRequired));
+            assert_eq!(effects, [Effect::Notice(Notice::AdbTlsRequired)]);
+            assert_eq!(tv.m.deadline(), None);
+            (tv, generation)
+        };
+        let (mut tv, generation) = stopped();
+        for on in [false, true] {
+            assert!(open_adb_of(&tv.on(power(generation, on))).is_none());
+        }
+        let other_option = Target {
+            reconnect: other(),
+            ..with_adb()
+        };
+        assert_eq!(tv.all(Event::Configured(other_option)), []);
+        tv.wait(secs(3600));
+        assert_eq!(tv.m.adb.state, AdbState::Stopped(AdbStop::TlsRequired));
+        tv.end(generation, ErrorKind::Lost);
+        let again = tv.next_attempt();
+        assert!(open_adb_of(&tv.succeed(again)).is_some());
+
+        // The Remote's standby is the same.
+        let (mut tv, _) = stopped();
+        tv.release();
+        tv.wait(secs(1));
+        tv.connected_with_adb();
+
+        let (mut tv, _) = stopped();
+        let moved = AdbTarget {
+            port: 5556,
+            ..member()
+        };
+        tv.on(Event::Configured(with_member(moved)));
+        assert!(open_adb_of(&tv.next()).is_some());
+    }
+
+    /// Row "Asleep", spec "The TV ends the connection": the connection is kept when the TV goes
+    /// off; its end then is no failure, nothing is tried, and the TV that comes on is connected at
+    /// once.
+    #[test]
+    fn a_connection_the_tv_ends_in_standby_is_opened_when_the_tv_is_on() {
+        for kind in ADB_RETRIED {
+            let (mut tv, generation, adb) = Tv::with_adb_ready(with_adb());
+            tv.wait(secs(60));
+            assert_eq!(tv.on(power(generation, false)).len(), 1, "only the report");
+            assert!(matches!(tv.m.adb.state, AdbState::Connected { .. }));
+            tv.wait(secs(11 * 60));
+            let effects = tv.all(adb_ended(adb, kind));
+            let asleep = Notice::AdbAsleep { kind: Some(kind) };
+            assert_eq!(effects, [Effect::Notice(asleep)], "{kind:?}");
+            assert_eq!(tv.m.adb.state, AdbState::Asleep);
+            assert_eq!(tv.m.deadline(), None, "nothing is tried");
+            tv.wait(secs(8 * 3600));
+            let effects = tv.on(power(generation, true));
+            assert!(open_adb_of(&effects).is_some(), "at once: {kind:?}");
+        }
+    }
+
+    /// Spec "The TV keeps the connection": the same connection is used when the TV is on again.
+    #[test]
+    fn a_connection_the_tv_keeps_in_standby_is_used_further() {
+        let (mut tv, generation, adb) = Tv::with_adb_ready(with_adb());
+        for on in [false, true, false, true] {
+            tv.wait(secs(3600));
+            assert_eq!(tv.on(power(generation, on)).len(), 1, "only the report");
+        }
+        assert_eq!(
+            tv.on(adb_command(1, Route::Adb)),
+            [execute(1, adb)],
+            "the same connection"
+        );
+    }
+
+    /// Nothing is opened while the TV is off: an attempt that fails or takes too long then is no
+    /// failure, a wait ends, and a member stored then waits for the TV.
+    #[test]
+    fn nothing_of_adb_is_opened_while_the_tv_is_off() {
+        // An attempt that runs goes on.
+        let mut tv = Tv::new(with_adb());
+        let (generation, adb) = tv.connected_with_adb();
+        tv.on(power(generation, false));
+        assert!(matches!(tv.m.adb.state, AdbState::Connecting { .. }));
+        let effects = tv.all(adb_ended(adb, AdbErrorKind::ConnectionFailed));
+        assert_eq!(
+            effects,
+            [Effect::Notice(Notice::AdbAsleep {
+                kind: Some(AdbErrorKind::ConnectionFailed)
+            })]
+        );
+        assert_eq!(tv.m.deadline(), None);
+        // The TV is on: at once, and the delays start over.
+        let adb = open_adb_of(&tv.next_power(generation, true)).expect("at once");
+        tv.on(adb_ended(adb, AdbErrorKind::ConnectionFailed));
+        assert_eq!(tv.adb_waits(), Some(ms(500)));
+        // A wait ends when the TV goes off.
+        tv.on(power(generation, false));
+        assert_eq!(tv.m.adb.state, AdbState::Asleep);
+        assert_eq!(tv.m.deadline(), None);
+        // An attempt that takes too long.
+        open_adb_of(&tv.next_power(generation, true)).expect("at once");
+        tv.on(power(generation, false));
+        tv.now += ADB_ATTEMPT_LIMIT;
+        let effects = tv.all(Event::Tick);
+        assert_eq!(
+            effects.last(),
+            Some(&Effect::Notice(Notice::AdbAsleep { kind: None }))
+        );
+        assert_eq!(tv.m.deadline(), None);
+        // A TV that does not know the key answers so in standby, too.
+        let adb = open_adb_of(&tv.next_power(generation, true)).expect("at once");
+        tv.on(power(generation, false));
+        let effects = tv.on(adb_ended(adb, AdbErrorKind::NotAuthorised));
+        assert_eq!(
+            effects,
+            [Effect::Store(Store::AdbNeedsAuthorisation { key: ADB_KEY })]
+        );
+
+        // A member stored while the TV is off.
+        let mut tv = Tv::new(target());
+        let generation = tv.connected();
+        tv.on(power(generation, false));
+        assert_eq!(tv.on(Event::Configured(with_adb())), []);
+        assert_eq!(tv.m.adb.state, AdbState::Asleep);
+        assert!(open_adb_of(&tv.on(power(generation, true))).is_some());
+        // A new remote connection knows nothing of the TV's standby yet: ADB opens with it.
+        tv.wait(secs(60));
+        tv.on(power(generation, false));
+        tv.end(generation, ErrorKind::Lost);
+        let again = tv.next_attempt();
+        assert!(open_adb_of(&tv.succeed(again)).is_some());
+    }
+
+    /// A report "on" of a TV that was not off does not cut a delay short.
+    #[test]
+    fn a_report_of_a_tv_that_was_on_changes_nothing_of_adb() {
+        let mut tv = Tv::new(with_adb());
+        let (generation, adb) = tv.connected_with_adb();
+        tv.on(adb_ended(adb, AdbErrorKind::ConnectionFailed));
+        assert_eq!(tv.on(power(generation, true)).len(), 1, "only the report");
+        assert_eq!(tv.adb_waits(), Some(ms(500)));
+    }
+
+    /// Another key replaces a running connection, no member ends it, and a member that comes while
+    /// the remote connection is down opens nothing yet.
+    #[test]
+    fn a_changed_adb_member_replaces_the_connection_and_none_ends_it() {
+        let (mut tv, _, adb) = Tv::with_adb_ready(with_adb());
+        tv.wait(secs(1));
+        let new_key = AdbTarget {
+            key: Fingerprint(91),
+            ..member()
+        };
+        let effects = tv.on(Event::Configured(with_member(new_key)));
+        assert_eq!(effects, [Effect::Stop { generation: adb }], "then the gap");
+        let replaced = open_adb_of(&tv.next()).expect("the new key");
+        assert!(replaced > adb);
+        assert_eq!(
+            tv.on(Event::Configured(target())),
+            [Effect::Stop {
+                generation: replaced
+            }]
+        );
+        assert_eq!(tv.m.adb.state, AdbState::Off);
+        assert_eq!(tv.m.deadline(), None);
+
+        let mut tv = Tv::new(target());
+        tv.failing(1);
+        assert!(open_adb_of(&tv.on(Event::Configured(with_adb()))).is_none());
+        assert_eq!(tv.m.adb.state, AdbState::Off);
+    }
+
+    /// Spec "ADB never makes entities unavailable": no ADB event tells the SDK or the view
+    /// anything.
+    #[test]
+    fn adb_events_never_change_the_link() {
+        let mut tv = Tv::new(with_adb());
+        let (generation, adb) = tv.connected_with_adb();
+        let mut effects = tv.on(adb_ended(adb, AdbErrorKind::ConnectionFailed));
+        let adb = open_adb_of(&tv.next()).expect("the next attempt");
+        effects.extend(tv.on(Event::AdbConnected { generation: adb }));
+        tv.wait(secs(40));
+        effects.extend(tv.on(adb_ended(adb, AdbErrorKind::Lost)));
+        tv.on(power(generation, false));
+        let adb = open_adb_of(&tv.on(power(generation, true)));
+        let adb = adb.or_else(|| open_adb_of(&tv.next())).expect("an attempt");
+        effects.extend(tv.on(adb_ended(adb, AdbErrorKind::NotAuthorised)));
+        assert_eq!(
+            effects,
+            [Effect::Store(Store::AdbNeedsAuthorisation { key: ADB_KEY })]
+        );
+    }
+
+    fn adb_command(id: u64, route: Route) -> Event {
+        Event::Command {
+            id: CommandId(id),
+            route,
+        }
+    }
+
+    /// Design D6: where an ADB command goes in each state of ADB and of the remote connection:
+    /// with a fallback, and without one.
+    #[test]
+    fn an_adb_command_goes_to_adb_else_to_its_fallback_else_is_answered() {
+        /// Both routes: the generation each is executed on, or its answer.
+        #[track_caller]
+        fn check(
+            tv: &mut Tv,
+            with: Result<Generation, Rejection>,
+            without: Result<Generation, Rejection>,
+        ) {
+            for (route, expected) in [(Route::AdbOrRemote, with), (Route::Adb, without)] {
+                let expected = match expected {
+                    Ok(generation) => execute(1, generation),
+                    Err(rejection) => answer(1, rejection),
+                };
+                assert_eq!(tv.on(adb_command(1, route)), [expected], "{route:?}");
+            }
+        }
+        let no_adb = Err(Rejection::AdbNotConnected);
+
+        // Remote up, each state of ADB: connecting, waiting, connected, asleep.
+        let mut tv = Tv::new(with_adb());
+        let (generation, adb) = tv.connected_with_adb();
+        check(&mut tv, Ok(generation), no_adb);
+        tv.on(adb_ended(adb, AdbErrorKind::ConnectionFailed));
+        check(&mut tv, Ok(generation), no_adb);
+        let adb = open_adb_of(&tv.next()).expect("the next attempt");
+        tv.on(Event::AdbConnected { generation: adb });
+        check(&mut tv, Ok(adb), Ok(adb));
+        // Also in the TV's standby.
+        tv.on(power(generation, false));
+        check(&mut tv, Ok(adb), Ok(adb));
+        tv.on(adb_ended(adb, AdbErrorKind::Lost));
+        check(&mut tv, Ok(generation), no_adb);
+        // Stopped, for both reasons.
+        let adb = open_adb_of(&tv.on(power(generation, true)));
+        let adb = adb.or_else(|| open_adb_of(&tv.next())).expect("an attempt");
+        tv.on(adb_ended(adb, AdbErrorKind::NotAuthorised));
+        check(&mut tv, Ok(generation), no_adb);
+        // Remote down: as any command.
+        tv.wait(secs(60));
+        tv.end(generation, ErrorKind::Lost);
+        let down = Err(Rejection::NotConnected);
+        check(&mut tv, down, down);
+
+        let mut tv = Tv::new(with_adb());
+        let (generation, adb) = tv.connected_with_adb();
+        tv.on(adb_ended(adb, AdbErrorKind::TlsRequired));
+        check(&mut tv, Ok(generation), no_adb);
+        // No ADB member.
+        let mut tv = Tv::new(target());
+        let generation = tv.connected();
+        check(&mut tv, Ok(generation), no_adb);
+        // A TV that needs pairing.
+        let mut tv = Tv::new(Target {
+            identity: None,
+            ..with_adb()
+        });
+        tv.wake();
+        let unpaired = Err(Rejection::NeedsPairing);
+        check(&mut tv, unpaired, unpaired);
+        // Nobody uses the TV.
+        let mut tv = Tv::new(with_adb());
+        check(&mut tv, down, down);
+    }
+
+    /// Late events of another generation give no effect.
+    #[test]
+    fn an_event_of_an_old_adb_generation_changes_nothing() {
+        let mut tv = Tv::new(with_adb());
+        let (generation, adb) = tv.connected_with_adb();
+        tv.on(adb_ended(adb, AdbErrorKind::ConnectionFailed));
+        let again = open_adb_of(&tv.next()).expect("the next attempt");
+        assert_eq!(tv.on(Event::AdbConnected { generation: adb }), []);
+        for kind in [AdbErrorKind::NotAuthorised, AdbErrorKind::TlsRequired] {
+            assert_eq!(tv.on(adb_ended(adb, kind)), []);
+            // The remote generation is no ADB generation, and the other way round.
+            assert_eq!(tv.on(adb_ended(generation, kind)), []);
+        }
+        assert_eq!(tv.on(Event::AdbConnected { generation }), []);
+        assert_eq!(tv.on(shield_ended(again, ShieldErrorKind::Lost)), []);
+        assert_eq!(
+            tv.on(Event::ConnectionEnded {
+                generation: again,
+                kind: ErrorKind::Lost
+            }),
+            []
+        );
+        assert!(matches!(tv.m.adb.state, AdbState::Connecting { .. }));
+    }
+
+    /// Design D14: the first failure in a row, with its kind; the others are quiet. An end in
+    /// standby in between is no failure and starts no new row.
+    #[test]
+    fn the_first_failed_adb_attempt_is_a_notice_and_the_next_ones_are_quiet() {
+        let mut tv = Tv::new(with_adb());
+        let (generation, adb) = tv.connected_with_adb();
+        let kind = AdbErrorKind::ConnectionFailed;
+        let failed = |first| {
+            [Effect::Notice(Notice::AdbFailed {
+                first,
+                kind: Some(kind),
+            })]
+        };
+        assert_eq!(tv.all(adb_ended(adb, kind)), failed(true));
+        for _ in 0..20 {
+            let again = open_adb_of(&tv.next()).expect("the next attempt");
+            assert_eq!(tv.all(adb_ended(again, kind)), failed(false));
+        }
+        let again = open_adb_of(&tv.next()).expect("the next attempt");
+        tv.on(power(generation, false));
+        tv.on(adb_ended(again, kind));
+        let again = open_adb_of(&tv.next_power(generation, true)).expect("at once");
+        assert_eq!(tv.all(adb_ended(again, kind)), failed(false));
+        // Connected in between: a new row.
+        let again = open_adb_of(&tv.next()).expect("the next attempt");
+        tv.on(Event::AdbConnected { generation: again });
+        tv.wait(secs(40));
+        tv.on(adb_ended(again, AdbErrorKind::Lost));
+        let again = open_adb_of(&tv.next()).expect("the next attempt");
+        assert_eq!(tv.all(adb_ended(again, kind)), failed(true));
+    }
+
+    impl Tv {
+        /// A power report a second later, so that the gap between two attempts has passed.
+        fn next_power(&mut self, generation: Generation, on: bool) -> Vec<Effect> {
+            self.wait(secs(1));
+            self.on(power(generation, on))
+        }
+    }
+
     // --- 4.5: properties ---------------------------------------------------------------------
 
     mod properties {
@@ -5022,6 +6165,19 @@ mod tests {
             ShieldErrorKind::NoAnswer,
         ];
 
+        const ADB_KINDS: [AdbErrorKind; 10] = [
+            AdbErrorKind::ConnectionFailed,
+            AdbErrorKind::NotAuthorised,
+            AdbErrorKind::TlsRequired,
+            AdbErrorKind::Lost,
+            AdbErrorKind::Protocol,
+            AdbErrorKind::NotConfirmed,
+            AdbErrorKind::Closed,
+            AdbErrorKind::RefusedLocally,
+            AdbErrorKind::Refused,
+            AdbErrorKind::NoAnswer,
+        ];
+
         /// One step of the world around the machine. The numbers choose among what is live.
         #[derive(Debug, Clone)]
         enum Step {
@@ -5038,6 +6194,8 @@ mod tests {
                 shield: u8,
                 shield_marked: bool,
                 reconnect: u8,
+                adb: u8,
+                adb_marked: bool,
             },
             Succeed(usize),
             Fail(usize, usize),
@@ -5051,6 +6209,8 @@ mod tests {
             CastReport(usize, bool),
             ShieldConnected(usize),
             ShieldEnded(usize, usize),
+            AdbConnected(usize),
+            AdbEnded(usize, usize),
             Stale(usize, u8),
             Mismatch(usize, u8),
             Advance(u64),
@@ -5064,11 +6224,13 @@ mod tests {
                 1 => (
                     (0..4u8, 0..3u8, any::<bool>(), any::<bool>(), any::<bool>()),
                     (0..3u8, proptest::bool::weighted(0.2), 0..3u8),
+                    (0..5u8, proptest::bool::weighted(0.2)),
                 )
                     .prop_map(
                         |(
                             (identity, address, cast, marked, known),
                             (shield, shield_marked, reconnect),
+                            (adb, adb_marked),
                         )| {
                             Step::Configure {
                                 identity,
@@ -5079,6 +6241,8 @@ mod tests {
                                 shield,
                                 shield_marked,
                                 reconnect,
+                                adb,
+                                adb_marked,
                             }
                         },
                     ),
@@ -5090,14 +6254,16 @@ mod tests {
                 3 => (any::<usize>(), 0..3u8).prop_map(|(i, who)| Step::Identify(i, who)),
                 2 => (any::<usize>(), proptest::collection::vec(0..4u8, 0..5))
                     .prop_map(|(i, list)| Step::SearchDone(i, list)),
-                2 => (0..6u8).prop_map(Step::Command),
+                2 => (0..8u8).prop_map(Step::Command),
                 2 => any::<usize>().prop_map(Step::CastConnected),
                 2 => any::<usize>().prop_map(Step::CastEnded),
                 2 => (any::<usize>(), any::<bool>()).prop_map(|(i, v)| Step::CastReport(i, v)),
                 2 => any::<usize>().prop_map(Step::ShieldConnected),
                 2 => (any::<usize>(), 0..SHIELD_KINDS.len()).prop_map(|(i, k)| Step::ShieldEnded(i, k)),
-                2 => (any::<usize>(), 0..11u8).prop_map(|(i, kind)| Step::Stale(i, kind)),
-                1 => (any::<usize>(), 0..9u8).prop_map(|(i, kind)| Step::Mismatch(i, kind)),
+                2 => any::<usize>().prop_map(Step::AdbConnected),
+                3 => (any::<usize>(), 0..ADB_KINDS.len()).prop_map(|(i, k)| Step::AdbEnded(i, k)),
+                2 => (any::<usize>(), 0..13u8).prop_map(|(i, kind)| Step::Stale(i, kind)),
+                1 => (any::<usize>(), 0..13u8).prop_map(|(i, kind)| Step::Mismatch(i, kind)),
                 3 => (0..120u64).prop_map(Step::Advance),
                 3 => (0..3_000u64).prop_map(Step::Advance),
                 2 => (0..40_000u64).prop_map(Step::Advance),
@@ -5132,6 +6298,23 @@ mod tests {
             shield_blocked: bool,
             /// Whether the event handed in last came from the SHIELD's connection.
             shield_event: bool,
+            /// The key of each ADB attempt that runs.
+            adb_attempts: BTreeMap<Generation, Fingerprint>,
+            adbs: BTreeSet<Generation>,
+            adb_end: Option<Instant>,
+            /// The ADB member of the record.
+            adb_target: Option<AdbTarget>,
+            /// The TV did not know the key, and no changed member came since.
+            adb_blocked: bool,
+            /// The TV asked for TLS on the current remote connection, and no changed member came
+            /// since.
+            adb_tls: bool,
+            /// The key of an attempt that the event handed in last ended as "not authorised".
+            adb_unknown: Option<Fingerprint>,
+            /// Whether the event handed in last came from the ADB connection.
+            adb_event: bool,
+            /// The TV reported on the current session that it is off.
+            tv_off: bool,
             /// The connected Google Cast generations that reported that they can change the
             /// volume, as last reported.
             volume: BTreeSet<Generation>,
@@ -5160,6 +6343,12 @@ mod tests {
                     || self.casts.contains(&generation)
                     || self.shield_attempts.contains(&generation)
                     || self.shields.contains(&generation)
+                    || self.adb_live().contains(&generation)
+            }
+
+            fn adb_live(&self) -> BTreeSet<Generation> {
+                let attempts = self.adb_attempts.keys();
+                attempts.chain(&self.adbs).copied().collect()
             }
 
             fn shield_live(&self) -> BTreeSet<Generation> {
@@ -5181,6 +6370,7 @@ mod tests {
                     match effect {
                         Effect::Link(link) => {
                             prop_assert!(!self.shield_event, "a link from the SHIELD");
+                            prop_assert!(!self.adb_event, "a link from ADB");
                             prop_assert_ne!(self.link, Some(*link), "a link repeated");
                             self.link = Some(*link);
                         }
@@ -5214,6 +6404,11 @@ mod tests {
                                 | self.shields.remove(generation)
                             {
                                 self.shield_end = Some(now);
+                            }
+                            if self.adb_attempts.remove(generation).is_some()
+                                | self.adbs.remove(generation)
+                            {
+                                self.adb_end = Some(now);
                             }
                             self.identifications.remove(generation);
                             self.searches.remove(generation);
@@ -5275,6 +6470,13 @@ mod tests {
                                         || (fallback && session && self.shields.is_empty()),
                                     "a launch on the wrong connection"
                                 ),
+                                Some(Route::Adb) => prop_assert!(self.adbs.contains(generation)),
+                                // The fallback only while ADB is not connected.
+                                Some(Route::AdbOrRemote) => prop_assert!(
+                                    self.adbs.contains(generation)
+                                        || (session && self.adbs.is_empty()),
+                                    "an ADB command on the wrong connection"
+                                ),
                                 None => prop_assert!(false, "an execution without a command"),
                             }
                         }
@@ -5307,6 +6509,41 @@ mod tests {
                             prop_assert!(self.issued.insert(*generation), "a generation reused");
                             self.shield_attempts.insert(*generation);
                         }
+                        Effect::OpenAdb {
+                            generation, port, ..
+                        } => {
+                            prop_assert!(!self.sessions.is_empty(), "ADB without remote");
+                            prop_assert!(self.adb_live().is_empty(), "two ADB attempts");
+                            prop_assert!(!self.adb_blocked, "ADB although the key is unknown");
+                            prop_assert!(!self.adb_tls, "ADB although the TV asks for TLS");
+                            prop_assert!(!self.tv_off, "ADB opened while the TV is off");
+                            let member = self.adb_target.filter(|adb| !adb.needs_authorisation);
+                            prop_assert_eq!(
+                                member.map(|adb| adb.port),
+                                Some(*port),
+                                "ADB without a member, with the mark, or at another port"
+                            );
+                            if let Some(end) = self.adb_end {
+                                prop_assert!(now >= end + policy().min_gap(), "ADB within 50 ms");
+                            }
+                            prop_assert!(self.issued.insert(*generation), "a generation reused");
+                            let key = member.map_or(ADB_KEY, |adb| adb.key);
+                            self.adb_attempts.insert(*generation, key);
+                        }
+                        Effect::Store(Store::AdbNeedsAuthorisation { key }) => {
+                            // Only the key of the attempt that has just ended so.
+                            prop_assert_eq!(self.adb_unknown.take(), Some(*key));
+                            prop_assert_eq!(self.adb_target.map(|adb| adb.key), Some(*key));
+                            self.adb_blocked = true;
+                        }
+                        Effect::Answer {
+                            rejection: Rejection::AdbNotConnected,
+                            ..
+                        } => {
+                            prop_assert_eq!(self.route, Some(Route::Adb));
+                            prop_assert!(!self.sessions.is_empty());
+                            prop_assert!(self.adbs.is_empty());
+                        }
                         Effect::Store(Store::ShieldNeedsPairing { identity }) => {
                             prop_assert_eq!(
                                 self.shield_target.map(|(fp, _)| fp),
@@ -5329,6 +6566,7 @@ mod tests {
                         Effect::Store(_) | Effect::Answer { .. } | Effect::Notice(_) => {}
                     }
                 }
+                prop_assert_eq!(self.adb_unknown, None, "an unknown key without its mark");
                 Ok(())
             }
 
@@ -5351,6 +6589,12 @@ mod tests {
                     self.shield_live().is_empty() || !self.sessions.is_empty(),
                     "the SHIELD without the remote connection"
                 );
+                prop_assert!(self.adb_live().len() <= 1);
+                prop_assert!(
+                    self.adb_live().is_empty() || !self.sessions.is_empty(),
+                    "ADB without the remote connection"
+                );
+                self.check_adb(m)?;
                 prop_assert_eq!(
                     self.presented,
                     self.link == Some(Link::Connected),
@@ -5366,6 +6610,33 @@ mod tests {
                             .collect::<Vec<_>>()
                     );
                 }
+                Ok(())
+            }
+
+            /// The state of ADB is the one its table names (design D2 of the change adb-features),
+            /// so that ADB neither rests while it is wanted nor waits for an attempt that must not
+            /// come.
+            fn check_adb(&self, m: &Machine) -> Result<(), TestCaseError> {
+                let marked = self.adb_target.is_some_and(|adb| adb.needs_authorisation);
+                let state = m.adb.state;
+                let fits = if self.adb_target.is_none() {
+                    state == AdbState::Off
+                } else if self.adb_blocked || marked {
+                    state == AdbState::Stopped(AdbStop::NotAuthorised)
+                } else if self.sessions.is_empty() {
+                    state == AdbState::Off
+                } else if self.adb_tls {
+                    state == AdbState::Stopped(AdbStop::TlsRequired)
+                } else if !self.adb_attempts.is_empty() {
+                    matches!(state, AdbState::Connecting { .. })
+                } else if !self.adbs.is_empty() {
+                    matches!(state, AdbState::Connected { .. })
+                } else if self.tv_off {
+                    state == AdbState::Asleep
+                } else {
+                    matches!(state, AdbState::Waiting { .. })
+                };
+                prop_assert!(fits, "the state of ADB: {:?}", state);
                 Ok(())
             }
 
@@ -5406,10 +6677,26 @@ mod tests {
                     _ => Some(SHIELD),
                 },
                 shield_needs_pairing: shield_marked,
+                adb: None,
                 remote_service_version: String::new(),
                 os_version: String::new(),
                 reconnect: defaults(),
             }
+        }
+
+        /// No ADB member, or one of two keys at one of two ports.
+        fn adb_of(choice: u8, needs_authorisation: bool) -> Option<AdbTarget> {
+            let (key, port) = match choice {
+                0 => return None,
+                1 | 2 => (ADB_KEY, ADB_PORT),
+                3 => (ADB_KEY, 5556),
+                _ => (Fingerprint(91), ADB_PORT),
+            };
+            Some(AdbTarget {
+                key,
+                port,
+                needs_authorisation,
+            })
         }
 
         /// The defaults, the shortest settings a user can choose (never two attempts less than
@@ -5432,6 +6719,7 @@ mod tests {
             now: Instant,
         ) -> Option<(Event, bool)> {
             world.shield_event = matches!(step, Step::ShieldConnected(_) | Step::ShieldEnded(..));
+            world.adb_event = matches!(step, Step::AdbConnected(_) | Step::AdbEnded(..));
             let event = match step {
                 Step::Use { wanted, woken } => {
                     if wanted && (woken || !world.wanted) {
@@ -5449,9 +6737,12 @@ mod tests {
                     shield,
                     shield_marked,
                     reconnect,
+                    adb,
+                    adb_marked,
                 } => {
                     let target = Target {
                         reconnect: reconnect_of(reconnect),
+                        adb: adb_of(adb, adb_marked),
                         ..target_of(
                             identity,
                             address,
@@ -5469,12 +6760,27 @@ mod tests {
                         world.shield_blocked = false;
                     }
                     world.shield_target = target.shield.map(|fp| (fp, target.shield_needs_pairing));
+                    // A changed member: another key or port, or the mark taken away.
+                    let same = match (world.adb_target, target.adb) {
+                        (Some(old), Some(new)) => {
+                            (old.key, old.port) == (new.key, new.port)
+                                && (new.needs_authorisation || !old.needs_authorisation)
+                        }
+                        (old, new) => old == new,
+                    };
+                    if !same {
+                        world.adb_blocked = false;
+                        world.adb_tls = false;
+                    }
+                    world.adb_target = target.adb;
                     Event::Configured(target)
                 }
                 Step::Succeed(index) => {
                     let generation = pick(world.attempts.iter().copied(), index)?;
                     world.attempts.remove(&generation);
                     world.sessions.insert(generation);
+                    world.tv_off = false;
+                    world.adb_tls = false;
                     Event::AttemptSucceeded {
                         generation,
                         info: info(),
@@ -5498,13 +6804,17 @@ mod tests {
                         kind: KINDS[kind],
                     }
                 }
-                Step::Report(index, power) => Event::Report {
-                    generation: pick(world.sessions.iter().copied(), index)?,
-                    report: Report {
-                        power,
-                        ..Report::default()
-                    },
-                },
+                Step::Report(index, power) => {
+                    let generation = pick(world.sessions.iter().copied(), index)?;
+                    world.tv_off = power.map_or(world.tv_off, |on| !on);
+                    Event::Report {
+                        generation,
+                        report: Report {
+                            power,
+                            ..Report::default()
+                        },
+                    }
+                }
                 Step::Identify(index, who) => {
                     let pending = world
                         .identifications
@@ -5546,7 +6856,9 @@ mod tests {
                         Route::CastVolumeOrKey,
                         Route::ShieldOrLink { fallback: true },
                         Route::ShieldOrLink { fallback: false },
-                    ][usize::from(route) % 6];
+                        Route::Adb,
+                        Route::AdbOrRemote,
+                    ][usize::from(route) % 8];
                     world.route = Some(route);
                     Event::Command {
                         id: CommandId(1),
@@ -5582,6 +6894,24 @@ mod tests {
                         kind: SHIELD_KINDS[kind],
                     }
                 }
+                Step::AdbConnected(index) => {
+                    let generation = pick(world.adb_attempts.keys().copied(), index)?;
+                    world.adb_attempts.remove(&generation);
+                    world.adbs.insert(generation);
+                    Event::AdbConnected { generation }
+                }
+                Step::AdbEnded(index, kind) => {
+                    let generation = pick(world.adb_live(), index)?;
+                    let kind = ADB_KINDS[kind];
+                    if let Some(key) = world.adb_attempts.remove(&generation) {
+                        // Only the answer to an attempt stops.
+                        world.adb_unknown = (kind == AdbErrorKind::NotAuthorised).then_some(key);
+                        world.adb_tls = kind == AdbErrorKind::TlsRequired;
+                    }
+                    world.adbs.remove(&generation);
+                    world.adb_end = Some(now);
+                    Event::AdbEnded { generation, kind }
+                }
                 Step::CastReport(index, volume) => {
                     let generation = pick(world.casts.iter().copied(), index)?;
                     if volume {
@@ -5612,7 +6942,11 @@ mod tests {
                         5 => (pick(world.remote_live(), index)?, 7),
                         6 => (pick(world.remote_live(), index)?, 9),
                         7 => (pick(world.shield_live(), index)?, 0),
-                        _ => (pick(world.cast_live(), index)?, 10),
+                        8 => (pick(world.cast_live(), index)?, 10),
+                        9 => (pick(world.remote_live(), index)?, 11),
+                        10 => (pick(world.shield_live(), index)?, 12),
+                        11 => (pick(world.adb_live(), index)?, 10),
+                        _ => (pick(world.adb_live(), index)?, 2),
                     };
                     return Some((late(generation, event), true));
                 }
@@ -5656,10 +6990,12 @@ mod tests {
                     volume: true,
                 },
                 9 => Event::ShieldConnected { generation },
-                _ => Event::ShieldEnded {
+                10 => Event::ShieldEnded {
                     generation,
                     kind: ShieldErrorKind::NotPaired,
                 },
+                11 => Event::AdbConnected { generation },
+                _ => adb_ended(generation, AdbErrorKind::NotAuthorised),
             }
         }
 
@@ -5689,16 +7025,20 @@ mod tests {
                 marked in proptest::bool::weighted(0.2),
                 shield in 0..3u8,
                 shield_marked in proptest::bool::weighted(0.2),
+                adb in 0..5u8,
+                adb_marked in proptest::bool::weighted(0.2),
                 reconnect in 0..3u8,
                 steps in proptest::collection::vec(step(), 0..100),
             ) {
                 let mut now = Instant::now();
                 let first = Target {
                     reconnect: reconnect_of(reconnect),
+                    adb: adb_of(adb, adb_marked),
                     ..target_of(2, 1, cast, marked, true, shield, shield_marked)
                 };
                 let mut world = World {
                     shield_target: first.shield.map(|fp| (fp, shield_marked)),
+                    adb_target: first.adb,
                     ..World::default()
                 };
                 let mut m = Machine::new(first, jitter_from(seed));
