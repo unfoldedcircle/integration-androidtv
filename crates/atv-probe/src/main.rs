@@ -263,9 +263,9 @@ enum Command {
         command: shield::Command,
     },
     /// Check the ADB service of a TV (network debugging, port 5555): info, authorise, shell,
-    /// push, watch, report; what the TV's shell tells (foreground, media, inputs, apps), and
-    /// showing an input and opening an app (input, launch). Optional and advanced:
-    /// debugging has to be turned on on the TV.
+    /// push, watch, report; what the TV's shell tells (foreground, media, inputs, apps), showing
+    /// an input and opening an app (input, launch), and the helper program (helper …). Optional
+    /// and advanced: debugging has to be turned on on the TV.
     Adb {
         #[command(subcommand)]
         command: adb::Command,
@@ -879,6 +879,107 @@ mod tests {
             &["launch", "192.0.2.1"],
         ] {
             assert!(adb(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn every_adb_helper_command_parses() {
+        use adb::helper::Command as Helper;
+        let helper = |args: &[&str]| {
+            let mut all = vec!["helper"];
+            all.extend_from_slice(args);
+            match adb(&all) {
+                Ok(adb::Command::Helper { command }) => Ok(command),
+                Ok(other) => panic!("not a helper command: {other:?}"),
+                Err(error) => Err(error),
+            }
+        };
+        assert!(matches!(
+            helper(&["info", "192.0.2.1"]),
+            Ok(Helper::Info { .. })
+        ));
+        assert!(matches!(
+            helper(&["inputs", "192.0.2.1"]),
+            Ok(Helper::Inputs { .. })
+        ));
+        assert!(matches!(
+            helper(&["remove", "192.0.2.1"]),
+            Ok(Helper::Remove { .. })
+        ));
+        assert!(matches!(
+            helper(&["apps", "192.0.2.1"]),
+            Ok(Helper::Apps { banners: None, .. })
+        ));
+        assert!(matches!(
+            helper(&["apps", "192.0.2.1", "--banners", "b"]),
+            Ok(Helper::Apps { banners: Some(dir), .. }) if dir == std::path::Path::new("b")
+        ));
+        let Ok(Helper::Banner {
+            package,
+            activity,
+            icon,
+            out,
+            ..
+        }) = helper(&["banner", "192.0.2.1", "com.example.tv", "--out", "tv.png"])
+        else {
+            panic!("banner");
+        };
+        assert_eq!(
+            (package.as_str(), activity, icon, out),
+            ("com.example.tv", None, false, PathBuf::from("tv.png"))
+        );
+        assert!(matches!(
+            helper(&[
+                "banner", "192.0.2.1", "com.example.tv", "--out", "tv.png", "--icon",
+                "--activity", "com.example.tv.Main"
+            ]),
+            Ok(Helper::Banner { icon: true, activity: Some(a), .. }) if a == "com.example.tv.Main"
+        ));
+        // Until Ctrl+C by default.
+        assert!(matches!(
+            helper(&["watch", "192.0.2.1"]),
+            Ok(Helper::Watch {
+                seconds: None,
+                artwork: None,
+                ..
+            })
+        ));
+        let Ok(Helper::Watch {
+            tv,
+            seconds,
+            artwork,
+            files,
+        }) = helper(&[
+            "watch",
+            "192.0.2.1",
+            "--seconds",
+            "600",
+            "--artwork",
+            "art",
+            "--port",
+            "5556",
+            "--dir",
+            "ids",
+            "--key",
+            "adbkey",
+        ])
+        else {
+            panic!("watch");
+        };
+        assert_eq!((tv.port, seconds), (5556, Some(600)));
+        assert_eq!(artwork, Some(PathBuf::from("art")));
+        assert_eq!(files.dir, PathBuf::from("ids"));
+        assert_eq!(files.key, Some(PathBuf::from("adbkey")));
+        for bad in [
+            &["banner", "192.0.2.1", "com.example.tv"][..],
+            &["banner", "192.0.2.1", "--out", "tv.png"],
+            &["watch", "192.0.2.1", "--seconds", "0"],
+            &["watch", "192.0.2.1", "--seconds", "86401"],
+            &["apps", "192.0.2.1", "--banners"],
+            &["info"],
+            &[],
+        ] {
+            assert!(helper(bad).is_err(), "{bad:?}");
         }
     }
 

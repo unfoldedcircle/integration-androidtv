@@ -4,8 +4,9 @@
 //! They exist to check ADB on TVs before the driver uses it: whether the port answers and how,
 //! the dialog that allows the key, commands, a file, the connection through standby and wake, and
 //! a fixed report of read-only commands the next changes are designed from. What the driver will
-//! use on top of it is checked by [`query`] (what the TV's shell tells) and [`launch`] (showing
-//! an input, opening an app). The key is stored in a private file in the directory of `--dir`, by default the current directory, next to the
+//! use on top of it is checked by [`query`] (what the TV's shell tells), [`launch`] (showing an
+//! input, opening an app) and [`helper`] (the helper program on the TV). The key is stored in
+//! a private file in the directory of `--dir`, by default the current directory, next to the
 //! other identities; `--key <FILE>` uses a key file of the `adb` program instead. Nothing secret
 //! is printed: no private key.
 //!
@@ -95,6 +96,7 @@ macro_rules! say {
     };
 }
 
+pub(crate) mod helper;
 pub(crate) mod launch;
 pub(crate) mod query;
 
@@ -237,6 +239,12 @@ pub(crate) enum Command {
         #[command(flatten)]
         files: Files,
     },
+    /// Check the helper, a small program the probe writes to the TV and runs there while a
+    /// command needs it: info, apps, banner, inputs, watch, remove. It only reads.
+    Helper {
+        #[command(subcommand)]
+        command: helper::Command,
+    },
 }
 
 /// Where the TV's ADB service listens.
@@ -376,6 +384,7 @@ pub(crate) async fn run(command: Command) -> Result<ExitCode, Error> {
             let activity = activity.as_deref();
             launch::launch(&tv, &package, activity, launcher, &files, &mut out).await
         }
+        Command::Helper { command } => helper::run(command, &mut out).await,
     }
     .map(|()| ExitCode::SUCCESS)
 }
@@ -916,8 +925,7 @@ pub(crate) mod tests {
         pub(crate) adb: SimulatedAdb,
         pub(crate) tv: Tv,
         pub(crate) files: Files,
-        /// Deleted at the end of the test.
-        _dir: TestDir,
+        pub(crate) dir: TestDir,
     }
 
     impl Setup {
@@ -935,7 +943,7 @@ pub(crate) mod tests {
                 tv: tv(&adb),
                 files,
                 adb,
-                _dir: dir,
+                dir,
             }
         }
     }
