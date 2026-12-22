@@ -1316,8 +1316,7 @@ mod tests {
         assert_eq!(selected(&swapped, "HDMI 3").as_deref(), Some("a/.S/HW3"));
     }
 
-    /// Spec "A built-in app and an input with one name": the button from before ADB opens the app,
-    /// as it always did.
+    /// Spec "A button of a built-in app from before ADB": it opens the app, as it always did.
     #[test]
     fn the_name_of_a_built_in_app_is_the_app_before_an_input() {
         let both = sources(

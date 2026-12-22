@@ -28,6 +28,7 @@ use support::adb_keeper::{LIST, SECOND, exiting, settle};
 use support::devices::{Driver, ScriptedNetwork, pass, push, remote, shield_pairing, states};
 use support::{TestDir, eventually};
 use tokio::time::Instant;
+use ucr_integration_testing::TestRemote;
 
 /// One TV set with ADB and the helper `config`, on the data directory `data`.
 async fn tv_set(data: TestDir, config: HelperConfig) -> Running {
@@ -170,12 +171,33 @@ async fn without_the_helper_the_lists_are_read_again_after_a_standby() {
 /// without it, until ADB is turned off and on again.
 #[tokio::test]
 async fn a_helper_whose_start_ends_the_connection_is_left_out() {
+    let (running, _remote) = with_a_helper_left_out().await;
+    running.set_adb(None).await;
+    running.wait_lists("|").await;
+    let again = Adb::new(key().pem.clone(), PORT);
+    running.set_adb(Some(again)).await;
+    running.wait_lists(&format!("{ALL_ANSWERS}|Kodi")).await;
+    running.stop().await;
+}
+
+/// The same, until ADB is set up with another port while it is on, which keeps the keeper.
+#[tokio::test]
+async fn a_helper_left_out_is_started_again_when_adb_is_set_up_again() {
+    let (running, _remote) = with_a_helper_left_out().await;
+    let again = Adb::new(key().pem.clone(), PORT + 1);
+    running.set_adb(Some(again)).await;
+    running.wait_lists(&format!("{ALL_ANSWERS}|Kodi")).await;
+    running.stop().await;
+}
+
+/// A TV whose helper is left out, since its start ended three connections. From now on it would run.
+async fn with_a_helper_left_out() -> (Running, TestRemote) {
     let config = HelperConfig {
         fault: Some(HelperFault::NoGreeting),
         ..helper(&["Kodi"])
     };
     let running = tv_set(TestDir::new(), config).await;
-    let _remote = running.connected().await;
+    let remote = running.connected().await;
     let runs = |runs: usize| move |record: &AdbRecord| record.helper_runs().count() == runs;
     for start in 1..=3 {
         running.wait_adb("the start", runs(start)).await;
@@ -187,14 +209,8 @@ async fn a_helper_whose_start_ends_the_connection_is_left_out() {
     running.wait_lists(&format!("{WITHOUT_THE_HELPER}|")).await;
     let record = running.adb.record();
     assert_eq!((record.connections, record.helper_runs().count()), (4, 3));
-
     running.adb.set_helper_fault(None);
-    running.set_adb(None).await;
-    running.wait_lists("|").await;
-    let again = Adb::new(key().pem.clone(), PORT);
-    running.set_adb(Some(again)).await;
-    running.wait_lists(&format!("{ALL_ANSWERS}|Kodi")).await;
-    running.stop().await;
+    (running, remote)
 }
 
 /// Spec "Removed on the TV": "not found", and the list is read again. An app that is started asks for
