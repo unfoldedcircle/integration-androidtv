@@ -108,4 +108,15 @@ final class PicturesTest {
         Check.equal(null, Pictures.artwork(encoder, 480, 480));
         Check.equal(4, encoder.calls.size());
     }
+
+    /** A media line never names artwork of size 0: the client asks for an image of 1 byte at least. */
+    static void testAnEncoderThatGivesNoByteGivesNoArtwork() throws Exception {
+        Sized encoder = new Sized(0);
+        Check.equal(null, Pictures.artwork(encoder, 480, 480));
+        Check.equal("[480x480@85]", encoder.calls.toString());
+        int over = Pictures.MAX_BYTES + 1;
+        encoder = new Sized(over, over, over, 0);
+        Check.equal(null, Pictures.artwork(encoder, 480, 480));
+        Check.equal(4, encoder.calls.size());
+    }
 }

@@ -94,6 +94,40 @@ final class TextTest {
         Check.equal(7, Text.bytes("a\u00e9\ud83c\udfb5"));
     }
 
+    /** The client drops a line with a control character in an identifier: the helper writes none. */
+    static void testAnIdentifierHoldsNoControlCharacter() {
+        Check.that(Text.identifier("com.example/.Hdmi Service/HW4"), "an input may hold a space and a slash");
+        Check.that(Text.identifier("com.example/\u00e9\u6620\ud83c\udfb5"), "characters outside ASCII");
+        for (String control : new String[] {"\n", "\r", "\t", "\u0000", "\u001b", "\u007f", "\u0085", "\u009f"}) {
+            Check.that(!Text.identifier("com.example" + control + "/HW4"), "a control character in the middle");
+            Check.that(!Text.identifier("com.example/HW4" + control), "a control character at the end");
+        }
+        Check.that(Text.identifier("com.example\u00a0/HW4"), "U+00A0 is no control character");
+    }
+
+    /** The client's rule for a package and for the class of an activity. */
+    static void testANameIsAnIdentifierWithoutWhiteSpaceAndWithoutASlash() {
+        Check.that(Text.name("com.example.tv"), "a package");
+        Check.that(Text.name("com.example.tv.Main$Leanback"), "a class");
+        Check.that(Text.name("com.example.\u00e9\u6620"), "characters outside ASCII");
+        Check.that(!Text.name(""), "empty");
+        Check.that(!Text.name(null), "none");
+        Check.that(!Text.name("com.example/Main"), "a slash");
+        // Unicode's white space, as the client's language defines it.
+        for (String space : new String[] {" ", "\t", "\n", "\u000b", "\u000c", "\r", "\u0085", "\u00a0", "\u1680",
+            "\u2000", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000"}) {
+            Check.that(!Text.name("com.example" + space + "tv"), "white space U+" + Integer.toHexString(space.charAt(0)));
+        }
+        Check.that(!Text.name("com.example\u001btv"), "a control character");
+        Check.that(Text.name("com.example\u200btv"), "U+200B is no white space");
+        StringBuilder long256 = new StringBuilder();
+        while (long256.length() < 256) {
+            long256.append('a');
+        }
+        Check.that(!Text.name(long256.toString()), "256 bytes");
+        Check.that(Text.name(long256.substring(1)), "255 bytes");
+    }
+
     static void testOnlyAnInternetAddressOfBoundedLengthIsPassedOn() {
         Check.that(Text.address("https://images.example.com/a.jpg?x=1&y=2"), "https");
         Check.that(Text.address("HTTP://images.example.com/a.jpg"), "http in upper case");
@@ -109,6 +143,9 @@ final class TextTest {
         Check.that(Text.address(address.toString()), "2048 bytes");
         Check.that(!Text.address(address + "a"), "2049 bytes");
         Check.that(!Text.address(address.substring(0, 2047) + " "), "2050 bytes once encoded");
+        Check.that(Text.address("https://images.example.com/a b.jpg"), "a space");
+        Check.that(!Text.address("https://images.example.com/a\n.jpg"), "a line feed");
+        Check.that(!Text.address("https://images.example.com/\u001b[2J"), "an escape");
     }
 
     static void testASpeedIsADecimalNumberWithoutExponent() {

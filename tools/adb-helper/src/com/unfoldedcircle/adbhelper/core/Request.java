@@ -118,10 +118,10 @@ public final class Request {
         return text;
     }
 
-    /** An identifier: a text that is not empty and at most 255 bytes. */
-    public String identifier(String key) throws Failure {
+    /** A package or the class of an activity: a text that {@link Text#name} takes. */
+    public String name(String key) throws Failure {
         String text = text(key);
-        if (!Text.identifier(text)) {
+        if (!Text.name(text)) {
             throw new Failure(Failure.BAD_REQUEST);
         }
         return text;

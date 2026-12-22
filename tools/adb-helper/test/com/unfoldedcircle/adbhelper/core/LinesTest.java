@@ -104,6 +104,12 @@ final class LinesTest {
                 Lines.media(media, false));
         Check.equal("1 input id=i type=0 state=0 label= passthrough=1 hidden=1",
                 Lines.input(1, new Input("i", 0, 0, null, "", "", true, Boolean.TRUE)));
+        // Artwork without a byte, and an address with a control character.
+        media.artHash = "e3b0c44298fc1c14";
+        media.artSize = 0;
+        media.artUri = "https://images.example.com/a\n.png";
+        Check.equal("- media id=3 rank=0 package=com.example state=0 position=-1 updated=0 speed=0",
+                Lines.media(media, false));
     }
 
     static void testAnImageIsNamedByTheStartOfItsSha256() {

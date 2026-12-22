@@ -71,19 +71,23 @@ public final class Pictures {
      * Artwork as JPEG: quality 85 at the size that fits 480 x 480, then quality 70, then 50, then quality
      * 50 at half the size.
      *
-     * @return the image, or {@code null} when it stays over 128 KiB
+     * @return the image, or {@code null} when it stays over 128 KiB, and when the encoder gives no byte:
+     *         a media line never names artwork of size 0
      */
     public static Picture artwork(Encoder encoder, int width, int height) throws Exception {
         int[] size = fit(width, height, ARTWORK_SIZE, ARTWORK_SIZE);
         for (int quality : QUALITIES) {
             byte[] bytes = encoder.encode(size[0], size[1], quality);
+            if (bytes == null || bytes.length == 0) {
+                return null;
+            }
             if (bytes.length <= MAX_BYTES) {
                 return new Picture(Picture.JPEG, size[0], size[1], bytes);
             }
         }
         size = half(size);
         byte[] bytes = encoder.encode(size[0], size[1], QUALITIES[QUALITIES.length - 1]);
-        if (bytes.length <= MAX_BYTES) {
+        if (bytes != null && bytes.length > 0 && bytes.length <= MAX_BYTES) {
             return new Picture(Picture.JPEG, size[0], size[1], bytes);
         }
         return null;

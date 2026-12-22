@@ -113,7 +113,8 @@ public final class Lines {
         optional(line, "artist", media.artist);
         optional(line, "album", media.album);
         optional(line, "subtitle", media.subtitle);
-        if (media.artHash != null) {
+        // Artwork without a byte is none: the client asks for an image of 1 byte at least.
+        if (media.artHash != null && media.artSize > 0) {
             line.text("art", media.artHash).number("art_size", media.artSize);
         }
         if (Text.address(media.artUri)) {

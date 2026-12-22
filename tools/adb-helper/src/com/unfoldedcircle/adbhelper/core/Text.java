@@ -134,17 +134,49 @@ public final class Text {
         return count;
     }
 
-    /** Whether a text is an identifier the helper reports: not empty and at most 255 bytes. */
+    /**
+     * Whether a text is an identifier the helper reports (an input, the package of a session): not empty,
+     * at most 255 bytes, and without a control character. It is the client's rule: what the client would
+     * not take is not written.
+     */
     public static boolean identifier(String text) {
-        return text != null && !text.isEmpty() && text.length() <= MAX_IDENTIFIER && bytes(text) <= MAX_IDENTIFIER;
+        return text != null && !text.isEmpty() && text.length() <= MAX_IDENTIFIER && bytes(text) <= MAX_IDENTIFIER
+                && !holds(text, false);
     }
 
     /**
-     * Whether a text is an internet address the helper passes on: {@code http:} or {@code https:}, and at
-     * most 2048 bytes once encoded.
+     * Whether a text is a name the helper reports (a package, the class of an activity): an identifier
+     * without white space and without a {@code /}. It is the client's rule for an activity.
+     */
+    public static boolean name(String text) {
+        return identifier(text) && !holds(text, true);
+    }
+
+    /**
+     * Whether a text holds a control character (Unicode's category Cc), or, for a name, white space
+     * (Unicode's property White_Space) or a {@code /}. Written out: Java's own tests for characters draw
+     * both lines elsewhere than the client does.
+     */
+    private static boolean holds(String text, boolean name) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c <= 0x1F || (c >= 0x7F && c <= 0x9F)) {
+                return true;
+            }
+            if (name && (c == ' ' || c == '/' || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A)
+                    || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether a text is an internet address the helper passes on: {@code http:} or {@code https:}, at
+     * most 2048 bytes once encoded, and without a control character.
      */
     public static boolean address(String text) {
-        if (text == null || text.length() > MAX_ADDRESS) {
+        if (text == null || text.length() > MAX_ADDRESS || holds(text, false)) {
             return false;
         }
         boolean web = text.regionMatches(true, 0, "http://", 0, 7) || text.regionMatches(true, 0, "https://", 0, 8);

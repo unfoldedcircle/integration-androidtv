@@ -70,13 +70,13 @@ final class RequestTest {
     static void testAKeyTheHelperDoesNotKnowIsNeverRead() throws Exception {
         Request request = Request.parse("7 image package=com.example later=%ZZ kind=icon");
         Check.that(!request.bad, "an unknown key with a value that cannot be decoded");
-        Check.equal("com.example", request.identifier("package"));
+        Check.equal("com.example", request.name("package"));
         Check.equal(null, request.optional("activity"));
     }
 
     static void testAValueThatIsNotAsItsKeyNeedsIsABadRequest() throws Garbled {
         final Request request = Request.parse("7 x a=%ZZ flag=2 word=poster n=12a hash=0123456789abcdeg empty= "
-                + "short=0123 big=4294967296");
+                + "short=0123 big=4294967296 spaced=a%20b slashed=a/b lines=a%0Ab");
         bad(new Read() {
             @Override
             public void read() throws Failure {
@@ -125,12 +125,14 @@ final class RequestTest {
                 request.hash("short");
             }
         });
-        bad(new Read() {
-            @Override
-            public void read() throws Failure {
-                request.identifier("empty");
-            }
-        });
+        for (final String key : new String[] {"empty", "spaced", "slashed", "lines"}) {
+            bad(new Read() {
+                @Override
+                public void read() throws Failure {
+                    request.name(key);
+                }
+            });
+        }
     }
 
     static void testAHashIsReadInBothCases() throws Exception {

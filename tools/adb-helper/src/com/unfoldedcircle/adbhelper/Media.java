@@ -219,6 +219,7 @@ final class Media implements MediaSessionManager.OnActiveSessionsChangedListener
             session.packageName = session.controller.getPackageName();
             session.state = session.controller.getPlaybackState();
             session.metadata = session.controller.getMetadata();
+            // A session whose package the client would not take is not reported.
             if (!Text.identifier(session.packageName)) {
                 close(session);
                 return null;
@@ -287,7 +288,7 @@ final class Media implements MediaSessionManager.OnActiveSessionsChangedListener
             }
         }
         draw(session, metadata);
-        if (session.art != null) {
+        if (session.art != null && session.art.bytes.length > 0) {
             out.artHash = session.art.hash();
             out.artSize = session.art.bytes.length;
         }
@@ -364,7 +365,8 @@ final class Media implements MediaSessionManager.OnActiveSessionsChangedListener
     /** The artwork the last line of a session named, when it still is the one with this hash. */
     synchronized Picture artwork(int id, String hash) {
         for (Session session : sessions) {
-            if (session.id == id && session.art != null && session.art.hash().equals(hash)) {
+            if (session.id == id && session.art != null && session.art.bytes.length > 0
+                    && session.art.hash().equals(hash)) {
                 return session.art;
             }
         }

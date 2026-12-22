@@ -5,16 +5,20 @@
 
 package com.unfoldedcircle.adbhelper.core;
 
-/** The activity in front, both texts empty when there is none, and whether the TV is interactive. */
+/**
+ * The activity in front, and whether the TV is interactive. Both texts are empty when there is none,
+ * and when the package and the class Android names are not both names the client takes: a package
+ * without its activity tells a client nothing.
+ */
 public final class Front {
     public final String packageName;
     public final String activity;
     public final boolean interactive;
 
     public Front(String packageName, String activity, boolean interactive) {
-        boolean known = Text.identifier(packageName);
+        boolean known = Text.name(packageName) && Text.name(activity);
         this.packageName = known ? packageName : "";
-        this.activity = known && Text.identifier(activity) ? activity : "";
+        this.activity = known ? activity : "";
         this.interactive = interactive;
     }
 

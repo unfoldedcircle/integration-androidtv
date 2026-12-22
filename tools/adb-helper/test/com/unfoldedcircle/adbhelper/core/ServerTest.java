@@ -198,6 +198,11 @@ final class ServerTest {
         run.tv.apps = Arrays.asList(new App("com.example.a", "com.example.a.Main", "Caf\u00e9 A", true),
                 new App(long256.toString(), "com.example.b.Main", "dropped", true),
                 new App("com.example.c", "", "dropped", true), null,
+                // What the client would not take as a package or an activity, and would drop the line for.
+                new App("com.example e", "com.example.e.Main", "dropped", true),
+                new App("com.example.f", "com.example/f.Main", "dropped", true),
+                new App("com.example.g", "com.example.g.Main\n", "dropped", true),
+                new App("com.example.h\u001b[2J", "com.example.h.Main", "dropped", true),
                 new App("com.example.d", "com.example.d.Main$Tv", null, false));
         Check.equal("[1 app package=com.example.a activity=com.example.a.Main label=Caf%C3%A9%20A banner=1, "
                 + "1 app package=com.example.d activity=com.example.d.Main%24Tv label= banner=0, 1 ok count=2]",
@@ -225,11 +230,18 @@ final class ServerTest {
         run.tv.inputs = Arrays.asList(
                 new Input("com.example/.Hdmi/HW4", 1007, 0, "HDMI 1", "Console", null, true, Boolean.FALSE),
                 new Input("", 0, 0, "dropped", null, null, false, null),
+                // An identifier the client would drop the line for.
+                new Input("com.example/.Hdmi/HW5\n", 1007, 0, "dropped", null, null, true, null),
+                new Input("com.example/.Hdmi/\u001b[2J", 1007, 0, "dropped", null, null, true, null),
                 new Input("com.example/.Hdmi/HDMI100004", 1007, 1, "Player", null, "com.example/.Hdmi/HW4", true,
-                        Boolean.TRUE));
+                        Boolean.TRUE),
+                // A parent the client would not take is left out of its line.
+                new Input("com.example/.Hdmi/HDMI200004", 1007, 1, "Box", null, "com.example/.Hdmi/HW5\r", true,
+                        null));
         Check.equal("[1 input id=com.example/.Hdmi/HW4 type=1007 state=0 label=HDMI%201 custom=Console "
                 + "passthrough=1 hidden=0, 1 input id=com.example/.Hdmi/HDMI100004 type=1007 state=1 label=Player "
-                + "parent=com.example/.Hdmi/HW4 passthrough=1 hidden=1, 1 ok count=2]",
+                + "parent=com.example/.Hdmi/HW4 passthrough=1 hidden=1, "
+                + "1 input id=com.example/.Hdmi/HDMI200004 type=1007 state=1 label=Box passthrough=1, 1 ok count=3]",
                 run.run("1 inputs\n").toString());
     }
 
@@ -311,6 +323,17 @@ final class ServerTest {
         run = Run.all();
         run.tv.front = new Front(null, null, false);
         Check.equal("[1 ok package= activity= interactive=0]", run.run("1 foreground\n").toString());
+        // A package without an activity the client takes is no app in front: the client ended the helper
+        // for the package alone.
+        String[][] odd = {{"com.example.tv", ""}, {"com.example.tv", null}, {"", "com.example.tv.Main"},
+            {"com.example.tv", "com.example/tv.Main"}, {"com.example tv", "com.example.tv.Main"},
+            {"com.example.tv", "com.example.tv.Main\n"}};
+        for (String[] names : odd) {
+            run = Run.all();
+            run.tv.front = new Front(names[0], names[1], true);
+            Check.equal("[1 ok package= activity= interactive=1]", run.run("1 foreground\n").toString());
+            Check.equal("- foreground package= activity= interactive=1", Lines.foreground(run.tv.front));
+        }
         run = Run.all();
         run.tv.front = null;
         Check.equal("[1 error code=failed]", run.run("1 foreground\n").toString());

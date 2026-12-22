@@ -124,7 +124,8 @@ public final class Server {
             if (lines.size() == MAX_APPS) {
                 break;
             }
-            if (app != null && Text.identifier(app.packageName) && Text.identifier(app.activity)) {
+            // An app whose package or activity the client would not take is left out.
+            if (app != null && Text.name(app.packageName) && Text.name(app.activity)) {
                 lines.add(Lines.app(n, app));
             }
         }
@@ -154,8 +155,8 @@ public final class Server {
 
     private void image(Request request) throws Exception {
         need(Caps.IMAGES);
-        String packageName = request.identifier("package");
-        String activity = request.optional("activity") == null ? null : request.identifier("activity");
+        String packageName = request.name("package");
+        String activity = request.optional("activity") == null ? null : request.name("activity");
         String kind = request.word("kind", Lines.BANNER, Lines.ICON);
         Picture picture = device.image(packageName, activity, kind.equals(Lines.BANNER));
         if (picture == null) {
