@@ -4,18 +4,30 @@
 //! write. The log then holds neither the private key, a token, a signature, the public key, a
 //! command's arguments, input or output, nor the file's content; and it does hold what D11 logs.
 //!
-//! A test binary of its own: it installs the process-wide log subscriber.
+//! Nothing private does either (task 5.5 of the change adb-helper, design D17; the requirement
+//! "Titles, labels and images are not logged"): every query of the TV's shell, a switch to an
+//! input and an app, and a session with the helper with apps, inputs, images, media and artwork,
+//! with each value logged as `Debug` as well.
+//!
+//! A test binary of its own: it installs the process-wide log subscriber, which its tests share.
+//! What a test looks for is not what another one logs, and no marker of any may be there.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use adb_client::core::launch::{app_command, input_command};
 use adb_client::core::message::AUTH_SIGNATURE;
+use adb_client::helper::{AppImage, Event, Helper, HelperOptions};
+use adb_client::launch::{Category, InputMethod, open_app, show_input};
 use adb_client::{
     Authorisation, Channel, Client, Command, CommandEvent, CommandLimits, CommandStream, Key,
-    Options,
+    Options, core, query,
+};
+use fake_tv::adb::helper::{
+    HelperApp, HelperConfig, HelperFault, HelperImage, HelperInput, HelperSession,
 };
 use fake_tv::adb::{AdbConfig, Dialog, KeyAuth, Script, SimulatedAdb};
 use rsa::BoxedUint;
@@ -54,6 +66,31 @@ impl std::io::Write for Captured {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+impl Captured {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().expect("log buffer").clone()).expect("text")
+    }
+}
+
+/// The log of this process at trace level.
+fn log() -> &'static Captured {
+    static LOG: OnceLock<Captured> = OnceLock::new();
+    LOG.get_or_init(|| {
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            // No clock: its digits could match bytes by chance.
+            .without_time()
+            .with_span_events(FmtSpan::FULL)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).expect("the only log subscriber");
+        captured
+    })
 }
 
 fn key() -> Key {
@@ -177,17 +214,7 @@ fn forms(what: &str, bytes: &[u8]) -> Vec<(String, String)> {
 
 #[tokio::test]
 async fn a_session_at_trace_level_logs_nothing_secret() {
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        // No clock: its digits could match bytes by chance.
-        .without_time()
-        .with_span_events(FmtSpan::FULL)
-        .with_writer(move || writer.clone())
-        .finish();
-    tracing::subscriber::set_global_default(subscriber).expect("the only log subscriber");
+    let captured = log();
 
     let dialog = Dialog::Allow {
         after: Duration::from_millis(50),
@@ -256,7 +283,7 @@ async fn a_session_at_trace_level_logs_nothing_secret() {
         .collect();
     assert_eq!(signatures.len(), 2);
 
-    let log = String::from_utf8(captured.0.lock().expect("log buffer").clone()).expect("text");
+    let log = captured.text();
 
     // What D11 logs is there, so the test cannot pass with an empty log.
     for needle in [
@@ -323,4 +350,221 @@ async fn a_session_at_trace_level_logs_nothing_secret() {
     }
     // Nor any part of a marker, whatever was cut around it.
     assert!(!log.contains("qx7"), "a marker is in the log:\n{log}");
+}
+
+/// The value of a query's fixture with each of `texts` replaced: what the TV shows its user
+/// becomes a marker.
+fn marked(fixture: &str, texts: &[(&str, &str)]) -> String {
+    let mut output = fixture.to_owned();
+    for (text, marker) in texts {
+        assert!(output.contains(text), "{text}");
+        output = output.replace(text, marker);
+    }
+    output
+}
+
+/// Bytes of an image: of every value, without a period.
+fn image_bytes(len: usize, seed: usize) -> Vec<u8> {
+    (0..len)
+        .map(|n| (n * n * 7 + n * 31 + seed) as u8 ^ (n >> 5) as u8)
+        .collect()
+}
+
+/// Scenario: A full run at the most detailed log level.
+#[tokio::test]
+async fn a_full_run_at_the_most_detailed_log_level() {
+    const INPUT: &str = "com.example.tvinput/.qx7Input/HW3";
+    // An app whose package is not logged: the list of the apps is private too.
+    const PACKAGE: &str = "com.example.qx7package";
+
+    let captured = log();
+    let adb = SimulatedAdb::start(AdbConfig::default()).await;
+    let client = within(Client::connect(
+        adb.address(),
+        adb.port(),
+        Options::new(key()),
+    ))
+    .await
+    .expect("connects");
+    let requests = client.requests();
+
+    // Every query of the shell.
+    let media_output = marked(
+        include_str!("data/query/media-onn-playing.txt"),
+        &[
+            ("This Bridge Is Too Long", "qx7title of a song"),
+            ("Zoë Exámple", "qx7artist Zoë"),
+        ],
+    );
+    let inputs_output = marked(
+        include_str!("data/query/inputs-hisense-input.txt"),
+        &[("Demo TV Stick", "qx7device Stick")],
+    );
+    let apps_output = format!("1 activities found:\n  Activity #0:\n    {PACKAGE}/.Main\n");
+    for (query, output) in [
+        (
+            core::query::foreground::QUERY,
+            include_str!("data/query/foreground-onn-app.txt"),
+        ),
+        (core::query::media::QUERY, media_output.as_str()),
+        (core::query::inputs::QUERY, inputs_output.as_str()),
+        (core::query::apps::QUERY, apps_output.as_str()),
+    ] {
+        adb.set_command(query.command, Script::output(output));
+    }
+    let foreground = within(query::foreground(&requests)).await.expect("a value");
+    tracing::debug!(?foreground, "the app in front as Debug");
+    let media = within(query::media(&requests)).await.expect("a value");
+    tracing::debug!(?media, "the media as Debug");
+    let titles: Vec<_> = media
+        .sessions
+        .iter()
+        .filter_map(|s| s.title.as_deref())
+        .collect();
+    assert!(titles.contains(&"qx7title of a song"), "{titles:?}");
+    let inputs = within(query::inputs(&requests)).await.expect("a value");
+    tracing::debug!(?inputs, "the inputs as Debug");
+    let mut devices = inputs.inputs.iter().filter_map(|i| i.device.as_deref());
+    assert!(devices.any(|device| device == "qx7device Stick"));
+    let apps = within(query::apps(&requests)).await.expect("a value");
+    assert_eq!(apps.activities[0].package(), PACKAGE);
+
+    // A switch to an input, and to an app.
+    let command = input_command(INPUT, InputMethod::Passthrough).expect("a command");
+    adb.set_command(&command, Script::output("Starting: qx7intent\n"));
+    let shown = within(show_input(&requests, INPUT, InputMethod::Passthrough)).await;
+    tracing::debug!(?shown, "the switch as Debug");
+    assert!(shown.is_ok());
+    let command = app_command(PACKAGE, None, Category::LeanbackLauncher).expect("a command");
+    adb.set_command(&command, Script::answer("", "Error: qx7error\n", 1));
+    let opened = open_app(&requests, PACKAGE, None, Category::LeanbackLauncher);
+    let opened = within(opened).await;
+    tracing::debug!(?opened, "the start of an app as Debug");
+    assert!(opened.is_ok());
+
+    // A session with the helper.
+    let banner = image_bytes(9000, 1);
+    let icon = image_bytes(3000, 2);
+    let cover = image_bytes(20_000, 3);
+    let some = |text: &str| Some(text.to_owned());
+    let hdmi = "com.example.tvinput/.HdmiInputService/HW4";
+    adb.set_helper(HelperConfig {
+        apps: vec![
+            HelperApp {
+                banner: Some(HelperImage::png(320, 180, banner.clone())),
+                icon: Some(HelperImage::png(192, 192, icon.clone())),
+                ..HelperApp::new(PACKAGE, &format!("{PACKAGE}.Main"), "qx7label Zürich")
+            },
+            HelperApp::new(
+                "com.example.video",
+                "com.example.video.Main",
+                "qx7label 映画",
+            ),
+        ],
+        inputs: vec![HelperInput {
+            custom_label: some("qx7customlabel Küche"),
+            ..HelperInput::hdmi(hdmi, "qx7inputlabel")
+        }],
+        sessions: vec![HelperSession {
+            title: some("qx7title Zürich"),
+            artist: some("qx7artist"),
+            album: some("qx7album"),
+            subtitle: some("qx7subtitle"),
+            artwork: Some(HelperImage::jpeg(480, 480, cover.clone())),
+            artwork_address: some("https://images.example.com/qx7address.jpg"),
+            ..HelperSession::playing("music", "com.example.music")
+        }],
+        ..HelperConfig::default()
+    });
+    let (helper, mut events) = within(Helper::start(&requests, HelperOptions::default()))
+        .await
+        .expect("starts");
+    tracing::debug!(?helper, ?events, "the helper as Debug");
+    let apps = within(helper.apps()).await.expect("the apps");
+    assert_eq!(apps[0].label, "qx7label Zürich");
+    tracing::debug!(app = ?apps[1], "an app as Debug");
+    let inputs = within(helper.inputs()).await.expect("the inputs");
+    assert_eq!(inputs[0].label, "qx7inputlabel");
+    tracing::debug!(?inputs, "the inputs of the helper as Debug");
+    for (kind, bytes) in [(AppImage::Banner, &banner), (AppImage::Icon, &icon)] {
+        let image = within(helper.image(PACKAGE, None, kind))
+            .await
+            .expect("an image");
+        assert_eq!(image.bytes, bytes);
+        tracing::debug!(?image, "an image as Debug");
+    }
+    within(helper.watch(true, true)).await.expect("watched");
+    let session = loop {
+        let event = within(events.recv()).await.expect("an event");
+        tracing::debug!(?event, "an event as Debug");
+        if let Event::Media(session) = event {
+            break session;
+        }
+    };
+    assert_eq!(session.title.as_deref(), Some("qx7title Zürich"));
+    let artwork = session.artwork.expect("artwork");
+    let image = within(helper.artwork(session.id, artwork.hash))
+        .await
+        .expect("an image");
+    assert_eq!(image.bytes, cover);
+    tracing::debug!(?image, "the artwork as Debug");
+    // Its end, with an error text.
+    adb.set_helper_fault(Some(HelperFault::ExitAfterLines {
+        lines: 1,
+        exit_code: 137,
+        error_text: "qx7errortext\n".to_owned(),
+    }));
+    let reason = within(helper.closed()).await;
+    let text = reason.error_text().expect("an error text");
+    assert_eq!(text.as_bytes(), b"qx7errortext\n");
+    tracing::debug!(?reason, %reason, "the end of the helper as Debug");
+    client.close().await;
+    let violations = adb.record().violations;
+    assert!(violations.is_empty(), "{violations:?}");
+
+    let log = captured.text();
+    // What D17 logs is there, so the test cannot pass with an empty log.
+    for needle in [
+        "query=\"foreground\"",
+        "query=\"media\"",
+        "query=\"inputs\"",
+        "query=\"apps\"",
+        "package=\"com.example.1\"",
+        "asked the TV to start",
+        "the helper runs",
+        "a line to the helper",
+        "exit_code: Some(137)",
+        // A `Debug` value tells that there is a text, by its length.
+        "15 characters",
+        &artwork.hash.to_string(),
+    ] {
+        assert!(log.contains(needle), "{needle:?} is not in the log:\n{log}");
+    }
+
+    let mut private = Vec::new();
+    for (what, bytes) in [
+        ("the banner", &banner),
+        ("the icon", &icon),
+        ("the artwork", &cover),
+    ] {
+        private.extend(forms(what, bytes));
+    }
+    // The markers stand for the texts; and the texts beside them, as a line holds them too.
+    for text in [
+        "Zürich",
+        "Z%C3%BCrich",
+        "Küche",
+        "K%C3%BCche",
+        "映画",
+        "Zoë",
+        "qx7",
+    ] {
+        private.push(("a text of the TV".to_owned(), text.to_owned()));
+    }
+    for (what, needle) in &private {
+        assert!(
+            !log.contains(needle.as_str()),
+            "{what} ({needle}) is in the log:\n{log}"
+        );
+    }
 }
