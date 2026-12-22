@@ -337,7 +337,12 @@ impl PairingNetwork for Routed {
         _client_name: String,
     ) -> impl Future<Output = Result<GeneratedIdentity, Error>> + Send + 'static {
         let n = self.0.identities.fetch_add(1, Ordering::SeqCst);
-        async move { Ok(pooled(n)) }
+        // The first one makes the pool, which takes a while: not on the thread that answers the
+        // Remote, as in the driver.
+        async move {
+            let identity = tokio::task::spawn_blocking(move || pooled(n)).await;
+            Ok(identity.expect("an identity"))
+        }
     }
 
     fn connect_shield(
@@ -360,17 +365,23 @@ impl PairingNetwork for Routed {
         }
     }
 
-    /// The keys of [`super::adb`] in turn: making one takes a while.
+    /// The keys of [`super::adb`] in turn. The first use of each makes it, which takes a while: not
+    /// on the thread that answers the Remote, as in the driver.
     fn generate_adb_key(
         &self,
     ) -> impl Future<Output = Result<adb_client::Key, adb_client::Error>> + Send + 'static {
         let made = self.0.adb_keys.fetch_add(1, Ordering::SeqCst);
-        let key = if made.is_multiple_of(2) {
-            key()
-        } else {
-            other_key()
-        };
-        std::future::ready(adb_client::Key::from_pem(&key.pem))
+        async move {
+            let key = tokio::task::spawn_blocking(move || {
+                let key = if made.is_multiple_of(2) {
+                    key()
+                } else {
+                    other_key()
+                };
+                adb_client::Key::from_pem(&key.pem)
+            });
+            key.await.expect("a key")
+        }
     }
 
     fn connect_adb(
