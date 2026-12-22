@@ -968,14 +968,19 @@ mod on_the_device {
 
         let older = "/data/local/tmp/uc-adb-helper-0123456789abcdef.dex";
         let others = ["/data/local/tmp/other", "/data/local/tmp/uc-adb-helper-x/y"];
-        for file in [older, others[0], others[1]] {
+        // What another client may be writing right now, and what a write of an earlier version
+        // left.
+        let being_written = format!("{path}.tmp");
+        let left = format!("{older}.tmp");
+        for file in [older, others[0], others[1], &being_written, &left] {
             adb.put_file(file, "x", 0o644);
         }
         let paths = || adb.files().into_keys().collect::<Vec<_>>();
         let cleanup = install::cleanup_command(install::DIRECTORY, path);
         assert_eq!(exit_code(&client, &cleanup).await, Some(0));
-        assert_eq!(paths().len(), 3);
-        assert!(adb.file(path).is_some() && adb.file(older).is_none());
+        assert_eq!(paths().len(), 4);
+        assert!(adb.file(path).is_some() && adb.file(&being_written).is_some());
+        assert!(adb.file(older).is_none() && adb.file(&left).is_none());
         let remove = install::remove_command(install::DIRECTORY);
         assert_eq!(exit_code(&client, &remove).await, Some(0));
         assert_eq!(paths(), others);

@@ -14,7 +14,7 @@
 //! |---|---|
 //! | Is the file there? | `test -s '<path>'` ([`check_command`]) |
 //! | Write it | the crate's file write with [`FILE_MODE`] ([`Requests::write_file`](crate::Requests::write_file)) |
-//! | Remove the other files of the name | `for f in '<dir>'/uc-adb-helper-*; do [ "$f" = '<path>' ] \|\| rm -f "$f"; done` ([`cleanup_command`]) |
+//! | Remove the other files of the name | `for f in '<dir>'/uc-adb-helper-*; do [ "$f" = '<path>' ] \|\| [ "$f" = '<path>.tmp' ] \|\| rm -f "$f"; done` ([`cleanup_command`]) |
 //! | Start it | `CLASSPATH='<path>' exec app_process / --nice-name=uc-adb-helper com.unfoldedcircle.adbhelper.Main` ([`start_command`]) |
 //! | Remove every file of the name | `rm -f '<dir>'/uc-adb-helper-*` ([`remove_command`]) |
 //!
@@ -85,13 +85,19 @@ pub fn check_command(path: &str) -> String {
 }
 
 /// The command that removes the other files of the helper in `directory` and keeps the one at
-/// `path`: the files of earlier versions, and the temporary file of a write that was given up.
+/// `path`: the files of earlier versions, and the temporary files their writes left.
+///
+/// The temporary file of `path` itself (`<path>.tmp`, the name the crate's file write uses) is
+/// kept too: it may be that of another client which writes the same version right now, and
+/// whose write would fail without it. One that a write of this version left is replaced by the
+/// next write of it, and removed by [`remove_command`].
 #[must_use]
 pub fn cleanup_command(directory: &str, path: &str) -> String {
     format!(
-        "for f in {}/{FILE_PREFIX}*; do [ \"$f\" = {} ] || rm -f \"$f\"; done",
+        "for f in {}/{FILE_PREFIX}*; do [ \"$f\" = {} ] || [ \"$f\" = {} ] || rm -f \"$f\"; done",
         quote(directory),
-        quote(path)
+        quote(path),
+        quote(&format!("{path}.tmp"))
     )
 }
 
@@ -189,8 +195,9 @@ mod tests {
         assert_eq!(
             cleanup_command("/data/local/tmp", path),
             "for f in '/data/local/tmp'/uc-adb-helper-*; do \
-             [ \"$f\" = '/data/local/tmp/uc-adb-helper-0123456789abcdef.dex' ] || rm -f \"$f\"; \
-             done"
+             [ \"$f\" = '/data/local/tmp/uc-adb-helper-0123456789abcdef.dex' ] || \
+             [ \"$f\" = '/data/local/tmp/uc-adb-helper-0123456789abcdef.dex.tmp' ] || \
+             rm -f \"$f\"; done"
         );
         assert_eq!(
             remove_command("/data/local/tmp"),

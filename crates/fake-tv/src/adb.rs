@@ -402,15 +402,17 @@ impl State {
         file.is_some_and(|file| file.content == install::DEX)
     }
 
-    /// Removes the files of the helper's name, but for the one at `keep`.
+    /// Removes the files of the helper's name, but for the one at `keep` and the temporary
+    /// file of a write to it, which may be another client's that writes it right now.
     fn remove_helper_files(&mut self, keep: Option<&str>) {
         let start = format!("{}/{}", install::DIRECTORY, install::FILE_PREFIX);
+        let being_written = keep.map(|keep| format!("{keep}.tmp"));
         self.files.retain(|path, _| {
             // As the shell's `*`, which does not match a `/`.
             let of_the_name = path
                 .strip_prefix(&start)
                 .is_some_and(|rest| !rest.contains('/'));
-            !of_the_name || keep == Some(path.as_str())
+            !of_the_name || keep == Some(path.as_str()) || being_written.as_ref() == Some(path)
         });
     }
 }

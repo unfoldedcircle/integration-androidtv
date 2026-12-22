@@ -144,10 +144,13 @@ fn the_other_files_of_the_helper_are_removed_and_nothing_else() {
     let dir = Dir::new();
     let (path, name) = helper();
     dir.put(&name, DEX);
-    // An earlier version, and the temporary files of writes that were given up.
+    // An earlier version, and the temporary file a write of it left.
     dir.put("uc-adb-helper-0123456789abcdef.dex", b"an earlier version");
     dir.put("uc-adb-helper-0123456789abcdef.dex.tmp", b"a part");
-    dir.put(&format!("{name}.tmp"), b"a part of this version");
+    // Review finding M13: the temporary file of this version may be that of another client
+    // which writes it right now; removing it failed that client's write.
+    let being_written = format!("{name}.tmp");
+    dir.put(&being_written, b"a part of this version");
     // Not the helper's.
     dir.put("uc-adb-helper", b"no file of the helper: no dash");
     dir.put("other.dex", b"another program");
@@ -165,7 +168,8 @@ fn the_other_files_of_the_helper_are_removed_and_nothing_else() {
             "a file with spaces",
             "other.dex",
             "uc-adb-helper",
-            name.as_str()
+            name.as_str(),
+            being_written.as_str()
         ]
     );
     let kept = fs::read(dir.0.join(&path)).expect("the helper's file");
