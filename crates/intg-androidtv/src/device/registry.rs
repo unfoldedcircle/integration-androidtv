@@ -9,10 +9,11 @@
 //!
 //! When the SHIELD pairing of a TV disappears (the TV is removed, its SHIELD apps are turned off,
 //! or a restored backup lacks it), a job of its own asks the SHIELD to forget the pairing and
-//! deletes the TV's kept app list (design D10 of the change shield-apps); at the start, the kept
-//! lists of TVs without a SHIELD pairing are deleted. A removed TV's artwork scope, with the
-//! banners of its SHIELD apps and the pictures of its media player, is cleared once its entities
-//! are removed, and so is the scope of a TV whose kept list is deleted at the start.
+//! deletes the kept app list (design D10 of the change shield-apps). When the ADB member disappears,
+//! a job of the same queue deletes the driver's file on the TV and what is kept of ADB (design D12
+//! of the change adb-features). At the start, what is kept for TVs without the one or the other is
+//! deleted. The artwork scope of a removed TV is cleared once its entities are removed, and so is
+//! the scope of a TV whose kept list is deleted at the start.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -22,20 +23,23 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use adb_client::helper::{self, RemoveError};
 use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::{AbortHandle, JoinError, JoinHandle, JoinSet};
 use tokio::time::Instant;
 use tracing::{debug, error, info, warn};
+use ucr_integration::artwork::ArtworkStore;
 use ucr_integration::config::DeviceChange;
 use ucr_integration::{DeviceConnection, DeviceHandle, IntegrationHandle};
 
 use super::commands::{self, CommandQueues};
-use super::network::{Network, ShieldConnector};
+use super::network::{AdbConnector, Network, ShieldConnector};
 use super::task::DeviceTask;
 use super::view::DeviceHooks;
+use crate::adb;
 use crate::installed::file;
 use crate::shield::keeper;
-use crate::store::{ShieldPairing, Tv, TvStore};
+use crate::store::{Adb, ShieldPairing, Tv, TvStore};
 
 /// How long the tasks may take to end, together, when the driver stops, and a task of a TV
 /// that is removed. What is left then is aborted.
@@ -51,8 +55,13 @@ pub const RESTART_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// and close (design D10 of the change shield-apps). The kept list is deleted then in any case.
 pub const UNPAIR_LIMIT: Duration = Duration::from_secs(5);
 
-/// How many SHIELD pairings are removed at the same time at most.
-pub const UNPAIR_JOBS: usize = 4;
+/// How long a TV may take to delete the driver's file after its ADB member disappeared: connect with
+/// the old key, delete and close (design D12 of the change adb-features). What is kept of ADB is
+/// deleted then in any case.
+pub const ADB_REMOVAL_LIMIT: Duration = Duration::from_secs(5);
+
+/// How many SHIELD pairings and ADB members are removed at the same time at most, together.
+pub const REMOVAL_JOBS: usize = 4;
 
 /// The registry of the device tasks. Started with [`Devices::start`], ended with
 /// [`Devices::stop`].
@@ -93,7 +102,7 @@ impl Devices {
             hooks,
             network,
             data_dir,
-            unpairs: Arc::new(Semaphore::new(UNPAIR_JOBS)),
+            removals: Arc::new(Semaphore::new(REMOVAL_JOBS)),
             entries: HashMap::new(),
             tasks: JoinSet::new(),
             owners: HashMap::new(),
@@ -152,8 +161,8 @@ struct Registry<H: DeviceHooks, N: Network + Clone> {
     hooks: H,
     network: N,
     data_dir: Option<PathBuf>,
-    /// The jobs that remove a SHIELD pairing, at most [`UNPAIR_JOBS`] at a time.
-    unpairs: Arc<Semaphore>,
+    /// The jobs that remove a SHIELD pairing or an ADB member, at most [`REMOVAL_JOBS`] at a time.
+    removals: Arc<Semaphore>,
     entries: HashMap<String, Entry<H::Entities>>,
     tasks: JoinSet<()>,
     /// The TV of each task, and how to abort it.
@@ -164,6 +173,7 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
     async fn run(mut self, mut stopped: oneshot::Receiver<()>) {
         // Before any TV is added: no entity shows an image of the scopes it clears.
         remove_unpaired_lists(&self.store, self.data_dir.clone(), &self.integration).await;
+        remove_adb_leftovers(&self.store, self.data_dir.clone(), &self.integration).await;
         let mut changes = self.store.changes();
         let mut following = true;
         loop {
@@ -240,6 +250,11 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
             // The task stops the keeper of the list with the record.
             self.forget_shield(old);
         }
+        if old.adb().is_some() && new.adb().is_none() {
+            // The task closes its ADB connection with the record.
+            info!(tv = new.id(), "ADB of the TV is turned off");
+            self.forget_adb(old);
+        }
     }
 
     async fn removed(&mut self, tv: &Tv) {
@@ -267,6 +282,9 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
         if tv.shield().is_some() {
             self.forget_shield(tv);
         }
+        if tv.adb().is_some() {
+            self.forget_adb(tv);
+        }
         debug!(tv = tv.id(), "the TV is removed");
     }
 
@@ -282,7 +300,7 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
             .data_dir
             .as_deref()
             .and_then(|data_dir| keeper::dir_of(data_dir, &id));
-        let jobs = self.unpairs.clone();
+        let jobs = self.removals.clone();
         tokio::spawn(async move {
             // The semaphore is never closed.
             let _job = jobs.acquire_owned().await;
@@ -302,6 +320,58 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
             if let Some(dir) = dir {
                 remove_list(&id, dir).await;
             }
+        });
+    }
+
+    /// Deletes what belongs to the ADB member of `tv`, which the stored TV no longer has, in a job
+    /// of its own (design D12 of the change adb-features): the driver's file on the TV, with the old
+    /// key and within [`ADB_REMOVAL_LIMIT`], and whatever the TV did, the TV's directory of ADB and
+    /// the kept images of the apps in its list. A TV that got ADB again meanwhile keeps everything:
+    /// it belongs to the new member.
+    fn forget_adb(&self, tv: &Tv) {
+        let Some(member) = tv.adb().cloned() else {
+            return;
+        };
+        let id = tv.id().to_owned();
+        let address = tv.address().to_owned();
+        let connector = self.network.adb().clone();
+        let dir = self
+            .data_dir
+            .as_deref()
+            .and_then(|data_dir| adb::dir_of(data_dir, &id));
+        let store = self.store.clone();
+        let artwork = self.integration.artwork();
+        let jobs = self.removals.clone();
+        tokio::spawn(async move {
+            // The semaphore is never closed.
+            let _job = jobs.acquire_owned().await;
+            let has_adb_again = || store.get(&id).is_some_and(|tv| tv.adb().is_some());
+            if has_adb_again() {
+                debug!(tv = id, "the TV has ADB again: nothing of it is removed");
+                return;
+            }
+            if !address.is_empty() {
+                let removed = remove_helper(connector, address, &member);
+                match tokio::time::timeout(ADB_REMOVAL_LIMIT, removed).await {
+                    Ok(Ok(())) => debug!(tv = id, "the driver's file on the TV is deleted"),
+                    Ok(Err(failed)) => {
+                        debug!(tv = id, error = %failed, "the driver's file on the TV was not deleted");
+                    }
+                    Err(_) => debug!(tv = id, "the TV did not delete the driver's file in time"),
+                }
+            }
+            if has_adb_again() {
+                return;
+            }
+            let Some(dir) = dir else {
+                return;
+            };
+            // The SHIELD's banners are kept under the same keys; they go with its pairing.
+            let shield = store.get(&id).is_some_and(|tv| tv.shield().is_some());
+            if !shield {
+                remove_images(&artwork.scoped(&id), &id, dir.clone()).await;
+            }
+            remove_list(&id, dir).await;
         });
     }
 
@@ -432,20 +502,8 @@ async fn remove_unpaired_lists(
     data_dir: Option<PathBuf>,
     integration: &IntegrationHandle,
 ) {
-    let Some(data_dir) = data_dir else {
-        return;
-    };
-    let keep: HashSet<String> = store
-        .all()
-        .iter()
-        .filter(|tv| tv.shield().is_some())
-        .map(|tv| tv.id().to_owned())
-        .collect();
-    let removed = tokio::task::spawn_blocking(move || {
-        file::remove_others(&data_dir, keeper::DIR_NAME, &keep)
-    })
-    .await;
-    let removed = removed.unwrap_or_default();
+    let paired = |tv: &Tv| tv.shield().is_some();
+    let removed = remove_others(store, data_dir, keeper::DIR_NAME, paired).await;
     if removed.is_empty() {
         return;
     }
@@ -456,6 +514,52 @@ async fn remove_unpaired_lists(
     for tv in removed {
         clear_artwork(integration, &tv).await;
     }
+}
+
+/// Deletes what is kept of ADB for TVs that have none (design D12 of the change adb-features): of a
+/// removal the driver did not finish. The artwork scopes of those TVs, which may hold images of
+/// their apps, are cleared, but for a SHIELD paired for its apps, whose banners are in it.
+async fn remove_adb_leftovers(
+    store: &TvStore,
+    data_dir: Option<PathBuf>,
+    integration: &IntegrationHandle,
+) {
+    let has_adb = |tv: &Tv| tv.adb().is_some();
+    let removed = remove_others(store, data_dir, adb::DIR_NAME, has_adb).await;
+    if removed.is_empty() {
+        return;
+    }
+    debug!(
+        removed = removed.len(),
+        "what was kept of ADB for TVs without it is deleted"
+    );
+    for tv in removed {
+        if store.get(&tv).is_none_or(|tv| tv.shield().is_none()) {
+            clear_artwork(integration, &tv).await;
+        }
+    }
+}
+
+/// Deletes the directories in the directory `name` of `data_dir` whose TV is not stored or not one
+/// that `keep` says; returns the identifiers of those TVs. Nothing without a data directory.
+async fn remove_others(
+    store: &TvStore,
+    data_dir: Option<PathBuf>,
+    name: &'static str,
+    keep: impl Fn(&Tv) -> bool,
+) -> Vec<String> {
+    let Some(data_dir) = data_dir else {
+        return Vec::new();
+    };
+    let kept: HashSet<String> = store
+        .all()
+        .iter()
+        .filter(|tv| keep(tv))
+        .map(|tv| tv.id().to_owned())
+        .collect();
+    tokio::task::spawn_blocking(move || file::remove_others(&data_dir, name, &kept))
+        .await
+        .unwrap_or_default()
 }
 
 /// Clears the artwork scope of the TV `tv` (design D6, D10 of the change shield-apps); what
@@ -496,6 +600,34 @@ async fn unpair<C: ShieldConnector>(
     let result = client.unpair().await;
     client.close().await;
     result
+}
+
+/// Connects to the TV with the key of the old member, which is not offered to it, deletes the
+/// driver's file there, and closes.
+async fn remove_helper<C: AdbConnector>(
+    connector: C,
+    address: String,
+    member: &Adb,
+) -> Result<(), RemoveError> {
+    let key = Arc::new(member.load()?);
+    let client = connector.connect(address, member.port(), key).await?;
+    let result = helper::remove(&client.requests()).await;
+    client.close().await;
+    result
+}
+
+/// Removes the kept images of the apps in the list of the TV's directory `dir` from its artwork
+/// scope (design D9, D12 of the change adb-features); what cannot be removed is logged.
+async fn remove_images(artwork: &ArtworkStore, tv: &str, dir: PathBuf) {
+    let list = tokio::task::spawn_blocking(move || file::load(&dir)).await;
+    let Ok((Some(list), _)) = list else {
+        return;
+    };
+    for app in list.apps() {
+        if let Err(failed) = artwork.remove(&app.package).await {
+            debug!(tv, package = app.package, error = %failed, "the image cannot be removed");
+        }
+    }
 }
 
 /// Deletes the kept list of the TV; what cannot be deleted is logged.
