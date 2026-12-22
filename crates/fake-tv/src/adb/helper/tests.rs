@@ -550,6 +550,42 @@ mod events {
     }
 
     #[test]
+    fn the_steps_count_from_the_first_watch_and_happen_in_the_order_of_their_time() {
+        let at = Duration::from_millis;
+        let ended = HelperChange::SessionEnded("a".to_owned());
+        let mut bench = Bench::greeted(HelperConfig {
+            steps: vec![
+                HelperStep::new(at(600), ended),
+                HelperStep::new(at(300), titled("b", "b")),
+                HelperStep::new(at(0), titled("a", "a")),
+            ],
+            ..HelperConfig::default()
+        });
+        bench.now += DAY;
+        assert_eq!(bench.world.arm(), None, "nothing is watched");
+        bench.ask("1 watch media=1 foreground=0");
+        let watched = bench.now;
+        let mut told = String::new();
+        for after in [0, 300, 600] {
+            assert_eq!(bench.world.arm(), Some(watched + at(after)));
+            assert_eq!(bench.world.arm(), None, "one timer at a time");
+            bench.now = watched + at(after);
+            bench.world.run_steps(bench.now);
+            told.push_str(&bench.look());
+        }
+        assert_eq!(bench.world.arm(), None, "no step is left");
+        let starts = told.lines().map(|line| line.split(" package=").next());
+        let expected = [
+            "- media id=1 rank=0",
+            // The one that starts comes first.
+            "- media id=1 rank=1",
+            "- media id=2 rank=0",
+            "- media-gone id=1",
+        ];
+        assert!(starts.eq(expected.map(Some)), "{told}");
+    }
+
+    #[test]
     fn a_second_watch_tells_the_current_state_again_and_none_ends_the_events() {
         let mut bench = watching(vec![titled("a", "0")]);
         // The session was read a moment ago: its line comes within 250 ms.
@@ -874,17 +910,11 @@ mod on_the_device {
     #[tokio::test]
     async fn the_steps_happen_after_the_first_watch_and_the_output_comes_in_pieces() {
         let step = |ms, name: &str| {
-            let session = HelperSession::new(name, "com.example.music");
+            let session = HelperSession::new(name, &format!("com.example.{name}"));
             HelperStep::new(Duration::from_millis(ms), session)
         };
-        let ended = HelperChange::SessionEnded("a".to_owned());
         let (adb, client) = device(Some(HelperConfig {
-            // In any order.
-            steps: vec![
-                HelperStep::new(Duration::from_millis(600), ended),
-                step(300, "b"),
-                step(0, "a"),
-            ],
+            steps: vec![step(200, "b"), step(0, "a")],
             message_size: Some(7),
             ..HelperConfig::default()
         }))
@@ -895,7 +925,11 @@ mod on_the_device {
             .await
             .expect("written");
         let mut out = String::new();
-        while !out.contains("media-gone id=1\n") {
+        let told = |out: &str, name: &str| {
+            let package = format!(" package=com.example.{name} ");
+            out.lines().any(|line| line.contains(&package))
+        };
+        while !(told(&out, "a") && told(&out, "b")) {
             if let Some(CommandEvent::Output { data, .. }) =
                 within(helper.recv()).await.expect("runs")
             {
@@ -903,22 +937,7 @@ mod on_the_device {
                 out.push_str(std::str::from_utf8(&data).expect("ASCII"));
             }
         }
-        let starts: Vec<&str> = out
-            .lines()
-            .map(|line| line.split(" package=").next().unwrap_or_default())
-            .skip(1)
-            .collect();
-        assert_eq!(
-            starts,
-            [
-                "1 ok",
-                "- media id=1 rank=0",
-                // The one that starts comes first.
-                "- media id=1 rank=1",
-                "- media id=2 rank=0",
-                "- media-gone id=1",
-            ]
-        );
+        assert_eq!(out.lines().nth(1), Some("1 ok"), "{out}");
     }
 
     #[tokio::test]
