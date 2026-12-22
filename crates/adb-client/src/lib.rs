@@ -80,6 +80,30 @@
 //! The values both sources share are exported from the crate root: [`Component`],
 //! [`Wakefulness`], [`PlaybackState`], [`Position`], [`InputKind`] and [`InputState`].
 //!
+//! # The helper
+//!
+//! The TV's shell does not tell the names and images of the apps, the labels of the inputs or
+//! the artwork of what plays, and it tells nothing by itself. The helper does: a program of one
+//! file (`assets/adb-helper.dex`, built from `tools/adb-helper`, ADR 0012) that the client
+//! writes to `/data/local/tmp` and runs as one long-running command with the rights of the shell
+//! user. It only reads, and talks to the client in lines over the command's input and output.
+//!
+//! - [`helper::Helper::start`] installs and starts it and returns what it can do on this TV
+//!   ([`helper::HelperInfo`]); a caller uses the [`query`] functions for what it cannot.
+//! - The requests are [`apps`](helper::Helper::apps), [`image`](helper::Helper::image),
+//!   [`inputs`](helper::Helper::inputs), [`foreground`](helper::Helper::foreground),
+//!   [`watch`](helper::Helper::watch) and [`artwork`](helper::Helper::artwork);
+//!   [`helper::Events`] delivers what it reports once it watches.
+//! - It ends once, with a [`helper::HelperError`] whose [kind](helper::HelperError::kind) tells
+//!   the owner what to do. The crate never starts it again.
+//! - [`helper::remove`] deletes its file.
+//!
+//! As with the connection, the decisions are in the core, without I/O and without a clock: the
+//! [lines](core::helper::line), the [messages](core::helper::message), the
+//! [machine of one run](core::helper::machine::Machine) and the
+//! [command lines](core::helper::install). [`helper`] owns the command's stream in one task and
+//! executes.
+//!
 //! # Key
 //!
 //! The client is recognised by its [`Key`], an RSA key of 2048 bits (design D3). The crate
@@ -119,6 +143,27 @@
 //! everything else. The core sets no time for it; the Tokio layer gives the write up after the
 //! limit of the last row with [`Request::Cancel`](core::connection::Request::Cancel), which
 //! closes its stream. Only a write the socket does not take ends the connection.
+//!
+//! The bounds of the helper's client (design "Bounds" of the change `adb-helper`). The helper's
+//! lines are not trusted: one outside them ends the helper, never the connection.
+//!
+//! | Bound | Value | When exceeded |
+//! |---|---|---|
+//! | The helper's file | 256 KiB ([`DEX_MAX`](core::helper::install::DEX_MAX)) | the build fails |
+//! | The file written again when the process ends before its greeting | once per start ([`REPAIR_WRITES`](core::helper::install::REPAIR_WRITES)) | unavailable |
+//! | The greeting | 20 s ([`helper::GREETING_TIME`]) | unavailable |
+//! | A line of the helper | 16 KiB ([`LINE_MAX`](core::helper::line::LINE_MAX)) | protocol error: the helper is ended |
+//! | Requests in flight | 4 ([`helper::REQUESTS_MAX`]) | busy |
+//! | Requests that wait for the task | 8 ([`helper::REQUEST_QUEUE`]) | busy |
+//! | The answer to a request or to the client's `ping` | 15 s ([`helper::ANSWER_TIME`]) | the helper is ended: no answer |
+//! | Without a line written to the helper | 30 s ([`helper::PING_AFTER`]) | a `ping` is written |
+//! | Apps in one answer | 512 ([`APPS_MAX`](core::helper::message::APPS_MAX)) | protocol error |
+//! | Inputs in one answer | 64 ([`INPUTS_MAX`](core::helper::message::INPUTS_MAX)) | protocol error |
+//! | An image, with its size and hash checked | 128 KiB ([`IMAGE_MAX`](core::helper::message::IMAGE_MAX)) | protocol error |
+//! | A text of the helper (label, title) | 200 characters ([`TEXT_MAX`](core::model::TEXT_MAX)) | cut |
+//! | Events that wait for the caller | 32 ([`helper::EVENT_QUEUE`]) | the helper's output is not read; while an answer is awaited, events are dropped and counted |
+//! | The helper's error text kept | 1 KiB ([`helper::ERROR_TEXT_MAX`]) | the rest is counted and dropped |
+//! | A helper that was asked to exit | 2 s ([`helper::CLOSE_TIME`]) | its stream is closed |
 //!
 //! Nothing secret is logged at any level: no private key, signature, token, input or output of a
 //! command, or file content (design D11).

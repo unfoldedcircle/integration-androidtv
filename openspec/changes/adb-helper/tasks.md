@@ -133,7 +133,7 @@ device, and every package that is not part of the TV's own software or of Androi
   and its limit, the version check, requests in flight and "busy", lists and their limits, images
   with size and hash, events, `ping` after 30 s, a request without an answer, the exit of the
   process, every protocol error; the error type with the kinds of design D16; unit tests for each
-- [ ] 4.5 `helper.rs`: `Helper::start` (not supported without `shell_v2`, install, start, the one
+- [x] 4.5 `helper.rs`: `Helper::start` (not supported without `shell_v2`, install, start, the one
   repair), the task that owns the stream, the requests of the API table, the events queue of 32
   and what happens when it is full, the kept error text, `closed`, `close`, `Drop`, and
   `helper::remove`; tests against the simulated device with what its scripts can do today (a
