@@ -17,6 +17,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use adb_client::core::query::input_labels;
 use adb_client::{
     Authorisation, Client, CommandLimits, CommandOutput, ConnectionEvent, ConnectionInfo,
     Error as AdbError, ErrorKind, Key, Options, PORT, quote,
@@ -44,7 +45,8 @@ const REPORT_LIMITS: CommandLimits = CommandLimits {
     time: Duration::from_secs(20),
 };
 
-/// The read-only commands of `report` (design D13), each with the name of its file.
+/// The read-only commands of `report` (design D13; D19 of the change adb-helper), each with the
+/// name of its file.
 pub(crate) const REPORT: &[(&str, &str)] = &[
     (
         "properties",
@@ -79,6 +81,10 @@ pub(crate) const REPORT: &[(&str, &str)] = &[
         "touch /data/local/tmp/atv-probe-check && rm /data/local/tmp/atv-probe-check \
          && echo writable",
     ),
+    // For the change adb-helper: the TV's clock, and the settings with the user's labels of the
+    // inputs, whose form no TV has shown yet.
+    ("uptime", "cat /proc/uptime"),
+    ("input-labels", input_labels::QUERY.command),
 ];
 
 /// Writes a line of the report. A report that cannot be written has no one to tell.
@@ -157,7 +163,8 @@ pub(crate) enum Command {
         files: Files,
     },
     /// Run a fixed list of read-only commands and save each output to a file in a directory,
-    /// with a summary.txt. The files hold names of installed apps and titles of what plays.
+    /// with a summary.txt. The files hold names of installed apps, titles of what plays and the
+    /// labels of your inputs.
     Report {
         #[command(flatten)]
         tv: Tv,
@@ -746,7 +753,7 @@ pub(crate) async fn report(
     say!(
         out,
         "saved in {}; read the files before attaching them to an issue: they hold names of \
-         installed apps and titles of what plays",
+         installed apps, titles of what plays and the labels of your inputs",
         dir.display()
     );
     Ok(())
@@ -1204,6 +1211,16 @@ mod tests {
                 ),
                 ("id".to_owned(), Script::answer("", "id: denied\n", 1)),
                 ("pm list packages -3".to_owned(), Script::Endless),
+                (
+                    "cat /proc/uptime".to_owned(),
+                    Script::output("5135.86 18020.44\n"),
+                ),
+                (
+                    "echo labels; settings get secure tv_input_custom_labels; \
+                     echo hidden; settings get secure tv_input_hidden_inputs"
+                        .to_owned(),
+                    Script::output("labels\na%2Fb,Games\nhidden\nnull\n"),
+                ),
             ],
             ..AdbConfig::default()
         })
@@ -1241,6 +1258,12 @@ mod tests {
         assert!(read("02-activity.txt").contains("com.example/.Main"));
         assert_eq!(read("11-id.txt"), "");
         assert_eq!(read("11-id.stderr.txt"), "id: denied\n");
+        assert_eq!(read("13-uptime.txt"), "5135.86 18020.44\n");
+        assert_eq!(
+            read("14-input-labels.txt"),
+            "labels\na%2Fb,Games\nhidden\nnull\n"
+        );
+        assert!(printed.contains("the labels of your inputs"), "{printed}");
         // A command the TV does not have.
         assert!(read("06-tv-input.stderr.txt").contains("inaccessible or not found"));
         assert!(!report_dir.join("08-packages.txt").exists());
@@ -1265,13 +1288,13 @@ mod tests {
         ] {
             assert!(summary.contains(line), "{line:?} in {summary}");
         }
-        // A file per command but the one without an answer (11), the error text of `id` and of
+        // A file per command but the one without an answer (13), the error text of `id` and of
         // the 8 commands the simulator does not have (9), and the summary.
         assert_eq!(
             std::fs::read_dir(&report_dir)
                 .expect("the directory")
                 .count(),
-            21
+            23
         );
     }
 }
