@@ -18,7 +18,7 @@
       "unreachable": "ADB nie odpowiada na porcie {port} telewizora. Włącz debugowanie sieciowe na telewizorze i sprawdź port. Po ponownym uruchomieniu telewizor może potrzebować kilku minut."
     },
     "setup": {
-      "note": "Dzięki ADB (debugowaniu sieciowemu) wejścia i zainstalowane aplikacje urządzenia {name} stają się źródłami.\n\nKażde urządzenie w sieci, na które raz zezwolono na telewizorze, może w pełni sterować telewizorem. Połączenie nie jest szyfrowane. Kopie zapasowe tej integracji zawierają klucz.",
+      "note": "Dzięki ADB (debugowaniu sieciowemu) wejścia i zainstalowane aplikacje urządzenia {name} stają się źródłami.\n\nKażde urządzenie w sieci, na które raz zezwolono na telewizorze, może w pełni sterować telewizorem. Połączenie nie jest szyfrowane. Integracja otrzymuje klucz do telewizora. Każdy, kto ma ten klucz, na przykład z kopii zapasowej integracji, może w pełni sterować telewizorem.",
       "port": "Port ADB telewizora",
       "prepare": "Włącz opcje programisty: w ustawieniach telewizora otwórz informacje o urządzeniu i wybierz siedem razy pozycję z numerem kompilacji. Następnie włącz debugowanie sieciowe w opcjach programisty. Na wielu telewizorach nazywa się ono debugowaniem USB. Więcej informacji zawiera instrukcja tej integracji.",
       "prepare_label": "Najpierw na telewizorze",

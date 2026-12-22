@@ -28,9 +28,10 @@ outside the advanced setup, and adding a TV SHALL NOT set up ADB.
 ### Requirement: The setup says what ADB means before it connects
 
 Before the driver connects to the ADB of a TV, the setup SHALL show that every device allowed once
-can control the TV completely, that the connection is not encrypted, that backups hold the key, and
-that commands of the Remote can run any shell command on the TV. The page SHALL ask for the port,
-from 1 to 65535, with 5555 or the stored port as its value.
+can control the TV completely, that the connection is not encrypted, that whoever has the driver's
+key, also from a backup, can do the same, and that commands of the Remote can run any shell command
+on the TV. The page SHALL ask for the port, from 1 to 65535, with 5555 or the stored port as its
+value.
 
 #### Scenario: Another port
 

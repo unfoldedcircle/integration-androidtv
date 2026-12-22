@@ -18,7 +18,7 @@
       "unreachable": "ADB ne répond pas sur le port {port} du téléviseur. Activez le débogage réseau sur le téléviseur et vérifiez le port. Après un redémarrage, un téléviseur peut mettre plusieurs minutes."
     },
     "setup": {
-      "note": "Avec ADB (débogage réseau), les entrées et les applications installées de {name} deviennent des sources.\n\nTout appareil du réseau autorisé une fois sur le téléviseur peut contrôler entièrement le téléviseur. La connexion n'est pas chiffrée. Les sauvegardes de cette intégration contiennent la clé.",
+      "note": "Avec ADB (débogage réseau), les entrées et les applications installées de {name} deviennent des sources.\n\nTout appareil du réseau autorisé une fois sur le téléviseur peut contrôler entièrement le téléviseur. La connexion n'est pas chiffrée. L'intégration reçoit une clé pour le téléviseur. Toute personne qui possède cette clé, par exemple à partir d'une sauvegarde de l'intégration, peut contrôler entièrement le téléviseur.",
       "port": "Port ADB du téléviseur",
       "prepare": "Activez les options pour les développeurs : dans les paramètres du téléviseur, ouvrez les informations sur l'appareil et sélectionnez sept fois l'entrée du numéro de build. Activez ensuite le débogage réseau dans les options pour les développeurs. Sur beaucoup de téléviseurs, il s'appelle débogage USB. Le guide de cette intégration en dit plus.",
       "prepare_label": "D'abord sur le téléviseur",

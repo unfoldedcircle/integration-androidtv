@@ -1,7 +1,7 @@
 {
   "adb": {
     "allow": {
-      "message": "{name} kysyy ”Sallitaanko USB-virheenkorjaus?”. Valitse ”Salli aina tällä tietokoneella” ja salli sitten. Aikaa on kaksi minuuttia.",
+      "message": "{name} kysyy ”Sallitaanko USB-vianetsintä?”. Valitse ”Salli aina tällä tietokoneella” ja salli sitten. Aikaa on kaksi minuuttia.",
       "once_only": "Televisio salli yhteyden vain kerran. Se kysyy uudelleen: valitse tällä kertaa ”Salli aina tällä tietokoneella”.",
       "title": "Salli yhteys televisiossa"
     },
@@ -15,12 +15,12 @@
       "not_allowed": "Yhteyttä ei sallittu televisiossa. Jos televisio näyttää kysymyksen yhä, sulje se. Valitse sitten Seuraava, niin televisio kysyy uudelleen.",
       "port_range": "Portti on kokonaisluku väliltä 1–65535.",
       "tls": "Televisio tarjoaa portissa {port} vain langattoman virheenkorjauksen pariliitoskoodilla. Sitä ei tueta. Tämän integraation ohje kertoo, mitä muuta voi tehdä.",
-      "unreachable": "ADB ei vastaa television portissa {port}. Ota verkkovirheenkorjaus käyttöön televisiossa ja tarkista portti. Uudelleenkäynnistyksen jälkeen televisiolta voi kestää useita minuutteja."
+      "unreachable": "ADB ei vastaa television portissa {port}. Ota verkkovianetsintä käyttöön televisiossa ja tarkista portti. Uudelleenkäynnistyksen jälkeen televisiolta voi kestää useita minuutteja."
     },
     "setup": {
-      "note": "ADB:n (verkkovirheenkorjauksen) avulla laitteen {name} tuloista ja asennetuista sovelluksista tulee lähteitä.\n\nJokainen verkon laite, jonka televisio on kerran sallinut, voi ohjata televisiota täysin. Yhteyttä ei ole salattu. Tämän integraation varmuuskopiot sisältävät avaimen.",
+      "note": "ADB:n (verkkovianetsinnän) avulla laitteen {name} tuloista ja asennetuista sovelluksista tulee lähteitä.\n\nJokainen verkon laite, jonka televisio on kerran sallinut, voi ohjata televisiota täysin. Yhteyttä ei ole salattu. Integraatio saa televisiota varten avaimen. Jokainen, jolla on tämä avain, esimerkiksi integraation varmuuskopiosta, voi ohjata televisiota täysin.",
       "port": "Television ADB-portti",
-      "prepare": "Ota kehittäjäasetukset käyttöön: avaa television asetuksissa laitteen tiedot ja valitse koontiversion kohta seitsemän kertaa. Ota sitten verkkovirheenkorjaus käyttöön kehittäjäasetuksissa. Monissa televisioissa sen nimi on USB-virheenkorjaus. Tämän integraation ohje kertoo lisää.",
+      "prepare": "Ota kehittäjäasetukset käyttöön: avaa television asetuksissa laitteen tiedot ja valitse koontiversion kohta seitsemän kertaa. Ota sitten verkkovianetsintä käyttöön kehittäjäasetuksissa. Monissa televisioissa sen nimi on USB-vianetsintä. Tämän integraation ohje kertoo lisää.",
       "prepare_label": "Ensin televisiossa",
       "title": "Määritä ADB"
     }

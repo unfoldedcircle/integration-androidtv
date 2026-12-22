@@ -18,7 +18,7 @@
       "unreachable": "O ADB não responde na porta {port} do televisor. Ativa a depuração de rede no televisor e verifica a porta. Depois de reiniciar, um televisor pode demorar vários minutos."
     },
     "setup": {
-      "note": "Com o ADB (depuração de rede), as entradas e as apps instaladas de {name} passam a ser fontes.\n\nQualquer dispositivo da rede que tenha sido permitido uma vez no televisor pode controlá-lo por completo. A ligação não é encriptada. As cópias de segurança desta integração contêm a chave.",
+      "note": "Com o ADB (depuração de rede), as entradas e as apps instaladas de {name} passam a ser fontes.\n\nQualquer dispositivo da rede que tenha sido permitido uma vez no televisor pode controlá-lo por completo. A ligação não é encriptada. A integração recebe uma chave para o televisor. Quem tiver esta chave, por exemplo de uma cópia de segurança da integração, pode controlar o televisor por completo.",
       "port": "Porta ADB do televisor",
       "prepare": "Ativa as opções de programador: nas definições do televisor, abre as informações do dispositivo e seleciona sete vezes a entrada da compilação. Depois ativa a depuração de rede nas opções de programador. Em muitos televisores chama-se depuração USB. O guia desta integração diz mais.",
       "prepare_label": "Primeiro no televisor",

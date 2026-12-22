@@ -18,7 +18,7 @@
       "unreachable": "ADB svarer ikke på tv'ets port {port}. Slå netværksfejlretning til på tv'et, og kontrollér porten. Efter en genstart kan et tv være flere minutter om det."
     },
     "setup": {
-      "note": "Med ADB (netværksfejlretning) bliver indgangene og de installerede apps på {name} til kilder.\n\nEnhver enhed på netværket, som tv'et én gang har tilladt, kan styre tv'et fuldstændigt. Forbindelsen er ikke krypteret. Sikkerhedskopier af denne integration indeholder nøglen.",
+      "note": "Med ADB (netværksfejlretning) bliver indgangene og de installerede apps på {name} til kilder.\n\nEnhver enhed på netværket, som tv'et én gang har tilladt, kan styre tv'et fuldstændigt. Forbindelsen er ikke krypteret. Integrationen får en nøgle til tv'et. Den, der har denne nøgle, for eksempel fra en sikkerhedskopi af integrationen, kan styre tv'et fuldstændigt.",
       "port": "Tv'ets ADB-port",
       "prepare": "Slå udviklerindstillingerne til: Åbn oplysningerne om enheden i tv'ets indstillinger, og vælg punktet for build syv gange. Slå derefter netværksfejlretning til i udviklerindstillingerne. På mange tv hedder det USB-fejlretning. Vejledningen til denne integration fortæller mere.",
       "prepare_label": "Først på tv'et",

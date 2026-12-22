@@ -346,7 +346,8 @@ async fn a_key_the_user_always_allows_is_stored_and_used() {
     for said in [
         "Every device in the network that the TV once allowed can control the TV completely.",
         "The connection is not encrypted.",
-        "Backups of this integration hold the key.",
+        "Anyone who has this key, for example from a backup of the integration, can control the TV \
+         completely.",
     ] {
         assert!(note.contains(said), "{note}");
     }
@@ -630,6 +631,28 @@ async fn each_failure_shows_the_first_page_again_with_its_reason() {
     enter(&mut setup, PORT).await;
     assert_eq!(result(&mut setup).await, SetupResult::Completed);
     assert_eq!(running.member().port(), PORT);
+    running.stop().await;
+}
+
+/// Design D11: an offer that does not reach the TV shows no dialog there, so it is none of the three.
+#[tokio::test]
+async fn an_offer_that_does_not_reach_the_tv_does_not_count() {
+    let running = Running::start(vec![tv(TV, A)], knowing_no_key()).await;
+    let offers = usize::try_from(MAX_OFFERS).expect("a few");
+    running.network.lose_adb_offers(offers);
+    running.adb.set_dialog(ALWAYS);
+    let mut remote = running.remote().await;
+    let (mut setup, _) = action(&mut remote).await;
+    for _ in 0..offers {
+        enter(&mut setup, PORT).await;
+        let again = page(&mut setup, SETUP).await;
+        let reason = again.error_message().expect("a reason");
+        assert!(reason.starts_with("ADB does not answer"), "{reason}");
+    }
+    assert_eq!(running.adb.record().dialogs, 0);
+    enter(&mut setup, PORT).await;
+    assert_eq!(result(&mut setup).await, SetupResult::Completed);
+    assert_eq!(running.adb.record().dialogs, 1);
     running.stop().await;
 }
 

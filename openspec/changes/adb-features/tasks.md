@@ -191,6 +191,8 @@ Remote 3 (name it) and the preview archive of PR 3 for 8.1 to 8.5, of PR 4 for t
 - [ ] 8.1 Set up ADB: once without "Always allow", then with it; the page tells the difference. Again
   with the same port: no dialog. Once with a port where nothing answers: does the page that shows again
   keep the port? Do the texts name the question and the checkbox as the TV does, in German and French?
+  Leave the question of the TV unanswered: does the page stay for the two minutes it names, or does the
+  Remote end the setup before?
 - [ ] 8.2 The source list: every app of the TV's launcher with its name; on the SHIELD once with and once
   without the pairing of its apps
 - [ ] 8.3 Start apps from the source list; note the time. On the onn an archived app. The same with the

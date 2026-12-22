@@ -14,11 +14,11 @@
       "failed": "D ADB-Verbindig mit em Fernseh het nid klappet. Probier s nomal.",
       "not_allowed": "D Verbindig isch am Fernseh nid zueglah worde. Wenn dr Fernseh d Frag no azeigt, mach si dört zue. Wähl denn Wiiter, und dr Fernseh fragt nomal.",
       "port_range": "Dr Port isch e ganzi Zahl vo 1 bis 65535.",
-      "tls": "Dr Fernseh bietet am Port {port} nur s kabellose Debugging mit emne Kopplungscode a. Das wird nid unterstützt. Was süscht möglich isch, staht i dr Aaleitig vo dere Integration.",
+      "tls": "Dr Fernseh bietet am Port {port} nur „Debugging über WLAN“ mit emne Kopplungscode a. Das wird nid unterstützt. Was süscht möglich isch, staht i dr Aaleitig vo dere Integration.",
       "unreachable": "ADB antwortet am Port {port} vom Fernseh nid. Schalt s Netzwerk-Debugging am Fernseh ii und prüef dr Port. Nach emne Neustart cha s bi emne Fernseh mehreri Minute duure."
     },
     "setup": {
-      "note": "Mit ADB (Netzwerk-Debugging) wärde d Iigäng und d installierte Apps vo {name} zu Quelle.\n\nJedes Gerät im Netzwerk, wo am Fernseh einisch zueglah worde isch, cha dr Fernseh vollständig stüüre. D Verbindig isch nid verschlüsslet. Sicherige vo dere Integration enthalte dr Schlüssel.",
+      "note": "Mit ADB (Netzwerk-Debugging) wärde d Iigäng und d installierte Apps vo {name} zu Quelle.\n\nJedes Gerät im Netzwerk, wo am Fernseh einisch zueglah worde isch, cha dr Fernseh vollständig stüüre. D Verbindig isch nid verschlüsslet. D Integration überchunnt e Schlüssel für dr Fernseh. Wär dä Schlüssel het, zum Bischpiel us ere Sicherig vo dr Integration, cha dr Fernseh vollständig stüüre.",
       "port": "ADB-Port vom Fernseh",
       "prepare": "Schalt d Entwickleroptione ii: Gang i de Iistellige vom Fernseh zu de Gräteinformatione und wähl dr Iitrag für dr Build sibemal us. Denn schalt i de Entwickleroptione s Netzwerk-Debugging ii. Bi vilne Fernseh heisst es USB-Debugging. Meh dezue staht i dr Aaleitig vo dere Integration.",
       "prepare_label": "Zerscht am Fernseh",

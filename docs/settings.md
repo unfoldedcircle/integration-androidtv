@@ -165,6 +165,9 @@ Start the setup of the integration, tick *Advanced setup*, and select *Set up AD
 3. The driver checks that the TV keeps the key. Without the tick it does not, and the TV asks again. After three
    questions without success the setup ends, and nothing has changed.
 
+If you cancel the setup while the TV asks, close the question on the TV as well. Allowing it then has no use: a new setup
+makes another key, and the TV asks again.
+
 | The setup says | What to do |
 |---|---|
 | ADB does not answer at the port | Check that debugging is on and the port is right. After a restart, wait some minutes |

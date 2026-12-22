@@ -299,7 +299,9 @@ pub fn apply(texts: &Catalog, mut tv: Tv, input: &InputValues) -> Result<Tv, Set
             tv.set_shield(None);
         }
     }
-    if !input.checked(field::ADB) {
+    // A page without the field says nothing about ADB: the key would be lost, and the TV has to ask
+    // the user for another one.
+    if input.get(field::ADB) == Some("false") {
         tv.set_adb(None);
     }
     Ok(tv)
@@ -879,6 +881,9 @@ mod tests {
         let kept = values(&[(field::VOLUME_STEP, "10"), (field::ADB, "true")]);
         let kept = apply(&texts, tv.clone(), &kept).expect("valid");
         assert_eq!(kept.adb(), Some(&adb));
+        let without = values(&[(field::VOLUME_STEP, "10")]);
+        let without = apply(&texts, tv.clone(), &without).expect("valid");
+        assert_eq!(without.adb(), Some(&adb), "a page without the field");
         let cleared = values(&[
             (field::VOLUME_STEP, "10"),
             (field::ADB, "false"),

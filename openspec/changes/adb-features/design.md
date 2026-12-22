@@ -453,7 +453,8 @@ port, and authorises again.
 1. **The page** says what network debugging means, how to turn it on, and asks for the port (5555, or
    the stored one; 1 to 65535).
    > Every device in the network that the TV once allowed can control the TV completely. The
-   > connection is not encrypted. Backups of this integration hold the key. Buttons can run commands
+   > connection is not encrypted. The integration gets a key for the TV. Anyone who has this key, for
+   > example from a backup of the integration, can control the TV completely. Buttons can run commands
    > on the TV.
 2. **Connect without an offer**, with the stored key or a new one (RSA 2048, made off the async
    threads). The TV lets the driver in → step 6.
@@ -827,7 +828,8 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **A connection that the TV ends while its dialog shows** counts as "not allowed", like the wait that
   passed (D11). What a TV does when the user denies the key was not seen (`adb-protocol` 8.3).
 - **The end after three dialogs** (D11) comes after the third one that did not lead to a stored key, with a
-  message of its own. The offers are counted for the whole action, whatever port they went to.
+  message of its own. The offers are counted for the whole action, whatever port they went to. One that
+  did not reach the TV showed no dialog and is not counted.
 - **The port on the page that shows again** (D11): the SDK shows the form of the last question unchanged and
   relies on the Remote to keep what the user entered. The messages name the port that was tried, so that a
   Remote that does not keep it is noticed. Device check 8.1 covers it.
@@ -836,4 +838,6 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **The texts** (D15) are 21: the state of the device page is `settings.device.adb*`, as the others of that
   page. "Always allow from this computer" and "Allow USB debugging?" are given as Android has them in each
   language, from memory: they need a check on a TV.
+- **An options page without the ADB field** (D12) leaves ADB as it is, unlike the other checkboxes: turning
+  it off deletes the key, and the user has to go to the TV to allow another one.
 - **For the tests**, `SimulatedAdb::set_dialog` of `fake-tv` changes the answer to the next dialog.

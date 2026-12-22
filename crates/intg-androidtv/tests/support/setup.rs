@@ -100,6 +100,7 @@ struct Inner {
     adb: Mutex<HashMap<(String, u16), AdbRoute>>,
     adb_attempts: Mutex<Vec<AdbAttempt>>,
     adb_keys: AtomicUsize,
+    lost_adb_offers: AtomicUsize,
     routes: Mutex<HashMap<String, Route>>,
     shields: Mutex<HashMap<String, ShieldRoute>>,
     shield_attempts: Mutex<Vec<String>>,
@@ -167,6 +168,11 @@ impl Routed {
     pub fn hang_adb(&self, address: &str, port: u16) {
         self.adb()
             .insert((address.to_owned(), port), AdbRoute::Hang);
+    }
+
+    /// The next `n` attempts that offer the key do not reach the TV.
+    pub fn lose_adb_offers(&self, n: usize) {
+        self.0.lost_adb_offers.store(n, Ordering::SeqCst);
     }
 
     /// The setup's attempts to reach ADB so far.
@@ -387,7 +393,13 @@ impl PairingNetwork for Routed {
             port,
             offer: offer.clone(),
         });
-        let route = self.adb().get(&(address, port)).copied();
+        let lost = offer.is_some()
+            && self
+                .0
+                .lost_adb_offers
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok();
+        let route = self.adb().get(&(address, port)).copied().filter(|_| !lost);
         async move {
             match route {
                 Some(AdbRoute::Device(port)) => {

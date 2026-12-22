@@ -231,6 +231,10 @@ impl<N: PairingNetwork> Conversation<'_, N> {
                     return self.known(ui, tv, port, key, false).await;
                 }
                 Err(error) => {
+                    if error.kind() == ErrorKind::ConnectionFailed {
+                        // The TV was not reached, so it showed no dialog.
+                        *offers -= 1;
+                    }
                     info!(tv = tv.name(), offers, %error, "the offer of the ADB key failed");
                     return Ok(Err(Problem::of(&error)));
                 }
