@@ -51,9 +51,13 @@ async fn within<T>(future: impl Future<Output = T>) -> T {
 }
 
 /// Lets `time` pass at once, in steps the connection's own round trips keep up with: after 25 s
-/// of silence a connection counts as lost.
+/// of silence a connection counts as lost, and its sign of life goes over a real socket to the
+/// simulated TV and back, which takes real time. Each step of 4 s is therefore followed by 50 ms
+/// of real time: a round trip has 6 steps, 300 ms, also on a machine that runs many tests at
+/// once. (It was 20 ms; the review of the change found the margin small.)
 async fn skip(time: Duration) {
     const STEP: Duration = Duration::from_secs(4);
+    const REAL: Duration = Duration::from_millis(50);
     let mut left = time;
     while !left.is_zero() {
         let step = left.min(STEP);
@@ -61,7 +65,7 @@ async fn skip(time: Duration) {
         tokio::time::advance(step).await;
         tokio::time::resume();
         left -= step;
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(REAL).await;
     }
 }
 
@@ -318,7 +322,7 @@ mod the_helper_is_started_as_one_command_and_greets {
             (info.protocol, info.helper.as_str(), info.sdk),
             (1, "0.2.0-beta.1", 31)
         );
-        assert!(Capability::ALL.into_iter().all(|one| info.has(one)));
+        assert!(Capability::ALL.iter().all(|&one| info.has(one)));
         let record = tv.adb.record();
         let run = record.helper_runs().next().expect("a run");
         assert!(run.separated && run.stdin.is_empty());
@@ -341,8 +345,10 @@ mod the_helper_is_started_as_one_command_and_greets {
         tv.assert_open().await;
     }
 
+    /// The same, when the process says with its exit code that it is the helper: the file is
+    /// what it should be, and is not written again.
     #[tokio::test]
-    async fn the_helper_cannot_start() {
+    async fn the_helper_cannot_start_and_says_so_itself() {
         let tv = Tv::with(broken(HelperFault::ExitBeforeGreeting {
             exit_code: 71,
             error_text: "uc-adb-helper: no context as the shell user\n".to_owned(),
@@ -352,6 +358,25 @@ mod the_helper_is_started_as_one_command_and_greets {
         let error = tv.start().await.expect_err("it cannot start");
         assert_eq!(error.kind(), HelperErrorKind::Unavailable);
         assert_eq!(error.exit_code(), Some(71));
+        assert_eq!(
+            tv.commands(),
+            [check_command(path()), start_command(path())]
+        );
+        tv.assert_open().await;
+        assert_eq!(tv.adb.record().helper_runs().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_helper_cannot_start() {
+        let tv = Tv::with(broken(HelperFault::ExitBeforeGreeting {
+            exit_code: 1,
+            error_text: "Error: java.lang.ClassNotFoundException\n".to_owned(),
+        }))
+        .await;
+        tv.adb.put_file(path(), DEX, 0o444);
+        let error = tv.start().await.expect_err("it cannot start");
+        assert_eq!(error.kind(), HelperErrorKind::Unavailable);
+        assert_eq!(error.exit_code(), Some(1));
         // The file was written again once, and nothing further is tried.
         assert_eq!(
             tv.commands(),

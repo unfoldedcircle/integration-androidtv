@@ -38,6 +38,7 @@ pub const LABELS_MAX: usize = super::inputs::INPUTS_MAX;
 
 /// What the user set for the TV's inputs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct InputLabels {
     /// The labels the user gave, at most [`LABELS_MAX`], in the order of the setting, which has
     /// no meaning. An input the user did not rename is not among them.
@@ -65,6 +66,7 @@ impl InputLabels {
 
 /// The label the user gave an input.
 #[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct InputLabel {
     /// The identifier of the input, as [`TvInput::id`](super::inputs::TvInput::id).
     pub id: String,

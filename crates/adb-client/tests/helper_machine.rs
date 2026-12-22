@@ -1788,6 +1788,28 @@ fn the_debug_output_of_the_machine_shows_no_line() {
     );
 }
 
+/// Android's system process is gone before the helper greeted: an end that passes, and not a
+/// TV that cannot run the helper.
+#[test]
+fn an_exit_before_the_greeting_because_the_system_process_is_gone_is_an_end() {
+    for (exit_code, unavailable) in [(69, false), (70, true), (71, true), (1, true)] {
+        let mut helper = Helper::started();
+        helper.handle(Input::ErrorText(b"uc-adb-helper: a reason\n"));
+        let out = helper.handle(Input::Exit(exit_code));
+        let [Output::End(reason)] = &out[..] else {
+            panic!("no end: {out:?}");
+        };
+        let kind = if unavailable {
+            HelperErrorKind::Unavailable
+        } else {
+            HelperErrorKind::Ended
+        };
+        assert_eq!(reason.kind(), kind, "{exit_code}");
+        assert_eq!(reason.exit_code(), Some(exit_code));
+        assert!(reason.error_text().is_some());
+    }
+}
+
 /// Review finding M1: what the machine is given and what it asks to write showed the helper's
 /// error text and the line; a caller that prints them at a fault would log them.
 #[test]

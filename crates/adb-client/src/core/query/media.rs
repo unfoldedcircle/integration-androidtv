@@ -45,6 +45,7 @@ const HEADING_MAX: usize = 4096;
 
 /// The media sessions of the TV.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Media {
     /// The TV's time since its start when the query ran; `None` if the TV did not tell it. With
     /// it, [`MediaSession::position_at`] works out where a session is now.
@@ -59,6 +60,7 @@ pub struct Media {
 
 /// One media session, as the TV prints it.
 #[derive(Clone, PartialEq)]
+#[non_exhaustive]
 pub struct MediaSession {
     /// The package of the app the session belongs to.
     pub package: String,

@@ -28,6 +28,7 @@ pub const APPS_MAX: usize = 512;
 
 /// The activities the TV's launcher offers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Apps {
     /// The activities in the TV's order, at most [`APPS_MAX`]. An app can have several.
     pub activities: Vec<Component>,

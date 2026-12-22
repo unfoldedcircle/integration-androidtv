@@ -85,10 +85,12 @@ fn text(raw: &str, truncated: &mut bool) -> Option<String> {
     Some(kept)
 }
 
-/// An identifier of the TV; `None` for an empty one, and for one over its bound, which sets
-/// `truncated`: its entry is dropped.
+/// An identifier of the TV; `None` for an empty one, and for one over its bound or with a control
+/// character, which sets `truncated`: its entry is dropped. An identifier is kept as it is or
+/// not at all, since a caller gives it back to the TV; one with a control character is none of
+/// Android's, and is not for a log or a terminal (design D17).
 fn identifier(raw: &str, truncated: &mut bool) -> Option<String> {
-    if raw.len() > IDENTIFIER_MAX {
+    if raw.len() > IDENTIFIER_MAX || raw.contains(char::is_control) {
         *truncated = true;
         return None;
     }
@@ -152,7 +154,7 @@ mod tests {
     }
 
     fn is_identifier(id: &str) -> bool {
-        !id.is_empty() && id.len() <= IDENTIFIER_MAX
+        !id.is_empty() && id.len() <= IDENTIFIER_MAX && !id.contains(char::is_control)
     }
 
     fn is_component(component: &Component) -> bool {

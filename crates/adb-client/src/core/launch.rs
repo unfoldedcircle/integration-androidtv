@@ -33,6 +33,7 @@ pub enum InputMethod {
 
 /// The category an app is started with: which of its activities the package alone stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum Category {
     /// The activity for the launcher of a TV.
     #[default]
@@ -55,6 +56,7 @@ impl Category {
 /// What the TV did with a request to show an input or to open an app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
+#[non_exhaustive]
 pub enum Launched {
     /// The TV started it. What it shows then is what a query tells.
     Started,

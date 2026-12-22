@@ -42,8 +42,19 @@
 //! helper's file is there, writes it if not (the one file this crate writes on a TV, read-only,
 //! named after the hash of its bytes; the files of other versions are removed), starts the
 //! command and waits up to 20 s for the greeting. A process that ends before its greeting gets
-//! the file written again and one more start, unless this call wrote the file already.
-//! [`remove`] deletes the file.
+//! the file written again and one more start, unless this call wrote the file already or the
+//! process ended with an exit code of the helper's own ([`EXIT_SYSTEM_GONE`], [`EXIT_ERROR`],
+//! [`EXIT_NO_CONTEXT`]): the file is the helper then. [`remove`] deletes the file.
+//!
+//! # When Android's system process restarts
+//!
+//! The helper's process and the ADB connection live on when Android's system process ends and
+//! starts again, but everything the helper holds of Android is dead then. The helper notices it
+//! with its next call into Android (within a second while the app in front is watched, with the
+//! client's `ping` after at most [`PING_AFTER`] otherwise) and exits with [`EXIT_SYSTEM_GONE`].
+//! That is an end of the kind [`HelperErrorKind::Ended`]: the owner starts the helper again,
+//! after a delay that gives Android the time to start. This is how the helper is written and
+//! was not seen on a device.
 //!
 //! # The helper never starts again by itself
 //!
@@ -127,8 +138,9 @@ use tokio::time::Instant;
 use tracing::{debug, trace};
 
 pub use crate::core::helper::machine::{
-    ANSWER_TIME, CLOSE_TIME, ERROR_TEXT_MAX, Ended, ErrorText, Event, GREETING_TIME, HelperError,
-    HelperErrorKind, PING_AFTER, REQUESTS_MAX, RequestError, Unavailable, Violation,
+    ANSWER_TIME, CLOSE_TIME, ERROR_TEXT_MAX, EXIT_ERROR, EXIT_NO_CONTEXT, EXIT_SYSTEM_GONE, Ended,
+    ErrorText, Event, GREETING_TIME, HelperError, HelperErrorKind, PING_AFTER, REQUESTS_MAX,
+    RequestError, Unavailable, Violation,
 };
 pub use crate::core::helper::message::{
     App, AppImage, Artwork, Capability, Foreground, HelperInfo, Image, ImageFormat, ImageHash,
@@ -139,7 +151,7 @@ use crate::core::helper::install::{
     DEX, DIRECTORY, FILE_MODE, REPAIR_WRITES, check_command, cleanup_command, hash, path,
     remove_command, start_command,
 };
-use crate::core::helper::machine::{Input, Machine, Output, Reply, RequestId};
+use crate::core::helper::machine::{Input, Machine, Output, Reply, RequestId, is_helpers_own};
 use crate::core::helper::message::Request;
 use crate::core::shell::Channel;
 use crate::{CommandEvent, CommandLimits, CommandStream, Error, Requests, StreamWriter};
@@ -358,9 +370,13 @@ impl Helper {
                     };
                     return Ok(starting.run(started));
                 }
-                // A file of the name that is not the helper: written again, once.
+                // A file of the name that is not the helper: written again, once. Not after an
+                // exit code of the helper's own: the file is the helper then, and the same file
+                // would end the same way.
                 Err(HelperError::Unavailable(Unavailable::Exited { exit_code, .. }))
-                    if !written && repairs < REPAIR_WRITES =>
+                    if !written
+                        && repairs < REPAIR_WRITES
+                        && !exit_code.is_some_and(is_helpers_own) =>
                 {
                     debug!(
                         ?exit_code,

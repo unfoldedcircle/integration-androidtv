@@ -1043,7 +1043,10 @@ what it can do on this TV:
 ```
 
 A `NO` is not an error of yours or of the probe: it is what we want to know. If the helper does
-not start at all, the probe prints the helper's own error text; send all of it.
+not start at all, or ends while a command runs, the probe prints the helper's own error text
+between `--- the helper's error text ---` and `---`; send all of it. A line "… entries or events
+were left out" means that the TV names an app, an input or a media session in a way the driver
+does not take; send that too.
 
 `helper apps --banners banners`:
 

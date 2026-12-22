@@ -19,9 +19,10 @@ use adb_client::core::helper::install::{
     DEX, DIRECTORY, FILE_MODE, check_command, cleanup_command, path, remove_command, start_command,
 };
 use adb_client::helper::{
-    ANSWER_TIME, CLOSE_TIME, Capability, EVENT_QUEUE, Ended, Event, Events, GREETING_TIME, Helper,
-    HelperError, HelperErrorKind, HelperOptions, Missing, PING_AFTER, REQUESTS_MAX, RemoveError,
-    RequestError, SessionId, Unavailable, Violation, remove,
+    ANSWER_TIME, CLOSE_TIME, Capability, EVENT_QUEUE, EXIT_ERROR, EXIT_NO_CONTEXT,
+    EXIT_SYSTEM_GONE, Ended, Event, Events, GREETING_TIME, Helper, HelperError, HelperErrorKind,
+    HelperOptions, Missing, PING_AFTER, REQUESTS_MAX, RemoveError, RequestError, SessionId,
+    Unavailable, Violation, remove,
 };
 use adb_client::{Client, CommandLimits, Error, ErrorKind, Key, Options, Requests};
 use fake_tv::adb::{AdbConfig, ClosedBy, Script, SimulatedAdb, StreamRecord};
@@ -46,6 +47,10 @@ const MEDIA: &str = "- media id=2 rank=0 package=com.example.music state=3 posit
     updated=5000 now=6000 speed=1 title=A%20Title\n";
 const NO_CONTEXT: &str =
     "uc-adb-helper: no context as the shell user: java.lang.SecurityException\n";
+const SYSTEM_GONE: &str = "uc-adb-helper: the system process of Android is gone: \
+    java.lang.RuntimeException: android.os.DeadSystemException\n";
+/// What `app_process` may say of a file that is not the helper's dex.
+const NOT_A_DEX: &str = "Error: java.lang.ClassNotFoundException: Main\n";
 
 /// The future's output, or the failure of a test that hangs.
 async fn within<T>(future: impl Future<Output = T>) -> T {
@@ -55,9 +60,13 @@ async fn within<T>(future: impl Future<Output = T>) -> T {
 }
 
 /// Lets `time` pass at once, in steps the connection's own round trips keep up with: after 25 s
-/// of silence a connection counts as lost.
+/// of silence a connection counts as lost, and its sign of life goes over a real socket to the
+/// simulated TV and back, which takes real time. Each step of 4 s is therefore followed by 50 ms
+/// of real time: a round trip has 6 steps, 300 ms, also on a machine that runs many tests at
+/// once. (It was 20 ms; the review of the change found the margin small.)
 async fn skip(time: Duration) {
     const STEP: Duration = Duration::from_secs(4);
+    const REAL: Duration = Duration::from_millis(50);
     let mut left = time;
     while !left.is_zero() {
         let step = left.min(STEP);
@@ -65,7 +74,7 @@ async fn skip(time: Duration) {
         tokio::time::advance(step).await;
         tokio::time::resume();
         left -= step;
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(REAL).await;
     }
 }
 
@@ -423,19 +432,20 @@ mod the_one_repair {
 
     #[tokio::test]
     async fn the_file_is_written_again_once_and_then_nothing_further_is_tried() {
-        let tv = Tv::with(Script::answer("", NO_CONTEXT, 71)).await;
+        // No exit code of the helper's own: the file may be another one.
+        let tv = Tv::with(Script::answer("", NOT_A_DEX, 1)).await;
         let error = tv.start().await.expect_err("it cannot start");
         assert_eq!(error.kind(), HelperErrorKind::Unavailable);
-        assert_eq!(error.exit_code(), Some(71));
+        assert_eq!(error.exit_code(), Some(1));
         let text = error.error_text().expect("the error text");
-        assert_eq!(text.as_bytes(), NO_CONTEXT.as_bytes());
-        // The text for a log names the exit code and nothing the helper wrote.
+        assert_eq!(text.as_bytes(), NOT_A_DEX.as_bytes());
+        // The text for a log names the exit code and nothing the process wrote.
         assert_eq!(
             error.to_string(),
             "the helper cannot run on this TV: its process ended before its greeting \
-             (exit code Some(71))"
+             (exit code Some(1))"
         );
-        assert!(!format!("{error:?}").contains("SecurityException"));
+        assert!(!format!("{error:?}").contains("ClassNotFoundException"));
 
         assert_eq!(tv.adb.file(path()).expect("written again").content, DEX);
         assert_eq!(
@@ -469,6 +479,64 @@ mod the_one_repair {
                 start_command(path()),
             ]
         );
+    }
+
+    /// Review finding M10: the file was written again also when the process that ended was the
+    /// helper itself, which says so with its exit code. The same file would end the same way.
+    #[tokio::test]
+    async fn after_an_exit_code_of_the_helpers_own_the_file_is_not_written_again() {
+        for (exit_code, text) in [
+            (EXIT_NO_CONTEXT, NO_CONTEXT),
+            (
+                EXIT_ERROR,
+                "uc-adb-helper: java.lang.IllegalStateException\n",
+            ),
+        ] {
+            let tv = Tv::with(Script::answer("", text, exit_code)).await;
+            let error = tv.start().await.expect_err("it cannot start");
+            assert_eq!(error.kind(), HelperErrorKind::Unavailable);
+            assert_eq!(error.exit_code(), Some(exit_code));
+            let kept = error.error_text().expect("the error text");
+            assert_eq!(kept.as_bytes(), text.as_bytes());
+            assert!(!format!("{error:?}").contains("Exception"));
+            // The check and one start: nothing written.
+            assert_eq!(
+                tv.commands(),
+                [check_command(path()), start_command(path())]
+            );
+            assert!(tv.adb.files().is_empty());
+            tv.assert_open().await;
+        }
+    }
+
+    /// Android's system process is gone while the helper starts: that passes, so it is no TV
+    /// that cannot run the helper, and nothing is written again.
+    #[tokio::test]
+    async fn a_helper_that_finds_the_system_process_gone_may_be_started_again() {
+        let tv = Tv::with(Script::answer("", SYSTEM_GONE, EXIT_SYSTEM_GONE)).await;
+        let error = tv.start().await.expect_err("it cannot start now");
+        assert!(
+            matches!(
+                &error,
+                HelperError::Ended(Ended::Exited {
+                    exit_code: Some(69),
+                    ..
+                })
+            ),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), HelperErrorKind::Ended);
+        let kept = error.error_text().expect("the error text");
+        assert_eq!(kept.as_bytes(), SYSTEM_GONE.as_bytes());
+        assert_eq!(
+            tv.commands(),
+            [check_command(path()), start_command(path())]
+        );
+        // Once Android is there again, the next start greets.
+        tv.adb
+            .set_command(&start_command(path()), staying(GREETING));
+        let (helper, _events) = tv.started().await;
+        assert!(!helper.started().written && !helper.started().repaired);
     }
 
     /// A damaged file of the helper's name: the first start fails, the second greets.
@@ -540,6 +608,24 @@ mod running {
         );
         assert_eq!(within(helper.closed()).await, reason);
         assert_eq!(within(helper.apps()).await, Err(reason));
+        tv.assert_open().await;
+    }
+
+    /// Android's system process ends while the helper runs: the helper exits with its code
+    /// for it, which is an end the owner may follow with another start.
+    #[tokio::test]
+    async fn a_helper_that_exits_because_the_system_process_is_gone_has_ended() {
+        let script = Script::Lines {
+            lines: vec![GREETING.as_bytes().to_vec(), Vec::new()],
+            pause: PAUSE,
+            exit_code: EXIT_SYSTEM_GONE,
+        };
+        let tv = Tv::with(script).await;
+        let (helper, mut events) = tv.started().await;
+        let reason = within(events.recv()).await.expect_err("ended");
+        assert_eq!(reason.kind(), HelperErrorKind::Ended);
+        assert_eq!(reason.exit_code(), Some(EXIT_SYSTEM_GONE));
+        assert_eq!(within(helper.closed()).await, reason);
         tv.assert_open().await;
     }
 

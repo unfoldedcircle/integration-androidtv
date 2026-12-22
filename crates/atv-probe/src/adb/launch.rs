@@ -71,7 +71,8 @@ async fn start(
             say!(out, "the TV took the command after {took} ms ({exit})");
             Ok(())
         }
-        Launched::NotStarted { .. } => Err(Error::Adb(format!(
+        // Also an answer a later version of the client tells apart.
+        _ => Err(Error::Adb(format!(
             "the TV started nothing ({exit}, after {took} ms); its answer is above. {hint} (kind \
              NotStarted)"
         ))),

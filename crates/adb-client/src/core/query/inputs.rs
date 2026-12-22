@@ -42,6 +42,7 @@ pub const INPUTS_MAX: usize = 64;
 
 /// The inputs of the TV.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Inputs {
     /// The inputs in the TV's order, which is not that of its input menu; at most
     /// [`INPUTS_MAX`].
@@ -55,6 +56,7 @@ pub struct Inputs {
 
 /// One input of the TV.
 #[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TvInput {
     /// Its identifier, by which it is shown ([`launch`](crate::launch)).
     pub id: String,

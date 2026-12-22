@@ -56,7 +56,9 @@
 //!   inferred from how Android works and was not seen on a device.
 //! - **Its end**: exit code 0 after `bye`, at the end of standard input and after 90 s without a
 //!   line; 70 for a line it cannot answer. When the client or the connection closes the command,
-//!   the process is killed.
+//!   the process is killed. The helper's exit when Android's system process is gone (69) is not
+//!   played by itself: [`HelperFault::ExitBeforeGreeting`] and [`HelperFault::ExitAfterLines`]
+//!   take any code.
 //! - **Faults**: [`HelperFault`].
 //!
 //! What the client wrote is in [`AdbRecord::helper_lines`](super::AdbRecord::helper_lines), and

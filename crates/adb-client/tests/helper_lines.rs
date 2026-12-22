@@ -488,7 +488,7 @@ fn assert_greeting(example: &Example, message: &Message) {
     assert_eq!(info.sdk, example.unsigned("sdk"));
     let (caps, nocaps) = (example.list("caps"), example.list("nocaps"));
     assert_eq!(caps.len() + nocaps.len(), Capability::ALL.len());
-    for capability in Capability::ALL {
+    for &capability in Capability::ALL {
         let reason = [
             Missing::NoPermission,
             Missing::NoService,
@@ -719,6 +719,7 @@ fn the_whole_answers_of_the_file_are_taken_by_the_machine() {
             ImageKind::Banner => banner.clone(),
             ImageKind::Icon => icon.clone(),
             ImageKind::Artwork => artwork(header),
+            kind => panic!("no example of the kind {kind:?}"),
         };
         let Reply::Image(image) = answer(request, &lines) else {
             panic!("no image");

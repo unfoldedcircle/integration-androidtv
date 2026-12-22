@@ -73,7 +73,8 @@
 //! [`Requests`]:
 //!
 //! - [`query`] asks the TV's shell for the app in front with the wakefulness, the media sessions,
-//!   the inputs with the one being shown, and the launcher's apps;
+//!   the inputs with the one being shown, the labels the user gave the inputs with the inputs
+//!   the user hid, and the launcher's apps;
 //! - [`launch`] shows an input and opens an app;
 //! - [`helper`] is the client of the helper program on the TV.
 //!
@@ -95,7 +96,8 @@
 //!   [`watch`](helper::Helper::watch) and [`artwork`](helper::Helper::artwork);
 //!   [`helper::Events`] delivers what it reports once it watches.
 //! - It ends once, with a [`helper::HelperError`] whose [kind](helper::HelperError::kind) tells
-//!   the owner what to do. The crate never starts it again.
+//!   the owner what to do. The crate never starts it again. It ends also when Android's system
+//!   process restarts ([`helper::EXIT_SYSTEM_GONE`]).
 //! - [`helper::remove`] deletes its file.
 //!
 //! As with the connection, the decisions are in the core, without I/O and without a clock: the
@@ -144,15 +146,37 @@
 //! limit of the last row with [`Request::Cancel`](core::connection::Request::Cancel), which
 //! closes its stream. Only a write the socket does not take ends the connection.
 //!
-//! The bounds of the helper's client (design "Bounds" of the change `adb-helper`). The helper's
-//! lines are not trusted: one outside them ends the helper, never the connection.
+//! The bounds of the queries and the switches (design "Bounds" of the change `adb-helper`). The
+//! output of a TV is not trusted: what is outside them is cut or dropped, and the result says so
+//! (`truncated`).
+//!
+//! | Bound | Value | When exceeded |
+//! |---|---|---|
+//! | A query's time ([`QUERY_TIME`](core::query::QUERY_TIME)), a switch's ([`launch::LAUNCH_TIME`]) | 10 s | no answer; the connection stays |
+//! | The output of the query for the app in front | 16 KiB ([`FOREGROUND_OUTPUT_LIMIT`](core::query::FOREGROUND_OUTPUT_LIMIT)) | the query fails: its output was cut |
+//! | The output of the queries for the media sessions, the inputs, the user's labels and the apps | 256 KiB ([`QUERY_OUTPUT_LIMIT`](core::query::QUERY_OUTPUT_LIMIT)) | the query fails: its output was cut |
+//! | Media sessions kept | 16 ([`SESSIONS_MAX`](core::query::media::SESSIONS_MAX)) | the rest is dropped |
+//! | Inputs kept | 64 ([`INPUTS_MAX`](core::query::inputs::INPUTS_MAX)) | the rest is dropped |
+//! | The user's labels of inputs, and the hidden inputs, kept | 64 each ([`LABELS_MAX`](core::query::input_labels::LABELS_MAX)) | the rest is dropped |
+//! | Launcher activities kept | 512 ([`APPS_MAX`](core::query::apps::APPS_MAX)) | the rest is dropped |
+//! | A text of the TV (title, subtitle, label, name of a device) | 200 characters ([`TEXT_MAX`](core::model::TEXT_MAX)) | cut; a control character in it becomes a space |
+//! | An identifier of the TV (package, activity, input, tag of a session) | 255 bytes ([`IDENTIFIER_MAX`](core::model::IDENTIFIER_MAX)) | its entry is dropped |
+//! | An input or a package the caller gives a switch | 255 bytes, of the characters the switch takes | refused locally; nothing is sent |
+//! | A position in what plays | 24 h ([`POSITION_MAX`](core::model::POSITION_MAX)), and not beyond a known duration | unknown |
+//!
+//! The bounds of the helper's client (design "Bounds" of the change `adb-helper`). The form of the
+//! helper's lines is not trusted: a line outside it ends the helper, never the connection. What the
+//! helper passes on from the TV is not a reason to end it: a text is cut, and an entry or an event
+//! with a name that is none is left out and counted ([`helper::Helper::unread`]).
 //!
 //! | Bound | Value | When exceeded |
 //! |---|---|---|
 //! | The helper's file | 256 KiB ([`DEX_MAX`](core::helper::install::DEX_MAX)) | the build fails |
-//! | The file written again when the process ends before its greeting | once per start ([`REPAIR_WRITES`](core::helper::install::REPAIR_WRITES)) | unavailable |
+//! | The file written again when the process ends before its greeting, with an exit code that is not the helper's own | once per start ([`REPAIR_WRITES`](core::helper::install::REPAIR_WRITES)) | unavailable |
 //! | The greeting | 20 s ([`helper::GREETING_TIME`]) | unavailable |
 //! | A line of the helper | 16 KiB ([`LINE_MAX`](core::helper::line::LINE_MAX)) | protocol error: the helper is ended |
+//! | The bytes of an image in one line | 6144 ([`DATA_MAX`](core::helper::line::DATA_MAX)) | protocol error |
+//! | The helper's own version in its greeting | 32 characters ([`VERSION_MAX`](core::helper::message::VERSION_MAX)) | protocol error |
 //! | Requests in flight | 4 ([`helper::REQUESTS_MAX`]) | busy |
 //! | Requests that wait for the task | 8 ([`helper::REQUEST_QUEUE`]) | busy |
 //! | The answer to a request or to the client's `ping` | 15 s ([`helper::ANSWER_TIME`]) | the helper is ended: no answer |
@@ -160,8 +184,11 @@
 //! | Apps in one answer | 512 ([`APPS_MAX`](core::helper::message::APPS_MAX)) | protocol error |
 //! | Inputs in one answer | 64 ([`INPUTS_MAX`](core::helper::message::INPUTS_MAX)) | protocol error |
 //! | An image, with its size and hash checked | 128 KiB ([`IMAGE_MAX`](core::helper::message::IMAGE_MAX)) | protocol error |
-//! | A text of the helper (label, title) | 200 characters ([`TEXT_MAX`](core::model::TEXT_MAX)) | cut |
-//! | Events that wait for the caller | 32 ([`helper::EVENT_QUEUE`]) | the helper's output is not read; while an answer is awaited, events are dropped and counted |
+//! | A text of the helper (label, title) | 200 characters ([`TEXT_MAX`](core::model::TEXT_MAX)) | cut; a control character in it becomes a space |
+//! | A package, an activity or an identifier of the helper | 255 bytes ([`IDENTIFIER_MAX`](core::model::IDENTIFIER_MAX)), without a control character | its entry or event is left out and counted; an app in front is told as none |
+//! | The address of artwork in the internet | 2048 bytes ([`ADDRESS_MAX`](core::helper::message::ADDRESS_MAX)), `http:` or `https:` | left out of its session |
+//! | The number of a media session | 2³¹ − 1 ([`SESSION_MAX`](core::helper::message::SESSION_MAX)) | protocol error |
+//! | Events that wait for the caller | 32 ([`helper::EVENT_QUEUE`]) | the helper's output is not read; while an answer is awaited, events are dropped and counted ([`helper::Event::Missed`]) |
 //! | The helper's error text kept | 1 KiB ([`helper::ERROR_TEXT_MAX`]) | the rest is counted and dropped |
 //! | A helper that was asked to exit | 2 s ([`helper::CLOSE_TIME`]) | its stream is closed |
 //!

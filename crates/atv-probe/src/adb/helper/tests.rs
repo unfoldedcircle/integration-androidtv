@@ -680,19 +680,28 @@ async fn watch_says_how_a_helper_that_ends_by_itself_ended() {
         out.printed("in front: ").await;
         adb.set_helper_fault(Some(HelperFault::ExitAfterLines {
             lines: 1,
-            exit_code: 137,
-            error_text: "an error text\n".to_owned(),
+            exit_code: 69,
+            error_text: "uc-adb-helper: the system process of Android is \u{1b}[2Jgone\n"
+                .to_owned(),
         }));
         out.printed("] the helper ended\n").await;
     })
     .await;
     assert_eq!(
         result.expect_err("the helper ended"),
-        "the helper ended: its process ended (exit code 137). Run the command again, and report \
+        "the helper ended: its process ended (exit code 69). Run the command again, and report \
          this if it repeats (kind Ended)"
     );
-    assert_lines(&printed, &["1 lines of the app in front"]);
-    assert!(!printed.contains("an error text"), "{printed}");
+    // Its error text is what a report needs, also after the greeting; nothing of it steers the
+    // terminal.
+    assert_lines(
+        &printed,
+        &[
+            "1 lines of the app in front",
+            "--- the helper's error text ---\nuc-adb-helper: the system process of Android is  \
+             [2Jgone\n---\n",
+        ],
+    );
 }
 
 #[tokio::test]

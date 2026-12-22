@@ -80,6 +80,7 @@ pub const VERSION_MAX: usize = 32;
 
 /// What the helper can do on a TV, as its greeting tells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Capability {
     /// The list of the launcher's apps with their names.
     Apps,
@@ -96,8 +97,9 @@ pub enum Capability {
 }
 
 impl Capability {
-    /// Every capability, in the order of the greeting.
-    pub const ALL: [Self; 6] = [
+    /// Every capability, in the order of the greeting. A slice: a later version of the crate
+    /// may know more of them.
+    pub const ALL: &'static [Self] = &[
         Self::Apps,
         Self::Images,
         Self::Inputs,
@@ -120,7 +122,7 @@ impl Capability {
     }
 
     fn from_word(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|c| c.word() == word)
+        Self::ALL.iter().copied().find(|c| c.word() == word)
     }
 
     fn index(self) -> usize {
@@ -130,6 +132,7 @@ impl Capability {
 
 /// Why the helper cannot do something on a TV.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Missing {
     /// The TV refuses it to the shell user.
     NoPermission,
@@ -211,6 +214,7 @@ impl Capabilities {
 
 /// What the helper said in its greeting.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HelperInfo {
     /// The version of the protocol: [`PROTOCOL_VERSION`].
     pub protocol: u32,
@@ -474,6 +478,7 @@ impl fmt::Debug for MediaSession {
 
 /// What an image shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ImageKind {
     /// The banner of an app: at most 320 × 180 pixels.
     Banner,
@@ -491,6 +496,16 @@ impl ImageKind {
             Self::Banner => "banner",
             Self::Icon => "icon",
             Self::Artwork => "artwork",
+        }
+    }
+
+    /// The format the helper encodes such an image in: an image of an app as PNG, which keeps
+    /// its transparency, and artwork as JPEG.
+    #[must_use]
+    pub fn format(self) -> ImageFormat {
+        match self {
+            Self::Banner | Self::Icon => ImageFormat::Png,
+            Self::Artwork => ImageFormat::Jpeg,
         }
     }
 
@@ -532,6 +547,7 @@ impl From<AppImage> for ImageKind {
 
 /// How the bytes of an image are encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ImageFormat {
     /// PNG: a banner or an icon.
     Png,
@@ -935,6 +951,8 @@ fn image(fields: &Fields<'_>) -> Option<ImageHeader> {
     let height = number(fields.get("height")?)?;
     let (width_max, height_max) = kind.pixels_max();
     let pixels = (1..=width_max).contains(&width) && (1..=height_max).contains(&height);
+    // A format that is not the one of its kind is none the helper writes.
+    let pixels = pixels && format == kind.format();
     let header = ImageHeader {
         kind,
         format,
@@ -1753,6 +1771,10 @@ mod tests {
             ("artwork", "jpeg", 480, 4000, 100),
             ("poster", "png", 100, 100, 100),
             ("banner", "gif", 100, 100, 100),
+            // Review finding M11: a format that is not the one of its kind.
+            ("banner", "jpeg", 100, 100, 100),
+            ("icon", "jpeg", 100, 100, 100),
+            ("artwork", "png", 100, 100, 100),
         ] {
             assert_eq!(
                 header(kind, format, width, height, size),

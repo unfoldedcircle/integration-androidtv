@@ -32,6 +32,7 @@ const RESUMED: [&str; 3] = [
 
 /// The app in front and the wakefulness of the TV.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Foreground {
     /// The activity the TV names as resumed; `None` if it names none.
     ///

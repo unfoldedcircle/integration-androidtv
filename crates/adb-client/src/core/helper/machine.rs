@@ -39,7 +39,7 @@
 //!
 //! **What the helper passes on from the TV does not end it.** An `app`, an `input` or a `media`
 //! line whose package, activity or identifier the crate does not take
-//! ([`Message::Unread`](message::Message::Unread)) is left out: the list is answered without
+//! ([`Message::Unread`]) is left out: the list is answered without
 //! that entry, the event is not told, and [`Machine::unread`] counts it. One odd app on a TV
 //! must not cost the helper at every start. An entry that is left out still counts for the most
 //! entries of its list and for the number its end announces.
@@ -73,6 +73,27 @@ pub const GREETING_TIME: Duration = Duration::from_secs(20);
 /// How long the helper may take to answer a request, from the line written to the end of its
 /// answer: 15 s. A helper that takes longer hangs, and is ended.
 pub const ANSWER_TIME: Duration = Duration::from_secs(15);
+
+/// The exit code of the helper's process when Android's system process is gone (it restarted,
+/// for example): everything the helper held of Android is dead, so it ends, with one line of
+/// error text. A new helper works again once Android has started again, so this is never "the
+/// helper cannot run on this TV", also not before the greeting.
+pub const EXIT_SYSTEM_GONE: u8 = 69;
+
+/// The exit code of the helper's process for an error it could not handle, with one line of
+/// error text: a line of the client it cannot answer, or a fault of its own.
+pub const EXIT_ERROR: u8 = 70;
+
+/// The exit code of the helper's process when it got no context as the shell user, with one line
+/// of error text: the TV's Android does not let it in.
+pub const EXIT_NO_CONTEXT: u8 = 71;
+
+/// Whether an exit code is one the helper's own program ends with: the process that ended was
+/// the helper, so its file is what it should be and need not be written again.
+#[must_use]
+pub const fn is_helpers_own(exit_code: u8) -> bool {
+    matches!(exit_code, EXIT_SYSTEM_GONE | EXIT_ERROR | EXIT_NO_CONTEXT)
+}
 
 /// After this time without a line written to the helper the machine writes a `ping`: 30 s. The
 /// helper exits by itself after 90 s without a line.
@@ -211,8 +232,10 @@ impl HelperError {
     }
 
     /// The exit code of the helper's process, if it exited and the TV told the code: 0 after
-    /// the end of its input or 90 s without a line, 70 for an error it could not handle, 71 when
-    /// it got no context as the shell user. Another code is `app_process`'s or the shell's.
+    /// the end of its input or 90 s without a line, [`EXIT_SYSTEM_GONE`] (69) when Android's
+    /// system process is gone, [`EXIT_ERROR`] (70) for an error it could not handle,
+    /// [`EXIT_NO_CONTEXT`] (71) when it got no context as the shell user. Another code is
+    /// `app_process`'s or the shell's.
     #[must_use]
     pub fn exit_code(&self) -> Option<u8> {
         match self {
@@ -255,7 +278,8 @@ pub enum Unavailable {
     /// [`Ended::NotStarted`].
     #[error("its command was not started: {0}")]
     Start(Error),
-    /// The process ended before its greeting, also after the file was written again.
+    /// The process ended before its greeting, also after the file was written again. Not with
+    /// [`EXIT_SYSTEM_GONE`]: that is [`Ended::Exited`].
     #[error("its process ended before its greeting (exit code {exit_code:?})")]
     Exited {
         /// The exit code; `None` if the TV closed the command's stream without one.
@@ -288,7 +312,10 @@ pub enum Ended {
     /// run on this TV, so it is not [`Unavailable`].
     #[error("its start was given up: {0}")]
     NotStarted(Error),
-    /// The process exited or was killed.
+    /// The process exited or was killed; also before its greeting, if it exited with
+    /// [`EXIT_SYSTEM_GONE`]. After that code, start the helper again only after some seconds:
+    /// Android takes that long to start again, and a helper that is started meanwhile may end
+    /// without a context ([`EXIT_NO_CONTEXT`]), which is "unavailable".
     #[error("its process ended (exit code {exit_code:?})")]
     Exited {
         /// The exit code; `None` if the TV closed the command's stream without one.
@@ -749,7 +776,7 @@ impl Machine {
                     sdk = info.sdk,
                     "the helper greeted"
                 );
-                for capability in Capability::ALL {
+                for &capability in Capability::ALL {
                     if let Some(reason) = info.missing(capability) {
                         debug!(
                             ?capability,
@@ -1065,6 +1092,13 @@ impl Machine {
     fn on_exit(&mut self, exit_code: Option<u8>, out: &mut Vec<Output>) {
         let error_text = std::mem::take(&mut self.error_text);
         let reason = match self.phase {
+            // Android's system process is gone: that passes, and says nothing about the TV.
+            Phase::Greeting(_) if exit_code == Some(EXIT_SYSTEM_GONE) => {
+                HelperError::Ended(Ended::Exited {
+                    exit_code,
+                    error_text,
+                })
+            }
             Phase::Greeting(_) => HelperError::Unavailable(Unavailable::Exited {
                 exit_code,
                 error_text,

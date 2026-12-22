@@ -193,14 +193,17 @@ fn helper_failed(tv: &Tv, files: &Files, error: &HelperError) -> Error {
     Error::Adb(format!("{message} (kind {:?})", error.kind()))
 }
 
-/// Prints what the helper wrote before it ended without a greeting: it names the Java exception,
-/// which is what a report needs.
+/// Prints what the helper's process wrote to its standard error before it ended, before or
+/// after its greeting: it names the Java exception, which is what a report needs.
 fn print_error_text(error: &HelperError, out: &mut impl Write) {
-    let (HelperError::Unavailable(_), Some(text)) = (error, error.error_text()) else {
+    let Some(text) = error.error_text() else {
         return;
     };
     if text.is_empty() {
-        say!(out, "the helper wrote no error text");
+        // A helper that ran and ended without a word ended as it should: nothing to say.
+        if matches!(error, HelperError::Unavailable(_)) {
+            say!(out, "the helper wrote no error text");
+        }
         return;
     }
     say!(out, "--- the helper's error text ---");
@@ -216,6 +219,12 @@ fn print_error_text(error: &HelperError, out: &mut impl Write) {
             text.total()
         );
     }
+}
+
+/// The error of a helper that ended, for the end of a command: its error text is printed first.
+fn helper_ended(tv: &Tv, files: &Files, error: &HelperError, out: &mut impl Write) -> Error {
+    print_error_text(error, out);
+    helper_failed(tv, files, error)
 }
 
 /// A helper that runs, for the body of a command.
@@ -247,13 +256,18 @@ async fn with_helper<W: Write>(
                 events,
             };
             let result = body(running, out).await;
+            let unread = helper.unread();
+            if unread > 0 {
+                say!(
+                    out,
+                    "{unread} entries or events were left out: the TV names an app, an input or \
+                     a session in a way the driver does not take. Report this"
+                );
+            }
             helper.close().await;
             result
         }
-        Err(error) => {
-            print_error_text(&error, out);
-            Err(helper_failed(tv, files, &error))
-        }
+        Err(error) => Err(helper_ended(tv, files, &error, out)),
     };
     client.close().await;
     result
@@ -292,6 +306,8 @@ fn capability(capability: Capability) -> (&'static str, &'static str) {
         ),
         Capability::Media => ("what plays as it changes", "`adb media` asks for it"),
         Capability::Artwork => ("the artwork of what plays", "nothing else tells it"),
+        // One a later version of the client knows.
+        _ => ("something this probe does not know", "update the probe"),
     }
 }
 
@@ -302,6 +318,7 @@ fn reason(missing: Missing) -> String {
         Missing::NoService => "the TV does not have the service",
         Missing::NoApi => "the TV's Android does not have the call",
         Missing::Error => "the TV failed it",
+        _ => "a reason this probe does not know",
     };
     format!("{}: {meaning}", missing.word())
 }
@@ -329,7 +346,7 @@ pub(crate) async fn info(tv: &Tv, files: &Files, out: &mut impl Write) -> Result
         say!(out, "size of its file  {} bytes", DEX.len());
         say!(out, "Android API level {}", info.sdk);
         say!(out, "what it can do on this TV:");
-        for known in Capability::ALL {
+        for &known in Capability::ALL {
             let (what, instead) = capability(known);
             let told = info.missing(known).map_or_else(
                 || format!("yes  {what}"),
@@ -357,7 +374,10 @@ pub(crate) async fn apps(
         let started = Instant::now();
         let apps = helper.apps().await;
         let took = started.elapsed().as_millis();
-        let apps = apps.map_err(|e| helper_failed(tv, files, &e))?;
+        let apps = match apps {
+            Ok(apps) => apps,
+            Err(error) => return Err(helper_ended(tv, files, &error, out)),
+        };
         say!(out, "{} apps after {took} ms:", apps.len());
         let width = apps.iter().map(|app| app.component.package().len()).max();
         let width = width.unwrap_or_default().min(60);
@@ -379,9 +399,8 @@ pub(crate) async fn apps(
         }
         match banners {
             Some(dir) if has(helper.info(), Capability::Images, out) => {
-                save_banners(helper, &apps, dir, out)
-                    .await?
-                    .map_err(|e| helper_failed(tv, files, &e))
+                let saved = save_banners(helper, &apps, dir, out).await?;
+                saved.map_err(|e| helper_ended(tv, files, &e, out))
             }
             _ => Ok(()),
         }
@@ -525,6 +544,8 @@ fn image_name(package: &str, image: &Image) -> String {
     let extension = match image.format {
         ImageFormat::Png => "png",
         ImageFormat::Jpeg => "jpg",
+        // A format a later version of the client knows: the file holds the bytes all the same.
+        _ => "img",
     };
     format!(
         "{}{stem}-{}-{}.{extension}",
@@ -616,7 +637,7 @@ pub(crate) async fn banner(
             Err(HelperError::Request(why)) => {
                 return Err(Error::Adb(no_image(tv, files, wanted, why)));
             }
-            Err(ended) => return Err(helper_failed(tv, files, &ended)),
+            Err(ended) => return Err(helper_ended(tv, files, &ended, out)),
         };
         say!(out, "{}, after {took} ms", describe(&image));
         let saved = save_new(file, &image.bytes).map_err(Error::Adb)?;
@@ -659,7 +680,10 @@ pub(crate) async fn inputs(tv: &Tv, files: &Files, out: &mut impl Write) -> Resu
         let started = Instant::now();
         let inputs = helper.inputs().await;
         let took = started.elapsed().as_millis();
-        let inputs = inputs.map_err(|e| helper_failed(tv, files, &e))?;
+        let inputs = match inputs {
+            Ok(inputs) => inputs,
+            Err(error) => return Err(helper_ended(tv, files, &error, out)),
+        };
         say!(out, "asked the helper for the inputs: {took} ms");
         let requests = running.requests;
         let shell = match timed("the inputs", query::inputs(requests), out).await {
@@ -809,7 +833,9 @@ pub(crate) async fn watch(
             counts.missed,
             counts.artwork
         );
-        result.map_err(|e| helper_failed(tv, files, &e))?;
+        if let Err(error) = result {
+            return Err(helper_ended(tv, files, &error, out));
+        }
         let closing = Instant::now();
         running.helper.close().await;
         say!(
