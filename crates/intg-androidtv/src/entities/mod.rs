@@ -426,9 +426,13 @@ impl DeviceHooks for MediaPlayers {
     }
 
     fn view(&self, entities: &TvEntities) -> MediaPlayerView {
+        let mut state = entities.state.borrow().clone();
+        // The task that starts gives the lists of ADB again, or none if ADB was turned off while no
+        // task ran: nothing would take the old ones away then.
+        state.set_adb_lists(Arc::default(), &self.apps);
         MediaPlayerView {
             id: entities.id.clone(),
-            state: entities.state.borrow().clone(),
+            state,
             published: entities.state.clone(),
             apps: self.apps.clone(),
             config: entities.config.subscribe(),
@@ -445,11 +449,17 @@ impl DeviceHooks for MediaPlayers {
 mod tests {
     use serde_json::{Value, json};
     use ucr_integration::Integration;
+    use ucr_integration::entity::{CommandHandler, MediaPlayerCommand};
     use ucr_integration_testing::TestRemote;
 
     use super::*;
+    use crate::adb::sources::{Input, Lists};
     use crate::device::commands;
+    use crate::device::machine::Report;
+    use crate::device::view::TvView;
+    use crate::installed::list::InstalledApps;
     use crate::profiles::parse;
+    use crate::store::testing::capture_async_log;
 
     fn shipped(file: &str) -> crate::profiles::Profile {
         let path = format!(
@@ -523,6 +533,78 @@ mod tests {
             json!(["APPS", "APP_SWITCHER"])
         );
         hooks.removed(entities, &device, &tv).await;
+    }
+
+    /// Lists of ADB with an input and an app.
+    fn adb_lists() -> Arc<Lists> {
+        let app = ("com.example.app".to_owned(), "Secretapp".to_owned());
+        Arc::new(Lists {
+            inputs: vec![Input::new("a/.S/HW1", "Secretinput", Some(1)).expect("an input")],
+            apps: InstalledApps::of_names([app]),
+            ..Lists::default()
+        })
+    }
+
+    /// Design D14 of the change adb-features: what the media player logs of the lists and of a
+    /// selected source holds no name. And a task that starts again on a TV whose ADB was turned off
+    /// meanwhile, which is told nothing of ADB, does not show the old lists.
+    #[tokio::test]
+    async fn the_lists_of_adb_are_not_logged_and_end_with_the_task_that_got_them() {
+        let integration = Integration::builder(crate::metadata().expect("metadata"))
+            .listen(([127, 0, 0, 1], 0))
+            .mdns(false)
+            .bind()
+            .await
+            .expect("bind");
+        let handle = integration.handle();
+        tokio::spawn(integration.run_until(std::future::pending::<()>()));
+        let device = handle.add_device("0A1B2C3D4E01").await.expect("a device");
+        let hooks = MediaPlayers::new(Profiles::built_in(), Apps::built_in());
+        let (commands, queues) = commands::channel();
+        let tv = Tv::new("0A1B2C3D4E01");
+        let entities = hooks.added(&device, &tv, commands.clone()).await;
+        let handler = MediaPlayerHandler {
+            id: "0A1B2C3D4E01".to_owned(),
+            commands,
+            config: entities.config(),
+            state: entities.state(),
+            apps: hooks.apps.clone(),
+        };
+        let mut rx = queues.open();
+        tokio::spawn(async move {
+            while let Some(queued) = rx.recv().await {
+                let _ = queued.reply.send(Ok(()));
+            }
+        });
+
+        let log = capture_async_log();
+        let report = Report {
+            power: Some(true),
+            app: Some("com.example.app".to_owned()),
+            volume: None,
+        };
+        let mut view = hooks.view(&entities);
+        view.report(&report);
+        view.adb_lists(&adb_lists());
+        view.report(&report);
+        let (entity, _) = EntityHandle::for_test("0A1B2C3D4E01");
+        for source in ["Secretinput", "Secretapp"] {
+            let select = MediaPlayerCommand::SelectSource(source.to_owned());
+            assert_eq!(handler.command(&entity, select).await, Ok(()));
+        }
+        let text = log.text();
+        assert!(text.contains("adb_inputs=1 adb_apps=1"), "{text}");
+        assert!(text.contains("status=200"), "{text}");
+        assert!(!text.contains("Secret"), "{text}");
+        let shown = entities.state().borrow().source_list.to_vec();
+        assert_eq!(shown, ["Secretinput", "Secretapp"]);
+
+        // The task failed, and ADB was turned off.
+        drop(view);
+        let mut view = hooks.view(&entities);
+        view.report(&report);
+        let shown = entities.state().borrow().source_list.to_vec();
+        assert_eq!(shown, Apps::built_in().source_list());
     }
 
     #[test]

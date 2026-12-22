@@ -3,8 +3,8 @@
 //! what the lookup service found (design D8 of the change app-metadata). Pure.
 //!
 //! The name follows `app-launching`: on a SHIELD paired for its apps, the name of its source list
-//! (`shield-apps`); then the tables of the driver, then the name found on the internet, then the
-//! package. The picture follows one order for every state: the image of the played media (Google
+//! (`shield-apps`); on a TV with ADB, the name of its source list (`adb-mode`); then the tables of
+//! the driver, then the name found on the internet, then the package. The picture follows one order for every state: the image of the played media (Google
 //! Cast, design D11 of the change cast-media-info), the kept banner of an app of a SHIELD's list
 //! (design D6 of the change shield-apps), the app icon, the Android TV image of the driver.
 //!
@@ -51,10 +51,10 @@ pub struct Presented {
 
 /// What the entity shows for `state`, with the TV's option `option` and what was found `known`.
 /// Nothing of `known` is used without the option, and only what was found for the app in the
-/// foreground now. An app of a SHIELD's source list is named as in that list, before the tables
-/// and what was found (`app-launching` "The foreground app is named in a fixed order"), and shows
-/// its kept banner before the icon, with and without the option (`shield-apps` "A SHIELD's
-/// banners are the image of its apps").
+/// foreground now. An app of the source list of a SHIELD or of a TV with ADB is named as in that
+/// list, before the tables and what was found (`app-launching` "The foreground app is named in a
+/// fixed order"). An app of a SHIELD's list shows its kept banner before the icon, with and
+/// without the option (`shield-apps` "A SHIELD's banners are the image of its apps").
 #[must_use]
 pub fn present(state: &PlayerState, option: bool, known: &Known) -> Presented {
     let foreground = state.foreground.as_ref();
@@ -63,7 +63,10 @@ pub fn present(state: &PlayerState, option: bool, known: &Known) -> Presented {
         .filter(|app| app.kind == Kind::App)
         .and_then(|app| known.found(&app.package));
     let listed = foreground
-        .and_then(|app| state.shield_apps().name_of(&app.package))
+        .and_then(|app| {
+            let of_the_shield = state.shield_apps().name_of(&app.package);
+            of_the_shield.or_else(|| state.adb_sources().app_name(&app.package))
+        })
         .map(str::to_owned);
     let found_name = foreground
         .filter(|app| app.naming == Naming::Package)
@@ -116,6 +119,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::adb::sources::Lists;
     use crate::apps::Apps;
     use crate::device::machine::Report;
     use crate::entities::cast::Moment;
@@ -363,6 +367,51 @@ mod tests {
         let shown = present(&home, true, &Known::new());
         assert_eq!(shown.source.as_deref(), Some("Android TV"));
         assert_eq!(shown.title, None);
+    }
+
+    /// Task 4.5 of the change adb-features: an app of ADB's list has the name of the list, also the
+    /// one with an addition; any other app and the home screen are named as on any TV; and on a
+    /// SHIELD the SHIELD's names count.
+    #[test]
+    fn an_app_of_adbs_list_is_named_by_the_list_after_the_shields() {
+        let lists = Lists {
+            apps: InstalledApps::of_names([
+                (UNKNOWN.to_owned(), "Example".to_owned()),
+                (PLEX.to_owned(), "TV".to_owned()),
+                ("a.b".to_owned(), "TV".to_owned()),
+            ]),
+            ..Lists::default()
+        };
+        let lists = Arc::new(lists);
+        for option in [false, true] {
+            for (package, name) in [
+                (UNKNOWN, "Example"),
+                (PLEX, "TV (com.plexapp.android)"),
+                (NETFLIX, "Netflix"),
+            ] {
+                let mut state = state(package, false);
+                state.set_adb_lists(lists.clone(), &Apps::built_in());
+                let shown = present(&state, option, &known(package, Lookup::Found));
+                assert_eq!(shown.source.as_deref(), Some(name));
+                assert_eq!(shown.title.as_deref(), Some(name));
+            }
+        }
+        let apps = Apps::built_in();
+        let mut home = state(HOME, false);
+        home.set_adb_lists(lists.clone(), &apps);
+        let shown = present(&home, false, &Known::new());
+        assert_eq!(shown.source.as_deref(), Some("Android TV"));
+        assert_eq!(shown.title, None);
+        // The title of the played media stays.
+        let mut casting = state(UNKNOWN, true);
+        casting.set_adb_lists(lists.clone(), &apps);
+        let shown = present(&casting, false, &Known::new());
+        assert_eq!(shown.source.as_deref(), Some("Example"));
+        assert_eq!(shown.title.as_deref(), Some("Video"));
+        let mut shield = on_shield(state(PLEX, false));
+        shield.set_adb_lists(lists, &apps);
+        let shown = present(&shield, false, &Known::new());
+        assert_eq!(shown.source.as_deref(), Some("Plex: Movies & TV"));
     }
 
     /// The title of the played media stays; the source is the list's name.
