@@ -92,14 +92,14 @@ Needs phase 3. Suggested agent: Opus, extra high effort, for 4.2 and 4.3; Opus, 
   `HDMI <n>`, the fallback of each entry (design D5, D6); unit tests with the outputs of the devices in
   `crates/adb-client/tests` (made anonymous there): a Hisense, a Philips and a Sony TV, a box without
   inputs, a hidden input, two apps with one name, an archived app
-- [ ] 4.2 `adb/keeper.rs`: per TV, given the client's requests at each connection; starts the helper,
+- [x] 4.2 `adb/keeper.rs`: per TV, given the client's requests at each connection; starts the helper,
   reads apps and inputs, publishes the lists and writes the file when they changed; the restarts of
   design D3 (design D3, D5); tests with the simulated ADB device and paused time: a list, a kept list
   after a restart, a damaged file, each row of the table of restarts, exit codes 69 and 71, an app
   installed during a standby on a connection that stays
-- [ ] 4.3 A TV whose helper cannot run: the inputs from the shell, the built-in apps (design D4); a
+- [x] 4.3 A TV whose helper cannot run: the inputs from the shell, the built-in apps (design D4); a
   test with the simulated device without a helper
-- [ ] 4.4 A SHIELD paired for its apps: ADB does not read the apps (design D5); a test with the
+- [x] 4.4 A SHIELD paired for its apps: ADB does not read the apps (design D5); a test with the
   simulated SHIELD and the simulated ADB device behind one TV: the list, the start of an app, and the
   SHIELD's apps turned off while ADB stays (the apps are read over ADB at once)
 - [ ] 4.5 The media player: `source_list`, `source` and `media_title` named by the list,

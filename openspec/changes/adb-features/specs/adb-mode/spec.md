@@ -103,8 +103,10 @@ keep the name. Where this does not make a name unique, the driver SHALL add a nu
 ### Requirement: The lists are read at every ADB connection and kept
 
 The driver SHALL read the apps and the inputs each time ADB is connected, when the TV comes out of
-standby while ADB stays connected, and when the TV refused to open an entry of the list. It SHALL keep the last lists across restarts and use them while ADB is
-not connected. Before the first list, `source_list` SHALL hold the built-in apps.
+standby while ADB stays connected, and when the TV refused to open an entry of the list. It SHALL keep
+the last lists across restarts and use them while ADB is not connected. When the TV does not tell
+something it told before, the driver SHALL keep the last inputs or apps as they are. Before the first
+list, `source_list` SHALL hold the built-in apps.
 
 #### Scenario: A new app
 
@@ -129,6 +131,12 @@ not connected. Before the first list, `source_list` SHALL hold the built-in apps
 - **GIVEN** the kept lists cannot be read
 - **WHEN** the driver starts
 - **THEN** the log says so, and the lists are read again at the next ADB connection
+
+#### Scenario: An answer is missing
+
+- **GIVEN** a TV with ADB whose inputs were read, with a name the user gave and an input the user hid
+- **WHEN** the next reading fails to get the names of the user
+- **THEN** `source_list` holds the inputs as before, with that name and without the hidden input
 
 ### Requirement: A SHIELD paired for its apps keeps the SHIELD's list
 

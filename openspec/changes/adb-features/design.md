@@ -716,7 +716,31 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   that (`HDMI 1`), so the key of the input stays the way while ADB is not connected. The user's label is
   not used for it.
 - **No answer about the inputs is told apart from no inputs** (D3): `InputAnswers::offered` gives nothing
-  if neither the helper nor the shell answered, and the kept inputs stay. The keeper must also not join
-  without the helper on a TV whose lists came with it: the inputs would lose the TV's names.
+  if neither the helper nor the shell answered, and the kept inputs stay.
+- **When an answer is missing** (D3, D5): the inputs are joined again only if every answer that the
+  current ones came from (helper, shell, labels) is there again; one more is fine. Otherwise all inputs
+  stay as they are. Joining the rest would lose the TV's names without the helper, the ports without the
+  shell, and the user's names without the labels, and would show an input the user hid. The apps are
+  replaced only by a list of the helper with at least one app: a TV without an app to open is not known, so
+  an empty list counts as no answer. `Lists::after` is this rule. The price: a TV that loses an answer for
+  good, for example the helper after an update of Android, keeps its last inputs until ADB is turned off
+  and on again.
 - **The file** (D5): `inputs` holds the identifier, the name without an addition, and the port. A list
   without inputs has no such member. A damaged input is left out, and the rest of the file is used.
+  `inputs_from` names the answers the inputs came from, so that the rule above also holds after a restart.
+- **A reading is published once** (D3), when each of its questions was answered or failed, so that the
+  source list does not change twice with each connection. It waits for a helper that is being started, and
+  not for one that waits for its restart: then the inputs of the shell are published if there are no
+  better ones. What the helper left open because it ended is asked of the next one; the shell is not asked
+  again. A request for another reading while one runs is one more reading after it.
+- **The keeper watches for standby only** (D3), until phase 6 needs the app in front and the media:
+  `Session::watch` and `Session::event` in `adb/keeper.rs` are the places. The start of the helper and the
+  table of restarts are in a module of their own, `adb/program.rs`.
+- **"Not found"** (D6): the device task asks the keeper for another reading itself, when a command ends as
+  `AdbNotStarted`. The media player needs nothing for it.
+- **The keeper's write and the removal of ADB** (D12): the registry's job deletes the directory without
+  waiting for the device task. The keeper therefore looks at the stored TV before each write, and again
+  after it: if the TV has no ADB any more, it deletes the directory itself. For phase 6: that job may then
+  find no list that names the images to remove, so what removes them must not depend on the file alone.
+- **Streams** (Bounds): a reading asks the shell its two questions at the same time. With the helper and a
+  command these are the four streams; the query for the input shown (D7) must not run beside a reading.
