@@ -21,6 +21,8 @@ use std::path::Path;
 /// The pure files, each with the lines that may name a forbidden word: imports of pure types of
 /// the SDK. The time is passed in; I/O belongs to the device task.
 const FILES: &[(&str, &[&str])] = &[
+    ("src/adb/front.rs", &[]),
+    ("src/adb/media.rs", &[]),
     ("src/adb/sources.rs", &[]),
     (
         "src/device/machine.rs",
