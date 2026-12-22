@@ -1273,6 +1273,12 @@ In the order of how likely and how much it costs. Each names what `atv-probe adb
 9. **Memory.** A list of many apps, or many images in a row, opens many APKs before Android's
    garbage collector frees them; a 32-bit process has the address space of one. Device check
    8.13.
+10. **Android's system restarts while the helper runs** (a crash of `system_server`; the ADB
+    daemon is not restarted with it, and over Ethernet the connection can stay). Every call of
+    the helper then fails (`foreground` answers `failed`) and no callback arrives any more, but
+    the helper does not end: a client that only watches media hears nothing and is not told.
+    Whether the helper ends itself when a call tells that the system died
+    (`DeadSystemException`), so that its owner starts it again, is open.
 
 #### Left as it is, for the maintainers
 
