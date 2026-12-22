@@ -23,7 +23,9 @@ attempt SHALL be limited to 10 seconds.
 ### Requirement: ADB never makes entities unavailable
 
 The state of the ADB connection SHALL NOT change the connection state the driver reports for the
-TV's entities, and SHALL NOT delay a command that does not need ADB.
+TV's entities. Connecting to ADB, a failed attempt and a lost connection SHALL NOT delay a command.
+The commands of a TV run one after another, so a command that follows a selection over ADB SHALL wait
+for the TV's answer to it, for at most 5 seconds.
 
 #### Scenario: ADB does not answer
 
@@ -31,11 +33,19 @@ TV's entities, and SHALL NOT delay a command that does not need ADB.
 - **WHEN** the Remote reads the media player and sends `volume_up`
 - **THEN** the state follows the TV and the key is sent at once
 
+#### Scenario: A key behind a selection
+
+- **GIVEN** a TV with ADB connected that does not answer the request to open an app
+- **WHEN** the Remote selects the app and then sends `volume_up`
+- **THEN** the key is sent 5 seconds after the request at the latest
+
 ### Requirement: ADB is retried until it answers
 
 While the TV is on, a failed attempt or a lost ADB connection SHALL be retried with the delays of
 the remote connection for as long as ADB is wanted. The driver SHALL NOT take such a failure for a
-TV that does not know the key. The log SHALL report the first failure in a row.
+TV that does not know the key. The log SHALL report the first failure in a row. Of connections that
+the TV ends soon again and again, it SHALL report the first three in a row, and further ones at debug
+only.
 
 #### Scenario: A TV that starts ADB late
 

@@ -58,6 +58,9 @@ pub const SHIELD_ATTEMPT_LIMIT: Duration = Duration::from_secs(10);
 /// the change adb-features).
 pub const ADB_ATTEMPT_LIMIT: Duration = Duration::from_secs(10);
 
+/// The ADB connections in a row that end soon and are logged at info; further ones at debug.
+pub const ADB_SHORT_LOGGED: u32 = 3;
+
 /// The generation of one piece of I/O: a remote attempt and the session it leads to, a
 /// verification, a search with its identifications, a Google Cast attempt and its connection, a
 /// SHIELD attempt and its connection, or an ADB attempt and its connection.
@@ -563,22 +566,28 @@ pub enum Notice {
     },
     /// The SHIELD answered "not paired": no attempt until it is paired again (info).
     ShieldNotPaired,
-    /// ADB is connected (info).
-    AdbConnected,
+    /// ADB is connected (info; debug for one that is `quiet`).
+    AdbConnected {
+        /// Whether the last [`ADB_SHORT_LOGGED`] connections all ended soon.
+        quiet: bool,
+    },
     /// An ADB attempt failed while the TV is on: the first in a row (info), or a further one
     /// (debug), since a TV without ADB is tried without an end.
     AdbFailed {
         /// Whether it is the first failure since ADB was connected or its settings changed.
+        /// Never after connections that are `quiet`.
         first: bool,
         /// Why: `None` when it took longer than [`ADB_ATTEMPT_LIMIT`].
         kind: Option<AdbErrorKind>,
     },
-    /// An established ADB connection ended while the TV is on (info).
+    /// An established ADB connection ended while the TV is on (info). A TV that ends it soon again
+    /// and again would fill the log: after [`ADB_SHORT_LOGGED`] in a row it is debug.
     AdbLost {
         /// Why it ended.
         kind: AdbErrorKind,
-        /// Whether it was up long enough to start the delays over.
-        stable: bool,
+        /// The connections in a row that ended soon, this one included; 0 for one that was up
+        /// long enough to start the delays over.
+        short: u32,
     },
     /// An ADB attempt or connection ended while the TV is off: no failure, and nothing follows
     /// before the TV is on (debug).
@@ -854,6 +863,8 @@ struct Adb {
     last_end: Option<Instant>,
     /// Whether attempts failed since ADB was last connected, for the log.
     failing: bool,
+    /// The connections in a row that ended soon while the TV was on, for the log.
+    short: u32,
 }
 
 impl Adb {
@@ -863,7 +874,13 @@ impl Adb {
             failed: 0,
             last_end: None,
             failing: false,
+            short: 0,
         }
+    }
+
+    /// Whether the connections end soon again and again, so that they are logged at debug.
+    fn quiet(&self) -> bool {
+        self.short >= ADB_SHORT_LOGGED
     }
 
     /// The state before anything was opened for this member.
@@ -2285,6 +2302,7 @@ impl Machine {
             self.adb.state = AdbState::Off;
         }
         self.adb.failed = 0;
+        self.adb.short = 0;
     }
 
     /// A new record. Another key or port, a member that comes or goes, or a mark that was taken
@@ -2350,7 +2368,7 @@ impl Machine {
             return;
         }
         out.push(Effect::Notice(Notice::AdbFailed {
-            first: !self.adb.failing,
+            first: !self.adb.failing && !self.adb.quiet(),
             kind,
         }));
         self.adb.failing = true;
@@ -2369,7 +2387,8 @@ impl Machine {
                 since: now,
             };
             self.adb.failing = false;
-            out.push(Effect::Notice(Notice::AdbConnected));
+            let quiet = self.adb.quiet();
+            out.push(Effect::Notice(Notice::AdbConnected { quiet }));
         }
     }
 
@@ -2408,14 +2427,17 @@ impl Machine {
                 since,
             } if current == generation => {
                 self.adb.last_end = Some(now);
-                let stable = self.policy.is_stable(now.duration_since(since));
-                if stable {
+                if self.policy.is_stable(now.duration_since(since)) {
                     self.adb.failed = 0;
+                    self.adb.short = 0;
+                } else if !self.tv_off {
+                    self.adb.short += 1;
                 }
                 if self.tv_off {
                     self.sleep_adb(Some(kind), out);
                 } else {
-                    out.push(Effect::Notice(Notice::AdbLost { kind, stable }));
+                    let short = self.adb.short;
+                    out.push(Effect::Notice(Notice::AdbLost { kind, short }));
                     self.delay_adb(now, now);
                 }
             }
@@ -5507,7 +5529,10 @@ mod tests {
         );
         assert_eq!(tv.until_deadline(), Some(ADB_ATTEMPT_LIMIT));
         let effects = tv.all(Event::AdbConnected { generation: adb });
-        assert_eq!(effects, [Effect::Notice(Notice::AdbConnected)]);
+        assert_eq!(
+            effects,
+            [Effect::Notice(Notice::AdbConnected { quiet: false })]
+        );
         assert_eq!(tv.m.deadline(), None);
     }
 
@@ -5635,7 +5660,7 @@ mod tests {
             let (mut tv, _, adb) = Tv::with_adb_ready(with_adb());
             tv.wait(secs(31));
             let effects = tv.all(adb_ended(adb, kind));
-            let lost = Notice::AdbLost { kind, stable: true };
+            let lost = Notice::AdbLost { kind, short: 0 };
             assert_eq!(effects, [Effect::Notice(lost)], "{kind:?}");
             assert_eq!(tv.adb_waits(), Some(ms(500)), "{kind:?}");
         }
@@ -5658,6 +5683,45 @@ mod tests {
         tv.wait(secs(31));
         tv.on(adb_ended(adb, AdbErrorKind::Lost));
         assert_eq!(tv.adb_waits(), Some(ms(500)), "the delays start over");
+    }
+
+    /// A TV that takes the connection and ends it soon, again and again: three are told at info,
+    /// the rest is quiet, until one stays or the remote connection is opened again.
+    #[test]
+    fn adb_connections_that_end_soon_again_and_again_become_quiet() {
+        let (mut tv, _, mut adb) = Tv::with_adb_ready(with_adb());
+        // Connects again after a loss; returns the count of the loss and whether it is quiet.
+        let mut lose = |tv: &mut Tv| {
+            tv.wait(secs(1));
+            let kind = AdbErrorKind::Lost;
+            let [Effect::Notice(Notice::AdbLost { short, .. })] = tv.all(adb_ended(adb, kind))[..]
+            else {
+                panic!("a loss");
+            };
+            adb = open_adb_of(&tv.next()).expect("the next attempt");
+            // A failure in between is not told as the first one then.
+            let [Effect::Notice(Notice::AdbFailed { first, .. })] =
+                tv.all(adb_ended(adb, kind))[..]
+            else {
+                panic!("a failure");
+            };
+            adb = open_adb_of(&tv.next()).expect("the next attempt");
+            let connected = tv.all(Event::AdbConnected { generation: adb });
+            let [Effect::Notice(Notice::AdbConnected { quiet })] = connected[..] else {
+                panic!("connected");
+            };
+            assert_eq!(first, !quiet);
+            (short, quiet)
+        };
+        let told: Vec<_> = (0..5).map(|_| lose(&mut tv)).collect();
+        assert_eq!(
+            told,
+            [(1, false), (2, false), (3, true), (4, true), (5, true)]
+        );
+        // One that stays starts over.
+        tv.wait(secs(31));
+        assert_eq!(lose(&mut tv), (0, false));
+        assert_eq!(lose(&mut tv), (1, false));
     }
 
     #[test]

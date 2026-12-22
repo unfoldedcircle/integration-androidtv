@@ -689,7 +689,10 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **A TV that has ADB again** when its removal has its turn, or while it runs, keeps what is kept: it
   belongs to the new member.
 - **One command at a time per TV** (ADR 0009) holds for ADB as for the SHIELD: a selection the TV does
-  not answer keeps the next command of this TV waiting for up to 5 s.
+  not answer keeps the next command of this TV waiting for up to 5 s. The delta `connection-lifecycle` says so.
+- **A TV that takes the connection and ends it soon, again and again** (D2, D14): the first three such
+  losses in a row are logged at info, the third with a note that further ones are at debug. It starts
+  over with a connection that stays or with the next remote connection.
 - **For phase 4:** `device/task.rs` takes the client where an ADB attempt connects (`Input::AdbAttempt`),
   and drops it at its end (`Input::AdbEnded`) or at the machine's `Stop`. The keeper gets
   `client.requests()` at the first, and is told at the other two.

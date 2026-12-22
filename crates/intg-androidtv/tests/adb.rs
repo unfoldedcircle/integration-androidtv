@@ -12,6 +12,7 @@ use std::time::Duration;
 use adb_client::ErrorKind;
 use adb_client::core::helper::install;
 use adb_client::core::launch::{Category, InputMethod, app_command, input_command};
+use androidtv_remote::keycode::Direction;
 use fake_tv::adb::{AdbConfig, ClosedBy, Script};
 use fake_tv::banners::Banner;
 use fake_tv::shield::{ShieldConfig, SimulatedShield};
@@ -41,7 +42,7 @@ async fn settle() {
 
 // --- 3.3: the connection -------------------------------------------------------------------------
 
-/// Spec "ADB is connected with the remote connection": at the TV's address and the stored port, by
+/// Spec "Remote wakes up": at the TV's address and the stored port, by
 /// the stored key, which is not offered; a Remote in standby closes it.
 #[tokio::test]
 async fn adb_is_connected_while_the_remote_connection_is_up() {
@@ -266,7 +267,8 @@ fn show_input(fallback: Option<&str>) -> Command {
     })
 }
 
-/// Spec "An app opened over ADB", "An input shown": once over ADB, and nothing else.
+/// Specs "An app is started through ADB", "An input is shown through ADB": once over ADB, and
+/// nothing else.
 #[tokio::test]
 async fn an_app_and_an_input_are_started_over_adb() {
     let running = Running::with(allowing()).await;
@@ -287,7 +289,7 @@ async fn an_app_and_an_input_are_started_over_adb() {
     running.stop().await;
 }
 
-/// Spec "An app that is gone": "not found", and no link after it.
+/// Spec "Removed on the TV": "not found", and no link after it.
 #[tokio::test]
 async fn an_app_that_is_not_started_is_not_found() {
     let running = Running::with(allowing()).await;
@@ -310,16 +312,17 @@ async fn a_command_without_an_answer_times_out_after_five_seconds() {
     let _remote = running.connected().await;
     let commands = running.hooks.commands(TV);
     let sent = tokio::spawn(async move { commands.send(open_netflix()).await });
-    let start = Instant::now();
     let runs = |record: &fake_tv::adb::AdbRecord| record.stream_of(&netflix()).is_some();
     running.adb.wait_for(runs).await;
+    let start = Instant::now();
     pass(ADB_COMMAND_LIMIT - SECOND).await;
     settle().await;
     assert!(!sent.is_finished(), "before the limit");
     pass(SECOND).await;
     let result = sent.await.expect("runs");
     assert_eq!(result, Err(CommandError::Adb(ErrorKind::NoAnswer)));
-    assert!(start.elapsed() < Duration::from_secs(10));
+    assert_eq!(ADB_COMMAND_LIMIT, Duration::from_secs(5));
+    assert!(start.elapsed() < ADB_COMMAND_LIMIT + SECOND);
     assert_eq!(running.net.record().lines(), [] as [&str; 0], "no fallback");
     // The command is given up on the TV, too, and the connection is used further.
     let given_up = |record: &fake_tv::adb::AdbRecord| {
@@ -332,6 +335,34 @@ async fn a_command_without_an_answer_times_out_after_five_seconds() {
         .set_command(&netflix(), Script::output(STARTING));
     assert_eq!(running.send(open_netflix()).await, Ok(()));
     assert_eq!(running.adb.record().connections, 1);
+    running.stop().await;
+}
+
+/// Spec "A key behind a selection": the commands of a TV run one after another, so a key waits for
+/// the answer to a selection, and no longer than its limit.
+#[tokio::test]
+async fn a_key_behind_a_selection_without_an_answer_is_sent_after_five_seconds() {
+    let running = Running::with(allowing()).await;
+    running.adb.set_command(&netflix(), Script::Endless);
+    let _remote = running.connected().await;
+    let commands = running.hooks.commands(TV);
+    let selected = tokio::spawn(async move { commands.send(open_netflix()).await });
+    let runs = |record: &fake_tv::adb::AdbRecord| record.stream_of(&netflix()).is_some();
+    running.adb.wait_for(runs).await;
+    let commands = running.hooks.commands(TV);
+    let key = Command::Key {
+        key: "HOME".parse().expect("a key"),
+        direction: Direction::Short,
+    };
+    let pressed = tokio::spawn(async move { commands.send(key).await });
+    pass(ADB_COMMAND_LIMIT - SECOND).await;
+    settle().await;
+    assert!(!pressed.is_finished(), "it waits for the selection");
+    pass(SECOND).await;
+    let result = selected.await.expect("runs");
+    assert_eq!(result, Err(CommandError::Adb(ErrorKind::NoAnswer)));
+    assert_eq!(pressed.await.expect("runs"), Ok(()));
+    assert_eq!(running.net.record().lines().len(), 1, "the key");
     running.stop().await;
 }
 
@@ -358,8 +389,8 @@ async fn a_connection_lost_after_a_command_uses_no_fallback() {
     running.stop().await;
 }
 
-/// Spec "ADB is not connected": the link and the key go over the remote connection; an input
-/// without a key is "service unavailable".
+/// Specs "ADB not connected", "An input without a key": the link and the key go over the remote
+/// connection; an input without a key is "service unavailable".
 #[tokio::test]
 async fn without_adb_the_fallback_is_used() {
     let running = Running::unreachable(allowing()).await;
@@ -389,8 +420,9 @@ fn put_helper(running: &Running) {
 
 const LIST: &str = r#"{"version":1,"read":"2026-12-19T10:00:00Z","apps":[{"package":"com.netflix.ninja","name":"Netflix"}]}"#;
 
-/// Spec "ADB is turned off": the connection is closed, the driver's file on the TV and what is kept
-/// are deleted, the key goes with the record; the TV stays with its remote connection.
+/// Spec "TV on" of "Turning ADB off removes what belongs to it": the connection is closed, the
+/// driver's file on the TV and what is kept are deleted, the key goes with the record; the TV stays
+/// with its remote connection.
 #[tokio::test]
 async fn turning_adb_off_deletes_the_file_on_the_tv_and_what_is_kept() {
     let tvs = vec![adb_tv(TV, A), adb_tv(OTHER, A)];
@@ -429,7 +461,8 @@ async fn a_removed_tv_has_its_adb_removed() {
     running.stop().await;
 }
 
-/// Spec "TV not reachable": the TV is removed at once, and what is kept goes within 5 s.
+/// Spec "TV off" of "Turning ADB off removes what belongs to it": the TV is removed at once, and
+/// what is kept goes within 5 s.
 #[tokio::test]
 async fn a_tv_that_does_not_answer_holds_no_removal_up() {
     let running = Running::unreachable(allowing()).await;
@@ -587,5 +620,44 @@ async fn the_images_of_adbs_apps_go_unless_they_are_the_shields() {
         }
     }
     assert_eq!(left, [false, true, true, true]);
+    running.stop().await;
+}
+
+/// The same at the start, for a removal the driver did not finish: the images of a TV that is gone
+/// go, the banners of a SHIELD paired for its apps stay.
+#[tokio::test]
+async fn at_the_start_the_banners_of_a_shield_stay() {
+    const GONE: &str = "0A1B2C3D4E03";
+    let shield = SimulatedShield::start(ShieldConfig::default()).await;
+    let artwork = TestDir::new();
+    let data = TestDir::new();
+    let net = ScriptedNetwork::default();
+    net.shield_at(shield.port());
+    let mut paired = tv(OTHER, A);
+    paired.set_shield(Some(shield_pairing(&shield, "0123456789abcdef")));
+    let driver = Driver::keeping(artwork.path()).await;
+    let handle = driver.handle.clone();
+    for id in [OTHER, GONE] {
+        keep(&data, id, LIST);
+        let image = Image::from_bytes(Banner::default().body().expect("an image"));
+        let source = ArtworkSource::from(image.expect("an image")).with_key("com.netflix.ninja");
+        let scope = handle.artwork().scoped(id);
+        scope.keep(source).await.expect("kept");
+    }
+    let running = Running::start(driver, data, net, allowing(), true, vec![paired]).await;
+    let mut cleared = false;
+    for _ in 0..200 {
+        let scope = handle.artwork().scoped(GONE);
+        cleared = scope.cached("com.netflix.ninja").await.is_none();
+        if cleared {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(cleared, "the images of the TV that is gone");
+    settle().await;
+    assert!(!kept(&running.data, OTHER).exists());
+    let scope = handle.artwork().scoped(OTHER);
+    assert!(scope.cached("com.netflix.ninja").await.is_some());
     running.stop().await;
 }

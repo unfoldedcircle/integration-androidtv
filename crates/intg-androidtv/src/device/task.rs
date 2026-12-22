@@ -19,6 +19,7 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+use std::cmp::Ordering;
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -48,8 +49,8 @@ use super::commands::{
     VoiceEnd, VoiceLink,
 };
 use super::machine::{
-    AdbTarget, CommandId, Effect, Event, Fingerprint, Generation, Link, Machine, Notice, Present,
-    Reason, Reconnect, Rejection, Report, Route, Store, Target,
+    ADB_SHORT_LOGGED, AdbTarget, CommandId, Effect, Event, Fingerprint, Generation, Link, Machine,
+    Notice, Present, Reason, Reconnect, Rejection, Report, Route, Store, Target,
 };
 use super::network::{AdbConnector, Connection, Network, ShieldConnector, TvRequests, TvSession};
 use super::retry;
@@ -2193,7 +2194,8 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 tv,
                 "the SHIELD no longer knows the pairing of its apps: they have to be paired again"
             ),
-            Notice::AdbConnected => info!(tv, "ADB is connected"),
+            Notice::AdbConnected { quiet: false } => info!(tv, "ADB is connected"),
+            Notice::AdbConnected { quiet: true } => debug!(tv, "ADB is connected"),
             Notice::AdbFailed { first, kind } => {
                 let reason = self.adb_end(kind.is_none());
                 if first {
@@ -2212,9 +2214,21 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     );
                 }
             }
-            Notice::AdbLost { kind, stable } => {
+            Notice::AdbLost { kind, short } => {
                 let reason = self.adb_end(false);
-                info!(tv, ?kind, reason, stable, "the ADB connection was lost");
+                match short.cmp(&ADB_SHORT_LOGGED) {
+                    Ordering::Less => info!(tv, ?kind, reason, "the ADB connection was lost"),
+                    Ordering::Equal => info!(
+                        tv,
+                        ?kind,
+                        reason,
+                        "the ADB connection is lost soon again and again: it is tried further, and \
+                         logged at debug only"
+                    ),
+                    Ordering::Greater => {
+                        debug!(tv, ?kind, reason, "the ADB connection was lost");
+                    }
+                }
             }
             Notice::AdbAsleep { kind } => {
                 let reason = self.adb_end(kind.is_none());
@@ -3321,6 +3335,55 @@ mod tests {
             } => 1,
             sequencer::Effect::Answer { .. } => 2,
         }
+    }
+
+    /// Design D6 of the change adb-features: the ADB connection ended, and the task has not heard of
+    /// it yet as a command is to be sent on it. Nothing was sent, so the fallback is used.
+    #[tokio::test]
+    async fn a_command_for_an_adb_connection_that_has_ended_uses_its_fallback() {
+        let identity = generated();
+        let mut setup = setup(&identity).await;
+        let runner = &mut setup.runner;
+        let used = Event::Use {
+            wanted: true,
+            woken: false,
+        };
+        assert!(runner.on_event(used).await.is_ok());
+        while runner.io.session.is_none() {
+            let input = runner.next().await;
+            let event = runner.event(input).await;
+            assert!(runner.on_events(event).await.is_ok());
+        }
+        let tv = fake_tv::adb::SimulatedAdb::start(fake_tv::adb::AdbConfig::default()).await;
+        let key = Arc::new(adb_client::Key::generate().expect("a key"));
+        let options = adb_client::Options::new(key);
+        let client = adb_client::Client::connect("127.0.0.1", tv.port(), options)
+            .await
+            .expect("connected");
+        tv.close_connections();
+        client.closed().await;
+        let generation = generations(&identity, 8)[7];
+
+        let commands = setup.commands.clone();
+        let open = Command::Adb(AdbCommand::OpenApp {
+            package: "com.netflix.ninja".to_owned(),
+            activity: Some("com.netflix.ninja.MainActivity".to_owned()),
+            fallback: "netflix://".to_owned(),
+        });
+        let sent = tokio::spawn(async move { commands.send(open).await });
+        let queued = next_command(runner).await;
+        let (id, route) = step_of(runner, queued).await;
+        assert_eq!(route, Route::AdbOrRemote);
+        runner.io.adb = Some(AdbLive { generation, client });
+        let execute = Effect::Execute { generation, id };
+        assert!(runner.execute(execute).await.is_ok());
+        // Its end is another input of the task, not of this test.
+        runner.io.adb = None;
+        sent_result(runner).await;
+        assert_eq!(sent.await.expect("a result"), Ok(()));
+        assert!(setup.calls.take().contains(&"app netflix://".to_owned()));
+        assert_eq!(tv.record().streams.len(), 0, "nothing was sent over ADB");
+        drop(setup.target);
     }
 
     #[tokio::test]

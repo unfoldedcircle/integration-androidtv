@@ -79,8 +79,8 @@ Needs phases 1 and 2. Suggested agent: Opus, extra high effort. **Review by a fr
   simulated ADB device and with one that does not answer
 - [x] 3.6 Info and debug lines (design D14), and a log test at trace level with a connection and a
   refused key: neither the key nor the public form in the log
-- [ ] 3.7 The size of the release executable before and after, noted in the pull request
-- [ ] 3.8 `CHANGELOG.md`: nothing yet; the entry comes with 5.7
+- [x] 3.7 The size of the release executable before and after, noted in the pull request
+- [x] 3.8 `CHANGELOG.md`: nothing yet; the entry comes with 5.7
 
 ## 4. The lists, the sources and the switching (`src/adb/`, `src/entities/`)
 
