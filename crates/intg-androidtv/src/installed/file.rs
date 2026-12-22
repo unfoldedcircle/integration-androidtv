@@ -62,7 +62,7 @@ pub enum Ignored {
     Unreadable(String),
     /// It is larger than [`MAX_FILE`].
     TooLarge,
-    /// It is not a kept list of [`VERSION`].
+    /// It is not a kept list of [`VERSION`]. The reason quotes no text of the file.
     Damaged(String),
 }
 
@@ -194,15 +194,15 @@ pub fn parse(bytes: &[u8]) -> Result<InstalledApps, Ignored> {
 
 /// Reads the content of the kept lists of a TV with ADB. An input that cannot be read is left out,
 /// and a member `inputs` that is no list counts as none: the rest of the file is still good, and
-/// the inputs are read from the TV again at the next connection. A name in `inputs_from` that is
-/// not known is left out: whatever the TV answers next then replaces the inputs.
+/// the inputs are read from the TV again at the next connection. Then `inputs_from` does not count
+/// either, so that whatever the TV answers next replaces the inputs. A name in `inputs_from` that
+/// is not known is left out.
 ///
 /// # Errors
 ///
 /// As for [`parse`].
 pub fn parse_lists(bytes: &[u8]) -> Result<Lists, Ignored> {
-    let file: KeptFile =
-        serde_json::from_slice(bytes).map_err(|error| Ignored::Damaged(error.to_string()))?;
+    let file: KeptFile = serde_json::from_slice(bytes).map_err(damaged)?;
     if file.version != VERSION {
         return Err(Ignored::Damaged(format!("version {}", file.version)));
     }
@@ -217,25 +217,38 @@ pub fn parse_lists(bytes: &[u8]) -> Result<Lists, Ignored> {
         let names = file.inputs_from.as_array();
         names.is_some_and(|names| names.iter().any(|told| told == name))
     };
+    let told_by = ToldBy {
+        helper: told(HELPER),
+        shell: told(SHELL),
+        labels: told(LABELS),
+    };
+    let (inputs, all) = inputs(file.inputs);
     Ok(Lists {
-        inputs_told_by: ToldBy {
-            helper: told(HELPER),
-            shell: told(SHELL),
-            labels: told(LABELS),
-        },
-        inputs: inputs(file.inputs),
+        inputs_told_by: if all { told_by } else { ToldBy::default() },
+        inputs,
         apps: InstalledApps::new(apps),
     })
 }
 
-/// The inputs of the member `inputs` that can be read.
-fn inputs(member: Value) -> Vec<Input> {
+/// Why a file is no kept list, without the parser's own message: that can quote a name from the
+/// file, and names are not for the log.
+fn damaged(error: serde_json::Error) -> Ignored {
+    Ignored::Damaged(format!(
+        "{:?} error at line {} column {}",
+        error.classify(),
+        error.line(),
+        error.column()
+    ))
+}
+
+/// The inputs of the member `inputs` that can be read, and whether these are all of them.
+fn inputs(member: Value) -> (Vec<Input>, bool) {
     let entries = match member {
-        Value::Null => return Vec::new(),
+        Value::Null => return (Vec::new(), true),
         Value::Array(entries) => entries,
         _ => {
             debug!("the kept inputs are no list: they are left out");
-            return Vec::new();
+            return (Vec::new(), false);
         }
     };
     let kept = entries.len();
@@ -243,11 +256,11 @@ fn inputs(member: Value) -> Vec<Input> {
         let input: KeptInput = serde_json::from_value(entry).ok()?;
         Input::new(&input.id, &input.name, input.port)
     }));
-    if inputs.len() < kept {
-        let left_out = kept - inputs.len();
+    let left_out = kept - inputs.len();
+    if left_out > 0 {
         debug!(left_out, "kept inputs that cannot be used are left out");
     }
-    inputs
+    (inputs, left_out == 0)
 }
 
 /// Reads the kept list of apps of `dir`: `None` if there is none, and `None` with the reason if it
@@ -432,17 +445,40 @@ mod tests {
     #[test]
     fn a_damaged_or_other_kept_list_is_ignored() {
         for (bytes, expected) in [
-            (&b"{"[..], "EOF"),
+            (&b"{"[..], "Eof error at line 1 column 1"),
             (
                 br#"{"version":2,"read":"2026-12-19T10:00:00Z","apps":[]}"#,
                 "version 2",
             ),
             (br#"{"version":1,"read":"yesterday","apps":[]}"#, "the time"),
-            (br#"{"version":1,"read":"2026-12-19T10:00:00Z"}"#, "apps"),
+            (
+                br#"{"version":1,"read":"2026-12-19T10:00:00Z"}"#,
+                "Data error at line 1 column 43",
+            ),
         ] {
             match parse(bytes) {
                 Err(Ignored::Damaged(reason)) => assert!(reason.contains(expected), "{reason}"),
                 other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// The reason is for the log, which has no name of an app or an input (design D14 of the change
+    /// adb-features): where the damage is, and nothing of what is there.
+    #[test]
+    fn the_reason_quotes_nothing_from_the_file() {
+        for file in [
+            r#"{"version":1,"read":"2026-12-19T10:00:00Z","apps":"Secret"}"#,
+            r#"{"version":1,"read":"2026-12-19T10:00:00Z","apps":["Secret"]}"#,
+            r#"{"version":"Secret","read":"2026-12-19T10:00:00Z","apps":[]}"#,
+            r#"{"version":1,"read":"Secret","apps":[]}"#,
+            r#"{"version":1,"read":"2026-12-19T10:00:00Z","apps":[],"apps":["Secret"]}"#,
+            r#"{"version":1,"read":"2026-12-19T10:00:00Z","apps":[{"package":"a","name":"Secret"#,
+            r#""Secret""#,
+        ] {
+            let ignored = parse(file.as_bytes()).expect_err("no kept list");
+            for text in [ignored.to_string(), format!("{ignored:?}")] {
+                assert!(!text.contains("Secret"), "{text}");
             }
         }
     }
@@ -651,6 +687,38 @@ mod tests {
         assert_eq!(mended[1].name, "HDMI 2");
         for no_list in ["null", "7", "{}", r#""HDMI 1""#, "[]"] {
             assert_eq!(with(no_list), [], "{no_list}");
+        }
+        // What is left does not count as told by any answer. Without a member there were no
+        // inputs, and the answers told that.
+        let told_by = |inputs: &str| {
+            let file = format!(
+                r#"{{"version":1,"read":"2026-12-19T10:00:00Z","apps":[],{inputs}
+                    "inputs_from":["helper","shell","labels"]}}"#
+            );
+            parse_lists(file.as_bytes()).expect("read").inputs_told_by
+        };
+        let all = ToldBy {
+            helper: true,
+            shell: true,
+            labels: true,
+        };
+        for (member, expected) in [
+            ("", all),
+            (r#""inputs":null,"#, all),
+            (r#""inputs":[],"#, all),
+            (
+                r#""inputs":[{"id":"a/.S/HW3","name":"Console","port":1}],"#,
+                all,
+            ),
+            (r#""inputs":7,"#, ToldBy::default()),
+            (r#""inputs":{"id":"a/.S/HW3"},"#, ToldBy::default()),
+            (r#""inputs":["Console"],"#, ToldBy::default()),
+            (
+                r#""inputs":[{"id":"a/.S/HW3","name":"Console","port":1},{"id":7}],"#,
+                ToldBy::default(),
+            ),
+        ] {
+            assert_eq!(told_by(member), expected, "{member}");
         }
         let many: Vec<String> = (0..100)
             .map(|n| format!(r#"{{"id":"a/.S/HW{n}","name":"N"}}"#))
