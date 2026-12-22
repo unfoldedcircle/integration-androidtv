@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 _Changes in the next release_
 
+### Changed
+- Update google-play-scraper to 1.4.0 ([#302](https://github.com/unfoldedcircle/integration-androidtv/pull/302)).
+  Google Play requests now verify TLS certificates with the certifi CA bundle and time out after 10 seconds.
+
 ---
 
 ## v0.10.1 - 2026-12-07

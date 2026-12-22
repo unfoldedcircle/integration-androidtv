@@ -12,6 +12,7 @@ import os
 import sys
 from typing import Any
 
+import certifi
 import ucapi
 from ucapi.media_player import Attributes as MediaAttr
 from ucapi.media_player import States as MediaState
@@ -26,6 +27,9 @@ from util import filter_data_img_properties
 from voice_command import on_voice_stream
 
 _LOG = logging.getLogger("driver")  # avoid having __main__ in log messages
+# Python's ssl module only finds root certificates where the bundled OpenSSL looks for them, which might not exist on
+# the Remote. Point it to certifi's bundle, unless set externally. Required for the Google Play metadata lookup.
+os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 _LOOP = asyncio.new_event_loop()
