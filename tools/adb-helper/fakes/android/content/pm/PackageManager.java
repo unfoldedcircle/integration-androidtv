@@ -16,7 +16,11 @@ import java.util.List;
 public abstract class PackageManager {
     public static final int GET_SHARED_LIBRARY_FILES = 0x00000400;
 
+    public static final int PERMISSION_GRANTED = 0;
+
     public abstract List<ResolveInfo> queryIntentActivities(Intent intent, int flags);
+
+    public abstract int checkPermission(String permName, String packageName);
 
     public abstract ActivityInfo getActivityInfo(ComponentName component, int flags) throws NameNotFoundException;
 

@@ -33,6 +33,8 @@ public final class World {
     /** Whether the main looper was prepared, which the ActivityThread needs. */
     public static boolean looper;
     public static boolean noTvInputService;
+    /** Whether the shell's package holds the right to see the tasks of other apps. */
+    public static boolean seesTasks;
     public static boolean mediaRefused;
     /** Whether the session of the media keys is refused also for the shell's package. */
     public static boolean buttonRefused;
@@ -72,6 +74,7 @@ public final class World {
         modules = false;
         looper = false;
         noTvInputService = false;
+        seesTasks = true;
         mediaRefused = false;
         buttonRefused = false;
         userLabelsRefused = false;

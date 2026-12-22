@@ -95,7 +95,8 @@ final class Tv implements Device, Events.Source {
             if (activities == null || power == null) {
                 caps.missing(Caps.FOREGROUND, Caps.NO_SERVICE);
             } else {
-                Foreground tried = new Foreground((ActivityManager) activities, (PowerManager) power);
+                Foreground tried = new Foreground((ActivityManager) activities, (PowerManager) power,
+                        context.getPackageManager());
                 tried.read();
                 if (tried.tellsTasks()) {
                     foreground = tried;

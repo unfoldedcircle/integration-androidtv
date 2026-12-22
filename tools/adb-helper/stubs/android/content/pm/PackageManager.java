@@ -18,7 +18,12 @@ public abstract class PackageManager {
     /** SDK, API 1: the files of the shared libraries of an app, which its resources may need. */
     public static final int GET_SHARED_LIBRARY_FILES = 0x00000400;
 
+    public static final int PERMISSION_GRANTED = 0;
+
     public abstract List<ResolveInfo> queryIntentActivities(Intent intent, int flags);
+
+    /** Whether a package holds a permission: {@link #PERMISSION_GRANTED} or not. It asks for nothing. */
+    public abstract int checkPermission(String permName, String packageName);
 
     public abstract ActivityInfo getActivityInfo(ComponentName component, int flags) throws NameNotFoundException;
 

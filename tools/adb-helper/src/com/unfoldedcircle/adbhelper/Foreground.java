@@ -7,6 +7,8 @@ package com.unfoldedcircle.adbhelper;
 
 import android.app.ActivityManager;
 import android.content.ComponentName;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.PowerManager;
 
 import com.unfoldedcircle.adbhelper.core.Front;
@@ -15,18 +17,37 @@ import java.util.List;
 
 /** Asks the activity manager for the top task and the power manager whether the TV is interactive. */
 final class Foreground {
+    /** Android 11, the last version that tells a caller without the right the home task in place of none. */
+    private static final int API_30 = 30;
+    /** The right to see the tasks of other apps, which the shell's package holds on a TV as Android is built. */
+    private static final String SEE_TASKS = "android.permission.REAL_GET_TASKS";
+
     private final ActivityManager activities;
     private final PowerManager power;
+    private final PackageManager packages;
 
-    Foreground(ActivityManager activities, PowerManager power) {
+    Foreground(ActivityManager activities, PowerManager power, PackageManager packages) {
         this.activities = activities;
         this.power = power;
+        this.packages = packages;
     }
 
-    /** Whether Android tells the helper a task at all; without the shell's right to see tasks it tells none. */
+    /**
+     * Whether Android tells the helper the task in front. To a caller without the right to see tasks,
+     * Android 12 and later tell no task. Android 11 and earlier tell the home task whatever is in front:
+     * there the task told says nothing, so the helper looks up whether the shell's package holds the
+     * right. It only looks: it asks for no right.
+     */
     boolean tellsTasks() {
         List<ActivityManager.RunningTaskInfo> tasks = activities.getRunningTasks(1);
-        return tasks != null && !tasks.isEmpty();
+        if (tasks == null || tasks.isEmpty()) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT > API_30) {
+            return true;
+        }
+        return packages != null
+                && packages.checkPermission(SEE_TASKS, Shell.PACKAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
     Front read() {

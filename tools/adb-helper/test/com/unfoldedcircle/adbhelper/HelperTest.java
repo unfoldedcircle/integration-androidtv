@@ -191,6 +191,42 @@ public final class HelperTest {
         run.end();
     }
 
+    /**
+     * Android 11 tells a caller without the right to see tasks the home task, whatever is in front. The
+     * helper must not report it as the app in front.
+     */
+    static void testOnAndroid11TheAppInFrontIsMissingWithoutTheRightToSeeTasks() throws Exception {
+        System.setProperty("fake.sdk", "30");
+        try {
+            World.reset();
+            World.seesTasks = false;
+            World.front("com.example.home", "com.example.home.MainActivity");
+            Run run = new Run();
+            Check.equal("- hello v=1 helper=0.1.0 sdk=30 caps=apps,images,inputs,media,artwork "
+                    + "nocaps=foreground:no-permission", run.hello());
+            Check.equal("[error code=unsupported]", run.ask("foreground").toString());
+            run.end();
+
+            World.reset();
+            run = tv();
+            Check.equal("- hello v=1 helper=0.1.0 sdk=30 " + ALL, run.hello());
+            Check.that(World.calls().contains("checkPermission android.permission.REAL_GET_TASKS com.android.shell"),
+                    "asked: " + World.calls());
+            run.end();
+        } finally {
+            System.clearProperty("fake.sdk");
+        }
+        // From Android 12 no task is told without the right, and the right is not looked up.
+        World.reset();
+        World.seesTasks = false;
+        Run run = tv();
+        Check.equal("- hello v=1 helper=0.1.0 sdk=34 " + ALL, run.hello());
+        for (String call : World.calls()) {
+            Check.that(!call.startsWith("checkPermission"), "asked: " + call);
+        }
+        run.end();
+    }
+
     /** The scenario "Media sessions are refused on a vendor's build". */
     static void testRefusedMediaSessionsAreAMissingCapabilityAndTheRestWorks() throws Exception {
         World.reset();

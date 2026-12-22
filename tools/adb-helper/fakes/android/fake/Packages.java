@@ -29,6 +29,14 @@ public final class Packages extends PackageManager {
         }
     }
 
+    @Override
+    public int checkPermission(String permName, String packageName) {
+        World.call("checkPermission " + permName + " " + packageName);
+        boolean held = "android.permission.REAL_GET_TASKS".equals(permName) && "com.android.shell".equals(packageName)
+                && World.seesTasks;
+        return held ? PERMISSION_GRANTED : -1;
+    }
+
     /** An app is one with an activity in the launcher. */
     private static void known(String packageName) throws NameNotFoundException {
         for (ResolveInfo info : World.launcher) {
