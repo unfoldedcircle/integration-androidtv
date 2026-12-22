@@ -86,22 +86,34 @@ impl fmt::Debug for TvInput {
     }
 }
 
-/// Reads the output of [`QUERY`]. `None` if it holds no list of inputs, or one in which no line
-/// can be read.
+/// Reads the output of [`QUERY`]. `None` if it holds no list of inputs, or one with entries of
+/// which none can be read: the TV prints them in another form.
+///
+/// A list without entries is a TV without inputs, whatever follows it: the list ends with the
+/// first line that is not indented deeper than its heading, also one of a section the parser
+/// does not know.
 #[must_use]
 pub fn parse(output: &str) -> Option<Inputs> {
     let mut sections = Sections::default();
     let mut section = Section::Other;
-    for line in output.lines().map(str::trim) {
+    // How far the heading of the list of inputs is indented: its entries are indented deeper.
+    let mut heading = 0;
+    for raw in output.lines() {
+        let line = raw.trim();
+        let indent = raw.len() - raw.trim_start().len();
         if let Some(next) = Section::of(line) {
             section = next;
             sections.listed |= next == Section::Inputs;
+            heading = indent;
         } else if let Some(token) = line.strip_prefix("mainSessionToken: ") {
             section = Section::Other;
             // One per user of the TV.
             if sections.main.is_none() && token != "null" {
                 sections.main = Some(token);
             }
+        } else if section == Section::Inputs && !line.is_empty() && indent <= heading {
+            // A heading the parser does not know: no entry of the list (review finding M3).
+            section = Section::Other;
         } else {
             sections.line(section, line);
         }
@@ -974,6 +986,24 @@ mod tests {
             read(&output(&[], "  packageSet:\n    com.example.tv\n")),
             Inputs::default()
         );
+    }
+
+    /// Review finding M3: a list without entries that was followed by a line the parser does
+    /// not know was "not recognised", so a TV without inputs looked like one that cannot be
+    /// read.
+    #[test]
+    fn no_inputs_before_a_section_that_is_not_known_is_a_value() {
+        for sections in [
+            "  vendorMap: a -> b\n    com.example.tv/.Input/HW0 -> connected\n  packageSet:\n",
+            "  Vendor state\n",
+            "vendor.flag=1\n",
+        ] {
+            let output = output(&[], sections);
+            assert_eq!(parse(&output), Some(Inputs::default()), "{output:?}");
+        }
+        // After entries too: the lines of the unknown section are none of the list.
+        let inputs = read(&output(&["HW1"], "  vendorMap:\n    x: info: none\n"));
+        assert_eq!(inputs.inputs.len(), 1);
     }
 
     #[test]
