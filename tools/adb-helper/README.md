@@ -20,8 +20,9 @@ permission asked for. It runs as the shell user of ADB with the rights that user
 It ends with its ADB stream, and by itself after 90 s without a line from its client.
 
 A change that adds a call to Android is reviewed against that rule first, call by call. The review
-of this version is in the design of the change `adb-helper`, "Review of the helper against ADR
-0012".
+of this version is in the design of the change `adb-helper`: "Review of the helper against ADR
+0012", and for the calls added after it "Phase 3 review", which also lists what is still most
+likely to fail on a TV. Every class of Android the helper calls is in the table of its D9.
 
 ## Layout
 
