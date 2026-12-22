@@ -250,7 +250,7 @@ impl Profile {
 pub enum Skipped {
     /// A feature the media player does not have, such as `search`.
     Feature(String),
-    /// A simple command whose name the Remote does not accept.
+    /// A simple command whose name the Remote does not accept, or that is a shell command itself.
     SimpleCommand(String),
     /// Simple commands over [`MAX_SIMPLE_COMMANDS`]: how many.
     SimpleCommands(usize),
@@ -448,7 +448,7 @@ fn simple_commands(names: Vec<&str>, skipped: &mut Vec<Skipped>) -> Vec<String> 
     let mut commands: Vec<String> = Vec::new();
     let mut over = 0;
     for name in names {
-        if !is_command_name(name) {
+        if !is_command_name(name) || shell::in_name(name).is_some() {
             skipped.push(Skipped::SimpleCommand(name.to_owned()));
         } else if commands.iter().any(|command| command == name) {
             // A duplicate adds nothing.
@@ -509,6 +509,13 @@ fn entry(name: &str, value: &Value) -> Result<Entry, String> {
     let Value::Object(entry) = value else {
         return Err("not a JSON object".to_owned());
     };
+    if shell::in_name(name).is_some() {
+        // The remote entity runs the rest of the name: the entry would never be looked up.
+        return Err(format!(
+            "a name with {} is a shell command itself",
+            shell::PREFIX
+        ));
+    }
     if let Some(command) = entry.get("adb") {
         return adb_entry(name, command, entry).map(Entry::Adb);
     }
@@ -530,12 +537,12 @@ fn entry(name: &str, value: &Value) -> Result<Entry, String> {
 
 /// The shell command of an entry with `adb` (`command-mapping` "Profile file format"). Its name has
 /// to be one the Remote accepts: a media-player command, whose name has lower-case letters, stays a
-/// key. A name with [`shell::PREFIX`] is a shell command by itself and would never be looked up.
+/// key.
 fn adb_entry(name: &str, command: &Value, entry: &Map<String, Value>) -> Result<String, String> {
     if entry.contains_key("keycode") || entry.contains_key("action") {
         return Err("both a key and an ADB command".to_owned());
     }
-    if !is_command_name(name) || shell::in_name(name).is_some() {
+    if !is_command_name(name) {
         return Err("the name of an ADB command is not a valid command name".to_owned());
     }
     let Value::String(command) = command else {
@@ -1017,7 +1024,8 @@ mod tests {
     fn an_adb_entry_is_a_shell_command_with_a_command_name() {
         let long = "x".repeat(shell::MAX_CHARS + 1);
         let json = format!(
-            r#"{{"manufacturer": "Acme", "simple_commands": ["AUDIO_TV", "APPS"], "command_map": {{
+            r#"{{"manufacturer": "Acme", "simple_commands": ["AUDIO_TV", "ADB:REBOOT", "APPS"],
+                "command_map": {{
                 "AUDIO_TV": {{"adb": "settings put global example 0"}},
                 "APPS": {{"keycode": "HOME", "action": "LONG"}},
                 "BOTH": {{"keycode": "HOME", "adb": "input"}},
@@ -1029,7 +1037,8 @@ mod tests {
                 "LONG": {{"adb": "{long}"}},
                 "settings": {{"adb": "input"}},
                 "MY COMMAND": {{"adb": "input"}},
-                "ADB:X": {{"adb": "input"}}}}}}"#
+                "ADB:X": {{"adb": "input"}},
+                "adb:KEY": {{"keycode": "HOME"}}}}}}"#
         );
         let parsed = parse("acme.json", json.as_bytes()).expect("a profile");
         let profile = &parsed.profile;
@@ -1063,9 +1072,12 @@ mod tests {
                 "NUL",
                 "NULL",
                 "WITH_ACTION",
+                "adb:KEY",
                 "settings"
             ]
         );
+        let simple = Skipped::SimpleCommand("ADB:REBOOT".to_owned());
+        assert!(parsed.skipped.contains(&simple), "{:?}", parsed.skipped);
         let offered = |adb| profile.offered_commands(adb).collect::<Vec<_>>();
         assert_eq!(offered(true), ["AUDIO_TV", "APPS"]);
         assert_eq!(offered(false), ["APPS"]);
