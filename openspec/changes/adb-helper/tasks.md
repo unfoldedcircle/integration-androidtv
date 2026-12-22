@@ -143,19 +143,19 @@ device, and every package that is not part of the TV's own software or of Androi
 
 ## 5. Simulated helper and end-to-end tests (`crates/fake-tv`, `crates/adb-client/tests`)
 
-- [ ] 5.1 `fake_tv::adb::helper` (design D18): the script that reads lines and answers them, its
+- [x] 5.1 `fake_tv::adb::helper` (design D18): the script that reads lines and answers them, its
   configuration, the timed steps, the check and the removal answered from the file store, the
   helper run only when the file holds the embedded dex; unit tests of the simulator's own
   answers
-- [ ] 5.2 The faults of design D18
-- [ ] 5.3 `crates/adb-client/tests/simulated_helper.rs`: a module per requirement of the spec
+- [x] 5.2 The faults of design D18
+- [x] 5.3 `crates/adb-client/tests/simulated_helper.rs`: a module per requirement of the spec
   delta `adb-helper`, a test per scenario, named after it; what only a TV can show (the helper's
   process ends, the image is a real PNG of the TV's banner) is asserted on the lines and left to
   the device checks, and the test says so
-- [ ] 5.4 Check the tests of 1.7 and 2.3 against the spec delta `adb-device-info`: every scenario
+- [x] 5.4 Check the tests of 1.7 and 2.3 against the spec delta `adb-device-info`: every scenario
   has a test named after it, in the parsers' unit tests or against the simulated device; add what
   is missing
-- [ ] 5.5 `crates/adb-client/tests/log.rs`: a run at trace level of every query, a switch and a
+- [x] 5.5 `crates/adb-client/tests/log.rs`: a run at trace level of every query, a switch and a
   helper session with apps, inputs, a banner, media and artwork; the log holds none of the
   invented titles, labels, names and image bytes (design D17)
 

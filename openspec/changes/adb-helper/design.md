@@ -1427,3 +1427,36 @@ that answers (phase 5). These change what is seen from outside:
   `error_text()`. `RequestError::Rejected` is the helper's `unknown` and `bad-request`: a fault
   of the crate, which the design's table does not list. The error text is an `ErrorText` whose
   `Debug` shows its length only. `Event::Media` carries the session in a `Box`.
+
+### Phase 5
+
+Recorded 2026-12-22 while building the simulated helper and the end-to-end tests. None changes
+what the spec deltas say. The client, the simulated helper and the examples of `lines.txt` agree:
+no test found an error in the client.
+
+- **The helper belongs to the simulated device, not to a script (D18).** It is given to the
+  device with `SimulatedAdb::set_helper(HelperConfig)` and is neither a `Script` nor a field of
+  `AdbConfig`: the check and the removals are commands of the device, and what the TV shows is
+  shared by every run of the helper. `change_helper` and `set_helper_fault` change the TV and the
+  helper while it runs, next to the timed steps, so a test needs no clock to order what happens.
+  A device without a helper answers its command as before, with exit code 127; a command a test
+  scripts itself still comes first.
+- **A dex that is not the client's ends the process with exit code 1 (D18).** What a TV's
+  `app_process` does with such a file was not seen on a TV; the client only needs an exit before
+  the greeting.
+- **The timed steps count from the first `watch` that asks for something (D18)**, not from the
+  start: the time a start takes is not the test's. They are taken once, for the device.
+- **"It stops answering" answers late when it is taken back (D18).** The fault holds the answers
+  in their order while the events go on. The test of the 8 dropped events needs that.
+- **"Another version" is no fault but a value** (`HelperConfig::protocol`).
+- **Events are held back as on a TV (D12, D18).** The simulated helper writes an event only when
+  the client has acknowledged what it wrote before, and then the newest state. Answers are
+  written at once.
+- **40 changes are 8 sessions that change 5 times (task 5.3).** The helper reports at most 8
+  sessions, so a burst of 40 lines at once, as the scripts of phase 4 write it, cannot come from
+  a helper. The tests wait for each round to be written before they make the next change.
+- **`log.rs` holds two tests that share the subscriber (task 5.5).** The list of the shell's apps
+  is not logged as `Debug` by the test: a component is an identifier that `Debug` prints, and D17
+  keeps the crate, not its caller, from logging the list.
+- **Every scenario of `adb-device-info` had its test already (task 5.4).** "The TV's clock cannot
+  be read" is `the_clock_of_the_tv_cannot_be_read`; the others carry the scenario's name.
