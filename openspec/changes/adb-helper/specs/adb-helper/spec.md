@@ -220,6 +220,26 @@ tells it. Changes of one session SHALL be sent at most once in 250 ms, with the 
 - **THEN** the client receives at most 4 lines a second for that session, each with the state at
   that time
 
+### Requirement: Events the caller does not take are bounded
+
+The client SHALL keep at most 32 events for its caller. While the queue is full and no answer of
+the helper is awaited, the client SHALL stop reading the helper's output, so that the TV holds the
+helper back and no event is lost. While an answer is awaited, the client SHALL read on, drop the
+events that find the queue full, and tell the caller how many it dropped before the next event it
+delivers. A caller that asks to watch again SHALL receive the current state.
+
+#### Scenario: The caller takes no events while nothing is asked
+
+- **WHEN** the helper reports 40 changes and the caller takes none of them until later
+- **THEN** the caller receives all 40 in their order
+
+#### Scenario: The caller takes no events while a request waits
+
+- **WHEN** the helper reports 40 changes while a request waits for its answer and the caller
+  takes no event
+- **THEN** the caller receives the first 32, then the count of the 8 that were dropped
+- **AND** the request is answered
+
 ### Requirement: Artwork is named by a hash and delivered on request
 
 The helper SHALL name the artwork of a session in its media line by a hash and its size, and

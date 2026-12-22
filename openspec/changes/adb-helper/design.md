@@ -1163,3 +1163,100 @@ What stays true beside "reads only", and a reviewer should know:
 The classes and members against the table of D9: every row is used as the table says, with the
 differences the deviations name. One row is used for less: `Looper` for `prepareMainLooper`
 alone.
+
+### Phase 4
+
+Recorded on 2026-12-22 while building the helper's client (tasks group 4); ordered by design
+item. The client has run against the simulated device's scripts and against the lines of
+`tools/adb-helper/testdata/lines.txt`, not against a TV and not yet against a simulated helper
+that answers (phase 5). These change what is seen from outside:
+- *A caller sees* `Event::Missed`, and loses events instead of holding the helper back while an
+  answer is awaited (D15), now in the spec delta; `Helper::close(&self)`; a start report
+  (`Helper::started`); and `Requests::separated`.
+- *A TV sees* nothing the design does not say.
+
+- **A full event queue holds the helper back only while nothing is asked of it (D15, task 4.5).**
+  The design lets the task stop reading whenever the queue of 32 is full. That cannot hold
+  without a limit: the helper answers under the one lock of its output, so a helper whose output
+  is not taken cannot answer either, not a caller's request and not the client's `ping`; after
+  15 s the machine would end it for not answering, and after 90 s without a line read it would
+  exit by itself. And a caller that waits for a request in the task that takes its events would
+  wait for ever. So:
+  - while no answer is awaited (no request of a caller in flight, no `ping`, no close), a full
+    queue stops the task from reading, as designed: nothing is lost, and the helper coalesces;
+  - while an answer is awaited, the task reads on, and an event that finds the queue full is
+    dropped and counted. The count is delivered as `Event::Missed(n)` before the next event, as
+    soon as there is room. A caller that gets it forgets the sessions it knows and calls
+    `watch` again; the helper then writes the current state of what is watched (D12).
+
+  A caller that takes no events for more than 30 s therefore may miss some (the `ping` is an
+  awaited answer) and is told. No memory grows in either case: one event is held, the rest of
+  one message of the TV waits unread, and the TV sends the next only when that one is taken.
+  Dropping `Events` discards the events without holding anything back; the requests go on.
+- **The machine hands out one event at a time (D15, task 4.4).** `Machine::receive(&mut bytes,
+  now)` takes lines from the front of the bytes up to and with the first line that gives an
+  event, and leaves the rest to its caller. That is what lets the layer hold one event and stop
+  reading, instead of queueing every event of a message that holds many.
+- **Reading the helper's lines is strict (D10, D15, task 4.2).** A line of an unknown kind, a
+  missing key, a number outside its range, a capability named twice or not at all, an image
+  whose pixels exceed the box of its kind, a `data` line with no byte or more than 6144, and
+  Base64 that is not canonical are protocol errors that end the helper. Lenient, as the design
+  says or needs: unknown keys are skipped; a text over 200 characters is cut (Bounds); numbers
+  Android defines and may extend (playback state, input type and state) are kept as they are.
+  The helper's version in the greeting is at most 32 characters of letters, digits and `.+_-`,
+  so it can be logged (D17).
+- **Further protocol errors than the design lists (D15, task 4.4).** Also ended as a protocol
+  error: a second greeting; a line of a kind its request's answer does not have (an `app` in the
+  answer to `inputs`); a list whose `ok` names another count than it has; an `ok` to
+  `foreground` without the app; an image of another kind or hash than asked for, announced
+  twice, with bytes before its announcement, or with fewer bytes than announced at its end; an
+  `error` in answer to the client's own `ping`. An `error` line ends its request at any point of
+  the answer, also after a part of a list or an image.
+- **A first line that is not a greeting is "ended", not "unavailable" (D15, D16).** The table of
+  D16 puts "a line broke the protocol" under "ended" and does not name this case; the machine
+  follows the table. `Helper::start` therefore can fail with the kind "ended", and writes the
+  file again only for a process that exited before its greeting, as designed. If a TV shows a
+  line before the greeting (a warning of `app_process` on standard output), "unavailable" would
+  serve an owner better; device check 8.7 will tell.
+- **The kind of an input is worked out by the client (D10, D12).** The helper sends Android's
+  type number; the client makes `InputKind` of it with the rule of the shell query (type 1007
+  with a parent is a device behind HDMI; type 0 is a tuner when its identifier ends in a
+  hardware number, else an app's input), so both sources give the same kinds. The number is
+  kept in `TvInput::type_number`.
+- **A missing capability is refused without a line written (D15, D16).** The machine answers
+  "unsupported" from the greeting; `watch(media, foreground)` needs each capability it asks
+  for, `artwork` needs `artwork`. `watch(false, false)` needs none.
+- **The client's `ping` is not one of the 4 requests in flight, and an abandoned request keeps
+  its place (D15).** A request whose caller dropped it before the task took it is not made.
+  Once its line is written there is nothing in the protocol to take it back: the helper answers
+  it, the answer is discarded, and its place is free then. A helper that does not answer it is
+  ended after 15 s like any other.
+- **Closing (D15, D16).** `Helper::close` writes `bye`, gives the helper 2 s (`CLOSE_TIME`) to
+  exit, and closes the stream; the requests in flight end as "closed". It takes `&self`, since
+  a request that waits borrows the helper: with `close(self)` the scenario "the owner closes the
+  helper while a request is open" could not be written. Dropping the `Helper`, or the future of
+  `start`, closes the stream at once and writes nothing. Whatever a helper does after it was
+  asked to exit, it ends as "closed".
+- **`Helper::start` cannot know `shell_v2` from `Requests` (D15).** `Requests::separated()` is
+  added to the client (`client.rs`, three lines): the feature of the TV's connection, so the
+  start is refused before anything is sent, as the spec says. `remove` sends nothing on such a
+  TV either.
+- **The check and the cleanup around the file (D15).** The file counts as there only when
+  `test -s` ends with 0; every other answer writes it. The cleanup after a write is best effort:
+  when it fails the helper is started all the same, since files of other versions only take
+  room. The file is written again for one case only, a process that exited before its greeting;
+  the cleanup runs after that write too.
+- **A write that fails ends the helper (D15, D16).** A line the TV does not acknowledge in the
+  client's 10 s closes the stream; the helper ends as "ended" with the client's error inside
+  (`Ended::Stream`), or as "connection" when the error is one that ends the connection. A write
+  the connection refuses as busy is tried again every 100 ms, within the request's 15 s.
+- **Further bounds (Bounds).** 8 requests may wait for the task (`REQUEST_QUEUE`; a further one
+  is "busy"), next to the 4 in flight; 2 s for a helper that was asked to exit; the helper's
+  version text of 32 characters. The rows are in the crate doc's table with their constants.
+- **`helper::remove` has its own error (D15).** `RemoveError::Failed { exit_code }` when the
+  TV's `rm` fails, `Client(Error)` otherwise, as the queries do it.
+- **The types (D15, D16).** `HelperError` is `Connection(Error)`, `Unavailable(Unavailable)`,
+  `Ended(Ended)`, `Request(RequestError)` or `Closed`, with `kind()`, `exit_code()` and
+  `error_text()`. `RequestError::Rejected` is the helper's `unknown` and `bad-request`: a fault
+  of the crate, which the design's table does not list. The error text is an `ErrorText` whose
+  `Debug` shows its length only. `Event::Media` carries the session in a `Box`.
