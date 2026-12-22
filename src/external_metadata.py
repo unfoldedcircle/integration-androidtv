@@ -185,7 +185,7 @@ async def _fetch_google_play_metadata(package_id: str) -> Dict[str, str] | None:
         return None
     _LOG.debug("Fetching metadata for %s from Google Play", package_id)
     try:
-        app = await asyncio.to_thread(google_play_scraper.app, package_id)
+        app = await asyncio.to_thread(google_play_scraper.app, package_id, timeout=10)
 
         name = app["title"]
         icon_url = app["icon"]
