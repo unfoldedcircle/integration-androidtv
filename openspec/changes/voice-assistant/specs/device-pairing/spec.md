@@ -22,9 +22,8 @@ be completed when the driver next connects to the TV, as `device-configuration` 
 
 #### Scenario: Voice asked for but not supported
 
-- **GIVEN** the user enabled voice in the setup
-- **WHEN** the TV reports that it does not support voice
-- **THEN** the device is stored with voice disabled
+- **WHEN** a TV that does not support voice is paired
+- **THEN** the device is stored as not supporting voice
 
 #### Scenario: Push-to-talk offered
 

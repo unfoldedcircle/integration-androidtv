@@ -555,6 +555,35 @@ Verification target:
   OpenSpec version checks, `openspec validate`.
 - **Device checks** (tasks group 8).
 
+## Deviations
+
+Recorded by the implementing pull request.
+
+- **The scenario "Voice asked for but not supported" keeps its name** (D8, tasks 6.1). The table
+  renames it "Voice not supported", but `openspec validate --strict` refuses a MODIFIED block that
+  drops a scenario of the living spec by name. Its text is the new one (WHEN a TV that does not
+  support voice is paired, THEN it is stored as not supporting voice); the name still fits, since
+  the reading after a pairing asks the TV for voice.
+- **"What is stored for a TV" is worded more tightly** (D8). With the voice support and the two
+  versions added, the requirement text grew over the 500 characters that `openspec validate
+  --strict` allows. The same members and the same rule for the identity are said in fewer words.
+- **The device task tests pass a changed record through the task's watch of the record** (tasks
+  3.3), as the registry does after a change of the store; the device task tests run without a
+  registry, as in `reconnect-policy`. The test with the simulated TV and the registry
+  (`tests/voice.rs`) checks the whole path.
+- **The scripted network of the tests grants voice only where its TVs offer it** (tasks 3.3), as
+  the protocol crate does; they offer it only after `offer_voice(true)`. It also reports versions
+  (`report_versions`), and the simulated TV of `fake-tv` reports an Android version when its
+  configuration has one (`TvConfig::os_version`, empty by default). Both are test support.
+- **The machine emits `SupportsVoice` at every ready session while its `Target` says not
+  supported** (D1). Two reports before the record arrives emit it twice; the store's setter writes
+  only the first, and the `info` line of D11 is logged only for a write that changed the record.
+- **The `info` line of a pairing that changes voice support is also logged for a new TV** whose
+  reading finds voice: a new TV starts as not supporting voice.
+- **The values of the device page that are stored as reported** (name, identifier, address,
+  manufacturer, model, versions) are shown as they are in every language. The note under the fields
+  carries the page title as its label, as the note of the options page does.
+
 ## Open Questions
 
 None for the plan. Device check 8.10 records which TVs report their Android version (D9).

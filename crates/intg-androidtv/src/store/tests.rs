@@ -218,7 +218,6 @@ async fn store_with_a_tv(dir: &TestDir) -> TvStore {
     let mut tv = Tv::new("AABBCCDDEEFF");
     tv.set_address("192.0.2.1");
     tv.set_identity(Some(identity("a")));
-    tv.options_mut().voice = true;
     store.devices().replace(vec![tv]).await.expect("stored");
     store
 }
@@ -426,25 +425,22 @@ async fn the_mark_follows_only_the_identity_that_was_used() {
 async fn device_info_is_completed_only_while_the_manufacturer_is_empty() {
     let dir = TestDir::new();
     let store = store_with_a_tv(&dir).await;
-    let info = |manufacturer: &str, voice| DeviceInfo {
+    let info = |manufacturer: &str| DeviceInfo {
         manufacturer: manufacturer.to_owned(),
         model: "Model".to_owned(),
-        voice,
     };
-    // Voice support says nothing about the user's choice.
     assert!(
         store
-            .complete_device_info("AABBCCDDEEFF", info("Google", Some(true)))
+            .complete_device_info("AABBCCDDEEFF", info("Google"))
             .await
             .expect("ok")
     );
     let tv = store.get("AABBCCDDEEFF").expect("a TV");
     assert_eq!((tv.manufacturer(), tv.model()), ("Google", "Model"));
-    assert!(tv.options().voice);
     // Once a manufacturer is stored, nothing.
     assert!(
         !store
-            .complete_device_info("AABBCCDDEEFF", info("NVIDIA", Some(false)))
+            .complete_device_info("AABBCCDDEEFF", info("NVIDIA"))
             .await
             .expect("ok")
     );
@@ -452,20 +448,8 @@ async fn device_info_is_completed_only_while_the_manufacturer_is_empty() {
         store.get("AABBCCDDEEFF").expect("a TV").manufacturer(),
         "Google"
     );
-
-    // Without voice support, voice is turned off.
-    store
-        .devices()
-        .update("AABBCCDDEEFF", |tv| tv.set_manufacturer(""))
-        .await
-        .expect("ok");
-    assert!(
-        store
-            .complete_device_info("AABBCCDDEEFF", info("onn", Some(false)))
-            .await
-            .expect("ok")
-    );
-    assert!(!store.get("AABBCCDDEEFF").expect("a TV").options().voice);
+    // Voice support is not device information of this kind: it stays as it is.
+    assert!(!store.get("AABBCCDDEEFF").expect("a TV").supports_voice());
 }
 
 #[tokio::test]
@@ -553,7 +537,6 @@ async fn each_update_comes_back_through_the_changes_with_its_flags() {
     let info = DeviceInfo {
         manufacturer: "Google".to_owned(),
         model: "Chromecast HD".to_owned(),
-        voice: None,
     };
     store
         .complete_device_info("AABBCCDDEEFF", info)
@@ -566,30 +549,108 @@ async fn each_update_comes_back_through_the_changes_with_its_flags() {
             ..Changed::default()
         }
     );
-    store
-        .devices()
-        .update("AABBCCDDEEFF", |tv| tv.set_manufacturer(""))
-        .await
-        .expect("ok");
-    let _ = next().await;
-    let info = DeviceInfo {
-        manufacturer: "Google".to_owned(),
-        model: "Chromecast HD".to_owned(),
-        voice: Some(false),
-    };
-    store
-        .complete_device_info("AABBCCDDEEFF", info)
-        .await
-        .expect("ok");
-    // The voice option is turned off: the TV is asked for other features.
+    // Voice support added by a connection: the TV is asked for voice, and gets its entity
+    // (design D2, D5 of the change voice-by-support).
+    store.set_supports_voice("AABBCCDDEEFF").await.expect("ok");
     assert_eq!(
         next().await,
         Changed {
             connection: true,
-            device_info: true,
             entities: true,
             ..Changed::default()
         }
+    );
+    // A version changes neither the connection nor the entities.
+    store
+        .set_versions("AABBCCDDEEFF", "7.1.1035172387", "12")
+        .await
+        .expect("ok");
+    assert_eq!(next().await, Changed::default());
+}
+
+/// A connection only adds voice support: a TV stored as supporting it writes nothing, and no
+/// call removes it (design D1 of the change voice-by-support).
+#[tokio::test]
+async fn voice_support_is_only_added_by_a_connection() {
+    let dir = TestDir::new();
+    let store = store_with_a_tv(&dir).await;
+    assert!(!store.get("AABBCCDDEEFF").expect("a TV").supports_voice());
+    assert!(store.set_supports_voice("AABBCCDDEEFF").await.expect("ok"));
+    assert!(store.get("AABBCCDDEEFF").expect("a TV").supports_voice());
+    let stored: Vec<Tv> = serde_json::from_str(&read(&dir, FILE_NAME)).expect("stored TVs");
+    assert!(stored[0].supports_voice());
+    let written = read(&dir, FILE_NAME);
+    let before = modified(&dir);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!store.set_supports_voice("AABBCCDDEEFF").await.expect("ok"));
+    assert_eq!(read(&dir, FILE_NAME), written, "nothing is written");
+    assert_eq!(modified(&dir), before);
+    assert!(store.get("AABBCCDDEEFF").expect("a TV").supports_voice());
+    assert!(!store.set_supports_voice("other").await.expect("ok"));
+}
+
+/// A version the TV reports is stored when it differs; an empty one leaves the stored one
+/// (design D9 of the change voice-by-support).
+#[tokio::test]
+async fn the_versions_are_stored_when_they_differ() {
+    let dir = TestDir::new();
+    let store = store_with_a_tv(&dir).await;
+    let versions = |store: &TvStore| {
+        let tv = store.get("AABBCCDDEEFF").expect("a TV");
+        (
+            tv.remote_service_version().to_owned(),
+            tv.os_version().to_owned(),
+        )
+    };
+    assert_eq!(versions(&store), (String::new(), String::new()));
+    // Nothing reported: nothing written.
+    assert!(
+        !store
+            .set_versions("AABBCCDDEEFF", "", "")
+            .await
+            .expect("ok")
+    );
+    // A new version.
+    assert!(
+        store
+            .set_versions("AABBCCDDEEFF", "7.1.1035172387", "")
+            .await
+            .expect("ok")
+    );
+    assert_eq!(
+        versions(&store),
+        ("7.1.1035172387".to_owned(), String::new())
+    );
+    // The same: nothing written.
+    let written = read(&dir, FILE_NAME);
+    assert!(
+        !store
+            .set_versions("AABBCCDDEEFF", "7.1.1035172387", "")
+            .await
+            .expect("ok")
+    );
+    assert_eq!(read(&dir, FILE_NAME), written, "nothing is written");
+    // An update of the TV, and its Android version.
+    assert!(
+        store
+            .set_versions("AABBCCDDEEFF", "7.2.1100000000", "12")
+            .await
+            .expect("ok")
+    );
+    assert_eq!(
+        versions(&store),
+        ("7.2.1100000000".to_owned(), "12".to_owned())
+    );
+    // An empty version leaves the stored one.
+    assert!(
+        !store
+            .set_versions("AABBCCDDEEFF", "", "")
+            .await
+            .expect("ok")
+    );
+    assert_eq!(
+        versions(&store),
+        ("7.2.1100000000".to_owned(), "12".to_owned())
     );
 }
 

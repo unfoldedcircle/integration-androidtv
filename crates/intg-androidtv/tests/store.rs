@@ -105,7 +105,12 @@ fn tv(members: Value, identity: Option<(Value, Value)>) -> Value {
         "cast_volume": false,
         "volume_step": 10,
         "internet_metadata": false,
-        "voice": false,
+        // `use_voice` false or missing: not supporting voice until a connection reports it
+        // (design D3 of the change voice-by-support).
+        "supports_voice": false,
+        // No versions until the TV reports them.
+        "remote_service_version": "",
+        "os_version": "",
         // Not known until the first connection (design D17 of the change voice-assistant).
         "supports_push_to_talk": false,
         // An imported TV has the default long-press duration (design D15 of the change
@@ -220,7 +225,7 @@ async fn v0_10_voice() {
             tv(
                 json!({"id": "AABBCCDDEEFF", "name": "TV", "address": "192.0.2.20",
                     "manufacturer": "Google", "model": "Chromecast HD", "cast_media_info": true,
-                    "volume_step": 5, "voice": true}),
+                    "volume_step": 5, "supports_voice": true}),
                 Some(own_identity("v0.10-voice", "AABBCCDDEEFF"))
             ),
             tv(
@@ -518,7 +523,9 @@ fn own_fixture() -> String {
 /// Spec `device-configuration` "Upgrade" and "Restore": both records are read with every value,
 /// and written back unchanged by a change that does not touch them, but for the connection wait
 /// and the reconnection settings they did not have, which are added as their defaults (spec
-/// "Configuration of an earlier version").
+/// "Configuration of an earlier version"), and for the voice option, which is written as voice
+/// support with empty versions (spec "Voice support of a TV stored before comes from its voice
+/// option").
 #[tokio::test]
 async fn an_older_record_and_a_shield_record_round_trip_unchanged() {
     let fixture = own_fixture();
@@ -530,6 +537,13 @@ async fn an_older_record_and_a_shield_record_round_trip_unchanged() {
         tv["reconnect_initial_ms"] = json!(500);
         tv["reconnect_max_ms"] = json!(5000);
         tv["reconnect_factor"] = json!(2.0);
+        let object = tv.as_object_mut().expect("an object");
+        let voice = object
+            .remove("voice")
+            .expect("an older record has the option");
+        object.insert("supports_voice".to_owned(), voice);
+        object.insert("remote_service_version".to_owned(), json!(""));
+        object.insert("os_version".to_owned(), json!(""));
     }
     let dir = TestDir::new();
     dir.write(FILE_NAME, &fixture);
@@ -538,6 +552,12 @@ async fn an_older_record_and_a_shield_record_round_trip_unchanged() {
 
     let older = store.get("0A1B2C3D4E01").expect("the older TV");
     assert_eq!(older.shield(), None);
+    // The option on: supporting voice; off: not.
+    assert!(older.supports_voice());
+    assert_eq!(
+        (older.remote_service_version(), older.os_version()),
+        ("", "")
+    );
     assert!(older.options().store_fallback);
     older
         .identity()
@@ -550,6 +570,7 @@ async fn an_older_record_and_a_shield_record_round_trip_unchanged() {
     assert_eq!(pairing.client_id(), "0f1e2d3c4b5a6978");
     pairing.load().expect("the SHIELD identity loads");
     assert!(!shield.options().store_fallback);
+    assert!(!shield.supports_voice());
     assert_eq!(stored(&store), expected.as_array().expect("a list").clone());
 
     // A change of another member writes both records back as they were.

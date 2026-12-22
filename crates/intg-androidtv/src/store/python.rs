@@ -190,12 +190,15 @@ fn read_tv(id: String, object: &mut Map<String, Value>, report: &mut Report) -> 
     options.internet_metadata = flag(object, "use_external_metadata", &mut invalid);
     options.cast_media_info = flag(object, "use_chromecast", &mut invalid);
     options.cast_volume = flag(object, "use_chromecast_volume", &mut invalid);
-    options.voice = flag(object, "use_voice", &mut invalid);
+    // The voice option on means supported: the Python driver turned it off for a TV that
+    // reported no voice (design D3 of the change voice-by-support). No versions.
+    let supports_voice = flag(object, "use_voice", &mut invalid);
     let step = take_volume_step(object, "volume_step");
     if step == Member::Invalid {
         invalid.push("volume_step");
     }
     options.set_volume_step(step.or(DEFAULT_VOLUME_STEP));
+    tv.set_supports_voice(supports_voice);
     let id = tv.id();
     report
         .replaced
@@ -622,9 +625,12 @@ mod tests {
         assert!(!tv.needs_pairing());
         let mut options = Options::default();
         options.cast_media_info = true;
-        options.voice = true;
         options.set_volume_step(5);
         assert_eq!(*tv.options(), options);
+        // Stored as supporting voice, without versions (design D3 of the change
+        // voice-by-support).
+        assert!(tv.supports_voice());
+        assert_eq!((tv.remote_service_version(), tv.os_version()), ("", ""));
         // The Python driver has no connection wait: the default (design D3 of the change
         // connect-wait).
         assert_eq!(tv.options().connect_wait_ms(), 1500);
@@ -665,7 +671,7 @@ mod tests {
             "manufacturer": "Google", "model": "Chromecast HD", "auth_error": false,
             "use_external_metadata": true, "use_chromecast": true}));
         assert!(tv.options().cast_media_info && tv.options().internet_metadata);
-        assert!(!tv.options().cast_volume && !tv.options().voice);
+        assert!(!tv.options().cast_volume && !tv.supports_voice());
         assert_eq!(tv.options().volume_step(), 10);
 
         // 0.7.3: + use_chromecast_volume, volume_step.
@@ -679,11 +685,29 @@ mod tests {
             "manufacturer": "", "model": "", "auth_error": false, "use_external_metadata": false,
             "use_chromecast": false, "use_chromecast_volume": false, "volume_step": 10,
             "use_voice": true}));
-        assert!(tv.options().voice);
+        assert!(tv.supports_voice());
         // The Python driver never stored push-to-talk support: not offered until the next
         // connection (design D17 of the change voice-assistant).
         assert!(!tv.supports_push_to_talk());
         assert!(report.replaced.is_empty());
+    }
+
+    /// `use_voice` gives voice support: `true` supported; `false`, missing or not a boolean
+    /// not, until a connection reports voice (design D3 of the change voice-by-support).
+    #[test]
+    fn use_voice_gives_voice_support() {
+        let supports = |use_voice: Option<Value>| {
+            let mut config = json!({"id": "A1", "name": "TV", "address": "192.0.2.1"});
+            if let Some(use_voice) = use_voice {
+                config["use_voice"] = use_voice;
+            }
+            one(config).0.supports_voice()
+        };
+        assert!(supports(Some(json!(true))));
+        assert!(!supports(Some(json!(false))));
+        assert!(!supports(None));
+        assert!(!supports(Some(json!("true"))));
+        assert!(!supports(Some(json!(1))));
     }
 
     #[test]

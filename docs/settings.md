@@ -29,11 +29,18 @@ Remote's standard setup flow and is shown in the language of the Remote.
 - **Pair again.** A later setup offers *Pair a TV again*. A TV whose pairing was removed on the TV, or that has no
   pairing, is listed as `! <name> (<identifier>): <reason>` and preselected. Pairing again keeps the TV's identifier,
   name, options and entities, and finds the TV at a new address.
+- **Configure a device.** A later setup offers *Configure a device*, in every setup, and preselects it. Its first page,
+  *About this TV*, shows what is stored for the TV: its name, identifier and address, manufacturer and model, its
+  Android version and the version of its Android TV Remote Service, whether it supports voice and offers push-to-talk,
+  the entities the driver offers for it, for a SHIELD whether its installed apps are paired, and why the TV needs you
+  if it does. A value the TV never reported is left out. The remote service version is the version of the remote
+  control service on the TV, not the TV's firmware. The page does not connect to the TV, so it shows the same while the
+  TV is off. In the advanced setup the page with the TV's options follows.
 - **Advanced setup.** Tick *Advanced setup* on the first page of the setup to:
   - enter the IP address or host name of a TV instead of searching, for a TV in another network segment;
   - set the options of a TV, after the pairing or with *Configure a device*: media information and volume through
-    Google Cast with the volume step, app names and icons from the internet, and
-    [Google voice commands](#google-voice-commands). Options marked *Preview* are new and may change;
+    Google Cast with the volume step, and app names and icons from the internet. Options marked *Preview* are new and
+    may change. Voice is not an option: see [Google voice commands](#google-voice-commands);
   - set the *long-press duration* of a TV, 500 to 3000 milliseconds, 800 by default: how long the driver holds a key
     for a long press whose length it decides (a `LONG` action of a device profile, a `_LONG` command of the
     [remote entity](command_mapping.md#remote-entity)). Raise it in steps of 200 ms for a TV that does not recognise a
@@ -92,10 +99,19 @@ the Android TV Remote Service, only for the apps; the remote control does not de
 
 ## Google voice commands
 
-With the option *Google voice commands* of a TV, the Remote's microphone button opens the voice search of the TV. The
-driver streams what is said to the TV while the button is held, at 16 kHz, so the TV hears the words as they are
-spoken; nothing is buffered. The option asks the TV for voice when the driver connects; a TV without voice ends a voice
-command with an error.
+A TV that supports voice has a voice-assistant entity: the Remote's microphone button opens the voice search of the TV.
+The driver streams what is said to the TV while the button is held, at 16 kHz, so the TV hears the words as they are
+spoken; nothing is buffered. There is no option for it.
+
+The driver finds out by itself whether a TV supports voice: when it pairs the TV, and at a connection where the TV
+reports voice for the first time. The entity is added then, without a restart and without a setup, and the TV is
+connected once more to use voice. A connection never removes it: a TV that no longer offers voice keeps its entity, and
+a voice command then ends with an error. Only *Pair a TV again*, when the TV then reports no voice, removes it; the
+media-player and remote entities stay.
+
+TVs configured with an earlier version: a TV whose option *Google voice commands* was on keeps its voice-assistant
+entity. Any other TV that supports voice gets it at its next connection, with nothing to do; so does a TV imported from
+the Python driver without voice.
 
 The voice entity of a TV offers two voice profiles:
 
@@ -132,8 +148,8 @@ misses the first key after connecting can get a longer settle time in its
   - The shown apps in the input selection list are a pre-defined list of common applications.
 - Some devices, like TCL, become unavailable after they are turned off, unless you activate the `Screenless service`.  
   - Activate it under: Settings, System, Power and energy: Screenless service
-- Voice commands are a recently reverse-engineered feature and may not work on all devices. See
-  [Google voice commands](#google-voice-commands).
+- Voice commands need a TV whose Android TV Remote Service offers voice; the driver finds out when it pairs or connects
+  to the TV. See [Google voice commands](#google-voice-commands).
 
 See also the known issues of [Home Assistant's Android TV Remote Integration](https://www.home-assistant.io/integrations/androidtv_remote/#limitations-and-known-issues),
 since it is using the same communication library.

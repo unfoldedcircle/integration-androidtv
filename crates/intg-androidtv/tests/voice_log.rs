@@ -66,7 +66,7 @@ async fn no_line_holds_audio_and_a_rejected_push_to_talk_is_a_warning_naming_the
     record.set_address(tv.address());
     record.set_identity(Some(identity()));
     record.set_supports_push_to_talk(true);
-    record.options_mut().voice = true;
+    record.set_supports_voice(true);
     let id = record.id().to_owned();
     let voice = format!("voice_assistant.{id}");
     let dir = TestDir::new();

@@ -1,5 +1,6 @@
 //! The setup of the driver on the SDK's standard device setup flow (the change setup-flow): the
-//! search, the pairing as a conversation, the settings page, "pair again", the mark of a TV
+//! search, the pairing as a conversation, the device page and the settings page of "Configure a
+//! device" (the change voice-by-support), "pair again", the mark of a TV
 //! that needs the user, the check of a backup, and the texts of all of it; the pairing of a
 //! SHIELD's apps after the pairing and in the action "Pair the apps of a SHIELD" (the change
 //! shield-apps, [`crate::shield::setup`]).
@@ -12,15 +13,14 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 pub mod client_name;
+pub mod device_page;
 pub mod locales;
 pub mod pairing;
 pub mod search;
 pub mod settings;
 pub mod texts;
 
-use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
 
 use tracing::warn;
 use ucr_integration::Text;
@@ -54,8 +54,6 @@ pub struct TvSetup<N = SetupNetwork> {
     devices: DeviceStore<Tv>,
     /// Where the list of a SHIELD's apps is kept (design D4 of the change shield-apps).
     data_dir: Option<PathBuf>,
-    /// The TVs that reported no voice support since the driver started (design D7).
-    no_voice: Mutex<HashSet<String>>,
 }
 
 impl<N> std::fmt::Debug for TvSetup<N> {
@@ -82,7 +80,6 @@ impl<N: PairingNetwork> TvSetup<N> {
             client_name,
             devices,
             data_dir: None,
-            no_voice: Mutex::new(HashSet::new()),
         }
     }
 
@@ -106,30 +103,12 @@ impl<N: PairingNetwork> TvSetup<N> {
     }
 }
 
-impl<N> TvSetup<N> {
-    /// Records whether the TV reported voice support.
-    fn voice_supported_is(&self, id: &str, supported: bool) {
-        let mut no_voice = self.no_voice.lock().unwrap_or_else(PoisonError::into_inner);
-        if supported {
-            no_voice.remove(id);
-        } else {
-            no_voice.insert(id.to_owned());
-        }
-    }
-
-    /// Whether the TV may support voice: it did not report the contrary since the start.
-    fn voice_supported(&self, id: &str) -> bool {
-        !self
-            .no_voice
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(id)
-    }
-}
-
 impl<N: PairingNetwork> DeviceSetup for TvSetup<N> {
     type Device = Tv;
     type Found = Found;
+
+    /// The device page, then the options page (design D7 of the change voice-by-support).
+    const SETTINGS_PAGES: &'static [&'static str] = &[device_page::PAGE, settings::PAGE];
 
     async fn discover(&self, search: &Search) -> Result<Vec<Candidate<Found>>, SetupError> {
         let client_name = self.client_name.as_deref();
@@ -144,18 +123,26 @@ impl<N: PairingNetwork> DeviceSetup for TvSetup<N> {
         pairing::pair(self, ui, found).await
     }
 
-    fn settings_form(&self, _page: &str, tv: &Tv, ctx: &SettingsContext) -> Option<Form> {
-        settings::form(&self.texts, tv, self.voice_supported(tv.id()), ctx)
+    /// The device page for a configured TV in every setup, so that the menu offers "configure"
+    /// also without the advanced setup; the options page only in the advanced setup.
+    fn settings_form(&self, page: &str, tv: &Tv, ctx: &SettingsContext) -> Option<Form> {
+        match page {
+            device_page::PAGE => device_page::form(&self.texts, tv, ctx),
+            _ => settings::form(&self.texts, tv, ctx),
+        }
     }
 
+    /// The device page has nothing to answer: the TV stays as it is.
     async fn apply_settings(
         &self,
-        _page: &str,
+        page: &str,
         tv: Tv,
         input: &InputValues,
     ) -> Result<Tv, SetupError> {
-        let voice_supported = self.voice_supported(tv.id());
-        settings::apply(&self.texts, tv, input, voice_supported)
+        match page {
+            device_page::PAGE => Ok(tv),
+            _ => settings::apply(&self.texts, tv, input),
+        }
     }
 
     fn attention(&self, tv: &Tv) -> Option<Text> {
@@ -208,10 +195,15 @@ impl<N: PairingNetwork> DeviceSetup for TvSetup<N> {
 /// The reason a configured TV needs the user, for the device page (design D9).
 #[must_use]
 pub fn attention(texts: &Catalog, tv: &Tv) -> Option<Text> {
-    match tv.attention()? {
-        Attention::NotPaired => Some(texts.text(keys::ATTENTION_NOT_PAIRED)),
-        Attention::PairingRejected => Some(texts.text(keys::ATTENTION_PAIR_AGAIN)),
-        Attention::ShieldNotPaired => Some(texts.text(keys::ATTENTION_SHIELD_PAIR_AGAIN)),
+    Some(texts.text(attention_key(tv.attention()?)))
+}
+
+/// The key of the text of a reason why a TV needs the user.
+pub(crate) fn attention_key(attention: Attention) -> &'static str {
+    match attention {
+        Attention::NotPaired => keys::ATTENTION_NOT_PAIRED,
+        Attention::PairingRejected => keys::ATTENTION_PAIR_AGAIN,
+        Attention::ShieldNotPaired => keys::ATTENTION_SHIELD_PAIR_AGAIN,
     }
 }
 

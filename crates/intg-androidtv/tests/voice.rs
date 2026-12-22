@@ -1,7 +1,7 @@
 //! The voice-assistant entity of a TV with the SDK's test client and the simulated TV over TLS
-//! (`voice-assistant`; tasks 6.1 and 6.2 of the change voice-assistant): the entity a Remote gets,
-//! its state, and the course of a voice session from `voice_start` to its end, with what reaches
-//! the TV.
+//! (`voice-assistant`; tasks 6.1 and 6.2 of the change voice-assistant, task 5.2 of the change
+//! voice-by-support): the entity a Remote gets, its state, and the course of a voice session from
+//! `voice_start` to its end, with what reaches the TV.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -43,7 +43,7 @@ struct Running {
     _dir: TestDir,
 }
 
-/// The stored record of the simulated TV with the option "voice", stored as offering push-to-talk
+/// The stored record of the simulated TV, stored as supporting voice and as offering push-to-talk
 /// or not.
 fn record(tv: &SimulatedTv, push_to_talk: bool) -> Tv {
     let mut record = Tv::new(tv.device_id());
@@ -53,7 +53,7 @@ fn record(tv: &SimulatedTv, push_to_talk: bool) -> Tv {
     record.set_manufacturer("Acme");
     record.set_model("Fake TV");
     record.set_supports_push_to_talk(push_to_talk);
-    record.options_mut().voice = true;
+    record.set_supports_voice(true);
     record
 }
 
@@ -229,6 +229,14 @@ fn full() -> TvConfig {
     TvConfig::default()
 }
 
+/// A TV without voice.
+fn no_voice() -> TvConfig {
+    TvConfig {
+        features: TV_FEATURES & !VOICE & !PUSH_TO_TALK,
+        ..TvConfig::default()
+    }
+}
+
 /// A TV with voice and without push-to-talk.
 fn key_only() -> TvConfig {
     TvConfig {
@@ -302,8 +310,8 @@ async fn the_entity_has_the_audio_and_the_profiles_of_the_tv() {
         "{after}"
     );
 
-    // Without the option "voice": no entity.
-    changed.options_mut().voice = false;
+    // Stored as not supporting voice, as by the reading after a pairing: no entity.
+    changed.set_supports_voice(false);
     running
         .store
         .devices()
@@ -322,9 +330,9 @@ async fn the_entity_has_the_audio_and_the_profiles_of_the_tv() {
 
 #[tokio::test]
 async fn a_tv_without_voice_has_no_entity() {
-    let tv = SimulatedTv::start(full()).await;
+    let tv = SimulatedTv::start(no_voice()).await;
     let mut stored = record(&tv, false);
-    stored.options_mut().voice = false;
+    stored.set_supports_voice(false);
     let running = Running::with(stored, &tv, Profiles::built_in()).await;
     let mut remote = TestRemote::connect(running.driver.addr)
         .await
@@ -530,12 +538,10 @@ async fn a_tv_that_does_not_ask_ends_the_session_with_a_timeout_after_2_s() {
 }
 
 #[tokio::test]
+/// A TV stored as supporting voice that no longer offers it keeps its entity: a connection never
+/// removes the support (design D1, D5 of the change voice-by-support).
 async fn a_tv_that_does_not_grant_voice_is_unavailable_at_once() {
-    let tv = SimulatedTv::start(TvConfig {
-        features: TV_FEATURES & !VOICE & !PUSH_TO_TALK,
-        ..full()
-    })
-    .await;
+    let tv = SimulatedTv::start(no_voice()).await;
     let running = Running::start(&tv, false).await;
     let mut remote = running.remote().await;
     wait_tv(&tv, |r| r.open == 1).await;
@@ -547,6 +553,96 @@ async fn a_tv_that_does_not_grant_voice_is_unavailable_at_once() {
     assert!(started.elapsed() < Duration::from_secs(1));
     tokio::time::sleep(SILENCE).await;
     assert!(keys(&tv).is_empty());
+    assert!(
+        running
+            .store
+            .get(&running.id)
+            .expect("stored")
+            .supports_voice()
+    );
+    assert!(!available(&mut remote, &running.voice_id()).await.is_null());
+    assert_eq!(tv.record().sessions, 1, "not connected again");
+    running.stop().await;
+}
+
+/// Spec `voice-assistant` "Voice reported at a connection": a TV stored as not supporting voice
+/// whose connection reports voice gets its entity without a restart and without a setup, and is
+/// connected once more, asking for voice (design D1, D2 of the change voice-by-support).
+#[tokio::test]
+async fn voice_reported_at_a_connection_adds_the_entity_and_connects_once_more() {
+    let tv = SimulatedTv::start(key_only()).await;
+    let mut stored = record(&tv, false);
+    stored.set_supports_voice(false);
+    let running = Running::with(stored, &tv, Profiles::built_in()).await;
+    let mut remote = connect(&running).await;
+    assert!(available(&mut remote, &running.voice_id()).await.is_null());
+    // A Remote uses the TV.
+    let response = remote
+        .request(
+            "subscribe_events",
+            Some(json!({ "entity_ids": [running.id.clone()] })),
+        )
+        .await
+        .expect("subscribed");
+    assert_eq!(response["code"], 200, "{response}");
+    let mut entity = Value::Null;
+    for _ in 0..250 {
+        entity = available(&mut remote, &running.voice_id()).await;
+        if !entity.is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(entity["entity_type"], "voice_assistant", "{entity}");
+    assert!(
+        running
+            .store
+            .get(&running.id)
+            .expect("stored")
+            .supports_voice()
+    );
+    // Once more, asking for voice: a voice session now reaches the TV.
+    wait_tv(&tv, |r| r.sessions == 2 && r.open == 1).await;
+    let response = remote
+        .request(
+            "subscribe_events",
+            Some(json!({ "entity_ids": [running.voice_id()] })),
+        )
+        .await
+        .expect("subscribed");
+    assert_eq!(response["code"], 200, "{response}");
+    wait_state(&mut remote, &running.voice_id(), "ON").await;
+    assert_eq!(
+        running
+            .start_session(&mut remote, 4, json!({ "profile_id": "search" }))
+            .await,
+        200
+    );
+    assert_eq!(kind(&event(&mut remote).await), "ready");
+    assert_eq!(tv.record().voice_requests.len(), 1);
+    tokio::time::sleep(SILENCE).await;
+    assert_eq!(tv.record().sessions, 2, "connected once more only");
+    running.stop().await;
+}
+
+/// Spec `device-configuration` "Start with the TV switched off": the entities come from the
+/// stored TV alone, without a connection.
+#[tokio::test]
+async fn a_tv_stored_with_voice_that_cannot_be_reached_offers_its_voice_entity() {
+    let running = unreachable(1500).await;
+    let mut remote = connect(&running).await;
+    assert_eq!(
+        available(&mut remote, &running.id).await["entity_type"],
+        "media_player"
+    );
+    assert_eq!(
+        available(&mut remote, &format!("remote.{}", running.id)).await["entity_type"],
+        "remote"
+    );
+    assert_eq!(
+        available(&mut remote, &running.voice_id()).await["entity_type"],
+        "voice_assistant"
+    );
     running.stop().await;
 }
 

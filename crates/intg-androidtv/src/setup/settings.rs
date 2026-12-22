@@ -15,6 +15,9 @@ use crate::store::{
     RECONNECT_MAX_MS, Tv, VOLUME_STEPS, tenths,
 };
 
+/// The name of the page among the settings pages; the SDK shows it as `settings.settings`.
+pub const PAGE: &str = "settings";
+
 /// The ids of the fields of the settings page.
 pub mod field {
     /// The note about the options marked as preview.
@@ -29,8 +32,6 @@ pub mod field {
     pub const INTERNET_METADATA: &str = "internet_metadata";
     /// The note next to it: what the option sends to whom (the change app-metadata, design D9).
     pub const INTERNET_METADATA_NOTE: &str = "internet_metadata_note";
-    /// Voice commands.
-    pub const VOICE: &str = "voice";
     /// The long-press duration in milliseconds (design D15 of the change remote-entity).
     pub const LONG_PRESS: &str = "long_press";
     /// How long a command that wakes the Remote waits for the TV's connection, in milliseconds
@@ -76,11 +77,12 @@ pub struct Setting {
     pub value: Value,
 }
 
-/// The options of `tv` in the order of the page (design D7). `voice_supported` is `false` for a
-/// TV that reported no voice support: its voice option is left out. A TV paired for its SHIELD
-/// apps has two more at the end: the apps, checked, and the option for the Play Store.
+/// The options of `tv` in the order of the page (design D7). Voice is not an option: a TV that
+/// supports voice has its voice-assistant entity (design D6 of the change voice-by-support). A TV
+/// paired for its SHIELD apps has two more at the end: the apps, checked, and the option for the
+/// Play Store.
 #[must_use]
-pub fn settings(tv: &Tv, voice_supported: bool) -> Vec<Setting> {
+pub fn settings(tv: &Tv) -> Vec<Setting> {
     let options = tv.options();
     let setting = |id, label, value| Setting { id, label, value };
     let mut settings = vec![
@@ -109,13 +111,6 @@ pub fn settings(tv: &Tv, voice_supported: bool) -> Vec<Setting> {
             Value::Checkbox(options.internet_metadata),
         ),
     ];
-    if voice_supported {
-        settings.push(setting(
-            field::VOICE,
-            keys::SETTINGS_VOICE,
-            Value::Checkbox(options.voice),
-        ));
-    }
     settings.push(setting(
         field::LONG_PRESS,
         keys::SETTINGS_LONG_PRESS,
@@ -181,12 +176,7 @@ pub fn settings(tv: &Tv, voice_supported: bool) -> Vec<Setting> {
 /// [`settings`], with the note of what the option "app names and icons from the internet"
 /// sends directly after its checkbox.
 #[must_use]
-pub fn form(
-    texts: &Catalog,
-    tv: &Tv,
-    voice_supported: bool,
-    ctx: &SettingsContext,
-) -> Option<Form> {
+pub fn form(texts: &Catalog, tv: &Tv, ctx: &SettingsContext) -> Option<Form> {
     if !ctx.expert() {
         return None;
     }
@@ -196,48 +186,47 @@ pub fn form(
         texts.text(keys::SETTINGS_PREVIEW),
     );
     let form = Form::new(texts.text(keys::SETTINGS_TITLE)).field(preview);
-    let form = settings(tv, voice_supported)
-        .into_iter()
-        .fold(form, |form, setting| {
-            let label = texts.text(setting.label);
-            let form = match setting.value {
-                Value::Checkbox(checked) => {
-                    form.field(Field::checkbox(setting.id, label.clone(), checked))
-                }
-                Value::Number(value, min, max) => form.field(
-                    Field::number(setting.id, label.clone(), value)
-                        .min(min)
-                        .max(max)
-                        .steps(1)
-                        .decimals(0),
-                ),
-                Value::Tenths(value, min, max) => {
-                    let decimal = |tenths: u8| f64::from(tenths) / 10.0;
-                    form.field(
-                        Field::number(setting.id, label.clone(), decimal(value))
-                            .min(decimal(min))
-                            .max(decimal(max))
-                            .steps(0.1)
-                            .decimals(1),
-                    )
-                }
-            };
-            if setting.id == field::INTERNET_METADATA {
-                let note = texts.text(keys::SETTINGS_INTERNET_METADATA_NOTE);
-                form.field(Field::label(field::INTERNET_METADATA_NOTE, label, note))
-            } else {
-                form
+    let form = settings(tv).into_iter().fold(form, |form, setting| {
+        let label = texts.text(setting.label);
+        let form = match setting.value {
+            Value::Checkbox(checked) => {
+                form.field(Field::checkbox(setting.id, label.clone(), checked))
             }
-        });
+            Value::Number(value, min, max) => form.field(
+                Field::number(setting.id, label.clone(), value)
+                    .min(min)
+                    .max(max)
+                    .steps(1)
+                    .decimals(0),
+            ),
+            Value::Tenths(value, min, max) => {
+                let decimal = |tenths: u8| f64::from(tenths) / 10.0;
+                form.field(
+                    Field::number(setting.id, label.clone(), decimal(value))
+                        .min(decimal(min))
+                        .max(decimal(max))
+                        .steps(0.1)
+                        .decimals(1),
+                )
+            }
+        };
+        if setting.id == field::INTERNET_METADATA {
+            let note = texts.text(keys::SETTINGS_INTERNET_METADATA_NOTE);
+            form.field(Field::label(field::INTERNET_METADATA_NOTE, label, note))
+        } else {
+            form
+        }
+    });
     Some(form)
 }
 
-/// The TV with the values of its settings page. A checkbox that is not ticked is off; the voice
-/// option keeps its value when the page did not show it (`voice_supported` is `false`), and so
-/// do the long-press duration, the connection wait and each reconnection setting when the page
-/// sent none. For a TV paired for its SHIELD apps, the option for the Play Store is stored, and
-/// the SHIELD pairing is removed when its checkbox is cleared (design D8 of the change
-/// shield-apps); the registry then removes it on the SHIELD.
+/// The TV with the values of its settings page. A checkbox that is not ticked is off. The
+/// long-press duration, the connection wait and each reconnection setting keep their values when
+/// the page sent none. The device information, voice support included, stays as it is, and a
+/// field the page does not have, such as `voice` of a page shown before this version, is ignored
+/// (design D6 of the change voice-by-support). For a TV paired for its SHIELD apps, the option
+/// for the Play Store is stored, and the SHIELD pairing is removed when its checkbox is cleared
+/// (design D8 of the change shield-apps); the registry then removes it on the SHIELD.
 ///
 /// # Errors
 ///
@@ -249,12 +238,7 @@ pub fn form(
 /// or less than the initial delay, and for a growth factor that is not a whole number of tenths
 /// from 1.0 to 4.0 (with a decimal point or comma): the SDK shows the page again and stores
 /// nothing.
-pub fn apply(
-    texts: &Catalog,
-    mut tv: Tv,
-    input: &InputValues,
-    voice_supported: bool,
-) -> Result<Tv, SetupError> {
+pub fn apply(texts: &Catalog, mut tv: Tv, input: &InputValues) -> Result<Tv, SetupError> {
     let volume_step = volume_step(input)
         .ok_or_else(|| SetupError::invalid_input(texts.text(keys::SETTINGS_VOLUME_STEP_RANGE)))?;
     let long_press = match input.get(field::LONG_PRESS) {
@@ -293,9 +277,6 @@ pub fn apply(
     options.cast_media_info = input.checked(field::CAST_MEDIA_INFO);
     options.cast_volume = input.checked(field::CAST_VOLUME);
     options.internet_metadata = input.checked(field::INTERNET_METADATA);
-    if voice_supported {
-        options.voice = input.checked(field::VOICE);
-    }
     options.set_volume_step(volume_step);
     options.set_long_press_ms(long_press);
     options.set_connect_wait_ms(connect_wait);
@@ -361,8 +342,8 @@ mod tests {
         SettingsContext::new(true, true)
     }
 
-    fn value(tv: &Tv, voice_supported: bool, id: &str) -> Option<Value> {
-        let settings = settings(tv, voice_supported);
+    fn value(tv: &Tv, id: &str) -> Option<Value> {
+        let settings = settings(tv);
         settings.iter().find(|s| s.id == id).map(|s| s.value)
     }
 
@@ -370,15 +351,15 @@ mod tests {
     fn no_form_in_a_normal_setup() {
         let texts = catalog().expect("a catalog");
         let tv = Tv::new("AABBCCDDEEFF");
-        assert!(form(&texts, &tv, true, &SettingsContext::new(true, false)).is_none());
-        assert!(form(&texts, &tv, true, &SettingsContext::new(false, false)).is_none());
-        assert!(form(&texts, &tv, true, &SettingsContext::new(false, true)).is_some());
+        assert!(form(&texts, &tv, &SettingsContext::new(true, false)).is_none());
+        assert!(form(&texts, &tv, &SettingsContext::new(false, false)).is_none());
+        assert!(form(&texts, &tv, &SettingsContext::new(false, true)).is_some());
     }
 
     #[tokio::test]
     async fn the_page_has_the_fields_in_the_order_of_the_design() {
         let texts = catalog().expect("a catalog");
-        let form = form(&texts, &Tv::new("AABBCCDDEEFF"), true, &expert()).expect("a form");
+        let form = form(&texts, &Tv::new("AABBCCDDEEFF"), &expert()).expect("a form");
         let script = SetupScript::new().answer("TV options", [(field::VOLUME_STEP, "10")]);
         script.ui().ask(form).await.expect("answered");
         let shown = script.shown();
@@ -391,7 +372,6 @@ mod tests {
                 field::VOLUME_STEP,
                 field::INTERNET_METADATA,
                 field::INTERNET_METADATA_NOTE,
-                field::VOICE,
                 field::LONG_PRESS,
                 field::CONNECT_WAIT,
                 field::RECONNECT_INITIAL,
@@ -405,7 +385,7 @@ mod tests {
     #[tokio::test]
     async fn the_note_after_the_option_says_what_is_sent_to_google_in_the_language_of_the_setup() {
         let texts = catalog().expect("a catalog");
-        let form = form(&texts, &Tv::new("AABBCCDDEEFF"), false, &expert()).expect("a form");
+        let form = form(&texts, &Tv::new("AABBCCDDEEFF"), &expert()).expect("a form");
         let script = SetupScript::new().answer("TV options", [(field::VOLUME_STEP, "10")]);
         script.ui().ask(form).await.expect("answered");
         let shown = script.shown();
@@ -435,56 +415,49 @@ mod tests {
             field::CAST_MEDIA_INFO,
             field::CAST_VOLUME,
             field::INTERNET_METADATA,
-            field::VOICE,
         ] {
             assert_eq!(
-                value(&tv, true, checkbox),
+                value(&tv, checkbox),
                 Some(Value::Checkbox(false)),
                 "{checkbox}"
             );
         }
         assert_eq!(
-            value(&tv, true, field::VOLUME_STEP),
+            value(&tv, field::VOLUME_STEP),
             Some(Value::Number(10, 1, 50))
         );
         assert_eq!(
-            value(&tv, true, field::LONG_PRESS),
+            value(&tv, field::LONG_PRESS),
             Some(Value::Number(800, 500, 3000))
         );
         assert_eq!(
-            value(&tv, true, field::CONNECT_WAIT),
+            value(&tv, field::CONNECT_WAIT),
             Some(Value::Number(1500, 0, 5000))
         );
         assert_eq!(
-            value(&tv, true, field::RECONNECT_INITIAL),
+            value(&tv, field::RECONNECT_INITIAL),
             Some(Value::Number(500, 50, 10_000))
         );
         assert_eq!(
-            value(&tv, true, field::RECONNECT_MAX),
+            value(&tv, field::RECONNECT_MAX),
             Some(Value::Number(5000, 50, 300_000))
         );
         assert_eq!(
-            value(&tv, true, field::RECONNECT_FACTOR),
+            value(&tv, field::RECONNECT_FACTOR),
             Some(Value::Tenths(20, 10, 40))
         );
     }
 
     #[test]
-    fn a_configured_tv_has_its_values_and_voice_is_left_out_without_support() {
+    fn a_configured_tv_has_its_values() {
         let mut tv = Tv::new("AABBCCDDEEFF");
         tv.options_mut().cast_volume = true;
         tv.options_mut().set_volume_step(25);
-        tv.options_mut().voice = true;
+        assert_eq!(value(&tv, field::CAST_VOLUME), Some(Value::Checkbox(true)));
         assert_eq!(
-            value(&tv, true, field::CAST_VOLUME),
-            Some(Value::Checkbox(true))
-        );
-        assert_eq!(
-            value(&tv, true, field::VOLUME_STEP),
+            value(&tv, field::VOLUME_STEP),
             Some(Value::Number(25, 1, 50))
         );
-        assert_eq!(value(&tv, true, field::VOICE), Some(Value::Checkbox(true)));
-        assert_eq!(value(&tv, false, field::VOICE), None);
     }
 
     #[test]
@@ -497,20 +470,18 @@ mod tests {
             (field::CAST_VOLUME, "false"),
             (field::VOLUME_STEP, "5"),
             (field::INTERNET_METADATA, "false"),
-            (field::VOICE, "true"),
         ]);
-        let tv = apply(&texts, tv, &input, true).expect("valid");
+        let tv = apply(&texts, tv, &input).expect("valid");
         let options = tv.options();
         assert!(options.cast_media_info);
         assert!(!options.cast_volume);
         assert!(!options.internet_metadata);
-        assert!(options.voice);
         assert_eq!(options.volume_step(), 5);
         // A decimal form of a whole number; a box without a value is off.
         let input = values(&[(field::VOLUME_STEP, "50.0")]);
-        let tv = apply(&texts, tv, &input, true).expect("valid");
+        let tv = apply(&texts, tv, &input).expect("valid");
         assert_eq!(tv.options().volume_step(), 50);
-        assert!(!tv.options().voice, "an unchecked box is off");
+        assert!(!tv.options().cast_media_info, "an unchecked box is off");
     }
 
     #[test]
@@ -518,8 +489,7 @@ mod tests {
         let texts = catalog().expect("a catalog");
         for step in ["70", "0", "-1", "7.5", "ten", ""] {
             let input = values(&[(field::VOLUME_STEP, step)]);
-            let error =
-                apply(&texts, Tv::new("AABBCCDDEEFF"), &input, true).expect_err("out of range");
+            let error = apply(&texts, Tv::new("AABBCCDDEEFF"), &input).expect_err("out of range");
             assert_eq!(error.kind(), SetupErrorKind::InvalidInput, "{step}");
             let message = error
                 .message()
@@ -535,17 +505,17 @@ mod tests {
         let mut tv = Tv::new("AABBCCDDEEFF");
         tv.options_mut().set_long_press_ms(1200);
         assert_eq!(
-            value(&tv, false, field::LONG_PRESS),
+            value(&tv, field::LONG_PRESS),
             Some(Value::Number(1200, 500, 3000))
         );
         for (entered, stored) in [("1500", 1500), ("500", 500), ("3000", 3000), ("900.0", 900)] {
             let input = values(&[(field::VOLUME_STEP, "10"), (field::LONG_PRESS, entered)]);
-            let tv = apply(&texts, tv.clone(), &input, true).expect("valid");
+            let tv = apply(&texts, tv.clone(), &input).expect("valid");
             assert_eq!(tv.options().long_press_ms(), stored, "{entered}");
         }
         for entered in ["4000", "499", "0", "-800", "800.5", "long", ""] {
             let input = values(&[(field::VOLUME_STEP, "10"), (field::LONG_PRESS, entered)]);
-            let error = apply(&texts, tv.clone(), &input, true).expect_err("out of range");
+            let error = apply(&texts, tv.clone(), &input).expect_err("out of range");
             assert_eq!(error.kind(), SetupErrorKind::InvalidInput, "{entered}");
             let message = error
                 .message()
@@ -555,7 +525,7 @@ mod tests {
         }
         // A page without the field keeps the value.
         let input = values(&[(field::VOLUME_STEP, "10")]);
-        let kept = apply(&texts, tv, &input, true).expect("valid");
+        let kept = apply(&texts, tv, &input).expect("valid");
         assert_eq!(kept.options().long_press_ms(), 1200);
     }
 
@@ -563,13 +533,13 @@ mod tests {
     async fn the_long_press_duration_is_asked_again_out_of_range() {
         let texts = catalog().expect("a catalog");
         let tv = Tv::new("AABBCCDDEEFF");
-        let form = form(&texts, &tv, true, &expert()).expect("a form");
+        let form = form(&texts, &tv, &expert()).expect("a form");
         let script = SetupScript::new().answer(
             "TV options",
             [(field::VOLUME_STEP, "10"), (field::LONG_PRESS, "4000")],
         );
         let answered = script.ui().ask(form).await.expect("answered");
-        let refused = apply(&texts, tv.clone(), &answered, true).expect_err("refused");
+        let refused = apply(&texts, tv.clone(), &answered).expect_err("refused");
         assert_eq!(refused.kind(), SetupErrorKind::InvalidInput);
         let shown = script.shown();
         let field = shown[0]
@@ -586,17 +556,17 @@ mod tests {
         let mut tv = Tv::new("AABBCCDDEEFF");
         tv.options_mut().set_connect_wait_ms(2500);
         assert_eq!(
-            value(&tv, false, field::CONNECT_WAIT),
+            value(&tv, field::CONNECT_WAIT),
             Some(Value::Number(2500, 0, 5000))
         );
         for (entered, stored) in [("0", 0), ("1500", 1500), ("5000", 5000), ("3000.0", 3000)] {
             let input = values(&[(field::VOLUME_STEP, "10"), (field::CONNECT_WAIT, entered)]);
-            let tv = apply(&texts, tv.clone(), &input, true).expect("valid");
+            let tv = apply(&texts, tv.clone(), &input).expect("valid");
             assert_eq!(tv.options().connect_wait_ms(), stored, "{entered}");
         }
         for entered in ["5001", "-1", "abc", "1.5", ""] {
             let input = values(&[(field::VOLUME_STEP, "10"), (field::CONNECT_WAIT, entered)]);
-            let error = apply(&texts, tv.clone(), &input, true).expect_err("out of range");
+            let error = apply(&texts, tv.clone(), &input).expect_err("out of range");
             assert_eq!(error.kind(), SetupErrorKind::InvalidInput, "{entered}");
             let message = error
                 .message()
@@ -610,7 +580,7 @@ mod tests {
         assert_eq!(tv.options().connect_wait_ms(), 2500, "unchanged");
         // A page without the field keeps the value.
         let input = values(&[(field::VOLUME_STEP, "10")]);
-        let kept = apply(&texts, tv, &input, true).expect("valid");
+        let kept = apply(&texts, tv, &input).expect("valid");
         assert_eq!(kept.options().connect_wait_ms(), 2500);
     }
 
@@ -620,7 +590,7 @@ mod tests {
     #[tokio::test]
     async fn the_connection_wait_follows_the_long_press_duration_and_precedes_the_shield() {
         let texts = catalog().expect("a catalog");
-        let form = form(&texts, &shield(), true, &expert()).expect("a form");
+        let form = form(&texts, &shield(), &expert()).expect("a form");
         let script = SetupScript::new().answer("TV options", [(field::VOLUME_STEP, "10")]);
         script.ui().ask(form).await.expect("answered");
         let shown = script.shown();
@@ -642,15 +612,15 @@ mod tests {
         let mut tv = Tv::new("AABBCCDDEEFF");
         tv.options_mut().set_reconnect(2000, 60_000, 15);
         assert_eq!(
-            value(&tv, false, field::RECONNECT_INITIAL),
+            value(&tv, field::RECONNECT_INITIAL),
             Some(Value::Number(2000, 50, 10_000))
         );
         assert_eq!(
-            value(&tv, false, field::RECONNECT_MAX),
+            value(&tv, field::RECONNECT_MAX),
             Some(Value::Number(60_000, 50, 300_000))
         );
         assert_eq!(
-            value(&tv, false, field::RECONNECT_FACTOR),
+            value(&tv, field::RECONNECT_FACTOR),
             Some(Value::Tenths(15, 10, 40))
         );
     }
@@ -668,7 +638,7 @@ mod tests {
         let mut all = vec![(field::VOLUME_STEP, "10")];
         all.extend_from_slice(pairs);
         let input = values(&all);
-        let error = apply(texts, tv.clone(), &input, true).expect_err("refused");
+        let error = apply(texts, tv.clone(), &input).expect_err("refused");
         assert_eq!(error.kind(), SetupErrorKind::InvalidInput, "{pairs:?}");
         let message = error
             .message()
@@ -687,7 +657,7 @@ mod tests {
         let stored = |pairs: &[(&str, &str)]| {
             let mut all = vec![(field::VOLUME_STEP, "10")];
             all.extend_from_slice(pairs);
-            reconnect(&apply(&texts, tv.clone(), &values(&all), true).expect("valid"))
+            reconnect(&apply(&texts, tv.clone(), &values(&all)).expect("valid"))
         };
         assert_eq!(
             stored(&[(field::RECONNECT_INITIAL, "50")]),
@@ -811,32 +781,23 @@ mod tests {
     /// end, the apps checked.
     #[test]
     fn a_shield_paired_for_its_apps_has_their_options_at_the_end() {
-        assert_eq!(
-            value(&Tv::new("AABBCCDDEEFF"), true, field::SHIELD_APPS),
-            None
-        );
-        assert_eq!(
-            value(&Tv::new("AABBCCDDEEFF"), true, field::STORE_FALLBACK),
-            None
-        );
+        assert_eq!(value(&Tv::new("AABBCCDDEEFF"), field::SHIELD_APPS), None);
+        assert_eq!(value(&Tv::new("AABBCCDDEEFF"), field::STORE_FALLBACK), None);
         let mut tv = shield();
-        let ids: Vec<&str> = settings(&tv, true).iter().map(|s| s.id).collect();
+        let ids: Vec<&str> = settings(&tv).iter().map(|s| s.id).collect();
         assert_eq!(
             ids[ids.len() - 2..],
             [field::SHIELD_APPS, field::STORE_FALLBACK]
         );
+        assert_eq!(value(&tv, field::SHIELD_APPS), Some(Value::Checkbox(true)));
         assert_eq!(
-            value(&tv, true, field::SHIELD_APPS),
-            Some(Value::Checkbox(true))
-        );
-        assert_eq!(
-            value(&tv, true, field::STORE_FALLBACK),
+            value(&tv, field::STORE_FALLBACK),
             Some(Value::Checkbox(true)),
             "on by default"
         );
         tv.options_mut().store_fallback = false;
         assert_eq!(
-            value(&tv, false, field::STORE_FALLBACK),
+            value(&tv, field::STORE_FALLBACK),
             Some(Value::Checkbox(false))
         );
     }
@@ -849,7 +810,7 @@ mod tests {
             (field::SHIELD_APPS, "true"),
             (field::STORE_FALLBACK, "false"),
         ]);
-        let tv = apply(&texts, shield(), &off, true).expect("valid");
+        let tv = apply(&texts, shield(), &off).expect("valid");
         assert!(tv.shield().is_some());
         assert!(!tv.options().store_fallback);
         let on = values(&[
@@ -857,7 +818,7 @@ mod tests {
             (field::SHIELD_APPS, "true"),
             (field::STORE_FALLBACK, "true"),
         ]);
-        let tv = apply(&texts, tv, &on, true).expect("valid");
+        let tv = apply(&texts, tv, &on).expect("valid");
         assert!(tv.options().store_fallback);
     }
 
@@ -869,16 +830,10 @@ mod tests {
             (field::SHIELD_APPS, "false"),
             (field::STORE_FALLBACK, "true"),
         ]);
-        let tv = apply(&texts, shield(), &cleared, true).expect("valid");
+        let tv = apply(&texts, shield(), &cleared).expect("valid");
         assert!(tv.shield().is_none());
         // A box without a value is cleared.
-        let tv = apply(
-            &texts,
-            shield(),
-            &values(&[(field::VOLUME_STEP, "10")]),
-            true,
-        )
-        .expect("valid");
+        let tv = apply(&texts, shield(), &values(&[(field::VOLUME_STEP, "10")])).expect("valid");
         assert!(tv.shield().is_none());
     }
 
@@ -888,18 +843,38 @@ mod tests {
         let mut tv = Tv::new("AABBCCDDEEFF");
         tv.options_mut().store_fallback = false;
         let input = values(&[(field::VOLUME_STEP, "10"), (field::STORE_FALLBACK, "true")]);
-        let tv = apply(&texts, tv, &input, true).expect("valid");
+        let tv = apply(&texts, tv, &input).expect("valid");
         assert!(!tv.options().store_fallback);
         assert!(tv.shield().is_none());
     }
 
+    /// Voice is not an option (design D6 of the change voice-by-support): no field for a TV stored
+    /// with or without voice support.
     #[test]
-    fn voice_keeps_its_value_when_the_page_did_not_show_it() {
-        let texts = catalog().expect("a catalog");
+    fn there_is_no_voice_field() {
         let mut tv = Tv::new("AABBCCDDEEFF");
-        tv.options_mut().voice = true;
-        let input = values(&[(field::VOLUME_STEP, "10")]);
-        let tv = apply(&texts, tv, &input, false).expect("valid");
-        assert!(tv.options().voice);
+        for supports in [false, true] {
+            tv.set_supports_voice(supports);
+            assert!(
+                settings(&tv).iter().all(|setting| setting.id != "voice"),
+                "supports {supports}"
+            );
+        }
+    }
+
+    /// A page shown before the update, answered with `voice`, changes nothing of the TV's voice
+    /// support (design D6 of the change voice-by-support).
+    #[test]
+    fn a_page_answered_with_voice_changes_nothing() {
+        let texts = catalog().expect("a catalog");
+        for supports in [false, true] {
+            let mut tv = Tv::new("AABBCCDDEEFF");
+            tv.set_supports_voice(supports);
+            for answer in ["true", "false"] {
+                let input = values(&[(field::VOLUME_STEP, "10"), ("voice", answer)]);
+                let applied = apply(&texts, tv.clone(), &input).expect("valid");
+                assert_eq!(applied, tv, "supports {supports}, voice {answer}");
+            }
+        }
     }
 }

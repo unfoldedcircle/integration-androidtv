@@ -1,9 +1,17 @@
 //! The entities of a TV (design D11 of the change media-player): the hooks of the registry that
 //! add, redefine and remove them, and what each TV's entities share with its device task.
 //!
-//! A TV has one media-player entity ([`media_player`]), one remote entity ([`remote`]) and, with
-//! the option "voice", one voice-assistant entity ([`voice`]), kept in [`TvEntities`]. The command
-//! resolution ([`resolve`]), the planning of a
+//! A TV has one media-player entity ([`media_player`]), one remote entity ([`remote`]) and, when it
+//! is stored as supporting voice, one voice-assistant entity ([`voice`]), kept in [`TvEntities`].
+//!
+//! The entities of a TV follow from its stored record alone (design D5 of the change
+//! voice-by-support): the registry adds them from the record before the TV's task connects, so
+//! they are offered whether the TV is on or off, and a change of the record adds, redefines or
+//! removes them. Each entity of a feature of the TV is offered while the TV is stored as
+//! supporting that feature: voice today; a later feature, such as a sensor, follows the same
+//! rule.
+//!
+//! The command resolution ([`resolve`]), the planning of a
 //! command into a run ([`plan`]), the reducer of the TV's reports ([`state`]) and what the media
 //! player shows of the app in front ([`present`]) are pure and shared by them.
 //!
@@ -144,7 +152,7 @@ pub struct TvEntities {
     /// The remote entity; `None` if the SDK refused it.
     remote: Option<EntityHandle<Remote>>,
     remote_updater: Option<JoinHandle<()>>,
-    /// The voice-assistant entity, while the TV has the option "voice" and the SDK took it.
+    /// The voice-assistant entity, while the TV is stored as supporting voice and the SDK took it.
     voice: Option<Voice>,
     /// The commands of the TV, for a voice entity added later.
     commands: DeviceCommands,
@@ -236,8 +244,8 @@ impl MediaPlayers {
     }
 
     /// Adds, removes or redefines the voice-assistant entity of a TV after a change of the stored
-    /// TV: the option "voice", the name, or the push-to-talk support (design D16 of the change
-    /// voice-assistant).
+    /// TV: the voice support (design D5 of the change voice-by-support), the name, or the
+    /// push-to-talk support (design D16 of the change voice-assistant).
     async fn follow_voice(
         &self,
         entities: &mut TvEntities,
@@ -249,7 +257,7 @@ impl MediaPlayers {
             push_to_talk: new.supports_push_to_talk(),
         };
         entities.offered.send_replace(offered);
-        if !new.options().voice {
+        if !new.supports_voice() {
             if let Some(voice) = entities.voice.take() {
                 voice.updater.abort();
                 if let Err(failed) = voice.entity.remove().await {
@@ -370,7 +378,7 @@ impl DeviceHooks for MediaPlayers {
             offered: watch::channel(offered).0,
             granted: watch::channel(None).0,
         };
-        if tv.options().voice {
+        if tv.supports_voice() {
             entities.voice = self.add_voice(device, &entities, tv).await;
         }
         entities

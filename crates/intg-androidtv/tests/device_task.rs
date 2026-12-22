@@ -1697,10 +1697,10 @@ mod voice_start {
     const START_KEY: &str = "voice start key 84";
     const START_PTT: &str = "voice start ptt";
 
-    /// A paired TV with the option "voice".
+    /// A paired TV stored as supporting voice (design D2 of the change voice-by-support).
     fn voice_tv() -> Tv {
         let mut tv = tv(TV, A);
-        tv.options_mut().voice = true;
+        tv.set_supports_voice(true);
         tv
     }
 
@@ -1714,6 +1714,7 @@ mod voice_start {
     /// A connected TV with voice, used by a Remote.
     async fn connected_voice(net: &ScriptedNetwork) -> (Tvs, TestRemote) {
         net.answer(A, Answer::Accept);
+        net.offer_voice(true);
         net.offer_push_to_talk(true);
         let tvs = Tvs::start(vec![voice_tv()], net).await;
         let remote = tvs.remote(&[TV]).await;
@@ -1763,6 +1764,8 @@ mod voice_start {
         tvs.driver.stop().await;
     }
 
+    /// A TV stored as not supporting voice, whose connection does not report voice either: asked
+    /// for neither, and stored so (design D2 of the change voice-by-support).
     #[tokio::test]
     async fn a_tv_without_voice_asks_for_neither() {
         let net = ScriptedNetwork::default();
@@ -1777,6 +1780,90 @@ mod voice_start {
         let refused = tvs.voice(VoiceStart::default()).await.expect("answered");
         assert_eq!(refused.err(), Some(CommandError::VoiceNotGranted));
         assert!(net.record().lines().is_empty(), "nothing at the TV");
+        assert!(!tvs.stored(TV).supports_voice());
+        assert_eq!(net.record().attempts.len(), 1, "{:?}", net.record());
+        tvs.driver.stop().await;
+    }
+
+    /// Spec `device-pairing` "A connection adds it" and "Voice support added": a TV stored as not
+    /// supporting voice whose connection reports voice is stored as supporting it, and connected
+    /// once more, asking for voice (design D1, D2 of the change voice-by-support). The record
+    /// reaches the task through its watch, as the registry passes it on after a change of the
+    /// store.
+    #[tokio::test]
+    async fn a_connection_that_reports_voice_stores_it_and_connects_once_more() {
+        let net = ScriptedNetwork::default();
+        net.offer_voice(true);
+        net.offer_push_to_talk(true);
+        let (tvs, _remote) = connected(&net).await;
+        tvs.wait_connected(TV, 1).await;
+        let options = &net.record().options[0];
+        assert!(!options.voice && !options.ptt, "{options:?}");
+        let stored = tvs
+            .wait_stored(TV, |tv| tv.supports_voice() && tv.supports_push_to_talk())
+            .await;
+        tvs.targets[TV].send_replace(stored);
+        tvs.wait_connected(TV, 2).await;
+        let record = net.record();
+        assert_eq!(record.attempts.len(), 2, "{record:?}");
+        assert!(record.options[1].voice && record.options[1].ptt);
+        assert_eq!(record.open, 1);
+        // Once: the next report of voice changes nothing.
+        tokio::time::sleep(SILENCE).await;
+        assert_eq!(net.record().attempts.len(), 2);
+        let link = link(&tvs, VoiceStart::default()).await;
+        link.finish().await.expect("ended");
+        tvs.driver.stop().await;
+    }
+
+    /// Spec `device-pairing` "A connection does not remove it": a TV stored as supporting voice
+    /// whose connection does not report voice stays stored so, and is not connected again.
+    #[tokio::test]
+    async fn a_connection_without_voice_does_not_remove_the_support() {
+        let net = ScriptedNetwork::default();
+        net.answer(A, Answer::Accept);
+        let tvs = Tvs::start(vec![voice_tv()], &net).await;
+        let _remote = tvs.remote(&[TV]).await;
+        tvs.wait_connected(TV, 1).await;
+        let options = &net.record().options[0];
+        assert!(options.voice && options.ptt, "asked for: {options:?}");
+        tokio::time::sleep(SILENCE).await;
+        assert!(tvs.stored(TV).supports_voice());
+        assert_eq!(net.record().attempts.len(), 1);
+        let refused = tvs.voice(VoiceStart::default()).await.expect("answered");
+        assert_eq!(refused.err(), Some(CommandError::VoiceNotGranted));
+        tvs.driver.stop().await;
+    }
+
+    /// Spec `device-configuration` "An update of the TV": the versions the TV reports are stored
+    /// at a connection when they differ, and nothing reconnects (design D9 of the change
+    /// voice-by-support).
+    #[tokio::test]
+    async fn the_versions_are_stored_at_a_connection() {
+        let net = ScriptedNetwork::default();
+        net.report_versions("7.1.1035172387", "12");
+        let (tvs, _remote) = connected(&net).await;
+        tvs.wait_connected(TV, 1).await;
+        tvs.wait_stored(TV, |tv| {
+            tv.remote_service_version() == "7.1.1035172387" && tv.os_version() == "12"
+        })
+        .await;
+        // An update of the TV, and a TV that no longer reports its Android version.
+        tvs.targets[TV].send_replace(tvs.stored(TV));
+        net.report_versions("7.2.1100000000", "");
+        net.session(0).end();
+        tvs.wait_connected(TV, 2).await;
+        tvs.wait_stored(TV, |tv| tv.remote_service_version() == "7.2.1100000000")
+            .await;
+        assert_eq!(
+            tvs.stored(TV).os_version(),
+            "12",
+            "an empty version leaves it"
+        );
+        // The record with the new versions reaches the task: nothing reconnects.
+        tvs.targets[TV].send_replace(tvs.stored(TV));
+        tokio::time::sleep(SILENCE).await;
+        assert_eq!(net.record().attempts.len(), 2, "{:?}", net.record());
         tvs.driver.stop().await;
     }
 
@@ -1796,13 +1883,14 @@ mod voice_start {
         tvs.driver.stop().await;
     }
 
+    /// Other stored voice support connects again (design D2 of the change voice-by-support).
     #[tokio::test]
-    async fn a_changed_voice_option_connects_again() {
+    async fn a_changed_voice_support_connects_again() {
         let net = ScriptedNetwork::default();
         let (tvs, _remote) = connected(&net).await;
         tvs.wait_connected(TV, 1).await;
         let mut changed = tvs.stored(TV);
-        changed.options_mut().voice = true;
+        changed.set_supports_voice(true);
         tvs.targets[TV].send_replace(changed);
         tvs.wait_connected(TV, 2).await;
         let record = net.record();
@@ -2071,7 +2159,7 @@ mod voice_start {
         let tv = SimulatedTv::start(TvConfig::default()).await;
         let id = tv.device_id();
         let mut stored = simulated(&tv);
-        stored.options_mut().voice = true;
+        stored.set_supports_voice(true);
         let (remote_port, pairing) = (tv.remote_port(), tv.pairing_port());
         let tvs = Tvs::start_with(vec![stored], |driver| {
             TvNetwork::new(driver.handle.discovery()).with_ports(remote_port, pairing)

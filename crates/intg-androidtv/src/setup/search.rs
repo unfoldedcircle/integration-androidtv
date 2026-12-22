@@ -65,6 +65,11 @@ pub struct DeviceRead {
     pub voice: bool,
     /// Whether the TV offers push-to-talk (design D17 of the change voice-assistant).
     pub push_to_talk: bool,
+    /// The version of the TV's Android TV Remote Service; empty if it reports none (design D9
+    /// of the change voice-by-support).
+    pub remote_service_version: String,
+    /// The TV's Android version; empty if it reports none.
+    pub os_version: String,
 }
 
 /// All I/O of the setup towards the network. Each call returns a future that owns what it
@@ -238,6 +243,8 @@ impl PairingNetwork for SetupNetwork {
                 model: info.device.model.clone(),
                 voice: info.supported.contains(Features::VOICE),
                 push_to_talk: info.supported.contains(Features::PTT_ASSISTANT),
+                remote_service_version: info.device.software_version.clone(),
+                os_version: info.device.os_version.clone(),
             })
         }
     }

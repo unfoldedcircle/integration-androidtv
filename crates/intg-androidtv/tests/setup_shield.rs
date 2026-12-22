@@ -764,7 +764,7 @@ async fn the_action_is_offered_only_while_a_shield_is_configured() {
     let running = Running::start(vec![other.clone()], &network).await;
     assert_eq!(
         menu(&running).await,
-        ["add", "remove", "reset", "pair_again"]
+        ["configure", "add", "remove", "reset", "pair_again"]
     );
 
     let shield = configured(LIVING, "Living room", A, "NVIDIA");
@@ -776,7 +776,14 @@ async fn the_action_is_offered_only_while_a_shield_is_configured() {
         .expect("stored");
     assert_eq!(
         menu(&running).await,
-        ["add", "remove", "reset", "pair_again", PAIR_SHIELD]
+        [
+            "configure",
+            "add",
+            "remove",
+            "reset",
+            "pair_again",
+            PAIR_SHIELD
+        ]
     );
     running.stop().await;
 }
@@ -1027,6 +1034,9 @@ async fn configure(running: &Running, values: Value) -> SetupPage {
         .answer(json!({ "uc.action": "configure" }))
         .await
         .expect("configure");
+    // The page about the TV first (design D7 of the change voice-by-support).
+    page(&mut setup, "About this TV").await;
+    setup.answer(json!({})).await.expect("answered");
     let settings = page(&mut setup, "TV options").await;
     setup.answer(values).await.expect("answered");
     assert_eq!(result(&mut setup).await, SetupResult::Completed);

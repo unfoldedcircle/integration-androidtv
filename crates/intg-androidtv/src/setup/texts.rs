@@ -127,8 +127,6 @@ pub mod keys {
     pub const SETTINGS_PREVIEW: &str = "settings.preview";
     /// The title of the settings page.
     pub const SETTINGS_TITLE: &str = "settings.title";
-    /// The option "voice commands".
-    pub const SETTINGS_VOICE: &str = "settings.voice";
     /// The volume step.
     pub const SETTINGS_VOLUME_STEP: &str = "settings.volume_step";
     /// A volume step out of range.
@@ -175,6 +173,55 @@ pub mod keys {
     pub const SHIELD_REASON_REFUSED: &str = "shield.reason.refused";
     /// Too many wrong codes.
     pub const SHIELD_REASON_TOO_MANY: &str = "shield.reason.too_many";
+    /// The title of the device page of "Configure a device" (design D10 of the change
+    /// voice-by-support).
+    pub const DEVICE_TITLE: &str = "settings.device.title";
+    /// The label of the TV's name on the device page.
+    pub const DEVICE_NAME: &str = "settings.device.name";
+    /// The label of the TV's identifier on the device page.
+    pub const DEVICE_IDENTIFIER: &str = "settings.device.identifier";
+    /// The label of the TV's address on the device page.
+    pub const DEVICE_ADDRESS: &str = "settings.device.address";
+    /// The label of the manufacturer on the device page.
+    pub const DEVICE_MANUFACTURER: &str = "settings.device.manufacturer";
+    /// The label of the model on the device page.
+    pub const DEVICE_MODEL: &str = "settings.device.model";
+    /// The label of the Android version on the device page.
+    pub const DEVICE_OS_VERSION: &str = "settings.device.os_version";
+    /// The label of the version of the Android TV Remote Service on the device page.
+    pub const DEVICE_REMOTE_SERVICE_VERSION: &str = "settings.device.remote_service_version";
+    /// The label of the voice support on the device page.
+    pub const DEVICE_VOICE: &str = "settings.device.voice";
+    /// The label of the push-to-talk support on the device page.
+    pub const DEVICE_PUSH_TO_TALK: &str = "settings.device.push_to_talk";
+    /// The label of the TV's entities on the device page.
+    pub const DEVICE_ENTITIES: &str = "settings.device.entities";
+    /// The label of the pairing of a SHIELD's apps on the device page.
+    pub const DEVICE_SHIELD_APPS: &str = "settings.device.shield_apps";
+    /// The label of the reason the TV needs the user on the device page.
+    pub const DEVICE_ATTENTION: &str = "settings.device.attention";
+    /// Voice is supported.
+    pub const DEVICE_SUPPORTED: &str = "settings.device.supported";
+    /// Voice is not supported.
+    pub const DEVICE_NOT_SUPPORTED: &str = "settings.device.not_supported";
+    /// Push-to-talk is offered.
+    pub const DEVICE_OFFERED: &str = "settings.device.offered";
+    /// Push-to-talk is not offered.
+    pub const DEVICE_NOT_OFFERED: &str = "settings.device.not_offered";
+    /// The SHIELD's apps are paired.
+    pub const DEVICE_SHIELD_PAIRED: &str = "settings.device.shield_paired";
+    /// The SHIELD's apps are paired, but the SHIELD no longer knows the pairing.
+    pub const DEVICE_SHIELD_FORGOTTEN: &str = "settings.device.shield_forgotten";
+    /// The SHIELD's apps are not paired.
+    pub const DEVICE_SHIELD_NOT_PAIRED: &str = "settings.device.shield_not_paired";
+    /// The media-player entity, in the list of entities.
+    pub const DEVICE_ENTITY_MEDIA_PLAYER: &str = "settings.device.entity_media_player";
+    /// The remote entity, in the list of entities.
+    pub const DEVICE_ENTITY_REMOTE: &str = "settings.device.entity_remote";
+    /// The voice-assistant entity, in the list of entities.
+    pub const DEVICE_ENTITY_VOICE: &str = "settings.device.entity_voice";
+    /// The note under the fields of the device page.
+    pub const DEVICE_NOTE: &str = "settings.device.note";
     /// The SDK's note of the address page, worded for Android TVs.
     pub const ADDRESS_NOTE: &str = "setup.devices.address.note";
     /// The SDK's note of the page "No device found", worded for Android TVs.
@@ -228,7 +275,6 @@ pub mod keys {
         SETTINGS_RECONNECT_MAX,
         SETTINGS_RECONNECT_MAX_RANGE,
         SETTINGS_TITLE,
-        SETTINGS_VOICE,
         SETTINGS_VOLUME_STEP,
         SETTINGS_VOLUME_STEP_RANGE,
         SETTINGS_SHIELD_APPS,
@@ -252,6 +298,30 @@ pub mod keys {
         SHIELD_REASON_NO_APPS,
         SHIELD_REASON_REFUSED,
         SHIELD_REASON_TOO_MANY,
+        DEVICE_TITLE,
+        DEVICE_NAME,
+        DEVICE_IDENTIFIER,
+        DEVICE_ADDRESS,
+        DEVICE_MANUFACTURER,
+        DEVICE_MODEL,
+        DEVICE_OS_VERSION,
+        DEVICE_REMOTE_SERVICE_VERSION,
+        DEVICE_VOICE,
+        DEVICE_PUSH_TO_TALK,
+        DEVICE_ENTITIES,
+        DEVICE_SHIELD_APPS,
+        DEVICE_ATTENTION,
+        DEVICE_SUPPORTED,
+        DEVICE_NOT_SUPPORTED,
+        DEVICE_OFFERED,
+        DEVICE_NOT_OFFERED,
+        DEVICE_SHIELD_PAIRED,
+        DEVICE_SHIELD_FORGOTTEN,
+        DEVICE_SHIELD_NOT_PAIRED,
+        DEVICE_ENTITY_MEDIA_PLAYER,
+        DEVICE_ENTITY_REMOTE,
+        DEVICE_ENTITY_VOICE,
+        DEVICE_NOTE,
         ADDRESS_NOTE,
         NOT_FOUND_NOTE,
     ];
