@@ -34,6 +34,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 committed="$root/crates/adb-client/assets/adb-helper.dex"
 export LC_ALL=C
+# Options for the JDK from the environment would be options of this build: they can change what
+# javac and d8 write, and the JDK tells of them on standard error, which a test reads.
+unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS JDK_JAVAC_OPTIONS _JAVA_OPTIONS
 
 fail() {
     echo "build.sh: $*" >&2
@@ -49,9 +52,13 @@ else
     javac=$(command -v javac) || fail "no javac: install a JDK $JDK_MAJOR or set JAVA_HOME"
     java=$(command -v java) || fail "no java: install a JDK $JDK_MAJOR or set JAVA_HOME"
 fi
-# "javac 17.0.18" and 'openjdk version "17.0.18" 2026-01-20'.
-javac_version=$("$javac" -version 2>&1 | head -n 1 | sed -e 's/^javac //')
-java_version=$("$java" -version 2>&1 | head -n 1 | sed -e 's/^[^"]*"//' -e 's/".*$//')
+# "javac 17.0.18" and 'openjdk version "17.0.18" 2026-01-20'. The whole output is taken first and
+# the line is looked for in it: a reader that stops at the first line can end the JDK early, which
+# pipefail takes as a failure.
+javac_out=$("$javac" -version 2>&1) || fail "$javac -version failed"
+java_out=$("$java" -version 2>&1) || fail "$java -version failed"
+javac_version=$(printf '%s\n' "$javac_out" | sed -n -e 's/^javac \([^ ]*\).*$/\1/p' | sed -n -e '1p')
+java_version=$(printf '%s\n' "$java_out" | sed -n -e 's/^[^"]* version "\([^"]*\)".*$/\1/p' | sed -n -e '1p')
 for version in "$javac_version" "$java_version"; do
     case "$version" in
         "$JDK_MAJOR" | "$JDK_MAJOR".*) ;;
