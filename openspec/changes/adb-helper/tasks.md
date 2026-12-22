@@ -125,7 +125,7 @@ device, and every package that is not part of the TV's own software or of Androi
   typed values (design D10), unknown keys skipped, the shared types of `core/model.rs`, the
   position rule; a test that reads every line of `tools/adb-helper/testdata/lines.txt` into the
   values next to it
-- [ ] 4.3 `core/helper/install.rs`: the path from the hash of the dex, the check, the start and
+- [x] 4.3 `core/helper/install.rs`: the path from the hash of the dex, the check, the start and
   the removal command lines (design D8, D15); unit tests with the exact text, and a test that
   tries the check and the removal with the build host's shell in a temporary directory (Unix
   only); a unit test that the embedded dex starts with the dex magic and is at most 256 KiB
