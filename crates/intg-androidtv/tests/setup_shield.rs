@@ -15,6 +15,7 @@ use std::time::Duration;
 use fake_tv::shield::{SHIELD_SERVICES, ShieldConfig, SimulatedShield};
 use fake_tv::{PairingMode, SimulatedTv, TvConfig};
 use intg_androidtv::device::registry::Devices;
+use intg_androidtv::installed::file;
 use intg_androidtv::setup::{flow, texts};
 use intg_androidtv::shield::keeper;
 use intg_androidtv::shield::setup::PAIR_SHIELD;
@@ -154,7 +155,7 @@ impl Running {
     /// The kept list of the TV, if there is one.
     fn kept(&self, id: &str) -> Option<Vec<String>> {
         let dir = keeper::dir_of(self.data.path(), id).expect("a plain name");
-        keeper::load(&dir).0.map(|apps| apps.source_list())
+        file::load(&dir).0.map(|apps| apps.source_list())
     }
 
     async fn stop(mut self) {
@@ -1078,11 +1079,11 @@ async fn clearing_the_apps_removes_the_pairing_on_the_shield_and_the_kept_list()
     tv.set_shield(Some(shield_pairing(&shield, CLIENT)));
     let data = TestDir::new();
     let dir = keeper::dir_of(data.path(), LIVING).expect("a plain name");
-    let apps = intg_androidtv::shield::list::ShieldApps::of_names([(
+    let apps = intg_androidtv::installed::list::ShieldApps::of_names([(
         "org.xbmc.kodi".to_owned(),
         "Kodi".to_owned(),
     )]);
-    keeper::store(&dir, &apps, std::time::SystemTime::now()).expect("kept");
+    file::store(&dir, &apps, std::time::SystemTime::now()).expect("kept");
     let running = Running::with_data(vec![tv], &network, data).await;
     assert_eq!(running.kept(LIVING), Some(vec!["Kodi".to_owned()]));
 

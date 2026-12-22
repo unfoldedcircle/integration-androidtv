@@ -40,9 +40,10 @@ const FILES: &[(&str, &[&str])] = &[
         "src/entities/voice/plan.rs",
         &["use ucr_integration::voice::{AudioConfig, SampleFormat};"],
     ),
+    ("src/installed/list.rs", &[]),
     ("src/metadata/page.rs", &[]),
     ("src/metadata/policy.rs", &[]),
-    ("src/shield/list.rs", &[]),
+    ("src/shield/reports.rs", &[]),
     (
         "src/profiles.rs",
         &["use ucr_integration::entity::MediaPlayerFeature;"],

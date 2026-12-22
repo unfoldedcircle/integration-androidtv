@@ -119,8 +119,8 @@ mod tests {
     use crate::apps::Apps;
     use crate::device::machine::Report;
     use crate::entities::cast::Moment;
+    use crate::installed::list::ShieldApps;
     use crate::metadata::policy::{Entry, Pause};
-    use crate::shield::list::ShieldApps;
 
     const HOME: &str = "com.google.android.apps.tv.launcherx";
     const SCREENSAVER: &str = "com.google.android.backdrop";

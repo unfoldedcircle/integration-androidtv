@@ -14,8 +14,8 @@ use super::resolve::{Power, Resolved, Volume};
 use super::state::PlayerState;
 use crate::apps::{Apps, Target};
 use crate::device::commands::{Command, Run, Step, VolumeChange};
+use crate::installed::list::{self, ShieldApps};
 use crate::profiles::{Action, Mapping};
-use crate::shield::list::{self, ShieldApps};
 
 /// The default long-press duration of a TV, the 0.8 s of the Python driver; each TV has its own
 /// (design D15 of the change remote-entity).

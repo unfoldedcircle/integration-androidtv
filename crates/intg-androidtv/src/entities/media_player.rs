@@ -28,11 +28,11 @@ use crate::apps::{Apps, Kind};
 use crate::device::commands::{Command, DeviceCommands, Run, Step};
 use crate::device::machine::{Report, TvInfo};
 use crate::device::view::TvView;
+use crate::installed::list::ShieldApps;
 use crate::metadata::Lookups;
 use crate::metadata::policy::Known;
 use crate::profiles::Profile;
 use crate::shield::banners;
-use crate::shield::list::ShieldApps;
 use crate::store::Options;
 
 /// The features the option "Google Cast media information" adds (`media-player-entity`).

@@ -23,8 +23,8 @@ use intg_androidtv::device::network::{
     Connection, Network, ShieldConnector, TvNetwork, TvRequests, TvSession,
 };
 use intg_androidtv::device::view::{DeviceHooks, TvView};
+use intg_androidtv::installed::list::ShieldApps;
 use intg_androidtv::metadata;
-use intg_androidtv::shield::list::ShieldApps;
 use intg_androidtv::store::{ShieldPairing, StoredIdentity, Tv};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot, watch};

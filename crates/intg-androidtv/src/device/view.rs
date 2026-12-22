@@ -19,8 +19,8 @@ use ucr_integration::DeviceHandle;
 
 use super::commands::DeviceCommands;
 use super::machine::{Report, TvInfo};
+use crate::installed::list::ShieldApps;
 use crate::profiles::Profiles;
-use crate::shield::list::ShieldApps;
 use crate::store::Tv;
 
 /// What the connection of one TV tells its entities, called by the TV's task in the order it

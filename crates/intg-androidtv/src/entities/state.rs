@@ -19,7 +19,7 @@ use ucr_integration::entity::{MediaPlayerState, MediaPlayerUpdate};
 use super::cast::{CastView, Front, Moment, Playback};
 use crate::apps::{Apps, Kind};
 use crate::device::machine::Report;
-use crate::shield::list::ShieldApps;
+use crate::installed::list::ShieldApps;
 
 /// The state of the media-player entity (`media-player-entity` "The state follows the TV").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

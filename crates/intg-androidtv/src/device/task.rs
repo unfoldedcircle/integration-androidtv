@@ -53,9 +53,10 @@ use super::retry;
 use super::sequencer::{self, Payload, ReplyId, Sequencer, StepId};
 use super::view::TvView;
 use crate::entities::cast::{self, CastRequest};
+use crate::installed::list::ShieldApps;
 use crate::profiles::Profiles;
 use crate::shield::keeper::{self, Keeper};
-use crate::shield::list::{Report as AppReport, ShieldApps};
+use crate::shield::reports::Report as AppReport;
 use crate::store::{DeviceInfo, ShieldPairing, StoredIdentity, Tv, TvStore};
 
 /// How long a write into the stored TV may take. A write that fails or takes longer is logged;

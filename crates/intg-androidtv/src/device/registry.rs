@@ -33,6 +33,7 @@ use super::commands::{self, CommandQueues};
 use super::network::{Network, ShieldConnector};
 use super::task::DeviceTask;
 use super::view::DeviceHooks;
+use crate::installed::file;
 use crate::shield::keeper;
 use crate::store::{ShieldPairing, Tv, TvStore};
 
@@ -440,8 +441,7 @@ async fn remove_unpaired_lists(
         .filter(|tv| tv.shield().is_some())
         .map(|tv| tv.id().to_owned())
         .collect();
-    let removed =
-        tokio::task::spawn_blocking(move || keeper::remove_others(&data_dir, &keep)).await;
+    let removed = tokio::task::spawn_blocking(move || file::remove_others(&data_dir, &keep)).await;
     let removed = removed.unwrap_or_default();
     if removed.is_empty() {
         return;
@@ -497,7 +497,7 @@ async fn unpair<C: ShieldConnector>(
 
 /// Deletes the kept list of the TV; what cannot be deleted is logged.
 async fn remove_list(tv: &str, dir: PathBuf) {
-    let removed = tokio::task::spawn_blocking(move || keeper::remove(&dir)).await;
+    let removed = tokio::task::spawn_blocking(move || file::remove(&dir)).await;
     match removed {
         Ok(Ok(())) => {}
         Ok(Err(failed)) => debug!(tv, error = %failed, "the kept app list cannot be deleted"),

@@ -25,7 +25,8 @@ use ucr_integration::i18n::{Args, Catalog};
 use ucr_integration::setup::{Confirmation, Field, Form, SetupError, SetupUi};
 
 use super::keeper;
-use super::list::ShieldApps;
+use crate::installed::file;
+use crate::installed::list::ShieldApps;
 use crate::setup::search::PairingNetwork;
 use crate::setup::texts::keys;
 use crate::store::{ShieldPairing, Tv};
@@ -341,7 +342,7 @@ impl<N: PairingNetwork> Conversation<'_, N> {
                 return;
             };
             let kept =
-                tokio::task::spawn_blocking(move || keeper::store(&dir, &apps, SystemTime::now()))
+                tokio::task::spawn_blocking(move || file::store(&dir, &apps, SystemTime::now()))
                     .await;
             match kept {
                 Ok(Ok(())) => debug!(tv = name, "the SHIELD's apps are kept"),
