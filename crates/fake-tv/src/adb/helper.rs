@@ -1,8 +1,8 @@
 //! The simulated helper program (design D18 of the change adb-helper): what the ADB helper of
 //! `tools/adb-helper` does on a TV, as far as its client can tell. It is written from the design
 //! and from the examples of `tools/adb-helper/testdata/lines.txt`, and uses nothing of the
-//! client's core but the helper's path and the command lines of its installation: the two sides
-//! of the protocol are written twice.
+//! client's core but the helper's path, its dex and the command lines of its installation: the
+//! two sides of the protocol are written twice.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -167,7 +167,8 @@ pub struct HelperConfig {
     /// The protocol version of its greeting. Another one than 1 is a helper the client does not
     /// speak with.
     pub protocol: u32,
-    /// The version of the helper in its greeting.
+    /// The version of the helper in its greeting. The client takes at most 32 letters, digits,
+    /// `.`, `-`, `+` and `_`, and ends the helper for another text.
     pub version: String,
     /// The TV's API level.
     pub sdk: u32,
