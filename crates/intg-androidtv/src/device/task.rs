@@ -238,6 +238,7 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             keeper: None,
             adb_dir,
             adb_keeping: None,
+            is_off: false,
             other_shield_noticed: false,
         }
     }
@@ -788,6 +789,8 @@ struct Runner<N: Network, V: TvView> {
     adb_dir: Option<PathBuf>,
     /// The keeper of ADB's lists, while the TV has ADB.
     adb_keeping: Option<AdbKeeping>,
+    /// Whether the TV was off when it last told, also on an earlier session.
+    is_off: bool,
     /// Whether another certificate of the SHIELD than the paired one was logged in this run.
     other_shield_noticed: bool,
 }
@@ -1134,6 +1137,11 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 if target == self.last_target {
                     return None;
                 }
+                if target.adb != self.last_target.adb
+                    && let Some(adb) = &self.adb_keeping
+                {
+                    adb.keeper.set_up_again();
+                }
                 if target.reconnect != self.last_target.reconnect {
                     log_reconnect(&self.id, target.reconnect);
                 }
@@ -1173,7 +1181,14 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 let live = self.io.session.as_mut()?;
                 let now = live.state.borrow_and_update().clone();
                 let report = changes(live.last.as_ref(), &now);
+                let is_off = !now.is_on;
                 live.last = Some(now);
+                if std::mem::replace(&mut self.is_off, is_off)
+                    && !is_off
+                    && let Some(adb) = &self.adb_keeping
+                {
+                    adb.keeper.used_again();
+                }
                 report.map(|report| Event::Report { generation, report })
             }
             Input::Voice(generation, event) => {
@@ -1310,6 +1325,11 @@ impl<N: Network, V: TvView> Runner<N, V> {
             Input::AdbEnded(generation, reason) => {
                 debug!(tv = %self.id, %generation, reason = %reason, "the ADB connection ended");
                 self.io.adb_end = Some(reason.to_string());
+                if let Some(adb) = &mut self.adb_keeping
+                    && adb.connection.take_if(|told| *told == generation).is_some()
+                {
+                    adb.keeper.connection_lost();
+                }
                 Some(Event::AdbEnded {
                     generation,
                     kind: reason.kind(),

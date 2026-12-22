@@ -4,7 +4,8 @@
 //! them in `<data dir>/adb/<tv id>/apps.json` ([`crate::installed::file`]).
 //!
 //! The lists are read once per connection, again when the TV is used after a standby on the same
-//! connection, and when it is asked for ([`Keeper::read_again`]); never on a timer. A reading is
+//! connection, and when it is asked for ([`Keeper::read_again`]); never on a timer. The helper tells
+//! the end of a standby; without it the device task does ([`Keeper::used_again`]). A reading is
 //! published and written once, when every question has an answer or failed. What a helper that ended
 //! left open is asked of the next one. [`Lists::after`] says what stays when an answer is missing.
 //!
@@ -24,7 +25,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use adb_client::Requests;
-use adb_client::helper::{self, Event, Helper, HelperError, HelperErrorKind};
+use adb_client::helper::{self, Capability, Event, Helper, HelperError, HelperErrorKind};
 use adb_client::query::{self, QueryError};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -39,6 +40,10 @@ use crate::store::TvStore;
 /// How long [`Keeper::stop`] waits for a write that runs.
 pub const STOP_LIMIT: Duration = Duration::from_secs(2);
 
+/// After how many connections in a row that the TV ended while the helper was being started the
+/// helper is left out: each of them would end before the lists are read.
+pub const LOST_STARTS: u32 = 3;
+
 /// What the device task tells the keeper: always the newest state, so nothing waits in a queue.
 #[derive(Clone)]
 struct Wish {
@@ -46,10 +51,16 @@ struct Wish {
     connection: Option<(u64, Requests)>,
     /// How many connections there were.
     connections: u64,
+    /// The number of the last connection that the TV ended, and not the driver; 0 for none.
+    lost: u64,
+    /// How often ADB was set up anew.
+    set_ups: u64,
     /// Whether the TV is a SHIELD paired for its apps.
     shield: bool,
     /// How often another reading was asked for.
     again: u64,
+    /// How often the TV came out of standby.
+    uses: u64,
 }
 
 /// The keeper of one TV's lists. Dropping it ends the task; [`Keeper::stop`] also waits for a write
@@ -79,8 +90,11 @@ impl Keeper {
         let (wish, wishes) = watch::channel(Wish {
             connection: None,
             connections: 0,
+            lost: 0,
+            set_ups: 0,
             shield,
             again: 0,
+            uses: 0,
         });
         let (published, lists) = watch::channel(Arc::new(Lists::default()));
         let keeping = Keeping {
@@ -89,6 +103,9 @@ impl Keeper {
             store,
             published,
             connection: 0,
+            unproved: false,
+            lost_starts: 0,
+            set_ups: 0,
             kept: Some(Arc::default()),
             writing: None,
         };
@@ -111,10 +128,28 @@ impl Keeper {
         });
     }
 
-    /// The connection ended: whatever ran on it is dropped, and the lists stay.
+    /// The driver ended the connection: whatever ran on it is dropped, and the lists stay.
     pub fn disconnected(&self) {
         self.wish
             .send_if_modified(|wish| wish.connection.take().is_some());
+    }
+
+    /// The connection ended by itself: as [`disconnected`](Self::disconnected). When the third in a
+    /// row ends while the helper is being started ([`LOST_STARTS`]), the helper is taken for the
+    /// reason and left out, until [`set_up_again`](Self::set_up_again).
+    pub fn connection_lost(&self) {
+        self.wish.send_if_modified(|wish| {
+            let was_connected = wish.connection.take().is_some();
+            if was_connected {
+                wish.lost = wish.connections;
+            }
+            was_connected
+        });
+    }
+
+    /// ADB was set up anew: a helper that was left out is tried again at the next connection.
+    pub fn set_up_again(&self) {
+        self.wish.send_modify(|wish| wish.set_ups += 1);
     }
 
     /// Whether the TV is a SHIELD paired for its apps. If it is, ADB has no apps; if it is no
@@ -132,6 +167,13 @@ impl Keeper {
     /// nothing happens: the next one reads the lists.
     pub fn read_again(&self) {
         self.wish.send_modify(|wish| wish.again += 1);
+    }
+
+    /// The TV came out of standby, as the Android TV Remote connection tells: the lists are read
+    /// again as with [`read_again`](Self::read_again). Nothing happens while a helper runs that tells
+    /// it itself.
+    pub fn used_again(&self) {
+        self.wish.send_modify(|wish| wish.uses += 1);
     }
 
     /// Ends the keeper and waits at most [`STOP_LIMIT`] for a write that runs. What was asked of
@@ -154,6 +196,12 @@ struct Keeping {
     published: watch::Sender<Arc<Lists>>,
     /// The number of the last connection a session was started on.
     connection: u64,
+    /// Whether [`Session::is_unproved`] was true when the last session saw the connection end.
+    unproved: bool,
+    /// How many connections in a row ended while the helper was being started.
+    lost_starts: u32,
+    /// [`Wish::set_ups`] as it was taken.
+    set_ups: u64,
     /// What the file holds: nothing without a file, `None` if that is not known.
     kept: Option<Arc<Lists>>,
     /// The write that runs.
@@ -232,18 +280,56 @@ impl Keeping {
             let lists = without_apps(&self.published.borrow());
             self.publish(lists);
         }
-        match wish.connection {
-            Some((number, requests)) if number != self.connection => {
-                self.connection = number;
-                let tv = self.tv.clone();
-                *session = Some(Session::new(tv, requests, wish.shield, wish.again));
+        if wish.lost == self.connection {
+            let unproved = session.as_ref().map(Session::is_unproved);
+            if unproved.unwrap_or_else(|| std::mem::take(&mut self.unproved)) {
+                self.lost_a_start();
+            }
+        }
+        if wish.set_ups != self.set_ups {
+            self.set_ups = wish.set_ups;
+            self.lost_starts = 0;
+        }
+        match &wish.connection {
+            Some((number, requests)) if *number != self.connection => {
+                self.connection = *number;
+                self.unproved = false;
+                let (tv, requests) = (self.tv.clone(), requests.clone());
+                let program = if self.lost_starts < LOST_STARTS {
+                    Program::new(tv.clone(), requests.clone())
+                } else {
+                    Program::left_out(tv.clone(), requests.clone())
+                };
+                *session = Some(Session::new(tv, requests, program, &wish));
             }
             Some(_) => {}
             None => *session = None,
         }
         if let Some(session) = session {
-            session.follow(wish.shield, wish.again);
+            session.follow(&wish);
             self.finish_reading(session);
+        }
+    }
+
+    /// The TV ended the connection before it was clear that it bears what the keeper does on it.
+    /// Without the helper the count starts again: then the helper is not the reason.
+    fn lost_a_start(&mut self) {
+        let tv = &self.tv;
+        if self.lost_starts == LOST_STARTS {
+            debug!(
+                tv,
+                "the ADB connection ends without the helper program, too"
+            );
+            self.lost_starts = 0;
+            return;
+        }
+        self.lost_starts += 1;
+        if self.lost_starts == LOST_STARTS {
+            info!(
+                tv,
+                ends = LOST_STARTS,
+                "the ADB connection ended at each start of the helper program: it is left out until ADB is set up again"
+            );
         }
     }
 
@@ -253,8 +339,12 @@ impl Keeping {
             return;
         };
         if running.take(step).is_ok() {
+            if running.has_helper && !running.is_unproved() {
+                self.lost_starts = 0;
+            }
             self.finish_reading(running);
         } else {
+            self.unproved = running.is_unproved();
             // The device task tells the next connection. What this one told in a reading it did
             // not finish is dropped: the lists stay as they are.
             debug!(
@@ -384,13 +474,16 @@ struct Session {
     tv: String,
     requests: Requests,
     program: Program,
+    /// Whether the helper is started on this connection, and not left out.
+    has_helper: bool,
     /// The request to tell whether the TV is used, until it is answered.
     watching: Option<Question<()>>,
     /// Whether the TV was in standby when the helper told last.
     standby: bool,
     shield: bool,
-    /// The requests for another reading that were taken.
+    /// The requests for another reading, and the ends of a standby, that were taken.
     again: u64,
+    uses: u64,
     reading: Reading,
     /// Whether the reading has something that was not published yet.
     unpublished: bool,
@@ -414,16 +507,17 @@ enum Step {
 struct ConnectionLost;
 
 impl Session {
-    fn new(tv: String, requests: Requests, shield: bool, again: u64) -> Self {
-        let program = Program::new(tv.clone(), requests.clone());
+    fn new(tv: String, requests: Requests, program: Program, wish: &Wish) -> Self {
         let mut session = Self {
             tv,
             requests,
+            has_helper: program.is_starting(),
             program,
             watching: None,
             standby: false,
-            shield,
-            again,
+            shield: wish.shield,
+            again: wish.again,
+            uses: wish.uses,
             reading: Reading::default(),
             unpublished: false,
             another: false,
@@ -461,8 +555,8 @@ impl Session {
     fn take(&mut self, step: Step) -> Result<(), ConnectionLost> {
         match step {
             Step::Answered => self.unpublished = true,
-            // Without it the lists are read at the next connection only. A helper that ended tells
-            // it itself.
+            // Without it only the next connection has the lists read again. A helper that ended
+            // tells it itself.
             Step::Watching => {}
             Step::Program(News::Started(helper)) => {
                 self.watch(&helper);
@@ -516,21 +610,44 @@ impl Session {
         ));
     }
 
-    /// What the device task told: the SHIELD's apps, and a request for another reading.
-    fn follow(&mut self, shield: bool, again: u64) {
-        if self.shield != shield {
-            self.shield = shield;
+    /// What the device task told: the SHIELD's apps, and a reason for another reading.
+    fn follow(&mut self, wish: &Wish) {
+        if self.shield != wish.shield {
+            self.shield = wish.shield;
             // Read at once when they are no longer the SHIELD's, else not at all.
-            self.reading.apps = Answer::open(!shield);
+            self.reading.apps = Answer::open(!wish.shield);
             self.unpublished = true;
             if let Some(helper) = self.program.helper().cloned() {
                 self.ask(&helper);
             }
         }
-        if self.again != again {
-            self.again = again;
+        let is_asked = std::mem::replace(&mut self.again, wish.again) != wish.again;
+        let is_used = std::mem::replace(&mut self.uses, wish.uses) != wish.uses && !self.is_told();
+        if is_used {
+            debug!(tv = self.tv, "the TV is on again: its lists are read again");
+            // A helper that starts now does not tell this end of the standby once more.
+            self.standby = false;
+        } else if is_asked {
             debug!(tv = self.tv, "the lists of the TV are read again");
+        }
+        if is_asked || is_used {
             self.read_after_this();
+        }
+    }
+
+    /// Whether a helper runs that tells when the TV is used.
+    fn is_told(&self) -> bool {
+        let helper = self.program.helper();
+        helper.is_some_and(|helper| helper.info().has(Capability::Foreground))
+    }
+
+    /// Whether it is not clear yet that the connection bears what is done on it: the helper is being
+    /// started, or without a helper the lists are read.
+    fn is_unproved(&self) -> bool {
+        if self.has_helper {
+            self.program.is_starting()
+        } else {
+            self.unpublished
         }
     }
 

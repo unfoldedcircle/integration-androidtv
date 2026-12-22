@@ -142,6 +142,58 @@ async fn an_app_installed_during_a_standby_is_listed_after_it() {
     tv.assert_no_violation();
 }
 
+/// Spec "A standby of a TV without the helper": the device task tells the end of a standby. It counts
+/// only while no helper runs that tells it itself, and once.
+#[tokio::test]
+async fn the_end_of_a_standby_the_device_task_tells_counts_without_the_helper() {
+    let mut tv = Tv::start(AdbConfig::default(), TestDir::new(), false).await;
+    has_inputs(&tv.adb);
+    // Before a connection: it reads the lists itself.
+    tv.keeper.used_again();
+    settle().await;
+    tv.connect().await;
+    tv.wait(&format!("{WITHOUT_THE_HELPER}|")).await;
+    settle().await;
+    assert_eq!(readings(&tv.adb.record()), 1);
+    tv.keeper.used_again();
+    tv.keeper.read_again();
+    tv.wait_for("a second reading", |record| readings(record) == 2)
+        .await;
+    settle().await;
+    assert_eq!(readings(&tv.adb.record()), 2, "one for both");
+
+    // A helper that cannot tell it.
+    let mut config = helper(&["Kodi"]);
+    config.missing = vec![(HelperCapability::Foreground, HelperMissing::NoPermission)];
+    let tv = Tv::read_from(config, "Kodi").await;
+    tv.keeper.used_again();
+    tv.wait_for("a second reading", |record| asked(record, "apps") == 2)
+        .await;
+
+    // One that tells it, and one that ended in the standby and is started again after it.
+    let tv = Tv::read(helper(&["Plex", "Kodi"])).await;
+    pass(SECOND).await;
+    settle().await;
+    use_tv_set(&tv.adb, false);
+    pass(SECOND).await;
+    settle().await;
+    tv.keeper.used_again();
+    settle().await;
+    assert_eq!(readings(&tv.adb.record()), 1, "it tells it itself");
+    tv.end_helper(137).await;
+    use_tv_set(&tv.adb, true);
+    tv.keeper.used_again();
+    tv.wait_for("a second reading", |record| readings(record) == 2)
+        .await;
+    pass(5 * SECOND).await;
+    tv.wait_for("the questions", |record| asked(record, "apps") == 2)
+        .await;
+    pass(SECOND).await;
+    settle().await;
+    let record = tv.adb.record();
+    assert_eq!((tv.runs(), readings(&record)), (2, 2), "not once more");
+}
+
 /// A list that came with the helper is not asked for on a timer.
 #[tokio::test]
 async fn nothing_is_read_on_a_timer() {
@@ -457,6 +509,90 @@ async fn the_end_of_the_connection_starts_nothing_again() {
     let record = tv.adb.record();
     assert_eq!((record.connections, record.helper_runs().count()), (1, 1));
     assert_eq!(readings(&record), 1);
+}
+
+/// A TV set whose helper starts and does not greet.
+async fn without_a_greeting() -> Tv {
+    let tv = Tv::start(AdbConfig::default(), TestDir::new(), false).await;
+    has_inputs(&tv.adb);
+    tv.adb.set_helper(HelperConfig {
+        fault: Some(HelperFault::NoGreeting),
+        ..helper(&["Kodi"])
+    });
+    tv
+}
+
+/// Connects `times` times, and each time the connection ends while the helper is being started: by
+/// the TV if it is `lost`, else by the driver.
+async fn end_at_the_start(tv: &mut Tv, times: usize, lost: bool) {
+    for _ in 0..times {
+        let runs = tv.runs();
+        tv.connect().await;
+        tv.wait_runs(runs + 1).await;
+        settle().await;
+        if lost {
+            tv.lose().await;
+        } else {
+            tv.disconnect();
+            tv.wait_for("closed", |record| record.open == 0).await;
+        }
+        settle().await;
+    }
+}
+
+/// Spec "The start of the helper ends the connection": left out after the third time, for as long as
+/// the connections last, until ADB is set up again.
+#[tokio::test]
+async fn a_helper_whose_start_ends_three_connections_is_left_out() {
+    let mut tv = without_a_greeting().await;
+    end_at_the_start(&mut tv, 3, true).await;
+    assert_eq!(tv.published(), [] as [&str; 0]);
+    for _ in 0..3 {
+        tv.connect().await;
+        tv.wait(&format!("{WITHOUT_THE_HELPER}|")).await;
+        settle().await;
+        tv.lose().await;
+    }
+    assert_eq!(tv.runs(), 3);
+
+    tv.adb.set_helper_fault(None);
+    tv.keeper.set_up_again();
+    tv.connect().await;
+    tv.wait(&format!("{ALL_ANSWERS}|Kodi")).await;
+    assert_eq!(tv.runs(), 4);
+}
+
+/// What does not count: a connection the driver ends, and one that ends after the helper greeted
+/// starts a new count, as one that ends without the helper does.
+#[tokio::test]
+async fn only_the_starts_that_end_connections_in_a_row_count() {
+    let mut tv = without_a_greeting().await;
+    end_at_the_start(&mut tv, 2, true).await;
+    end_at_the_start(&mut tv, 4, false).await;
+    assert_eq!(tv.runs(), 6, "the driver ended them");
+
+    tv.adb.set_helper_fault(None);
+    tv.connect().await;
+    tv.wait(&format!("{ALL_ANSWERS}|Kodi")).await;
+    tv.lose().await;
+    settle().await;
+    tv.adb.set_helper_fault(Some(HelperFault::NoGreeting));
+    end_at_the_start(&mut tv, 3, true).await;
+    assert_eq!(tv.runs(), 10, "a new count after a helper that greeted");
+
+    // The connection ends without the helper, too: it is not the reason.
+    tv.adb.set_command(inputs::QUERY.command, Script::Endless);
+    tv.connect().await;
+    tv.wait_for("the reading", |record| readings(record) == 11)
+        .await;
+    tv.lose().await;
+    settle().await;
+    assert_eq!(tv.runs(), 10);
+    has_inputs(&tv.adb);
+    tv.adb.set_helper(helper(&["Plex"]));
+    tv.connect().await;
+    tv.wait(&format!("{ALL_ANSWERS}|Plex")).await;
+    assert_eq!(tv.runs(), 11);
 }
 
 /// The device task lets go of a connection that is still open: the helper ends, and nothing is asked

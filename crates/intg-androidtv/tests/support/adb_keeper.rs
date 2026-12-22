@@ -58,11 +58,16 @@ impl Tv {
 
     /// A connected TV set with the helper `config`, whose lists were read.
     pub async fn read(config: HelperConfig) -> Self {
+        Self::read_from(config, "Kodi,Plex").await
+    }
+
+    /// The same with a helper that tells the apps `apps`.
+    pub async fn read_from(config: HelperConfig, apps: &str) -> Self {
         let mut tv = Self::start(AdbConfig::default(), TestDir::new(), false).await;
         has_inputs(&tv.adb);
         tv.adb.set_helper(config);
         tv.connect().await;
-        tv.wait(&format!("{ALL_ANSWERS}|Kodi,Plex")).await;
+        tv.wait(&format!("{ALL_ANSWERS}|{apps}")).await;
         tv
     }
 
@@ -78,6 +83,14 @@ impl Tv {
     pub fn disconnect(&mut self) {
         self.client = None;
         self.keeper.disconnected();
+    }
+
+    /// The TV ends the connection, and the keeper is told.
+    pub async fn lose(&mut self) {
+        self.adb.close_connections();
+        self.wait_for("closed", |record| record.open == 0).await;
+        self.keeper.connection_lost();
+        self.client = None;
     }
 
     /// The driver starts again: another keeper on the same data directory.

@@ -22,7 +22,7 @@ use intg_androidtv::installed::list::{InstalledApp, InstalledApps};
 use intg_androidtv::store::Adb;
 use support::adb::{
     A, ALL_ANSWERS, OTHER, PORT, Running, TV, WITHOUT_THE_HELPER, adb_tv, allowing, asked,
-    has_inputs, helper, keep, kept, key, readings, use_tv_set,
+    has_inputs, helper, keep, kept, key, readings, use_tv_set, user_set,
 };
 use support::adb_keeper::{LIST, SECOND, exiting, settle};
 use support::devices::{Driver, ScriptedNetwork, pass, push, remote, shield_pairing, states};
@@ -135,7 +135,65 @@ async fn an_app_installed_during_a_standby_is_listed_on_the_same_connection() {
     running
         .wait_lists(&format!("{ALL_ANSWERS}|Kodi,Plex"))
         .await;
-    assert_eq!(running.adb.record().connections, 1);
+    settle().await;
+    let record = running.adb.record();
+    assert_eq!((record.connections, readings(&record)), (1, 2), "once");
+    running.stop().await;
+}
+
+/// Spec "A standby of a TV without the helper": the remote connection tells its end, and the lists are
+/// read again on the ADB connection that stayed.
+#[tokio::test]
+async fn without_the_helper_the_lists_are_read_again_after_a_standby() {
+    let running = Running::with(allowing()).await;
+    has_inputs(&running.adb);
+    let _remote = running.connected().await;
+    running.wait_lists(&format!("{WITHOUT_THE_HELPER}|")).await;
+    settle().await;
+    for (standby, name) in [(1, "Box"), (2, "Player")] {
+        running.report_power(0, false).await;
+        user_set(&running.adb, &[(2, "Console"), (3, name)], &[4]);
+        settle().await;
+        assert_eq!(readings(&running.adb.record()), standby, "none in standby");
+        running.report_power(0, true).await;
+        running
+            .wait_lists(&format!("Console,{name},HDMI 4,Composite|"))
+            .await;
+        settle().await;
+        let record = running.adb.record();
+        assert_eq!((record.connections, readings(&record)), (1, standby + 1));
+    }
+    running.stop().await;
+}
+
+/// Spec "The start of the helper ends the connection": after the third time the inputs are read
+/// without it, until ADB is turned off and on again.
+#[tokio::test]
+async fn a_helper_whose_start_ends_the_connection_is_left_out() {
+    let config = HelperConfig {
+        fault: Some(HelperFault::NoGreeting),
+        ..helper(&["Kodi"])
+    };
+    let running = tv_set(TestDir::new(), config).await;
+    let _remote = running.connected().await;
+    let runs = |runs: usize| move |record: &AdbRecord| record.helper_runs().count() == runs;
+    for start in 1..=3 {
+        running.wait_adb("the start", runs(start)).await;
+        settle().await;
+        assert_eq!(running.lists_of(TV), Vec::<String>::new());
+        running.adb.close_connections();
+        pass(5 * SECOND).await;
+    }
+    running.wait_lists(&format!("{WITHOUT_THE_HELPER}|")).await;
+    let record = running.adb.record();
+    assert_eq!((record.connections, record.helper_runs().count()), (4, 3));
+
+    running.adb.set_helper_fault(None);
+    running.set_adb(None).await;
+    running.wait_lists("|").await;
+    let again = Adb::new(key().pem.clone(), PORT);
+    running.set_adb(Some(again)).await;
+    running.wait_lists(&format!("{ALL_ANSWERS}|Kodi")).await;
     running.stop().await;
 }
 

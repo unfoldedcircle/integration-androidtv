@@ -9,6 +9,9 @@
 //! | unavailable, or exit code 71 | it is off for the rest of the connection |
 //! | connection | nothing: the machine of the TV decides ([`News::ConnectionLost`]) |
 //!
+//! A connection that ends while the helper is being started, again and again, is the keeper's: it
+//! makes a [`Program::left_out`] then.
+//!
 //! Everything runs in [`Program::next`], in the caller's task: a [`Program`] that is dropped leaves
 //! no start, no timer and no helper behind.
 //!
@@ -49,6 +52,8 @@ pub struct Program {
     tv: String,
     requests: Requests,
     state: State,
+    /// Whether it is being started, or was when the connection ended.
+    starting: bool,
     /// The ends in a row.
     ends: u32,
 }
@@ -88,6 +93,18 @@ impl Program {
             tv,
             state: State::Starting(start(&requests)),
             requests,
+            starting: true,
+            ends: 0,
+        }
+    }
+
+    /// No helper on the connection of `requests`: it is off from the beginning.
+    pub fn left_out(tv: String, requests: Requests) -> Self {
+        Self {
+            tv,
+            state: State::Off,
+            requests,
+            starting: false,
             ends: 0,
         }
     }
@@ -104,6 +121,11 @@ impl Program {
     /// ends. False while it waits to be started again, and once it is off.
     pub fn is_expected(&self) -> bool {
         matches!(self.state, State::Starting(_) | State::Running { .. })
+    }
+
+    /// Whether the helper is being started, or was when the connection ended.
+    pub fn is_starting(&self) -> bool {
+        self.starting
     }
 
     /// Waits for what happens next; forever once the helper is off. Cancel-safe: what was started
@@ -136,6 +158,7 @@ impl Program {
                 State::Waiting(until) => {
                     tokio::time::sleep_until(*until).await;
                     self.state = State::Starting(start(&self.requests));
+                    self.starting = true;
                 }
                 State::Off => std::future::pending().await,
             }
@@ -152,6 +175,7 @@ impl Program {
             "the helper program runs on the TV"
         );
         let helper = Arc::new(helper);
+        self.starting = false;
         self.state = State::Running {
             helper: helper.clone(),
             events,
@@ -174,11 +198,12 @@ impl Program {
             %error,
             "the helper program of the TV ended"
         );
+        if error.kind() == HelperErrorKind::Connection {
+            self.state = State::Off;
+            return News::ConnectionLost;
+        }
+        self.starting = false;
         match error.kind() {
-            HelperErrorKind::Connection => {
-                self.state = State::Off;
-                return News::ConnectionLost;
-            }
             HelperErrorKind::Ended if exit_code != Some(EXIT_NO_CONTEXT) => {
                 if run.is_some_and(|run| run.time >= STEADY) {
                     self.ends = 0;

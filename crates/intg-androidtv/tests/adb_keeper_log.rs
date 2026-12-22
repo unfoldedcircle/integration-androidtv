@@ -18,18 +18,19 @@ use support::adb_keeper::{MINUTE, SECOND, Tv, exiting, not_greeting, settle};
 use support::devices::pass;
 use support::{CapturedLog, TestDir, eventually};
 
-/// A damaged file, lists that are read, a file that cannot be written, a helper that is given up and
-/// one that cannot run, at trace level.
+/// A damaged file, lists that are read, a file that cannot be written, a helper that is given up, one
+/// that cannot run and one that is left out, at trace level.
 #[tokio::test]
 async fn the_log_tells_what_happened_and_no_name() {
     let log = CapturedLog::start();
     let count = |part: &str| log.text().matches(part).count();
 
-    // A damaged file.
+    // A damaged file, with a name where the parser quotes it.
     let data = TestDir::new();
-    keep(&data, TV, r#"{"version":1,"apps":"Verysecret"#);
+    let damaged = r#"{"version":1,"read":"2026-12-19T10:00:00Z","apps":"Verysecret"}"#;
+    keep(&data, TV, damaged);
     let mut tv = Tv::start(AdbConfig::default(), data, false).await;
-    let ignored = "WARN message=the kept lists of the TV are ignored tv=\"0A1B2C3D4E01\" reason=it is damaged";
+    let ignored = "WARN message=the kept lists of the TV are ignored tv=\"0A1B2C3D4E01\" reason=it is damaged: Data error at line 1 column 62";
     eventually("the warning", || count(ignored) == 1).await;
 
     // A list that changed: how many apps and inputs, once.
@@ -114,6 +115,24 @@ async fn the_log_tells_what_happened_and_no_name() {
     tv.connect().await;
     let off = "INFO message=the helper program does not run on the TV: it is off until ADB is connected again tv=\"0A1B2C3D4E01\" error=";
     eventually("off", || count(off) == 1).await;
+
+    // One whose start ends the connection, and the connection that ends without it, too.
+    tv.disconnect();
+    tv.adb.set_helper_fault(Some(HelperFault::NoGreeting));
+    let left_out = "INFO message=the ADB connection ended at each start of the helper program: it is left out until ADB is set up again tv=\"0A1B2C3D4E01\" ends=3";
+    for ends in 1..=3 {
+        let runs = tv.runs();
+        tv.connect().await;
+        tv.wait_runs(runs + 1).await;
+        assert_eq!(count(left_out), 0, "{ends}");
+        tv.lose().await;
+        settle().await;
+    }
+    assert_eq!(count(left_out), 1);
+    tv.connect().await;
+    tv.lose().await;
+    settle().await;
+    assert_eq!(count(left_out), 1, "once");
 
     let text = log.text();
     assert!(text.contains("TRACE "), "the crate's lines, too: {text}");
