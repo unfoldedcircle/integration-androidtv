@@ -229,8 +229,8 @@ struct Connection {
     token: Option<[u8; TOKEN_LEN]>,
     /// Public keys received on this connection.
     offers: usize,
-    /// The public key the dialog shows, once it is shown.
-    dialog: Option<String>,
+    /// The public key the dialog shows and how the user answers it, once it is shown.
+    dialog: Option<(String, Dialog)>,
     streams: HashMap<u32, Stream>,
     /// Messages to write at the next flush, with their header for the record.
     outputs: Vec<(Option<Sent>, Vec<u8>)>,
@@ -409,7 +409,7 @@ impl Connection {
         let AdbAuth::Keys(keys) = &self.shared.config.authorisation else {
             return;
         };
-        let (dialog, retry_token) = (keys.dialog, keys.retry_token);
+        let retry_token = keys.retry_token;
         match message.arg0 {
             AUTH_SIGNATURE => {
                 let Some(token) = self.token else {
@@ -446,7 +446,8 @@ impl Connection {
                 if self.dialog.is_some() {
                     return;
                 }
-                self.dialog = Some(form);
+                let dialog = self.shared.state().dialog.unwrap_or(keys.dialog);
+                self.dialog = Some((form, dialog));
                 self.shared.record(|r| r.dialogs += 1);
                 match dialog {
                     Dialog::Allow { after, .. } | Dialog::Deny { after } => {
@@ -460,16 +461,15 @@ impl Connection {
     }
 
     fn on_dialog_answered(&mut self) {
-        let AdbAuth::Keys(keys) = &self.shared.config.authorisation else {
+        let Some((form, dialog)) = self.dialog.clone() else {
             return;
         };
-        let dialog = keys.dialog;
         match dialog {
             Dialog::Allow { always, .. } => {
                 if self.phase != Phase::Authorising {
                     return;
                 }
-                if always && let Some(form) = self.dialog.clone() {
+                if always {
                     self.shared.state().allowed.push(form);
                 }
                 self.open_connection();

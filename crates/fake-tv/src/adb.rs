@@ -159,7 +159,7 @@ pub struct KeyAuth {
     /// The public keys it allows at the start, in the form of `adb_keys`: Base64 of Android's
     /// RSA public key structure, a space and a name (`Key::public_form`).
     pub allowed: Vec<String>,
-    /// How the user answers the dialog a public key shows.
+    /// How the user answers the dialog a public key shows; [`SimulatedAdb::set_dialog`] changes it.
     pub dialog: Dialog,
     /// Whether it answers the first public key of a connection with a further token instead of
     /// the dialog, and shows the dialog for the next one: the daemon of Android 5 to 10 does so
@@ -381,6 +381,8 @@ impl AdbRecord {
 struct State {
     /// The public keys it allows.
     allowed: Vec<String>,
+    /// How the user answers the next dialog.
+    dialog: Option<Dialog>,
     commands: HashMap<String, Script>,
     files: BTreeMap<String, StoredFile>,
     write_mode: WriteMode,
@@ -474,12 +476,13 @@ impl SimulatedAdb {
     pub async fn start(config: AdbConfig) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("address").port();
-        let allowed = match &config.authorisation {
-            AdbAuth::Keys(keys) => keys.allowed.clone(),
-            AdbAuth::None | AdbAuth::Tls => Vec::new(),
+        let (allowed, dialog) = match &config.authorisation {
+            AdbAuth::Keys(keys) => (keys.allowed.clone(), Some(keys.dialog)),
+            AdbAuth::None | AdbAuth::Tls => (Vec::new(), None),
         };
         let state = State {
             allowed,
+            dialog,
             commands: config.commands.iter().cloned().collect(),
             ..State::default()
         };
@@ -523,6 +526,12 @@ impl SimulatedAdb {
     /// Allows a public key in the form of `adb_keys`, as "Always allow" does.
     pub fn allow_key(&self, public_form: &str) {
         self.shared.state().allowed.push(public_form.to_owned());
+    }
+
+    /// How the user answers the dialogs that show from now on. One that shows already keeps its
+    /// answer.
+    pub fn set_dialog(&self, dialog: Dialog) {
+        self.shared.state().dialog = Some(dialog);
     }
 
     /// Forgets every allowed key, as revoking the authorisations or a factory reset does. Open
