@@ -2345,7 +2345,7 @@ mod tests {
     use super::*;
     use crate::device::commands::{self, DeviceCommands, Step};
     use crate::device::machine::{Route, TvInfo};
-    use crate::device::network::NoShield;
+    use crate::device::network::{NoAdb, NoShield};
     use crate::store::testing::{TestDir, capture_async_log};
 
     const ID: &str = "0A1B2C3D4E5F";
@@ -2478,6 +2478,7 @@ mod tests {
         type Session = StubSession;
         type Cast = StubCast;
         type Shield = NoShield;
+        type Adb = NoAdb;
 
         fn cast(&self) -> &StubCast {
             &StubCast
@@ -2485,6 +2486,10 @@ mod tests {
 
         fn shield(&self) -> &NoShield {
             &NoShield
+        }
+
+        fn adb(&self) -> &NoAdb {
+            &NoAdb
         }
 
         fn connect(

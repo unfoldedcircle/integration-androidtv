@@ -1,8 +1,9 @@
 //! The one seam between the device task and the network (design D1 of the change
 //! device-connection): connecting to the remote service of a TV, reading the identifier in the
 //! certificate of the device at an address, searching the network for Android TVs, the
-//! connector of Google Cast (design D1 of the change cast-media-info), and the connector of the
-//! app service of an NVIDIA SHIELD (design D2 of the change shield-apps).
+//! connector of Google Cast (design D1 of the change cast-media-info), the connector of the
+//! app service of an NVIDIA SHIELD (design D2 of the change shield-apps), and the connector of
+//! ADB (design D2 of the change adb-features).
 //!
 //! The task uses only the [`Network`] trait, so its tests run against a scripted network in
 //! memory with paused time. [`TvNetwork`] is the production implementation on the protocol crate
@@ -156,6 +157,55 @@ impl ShieldConnector for NoShield {
     }
 }
 
+/// The connector of a TV's ADB service (design D2 of the change adb-features). The task clones it
+/// into each attempt, so that the attempt owns what it needs.
+///
+/// It has no way to offer the key to the TV: a TV that does not know the key answers with an
+/// error, and no dialog appears on it. Only the setup offers a key, on a connection of its own.
+pub trait AdbConnector: Clone + Send + Sync + 'static {
+    /// Connects to the TV's ADB service at `address` and `port`, proves the `key`, and returns
+    /// once the TV opened the connection.
+    fn connect(
+        &self,
+        address: String,
+        port: u16,
+        key: Arc<adb_client::Key>,
+    ) -> impl Future<Output = Result<adb_client::Client, adb_client::Error>> + Send + 'static;
+}
+
+/// ADB over TCP with the crate `adb-client`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AdbTcp;
+
+impl AdbConnector for AdbTcp {
+    fn connect(
+        &self,
+        address: String,
+        port: u16,
+        key: Arc<adb_client::Key>,
+    ) -> impl Future<Output = Result<adb_client::Client, adb_client::Error>> + Send + 'static {
+        // Without `offer_key`: a key the TV does not know ends the attempt.
+        let options = adb_client::Options::new(key);
+        async move { adb_client::Client::connect(&address, port, options).await }
+    }
+}
+
+/// A connector that reaches no ADB service: every attempt fails at once as "connection failed".
+/// For the networks of tests that have no ADB.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoAdb;
+
+impl AdbConnector for NoAdb {
+    fn connect(
+        &self,
+        _: String,
+        _: u16,
+        _: Arc<adb_client::Key>,
+    ) -> impl Future<Output = Result<adb_client::Client, adb_client::Error>> + Send + 'static {
+        std::future::ready(Err(adb_client::Error::ConnectionClosed))
+    }
+}
+
 /// All I/O of the device task towards TVs. Each call returns a future that owns what it needs,
 /// so that the task can keep it in a slot and drop it to abort it.
 pub trait Network: Send + Sync + 'static {
@@ -168,6 +218,8 @@ pub trait Network: Send + Sync + 'static {
     type Cast: CastConnector + Clone;
     /// The connector of the SHIELD's app service (design D2 of the change shield-apps).
     type Shield: ShieldConnector;
+    /// The connector of ADB (design D2 of the change adb-features).
+    type Adb: AdbConnector;
 
     /// Connects to the remote service at `address` with the `identity` and returns once the
     /// TV is ready for commands.
@@ -196,6 +248,9 @@ pub trait Network: Send + Sync + 'static {
 
     /// The connector of the SHIELD's app service.
     fn shield(&self) -> &Self::Shield;
+
+    /// The connector of ADB.
+    fn adb(&self) -> &Self::Adb;
 }
 
 impl TvRequests for Requests {
@@ -236,7 +291,7 @@ impl TvSession for Session {
 }
 
 /// The network of the driver: the protocol crate towards the TVs, the SDK's discovery, the
-/// Google Cast client, and the SHIELD's protocol crate.
+/// Google Cast client, the SHIELD's protocol crate, and the ADB client.
 #[derive(Debug, Clone)]
 pub struct TvNetwork {
     discovery: Discovery,
@@ -304,6 +359,7 @@ impl Network for TvNetwork {
     type Session = Session;
     type Cast = TlsConnector;
     type Shield = ShieldTcp;
+    type Adb = AdbTcp;
 
     fn cast(&self) -> &TlsConnector {
         &self.cast
@@ -311,6 +367,10 @@ impl Network for TvNetwork {
 
     fn shield(&self) -> &ShieldTcp {
         &self.shield
+    }
+
+    fn adb(&self) -> &AdbTcp {
+        &AdbTcp
     }
 
     fn connect(

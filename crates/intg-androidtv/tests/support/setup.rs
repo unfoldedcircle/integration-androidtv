@@ -20,7 +20,7 @@ use fake_tv::SimulatedTv;
 use fake_tv::shield::SimulatedShield;
 
 use super::devices::FakeCast;
-use intg_androidtv::device::network::{Connection, Network, ShieldConnector, TvNetwork};
+use intg_androidtv::device::network::{Connection, Network, NoAdb, ShieldConnector, TvNetwork};
 use intg_androidtv::setup::search::{Announced, DeviceRead, PairingNetwork, SetupNetwork};
 use intg_androidtv::setup::{TvSetup, texts};
 use intg_androidtv::store::TvStore;
@@ -411,6 +411,11 @@ impl Network for RoutedDevices {
     type Session = Session;
     type Cast = FakeCast;
     type Shield = RoutedShield;
+    type Adb = NoAdb;
+
+    fn adb(&self) -> &NoAdb {
+        &NoAdb
+    }
 
     fn cast(&self) -> &FakeCast {
         &self.cast
