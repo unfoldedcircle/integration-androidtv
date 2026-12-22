@@ -328,7 +328,7 @@ Two typed functions build a command line, run it as a short command of 10 s, and
   resolves such a start with `MATCH_DEFAULT_ONLY` (`ActivityTaskSupervisor.resolveIntent`, read for
   Android 14): only an activity that also declares the category `DEFAULT` is found, and one for a
   launcher need not. On the onn 4K Pro (Android 14) it could start neither Kodi nor Disney+
-  ("unable to resolve Intent"); Kodi with its activity opened. A start by the activity does not
+  ("unable to resolve Intent"); Kodi opened by its activity, given or asked for. A start by the activity does not
   resolve anything.
 - A package without an activity for the category is `NoActivity`, and nothing is started.
 - With the activity checked on the onn only: device check 8.6.
@@ -1807,8 +1807,9 @@ cleanup command keeps one more file.
   of D6 or the same one for a phone's launcher (`apps::PHONE_QUERY`). `Launched::NoActivity` is
   new, and `launch::open_app` returns a `QueryError`, as the query can fail.
 - **An archived app is in the TV's launcher too.** On the onn, Android 14 lists the apps it
-  archived to save space with the activity `com.google.android.archive.ReactivateActivity`. What
-  opening one does is not checked; how the driver shows them is for the change `adb-features`.
+  archived to save space with the activity `com.google.android.archive.ReactivateActivity`. Opening
+  one (Disney+) downloads and installs the app again, with the Play Store in front meanwhile. How
+  the driver shows and opens them is for the change `adb-features`.
 
 #### Records of phase 7
 
