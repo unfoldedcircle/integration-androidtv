@@ -45,8 +45,13 @@ public final class World {
     public static long elapsed;
     public static final List<ActivityManager.RunningTaskInfo> tasks = new ArrayList<ActivityManager.RunningTaskInfo>();
     public static final List<ResolveInfo> launcher = new ArrayList<ResolveInfo>();
+    /** The banners of the apps, by {@code package/activity} for an activity's and by {@code package}. */
     public static final Map<String, Drawable> banners = new HashMap<String, Drawable>();
+    /** The icons of the apps, by the same. */
     public static final Map<String, Drawable> icons = new HashMap<String, Drawable>();
+    /** The images that have a resource number: the number is the place in this list, from 1. */
+    private static final List<Drawable> resources = new ArrayList<Drawable>();
+    private static final List<String> resourceOwners = new ArrayList<String>();
     public static final List<TvInputInfo> inputs = new ArrayList<TvInputInfo>();
     public static final Map<String, Integer> inputStates = new HashMap<String, Integer>();
     /** The active sessions in the system's order. */
@@ -78,6 +83,8 @@ public final class World {
         launcher.clear();
         banners.clear();
         icons.clear();
+        resources.clear();
+        resourceOwners.clear();
         inputs.clear();
         inputStates.clear();
         sessions.clear();
@@ -103,6 +110,31 @@ public final class World {
         info.activityInfo.name = activity;
         info.activityInfo.banner = bannerResource;
         launcher.add(info);
+    }
+
+    /** The resource number of an image of an app; 0 when the app has none under this key. */
+    public static synchronized int resource(Map<String, Drawable> images, String key) {
+        Drawable image = images.get(key);
+        if (image == null) {
+            return 0;
+        }
+        for (int i = 0; i < resources.size(); i++) {
+            if (resources.get(i) == image) {
+                return i + 1;
+            }
+        }
+        resources.add(image);
+        int slash = key.indexOf('/');
+        resourceOwners.add(slash < 0 ? key : key.substring(0, slash));
+        return resources.size();
+    }
+
+    /** The image with a resource number in the resources of an app; {@code null} when it has none. */
+    public static synchronized Drawable drawable(String packageName, int id) {
+        if (id < 1 || id > resources.size() || !resourceOwners.get(id - 1).equals(packageName)) {
+            return null;
+        }
+        return resources.get(id - 1);
     }
 
     /** Tells the listeners of the session list its new content, as Android does on its callback thread. */

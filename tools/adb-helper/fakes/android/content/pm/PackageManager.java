@@ -10,19 +10,19 @@ package android.content.pm;
 
 import android.content.ComponentName;
 import android.content.Intent;
-import android.graphics.drawable.Drawable;
+import android.content.res.Resources;
 import java.util.List;
 
 public abstract class PackageManager {
+    public static final int GET_SHARED_LIBRARY_FILES = 0x00000400;
+
     public abstract List<ResolveInfo> queryIntentActivities(Intent intent, int flags);
 
-    public abstract Drawable getActivityBanner(ComponentName activityName) throws NameNotFoundException;
+    public abstract ActivityInfo getActivityInfo(ComponentName component, int flags) throws NameNotFoundException;
 
-    public abstract Drawable getApplicationBanner(String packageName) throws NameNotFoundException;
+    public abstract ApplicationInfo getApplicationInfo(String packageName, int flags) throws NameNotFoundException;
 
-    public abstract Drawable getActivityIcon(ComponentName activityName) throws NameNotFoundException;
-
-    public abstract Drawable getApplicationIcon(String packageName) throws NameNotFoundException;
+    public abstract Resources getResourcesForApplication(ApplicationInfo app) throws NameNotFoundException;
 
     public static class NameNotFoundException extends Exception {
         private static final long serialVersionUID = 1L;

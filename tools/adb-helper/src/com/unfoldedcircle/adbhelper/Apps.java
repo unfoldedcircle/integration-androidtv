@@ -8,8 +8,10 @@ package com.unfoldedcircle.adbhelper;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Resources;
 import android.graphics.drawable.Drawable;
 
 import com.unfoldedcircle.adbhelper.core.App;
@@ -22,6 +24,11 @@ import java.util.List;
 
 /** Asks the package manager. */
 final class Apps {
+    /** The density a banner is asked at: the banner of a TV app is 320 x 180 pixels at it (xhdpi). */
+    static final int BANNER_DENSITY = 320;
+    /** The density an icon is asked at: the icon of an app is 192 x 192 pixels at it (xxxhdpi). */
+    static final int ICON_DENSITY = 640;
+
     private final PackageManager packages;
 
     Apps(PackageManager packages) {
@@ -65,21 +72,34 @@ final class Apps {
     }
 
     /**
-     * The banner or the icon of an activity, or of the application when no activity is named. Android
-     * gives the application's for an activity without one of its own.
+     * The banner or the icon of an activity, or of the application when no activity is named. An activity
+     * without one of its own has the application's.
      *
-     * @return the image as PNG, or {@code null} when the app is not there or has no banner
+     * <p>The image is taken from the app's resources at a density that is named. The helper's process has
+     * no configuration of the TV: asked without a density, Android picks the image for the lowest density,
+     * a quarter of the pixels of a banner and a sixteenth of those of an icon, and enlarges it.
+     *
+     * @return the image as PNG, or {@code null} when the app is not there or has no image of that kind
      */
     Picture image(String packageName, String activity, boolean banner) throws Exception {
         Drawable drawable;
         try {
-            if (banner) {
-                drawable = activity == null ? packages.getApplicationBanner(packageName)
-                        : packages.getActivityBanner(new ComponentName(packageName, activity));
+            ApplicationInfo application;
+            int id;
+            if (activity == null) {
+                application = packages.getApplicationInfo(packageName, PackageManager.GET_SHARED_LIBRARY_FILES);
+                id = application == null ? 0 : banner ? application.banner : application.icon;
             } else {
-                drawable = activity == null ? packages.getApplicationIcon(packageName)
-                        : packages.getActivityIcon(new ComponentName(packageName, activity));
+                ActivityInfo info = packages.getActivityInfo(new ComponentName(packageName, activity),
+                        PackageManager.GET_SHARED_LIBRARY_FILES);
+                application = info == null ? null : info.applicationInfo;
+                id = info == null ? 0 : banner ? info.getBannerResource() : info.getIconResource();
             }
+            if (application == null || id == 0) {
+                return null;
+            }
+            Resources resources = packages.getResourcesForApplication(application);
+            drawable = resources.getDrawableForDensity(id, banner ? BANNER_DENSITY : ICON_DENSITY, null);
         } catch (PackageManager.NameNotFoundException e) {
             return null;
         }

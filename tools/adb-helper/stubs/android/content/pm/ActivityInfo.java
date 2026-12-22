@@ -8,13 +8,22 @@
 
 package android.content.pm;
 
-/** SDK, API 1. {@code packageName} and {@code name} are fields of its parent PackageItemInfo. */
+/**
+ * SDK, API 1. {@code packageName} and {@code name} are fields of its parent PackageItemInfo,
+ * {@code applicationInfo} is one of its parent ComponentInfo.
+ */
 public class ActivityInfo {
     public String packageName;
     public String name;
+    public ApplicationInfo applicationInfo;
 
-    /** SDK, API 20, of its parent ComponentInfo. */
+    /** SDK, API 20, of its parent ComponentInfo: the activity's banner, else the application's, else 0. */
     public final int getBannerResource() {
+        throw new RuntimeException("stub");
+    }
+
+    /** SDK, API 1, of its parent ComponentInfo: the activity's icon, else the application's, else 0. */
+    public final int getIconResource() {
         throw new RuntimeException("stub");
     }
 }

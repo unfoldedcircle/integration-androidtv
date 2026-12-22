@@ -266,6 +266,8 @@ public final class HelperTest {
         Check.equal(1 + 10 + 1, answer.size());
         Check.equal("ok", answer.get(11));
         Check.equal("[320x180 on 320x180]", banner.drawn.toString());
+        // Asked at the density at which a banner has these pixels, not at the one of the helper's process.
+        Check.that(World.calls().contains("getDrawableForDensity com.example.video 320"), "asked: " + World.calls());
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         for (String line : answer.subList(1, 11)) {
             bytes.write(java.util.Base64.getDecoder().decode(line.substring("data ".length())));
@@ -307,7 +309,13 @@ public final class HelperTest {
         // An icon is never enlarged; the activity has the application's.
         Check.that(run.ask("image package=com.example.video activity=com.example.video.MainActivity kind=icon")
                 .get(0).startsWith("image kind=icon format=png width=96 height=96 size=9216 hash="), "the icon");
+        Check.that(World.calls().contains("getDrawableForDensity com.example.video 640"), "asked: " + World.calls());
         Check.equal("[error code=not-found]", run.ask("image package=com.example.none kind=icon").toString());
+        // An app without an icon has none: Android's own default icon is not passed off as the app's.
+        World.app("com.example.bare", "com.example.bare.Main", "Bare", 0);
+        Check.equal("[error code=not-found]", run.ask("image package=com.example.bare kind=icon").toString());
+        Check.equal("[error code=not-found]",
+                run.ask("image package=com.example.bare activity=com.example.bare.Main kind=icon").toString());
         run.end();
     }
 
