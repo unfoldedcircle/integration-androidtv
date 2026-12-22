@@ -347,11 +347,19 @@ pub struct Pictures {
 /// fallbacks: the media image, the kept image of an app of a SHIELD's or ADB's list (design D6 of
 /// the change shield-apps, D9 of the change adb-features), the app icon, the Android TV image.
 /// Neither headers nor invalid certificates for an address of Google Cast (design D11 of the change
-/// cast-media-info). The artwork a TV with ADB gave is its bytes, named by their hash (design D8 of
-/// the change adb-features). The kept image is the one under its package in the TV's artwork
-/// scope, which the media player shows through.
+/// cast-media-info). The kept image is the one under its package in the TV's artwork scope, which
+/// the media player shows through.
+///
+/// The artwork a TV with ADB gave is its bytes, named by their hash (design D8 of the change
+/// adb-features), with the Android TV image alone after it: the bytes are there, and a source that
+/// changed with the pictures after it would give the Remote a new address for the same image when
+/// the image of the app is kept or its icon is found.
 #[must_use]
 pub fn artwork_source(presented: &Presented) -> ArtworkSource {
+    if let Picture::Artwork(art) = &presented.picture {
+        let bytes = ArtworkSource::from(art.image().bytes.clone());
+        return bytes.with_key(art.hash().to_string()).or(ANDROID_TV);
+    }
     // Built from the last picture of the order to the first one.
     let mut source = ArtworkSource::from(ANDROID_TV);
     if let Some(icon) = &presented.icon {
@@ -360,15 +368,8 @@ pub fn artwork_source(presented: &Presented) -> ArtworkSource {
     if let Some(banner) = &presented.banner {
         source = banners::kept(banner).or(source);
     }
-    match &presented.picture {
-        Picture::Media(url) => {
-            source = ArtworkSource::from(ImageRequest::new(url.as_str())).or(source);
-        }
-        Picture::Artwork(art) => {
-            let bytes = ArtworkSource::from(art.image().bytes.clone());
-            source = bytes.with_key(art.hash().to_string()).or(source);
-        }
-        Picture::Banner(_) | Picture::Icon(_) | Picture::AndroidTv => {}
+    if let Picture::Media(url) = &presented.picture {
+        source = ArtworkSource::from(ImageRequest::new(url.as_str())).or(source);
     }
     source
 }
@@ -1105,6 +1106,28 @@ mod tests {
             let source = describe(artwork_source(&presented));
             assert_eq!(source, describe(expected), "{presented:?}");
             assert!(!source.contains("secret"), "{source}");
+        }
+
+        // Design D8 of the change adb-features: the artwork a TV with ADB gave is the same source
+        // whatever comes after it, so that the Remote gets no new address for the same image.
+        let cover = b"a cover".as_slice();
+        let art = crate::adb::media::Art::new(adb_client::helper::Image {
+            kind: adb_client::helper::ImageKind::Artwork,
+            format: adb_client::helper::ImageFormat::Jpeg,
+            width: 1,
+            height: 1,
+            hash: adb_client::helper::ImageHash::of(cover),
+            bytes: cover.into(),
+        });
+        let expected = ArtworkSource::from(art.image().bytes.clone())
+            .with_key(art.hash().to_string())
+            .or(ANDROID_TV);
+        for (banner, icon) in [(None, None), (Some(NETFLIX), Some(ICON))] {
+            let presented = presented(Picture::Artwork(art.clone()), banner, icon);
+            assert_eq!(
+                describe(artwork_source(&presented)),
+                describe(expected.clone())
+            );
         }
     }
 }

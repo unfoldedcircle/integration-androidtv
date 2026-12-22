@@ -876,7 +876,10 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   image of the same session is loaded, the one before stays, so that the image of the app does not show
   between two songs. An image the TV does not give is not asked for again. It is shown only with a title,
   and never while an input is shown, whatever the input app's session says (seen on a Sony and a Philips
-  TV). The SDK writes each image it serves into its cache, as it does for Google Cast.
+  TV). The SDK writes each image it serves into its cache, as it does for Google Cast. After the artwork
+  comes the Android TV image alone, and not the image of the app: the SDK names a source by all its
+  pictures, so the Remote would get a new address for the same artwork when the image of the app is kept
+  while a song plays (found by the repeated runs under load).
 - **`media_type`** is not set by ADB: the helper does not tell it. A TV with both options has the feature
   from Google Cast.
 - **Images of the apps** (D9):

@@ -64,7 +64,8 @@ async fn with_adb_only_the_media_player_shows_what_the_app_in_front_plays() {
     assert_eq!(shown["media_type"], Value::Null, "ADB tells none");
     player.shows(&png(RED)).await;
 
-    // Steady playback: the app repeats its state every second, and the Remote gets nothing.
+    // Steady playback: the app repeats its state every second, and the Remote gets nothing. Nor
+    // does it when the images of the apps are kept meanwhile: the cover has the same address.
     player.changes().await;
     for second in 1..=3 {
         pass(SECOND).await;
