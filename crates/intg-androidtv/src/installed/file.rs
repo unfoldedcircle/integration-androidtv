@@ -6,6 +6,10 @@
 //! when the list was read; never a banner address. It is written atomically (a temporary file,
 //! synced, then renamed), and ignored when it is damaged, too large or of another version.
 //!
+//! For a TV with ADB it also holds the TV's inputs, in the optional member `inputs`
+//! ([`load_lists`], [`store_lists`]). A list without inputs is written without the member, so the
+//! file of a SHIELD ([`load`], [`store`]) does not know it.
+//!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
@@ -17,11 +21,13 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tracing::debug;
 
 use super::list::{InstalledApp, InstalledApps};
+use crate::adb::sources::{Input, Lists, bounded};
 
 /// The name of the kept list in the directory of a TV.
 pub const FILE_NAME: &str = "apps.json";
@@ -74,6 +80,9 @@ struct KeptFile {
     version: u32,
     read: String,
     apps: Vec<KeptApp>,
+    /// A list of [`KeptInput`], read one by one; null without inputs.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    inputs: Value,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -84,9 +93,35 @@ struct KeptApp {
     activity: Option<String>,
 }
 
-/// The content of a kept list.
+#[derive(Serialize, Deserialize)]
+struct KeptInput {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    port: Option<u8>,
+}
+
+/// The content of a kept list of apps.
 #[must_use]
 pub fn render(apps: &InstalledApps, read: SystemTime) -> Vec<u8> {
+    render_with(apps, &[], read)
+}
+
+/// The content of the kept lists of a TV with ADB.
+#[must_use]
+pub fn render_lists(lists: &Lists, read: SystemTime) -> Vec<u8> {
+    render_with(&lists.apps, &lists.inputs, read)
+}
+
+fn render_with(apps: &InstalledApps, inputs: &[Input], read: SystemTime) -> Vec<u8> {
+    let inputs: Vec<KeptInput> = inputs
+        .iter()
+        .map(|input| KeptInput {
+            id: input.id.clone(),
+            name: input.name.clone(),
+            port: input.port,
+        })
+        .collect();
     let file = KeptFile {
         version: VERSION,
         read: OffsetDateTime::from(read)
@@ -105,17 +140,33 @@ pub fn render(apps: &InstalledApps, read: SystemTime) -> Vec<u8> {
                 activity: app.activity.clone(),
             })
             .collect(),
+        inputs: if inputs.is_empty() {
+            Value::Null
+        } else {
+            serde_json::to_value(inputs).unwrap_or_default()
+        },
     };
     // Plain strings and numbers always serialise.
     serde_json::to_vec(&file).unwrap_or_default()
 }
 
-/// Reads the content of a kept list.
+/// Reads the apps of a kept list.
 ///
 /// # Errors
 ///
 /// [`Ignored::Damaged`] for anything but a kept list of [`VERSION`].
 pub fn parse(bytes: &[u8]) -> Result<InstalledApps, Ignored> {
+    parse_lists(bytes).map(|lists| lists.apps)
+}
+
+/// Reads the content of the kept lists of a TV with ADB. An input that cannot be read is left out,
+/// and a member `inputs` that is no list counts as none: the rest of the file is still good, and
+/// the inputs are read from the TV again at the next connection.
+///
+/// # Errors
+///
+/// As for [`parse`].
+pub fn parse_lists(bytes: &[u8]) -> Result<Lists, Ignored> {
     let file: KeptFile =
         serde_json::from_slice(bytes).map_err(|error| Ignored::Damaged(error.to_string()))?;
     if file.version != VERSION {
@@ -128,13 +179,45 @@ pub fn parse(bytes: &[u8]) -> Result<InstalledApps, Ignored> {
         name: app.name,
         activity: app.activity,
     });
-    Ok(InstalledApps::new(apps))
+    Ok(Lists {
+        inputs: inputs(file.inputs),
+        apps: InstalledApps::new(apps),
+    })
 }
 
-/// Reads the kept list of `dir`: `None` if there is none, and `None` with the reason if it cannot
-/// be used. Blocking.
+/// The inputs of the member `inputs` that can be read.
+fn inputs(member: Value) -> Vec<Input> {
+    let entries = match member {
+        Value::Null => return Vec::new(),
+        Value::Array(entries) => entries,
+        _ => {
+            debug!("the kept inputs are no list: they are left out");
+            return Vec::new();
+        }
+    };
+    let kept = entries.len();
+    let inputs = bounded(entries.into_iter().filter_map(|entry| {
+        let input: KeptInput = serde_json::from_value(entry).ok()?;
+        Input::new(&input.id, &input.name, input.port)
+    }));
+    if inputs.len() < kept {
+        let left_out = kept - inputs.len();
+        debug!(left_out, "kept inputs that cannot be used are left out");
+    }
+    inputs
+}
+
+/// Reads the kept list of apps of `dir`: `None` if there is none, and `None` with the reason if it
+/// cannot be used. Blocking.
 #[must_use]
 pub fn load(dir: &Path) -> (Option<InstalledApps>, Option<Ignored>) {
+    let (lists, ignored) = load_lists(dir);
+    (lists.map(|lists| lists.apps), ignored)
+}
+
+/// Reads the kept lists of a TV with ADB, as [`load`] does. Blocking.
+#[must_use]
+pub fn load_lists(dir: &Path) -> (Option<Lists>, Option<Ignored>) {
     let file = match fs::File::open(dir.join(FILE_NAME)) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return (None, None),
@@ -147,25 +230,38 @@ pub fn load(dir: &Path) -> (Option<InstalledApps>, Option<Ignored>) {
     if bytes.len() as u64 > MAX_FILE {
         return (None, Some(Ignored::TooLarge));
     }
-    match parse(&bytes) {
-        Ok(apps) => (Some(apps), None),
+    match parse_lists(&bytes) {
+        Ok(lists) => (Some(lists), None),
         Err(ignored) => (None, Some(ignored)),
     }
 }
 
-/// Writes the kept list of `dir` atomically: a temporary file, written and synced, then renamed
-/// over the old one. Blocking.
+/// Writes the kept list of apps of `dir` atomically: a temporary file, written and synced, then
+/// renamed over the old one. Blocking.
 ///
 /// # Errors
 ///
 /// When the directory cannot be created or written.
 pub fn store(dir: &Path, apps: &InstalledApps, read: SystemTime) -> io::Result<()> {
+    write(dir, &render(apps, read))
+}
+
+/// Writes the kept lists of a TV with ADB, as [`store`] does. Blocking.
+///
+/// # Errors
+///
+/// As for [`store`].
+pub fn store_lists(dir: &Path, lists: &Lists, read: SystemTime) -> io::Result<()> {
+    write(dir, &render_lists(lists, read))
+}
+
+fn write(dir: &Path, content: &[u8]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join(FILE_NAME);
     let temporary = dir.join(format!("{FILE_NAME}.tmp"));
     let result = (|| {
         let mut file = fs::File::create(&temporary)?;
-        file.write_all(&render(apps, read))?;
+        file.write_all(content)?;
         file.sync_all()?;
         fs::rename(&temporary, &path)
     })();
@@ -383,5 +479,101 @@ mod tests {
             render(&marked, SystemTime::UNIX_EPOCH),
             render(&apps, SystemTime::UNIX_EPOCH)
         );
+    }
+
+    fn tv_lists() -> Lists {
+        let mut kodi = app("org.xbmc.kodi", "Kodi");
+        kodi.activity = Some("org.xbmc.kodi.Splash".to_owned());
+        let input = |id, name, port| Input::new(id, name, port).expect("an input");
+        Lists {
+            inputs: vec![
+                input("a/.S/HW3", "Kodi", Some(2)),
+                input("a/.S/HW6", "AV", None),
+            ],
+            apps: InstalledApps::new([kodi]),
+        }
+    }
+
+    /// The names are kept as the TV and the user gave them, without what makes them unique.
+    #[test]
+    fn the_inputs_of_a_tv_with_adb_are_kept_after_the_apps() {
+        let lists = tv_lists();
+        let bytes = render_lists(&lists, SystemTime::UNIX_EPOCH);
+        assert_eq!(
+            String::from_utf8(bytes.clone()).expect("UTF-8"),
+            concat!(
+                r#"{"version":1,"read":"1970-01-01T00:00:00Z","apps":["#,
+                r#"{"package":"org.xbmc.kodi","name":"Kodi","activity":"org.xbmc.kodi.Splash"}],"#,
+                r#""inputs":[{"id":"a/.S/HW3","name":"Kodi","port":2},"#,
+                r#"{"id":"a/.S/HW6","name":"AV"}]}"#,
+            )
+        );
+        assert_eq!(parse_lists(&bytes), Ok(lists.clone()));
+        // What reads only the apps does not mind the inputs.
+        assert_eq!(parse(&bytes), Ok(lists.apps.clone()));
+
+        let dir = Dir::new();
+        let tv = dir.tv();
+        assert_eq!(load_lists(&tv), (None, None));
+        store_lists(&tv, &lists, SystemTime::now()).expect("kept");
+        assert_eq!(load_lists(&tv), (Some(lists), None));
+    }
+
+    #[test]
+    fn a_file_without_inputs_is_that_of_the_apps_alone() {
+        let lists = Lists {
+            inputs: Vec::new(),
+            ..tv_lists()
+        };
+        let bytes = render_lists(&lists, SystemTime::UNIX_EPOCH);
+        assert_eq!(bytes, render(&lists.apps, SystemTime::UNIX_EPOCH));
+        assert!(!String::from_utf8_lossy(&bytes).contains("inputs"));
+        assert_eq!(parse_lists(&bytes), Ok(lists));
+    }
+
+    #[test]
+    fn a_damaged_input_costs_neither_the_others_nor_the_apps() {
+        let with = |inputs: &str| {
+            let file = format!(
+                r#"{{"version":1,"read":"2026-12-19T10:00:00Z",
+                    "apps":[{{"package":"org.xbmc.kodi","name":"Kodi"}}],"inputs":{inputs}}}"#
+            );
+            let lists = parse_lists(file.as_bytes()).expect("read");
+            assert_eq!(lists.apps.source_list(), ["Kodi"], "{inputs}");
+            lists.inputs
+        };
+        let good = Input::new("a/.S/HW3", "Console", Some(1)).expect("an input");
+        for damaged in [
+            "7",
+            "null",
+            "{}",
+            r#"{"id":"a/.S/HW4"}"#,
+            r#"{"id":4,"name":"Four"}"#,
+            r#"{"id":"a/.S/HW4","name":"Four","port":300}"#,
+            r#"{"id":"a/.S/HW4","name":"Four","port":"4"}"#,
+            r#"{"id":"","name":"Four"}"#,
+            r#"{"id":"a/.S/HW4\n","name":"Four"}"#,
+            r#"{"id":"a/.S/HW4","name":" ","port":0}"#,
+            // The same input again.
+            r#"{"id":"a/.S/HW3","name":"Again","port":2}"#,
+        ] {
+            let inputs = with(&format!(
+                r#"[{{"id":"a/.S/HW3","name":"Console","port":1,"later":true}},{damaged}]"#
+            ));
+            assert_eq!(inputs, std::slice::from_ref(&good), "{damaged}");
+        }
+        // Mended: a name with a control character, and a port without a name.
+        let mended = with(
+            r#"[{"id":"a/.S/HW3","name":" Con\u0007sole","port":1},{"id":"a/.S/HW4","name":"","port":2}]"#,
+        );
+        assert_eq!(mended[0], good);
+        assert_eq!(mended[1].name, "HDMI 2");
+        for no_list in ["null", "7", "{}", r#""HDMI 1""#, "[]"] {
+            assert_eq!(with(no_list), [], "{no_list}");
+        }
+        let many: Vec<String> = (0..100)
+            .map(|n| format!(r#"{{"id":"a/.S/HW{n}","name":"N"}}"#))
+            .collect();
+        assert_eq!(with(&format!("[{}]", many.join(","))).len(), 64);
     }
 }
