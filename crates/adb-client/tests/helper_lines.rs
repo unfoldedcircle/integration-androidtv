@@ -1,6 +1,7 @@
-//! The examples of the lines of the ADB helper, `tools/adb-helper/testdata/lines.txt` (task 4.2
-//! of the change adb-helper, design D10, D14): every line from the helper is read into
-//! the values next to it, and every line to the helper is written exactly from its values.
+//! The examples of the lines of the ADB helper, `tools/adb-helper/testdata/lines.txt` (tasks 4.2
+//! and 4.4 of the change adb-helper, design D10, D14): every line from the helper is read into
+//! the values next to it, every line to the helper is written exactly from its values, and the
+//! whole answers of the file are taken by the client's machine.
 //!
 //! The helper's own tests write and read the same file, so the two sides cannot drift apart. The
 //! file is read when the test runs; its format is described at its top. Nothing of it is copied
@@ -11,8 +12,9 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use adb_client::core::helper::machine::{Input, Machine, Output, Reply};
 use adb_client::core::helper::message::{
     App, AppImage, Artwork, Capability, Done, Failure, Foreground, ImageFormat, ImageHash,
     ImageHeader, ImageKind, MediaSession, Message, Missing, Request, SessionId, TvInput, parse,
@@ -574,4 +576,131 @@ fn a_line_only_the_helper_reads_is_not_what_the_client_writes() {
         seen += 1;
     }
     assert!(seen > 0, "no example with the mark >~");
+}
+
+/// A machine that was greeted with every capability.
+fn greeted(now: Instant) -> Machine {
+    let mut machine = Machine::new(now);
+    let mut greeting: &[u8] = b"- hello v=1 helper=0.1.0 sdk=34 \
+        caps=apps,images,inputs,foreground,media,artwork nocaps=\n";
+    let outputs = machine.receive(&mut greeting, now);
+    assert!(matches!(outputs[..], [Output::Ready(_)]), "{outputs:?}");
+    machine
+}
+
+/// Gives the machine a request and the lines of the file that answer it, with the request's
+/// number of the file replaced by the one the machine chose. Returns the answer.
+fn answer(request: Request, lines: &[&Example]) -> Reply {
+    let now = Instant::now();
+    let mut machine = greeted(now);
+    let outputs = machine.handle(Input::Request(7, request), now);
+    let [Output::Write(line)] = &outputs[..] else {
+        panic!("no line written: {outputs:?}");
+    };
+    let number = line.split(' ').next().expect("a number");
+    let mut last = Vec::new();
+    for example in lines {
+        let (_, rest) = example.wire.split_once(' ').expect("a number and a kind");
+        let wire = format!("{number} {rest}\n");
+        let mut bytes = wire.as_bytes();
+        last = machine.receive(&mut bytes, now);
+        assert!(bytes.is_empty());
+    }
+    match last.pop() {
+        Some(Output::Answer(7, Ok(reply))) => reply,
+        other => panic!("no answer: {other:?}"),
+    }
+}
+
+/// The lines of the file that are the whole answer to the request with the number `request`:
+/// from the first line of `first` to the `ok` that follows it.
+fn whole_answer<'a>(examples: &'a [Example], request: u32, first: &str) -> Vec<&'a Example> {
+    let of_request = |example: &&Example| {
+        example.mark == "<" && example.find("request") == Some(&Value::Number(request.into()))
+    };
+    let mut lines: Vec<&Example> = examples
+        .iter()
+        .filter(of_request)
+        .skip_while(|example| example.word("kind") != first)
+        .collect();
+    let end = lines
+        .iter()
+        .position(|example| example.word("kind") == "ok")
+        .unwrap_or_else(|| panic!("no end of the answer to request {request}"));
+    lines.truncate(end + 1);
+    lines
+}
+
+/// The file says that the lines of the requests 2, 3, 4, 6 and 12 are whole answers.
+#[test]
+fn the_whole_answers_of_the_file_are_taken_by_the_machine() {
+    let examples = examples();
+
+    let lines = whole_answer(&examples, 2, "app");
+    let Reply::Apps(apps) = answer(Request::Apps, &lines) else {
+        panic!("no apps");
+    };
+    assert_eq!(apps.len(), lines.len() - 1);
+    for (app, example) in apps.iter().zip(&lines) {
+        assert_eq!(Some(Message::App(2, app.clone())), expected(example));
+    }
+
+    let lines = whole_answer(&examples, 6, "input");
+    let Reply::Inputs(inputs) = answer(Request::Inputs, &lines) else {
+        panic!("no inputs");
+    };
+    assert_eq!(inputs.len(), lines.len() - 1);
+    for (input, example) in inputs.iter().zip(&lines) {
+        assert_eq!(Some(Message::Input(6, input.clone())), expected(example));
+    }
+
+    // The images: their bytes are those of the `data` lines, and their hash is the announced one.
+    let package = "com.example.video".to_owned();
+    let banner = Request::Image {
+        package: package.clone(),
+        activity: None,
+        kind: AppImage::Banner,
+    };
+    let icon = Request::Image {
+        package,
+        activity: None,
+        kind: AppImage::Icon,
+    };
+    let artwork = |example: &Example| Request::Artwork {
+        session: SessionId::new(2).expect("a session"),
+        hash: example.hash("hash"),
+    };
+    for (number, kind) in [
+        (3, ImageKind::Banner),
+        (4, ImageKind::Icon),
+        (12, ImageKind::Artwork),
+    ] {
+        let lines = whole_answer(&examples, number, "image");
+        let header = lines[0];
+        let request = match kind {
+            ImageKind::Banner => banner.clone(),
+            ImageKind::Icon => icon.clone(),
+            ImageKind::Artwork => artwork(header),
+        };
+        let Reply::Image(image) = answer(request, &lines) else {
+            panic!("no image");
+        };
+        let bytes: Vec<u8> = lines
+            .iter()
+            .filter_map(|example| match example.find("bytes") {
+                Some(Value::Bytes(bytes)) => Some(bytes.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(image.kind, kind);
+        assert_eq!(image.bytes, bytes);
+        assert_eq!(image.bytes.len(), header.unsigned("size") as usize);
+        assert_eq!(image.hash, header.hash("hash"));
+        assert_eq!(ImageHash::of(&bytes), image.hash);
+        assert_eq!(
+            (image.width, image.height),
+            (header.unsigned("width"), header.unsigned("height"))
+        );
+    }
 }

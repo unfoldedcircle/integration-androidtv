@@ -7,4 +7,5 @@
 
 pub mod install;
 pub mod line;
+pub mod machine;
 pub mod message;

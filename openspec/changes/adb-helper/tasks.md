@@ -129,7 +129,7 @@ device, and every package that is not part of the TV's own software or of Androi
   the removal command lines (design D8, D15); unit tests with the exact text, and a test that
   tries the check and the removal with the build host's shell in a temporary directory (Unix
   only); a unit test that the embedded dex starts with the dex magic and is at most 256 KiB
-- [ ] 4.4 `core/helper/machine.rs`: the machine of design D15 with time passed in: the greeting
+- [x] 4.4 `core/helper/machine.rs`: the machine of design D15 with time passed in: the greeting
   and its limit, the version check, requests in flight and "busy", lists and their limits, images
   with size and hash, events, `ping` after 30 s, a request without an answer, the exit of the
   process, every protocol error; the error type with the kinds of design D16; unit tests for each
