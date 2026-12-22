@@ -1,10 +1,11 @@
 //! The `adb` commands: the ADB service of a TV (network debugging, port 5555) through the crate
-//! `adb-client` (design D13 of the change `adb-protocol`).
+//! `adb-client` (design D13 of the change `adb-protocol`, D19 of the change `adb-helper`).
 //!
 //! They exist to check ADB on TVs before the driver uses it: whether the port answers and how,
 //! the dialog that allows the key, commands, a file, the connection through standby and wake, and
-//! a fixed report of read-only commands the next changes are designed from. The key is stored in
-//! a private file in the directory of `--dir`, by default the current directory, next to the
+//! a fixed report of read-only commands the next changes are designed from. What the driver will
+//! use on top of it is checked by [`query`] (what the TV's shell tells) and [`launch`] (showing
+//! an input, opening an app). The key is stored in a private file in the directory of `--dir`, by default the current directory, next to the
 //! other identities; `--key <FILE>` uses a key file of the `adb` program instead. Nothing secret
 //! is printed: no private key.
 //!
@@ -94,6 +95,9 @@ macro_rules! say {
     };
 }
 
+pub(crate) mod launch;
+pub(crate) mod query;
+
 /// The commands for the ADB service of a TV.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
@@ -174,6 +178,65 @@ pub(crate) enum Command {
         #[command(flatten)]
         files: Files,
     },
+    /// Print the app in front and whether the TV is awake, as the TV's shell tells it.
+    Foreground {
+        #[command(flatten)]
+        tv: Tv,
+        #[command(flatten)]
+        files: Files,
+    },
+    /// Print the media sessions with state, position and title, as the TV's shell tells them.
+    Media {
+        #[command(flatten)]
+        tv: Tv,
+        #[command(flatten)]
+        files: Files,
+    },
+    /// List the TV's inputs with kind, HDMI port, state, connected device, the label you gave
+    /// them, and the one the TV shows.
+    Inputs {
+        #[command(flatten)]
+        tv: Tv,
+        #[command(flatten)]
+        files: Files,
+    },
+    /// List the apps of the TV's launcher as packages and activities. `helper apps` lists their
+    /// names.
+    Apps {
+        #[command(flatten)]
+        tv: Tv,
+        #[command(flatten)]
+        files: Files,
+    },
+    /// Show an input of the TV, and print 2 seconds later which input the TV shows.
+    Input {
+        #[command(flatten)]
+        tv: Tv,
+        /// The identifier of the input, as `inputs` lists it.
+        #[arg(value_name = "INPUT")]
+        id: String,
+        /// How the input is shown.
+        #[arg(long, value_enum, default_value_t = launch::Method::Passthrough)]
+        method: launch::Method,
+        #[command(flatten)]
+        files: Files,
+    },
+    /// Open an app, and print 2 seconds later which app is in front.
+    Launch {
+        #[command(flatten)]
+        tv: Tv,
+        /// The package of the app, for example com.example.tv, as `apps` lists it.
+        package: String,
+        /// The full name of the activity, as `apps` lists it. Without it the TV chooses the one
+        /// of its launcher.
+        #[arg(long)]
+        activity: Option<String>,
+        /// Start it as a phone's launcher does: for an app that is not in the TV's launcher.
+        #[arg(long)]
+        launcher: bool,
+        #[command(flatten)]
+        files: Files,
+    },
 }
 
 /// Where the TV's ADB service listens.
@@ -184,6 +247,22 @@ pub(crate) struct Tv {
     /// The TV's ADB port.
     #[arg(long, default_value_t = PORT)]
     pub(crate) port: u16,
+}
+
+impl Tv {
+    /// The command line of an `adb` command for the same TV and files.
+    fn command(&self, command: &str, files: &Files) -> String {
+        let port = if self.port == PORT {
+            String::new()
+        } else {
+            format!(" --port {}", self.port)
+        };
+        format!(
+            "atv-probe adb {command} {}{port}{}",
+            self.host,
+            files.options()
+        )
+    }
 }
 
 /// Where the key is.
@@ -277,6 +356,26 @@ pub(crate) async fn run(command: Command) -> Result<ExitCode, Error> {
             out: dir,
             files,
         } => report(&tv, &dir, &files, &mut out).await,
+        Command::Foreground { tv, files } => query::foreground(&tv, &files, &mut out).await,
+        Command::Media { tv, files } => query::media(&tv, &files, &mut out).await,
+        Command::Inputs { tv, files } => query::inputs(&tv, &files, &mut out).await,
+        Command::Apps { tv, files } => query::apps(&tv, &files, &mut out).await,
+        Command::Input {
+            tv,
+            id,
+            method,
+            files,
+        } => launch::input(&tv, &id, method, &files, &mut out).await,
+        Command::Launch {
+            tv,
+            package,
+            activity,
+            launcher,
+            files,
+        } => {
+            let activity = activity.as_deref();
+            launch::launch(&tv, &package, activity, launcher, &files, &mut out).await
+        }
     }
     .map(|()| ExitCode::SUCCESS)
 }
@@ -284,16 +383,7 @@ pub(crate) async fn run(command: Command) -> Result<ExitCode, Error> {
 /// The error of a command, in one line: what happened and what to do, with its kind.
 fn failed(tv: &Tv, files: &Files, error: &AdbError) -> Error {
     let kind = error.kind();
-    let port = if tv.port == PORT {
-        String::new()
-    } else {
-        format!(" --port {}", tv.port)
-    };
-    let authorise = format!(
-        "atv-probe adb authorise {}{port}{}",
-        tv.host,
-        files.options()
-    );
+    let authorise = tv.command("authorise", files);
     let message = match kind {
         ErrorKind::ConnectionFailed => format!(
             "cannot reach ADB at {} port {}: {error}; check that network debugging (or USB \
@@ -320,6 +410,16 @@ fn failed(tv: &Tv, files: &Files, error: &AdbError) -> Error {
         _ => format!("{error}"),
     };
     Error::Adb(format!("{message} (kind {kind:?})"))
+}
+
+/// A text of the TV or of an app on one line of the terminal: a control character becomes a
+/// space, so the text cannot steer the terminal.
+fn one_line(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    text.trim().to_owned()
 }
 
 /// The first line of a report.
@@ -760,7 +860,7 @@ pub(crate) async fn report(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use fake_tv::adb::{AdbAuth, AdbConfig, Dialog, KeyAuth, Script, SimulatedAdb};
 
     use super::*;
@@ -797,14 +897,65 @@ mod tests {
             .expect("a public form")
     }
 
-    async fn within<T>(future: impl Future<Output = T>) -> T {
+    /// An output of a TV's command, of the fixtures of `adb-client`; see its
+    /// `tests/data/query/README.md`.
+    macro_rules! fixture {
+        ($name:literal) => {
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../adb-client/tests/data/query/",
+                $name,
+                ".txt"
+            ))
+        };
+    }
+    pub(crate) use fixture;
+
+    /// A simulated TV that asks for no key, and the arguments of a command for it.
+    pub(crate) struct Setup {
+        pub(crate) adb: SimulatedAdb,
+        pub(crate) tv: Tv,
+        pub(crate) files: Files,
+        /// Deleted at the end of the test.
+        _dir: TestDir,
+    }
+
+    impl Setup {
+        pub(crate) async fn new() -> Self {
+            Self::with(AdbConfig::default()).await
+        }
+
+        pub(crate) async fn with(config: AdbConfig) -> Self {
+            let adb = SimulatedAdb::start(config).await;
+            let dir = TestDir::new();
+            let files = files(&dir);
+            // Creating a key takes longer than anything else in a test.
+            store_test_key(&files);
+            Self {
+                tv: tv(&adb),
+                files,
+                adb,
+                _dir: dir,
+            }
+        }
+    }
+
+    /// Each of `lines` is in `printed`.
+    #[track_caller]
+    pub(crate) fn assert_lines(printed: &str, lines: &[&str]) {
+        for line in lines {
+            assert!(printed.contains(line), "{line:?} in {printed}");
+        }
+    }
+
+    pub(crate) async fn within<T>(future: impl Future<Output = T>) -> T {
         tokio::time::timeout(TIMEOUT, future)
             .await
             .expect("in time")
     }
 
     /// The report of a command, also shown with `--nocapture`.
-    fn text(out: Vec<u8>) -> String {
+    pub(crate) fn text(out: Vec<u8>) -> String {
         let text = String::from_utf8(out).expect("text");
         println!("{text}");
         text

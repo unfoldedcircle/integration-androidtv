@@ -263,7 +263,9 @@ enum Command {
         command: shield::Command,
     },
     /// Check the ADB service of a TV (network debugging, port 5555): info, authorise, shell,
-    /// push, watch, report. Optional and advanced: debugging has to be turned on on the TV.
+    /// push, watch, report; what the TV's shell tells (foreground, media, inputs, apps), and
+    /// showing an input and opening an app (input, launch). Optional and advanced:
+    /// debugging has to be turned on on the TV.
     Adb {
         #[command(subcommand)]
         command: adb::Command,
@@ -802,6 +804,82 @@ mod tests {
             panic!("report");
         };
         assert_eq!(out, PathBuf::from("report"));
+        for (name, args) in [
+            ("foreground", &["foreground", "192.0.2.1"]),
+            ("media", &["media", "192.0.2.1"]),
+            ("inputs", &["inputs", "192.0.2.1"]),
+            ("apps", &["apps", "192.0.2.1"]),
+        ] {
+            let parsed = match adb(args) {
+                Ok(Adb::Foreground { .. }) => "foreground",
+                Ok(Adb::Media { .. }) => "media",
+                Ok(Adb::Inputs { .. }) => "inputs",
+                Ok(Adb::Apps { .. }) => "apps",
+                other => panic!("{name}: {other:?}"),
+            };
+            assert_eq!(parsed, name);
+        }
+    }
+
+    #[test]
+    fn adb_input_and_launch_take_what_to_show() {
+        use adb::Command as Adb;
+        use adb::launch::Method;
+        for args in [
+            &["input", "192.0.2.1", "com.example/.Hdmi/HW3"][..],
+            &[
+                "input",
+                "192.0.2.1",
+                "com.example/.Hdmi/HW3",
+                "--method",
+                "passthrough",
+            ],
+        ] {
+            let Ok(Adb::Input { tv, id, method, .. }) = adb(args) else {
+                panic!("{args:?}");
+            };
+            assert_eq!(
+                (tv.host.as_str(), id.as_str(), method),
+                ("192.0.2.1", "com.example/.Hdmi/HW3", Method::Passthrough)
+            );
+        }
+        let Ok(Adb::Launch {
+            package,
+            activity,
+            launcher,
+            ..
+        }) = adb(&["launch", "192.0.2.1", "com.example.tv"])
+        else {
+            panic!("launch");
+        };
+        assert_eq!(
+            (package.as_str(), activity, launcher),
+            ("com.example.tv", None, false)
+        );
+        let Ok(Adb::Launch {
+            activity, launcher, ..
+        }) = adb(&[
+            "launch",
+            "192.0.2.1",
+            "com.example.tv",
+            "--activity",
+            "com.example.tv.Main",
+            "--launcher",
+        ])
+        else {
+            panic!("launch with options");
+        };
+        assert_eq!(
+            (activity.as_deref(), launcher),
+            (Some("com.example.tv.Main"), true)
+        );
+        for bad in [
+            &["input", "192.0.2.1"][..],
+            &["input", "192.0.2.1", "a/b", "--method", "magic"],
+            &["launch", "192.0.2.1"],
+        ] {
+            assert!(adb(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
@@ -814,6 +892,12 @@ mod tests {
             &["push", "192.0.2.1", "a", "/b"],
             &["watch", "192.0.2.1"],
             &["report", "192.0.2.1", "--out", "r"],
+            &["foreground", "192.0.2.1"],
+            &["media", "192.0.2.1"],
+            &["inputs", "192.0.2.1"],
+            &["apps", "192.0.2.1"],
+            &["input", "192.0.2.1", "a/b/HW1"],
+            &["launch", "192.0.2.1", "com.example.tv"],
         ] {
             let mut all = args.to_vec();
             all.extend(["--port", "5556", "--dir", "ids", "--key", "adbkey"]);
@@ -827,9 +911,15 @@ mod tests {
                     | Adb::Shell { tv, files, .. }
                     | Adb::Push { tv, files, .. }
                     | Adb::Watch { tv, files, .. }
-                    | Adb::Report { tv, files, .. },
+                    | Adb::Report { tv, files, .. }
+                    | Adb::Foreground { tv, files }
+                    | Adb::Media { tv, files }
+                    | Adb::Inputs { tv, files }
+                    | Adb::Apps { tv, files }
+                    | Adb::Input { tv, files, .. }
+                    | Adb::Launch { tv, files, .. },
                 ) => (tv, files),
-                Err(error) => panic!("{args:?}: {error}"),
+                other => panic!("{args:?}: {other:?}"),
             };
             assert_eq!(tv.port, 5556, "{args:?}");
             assert_eq!(files.dir, PathBuf::from("ids"), "{args:?}");
