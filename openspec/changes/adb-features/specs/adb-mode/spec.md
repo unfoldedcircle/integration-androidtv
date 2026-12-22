@@ -84,13 +84,21 @@ the connected device SHALL NOT be used, since it changes with the device.
 ### Requirement: Each name of the source list with ADB is unique
 
 A name SHALL be at most 100 characters long. When two entries have the same name, the driver SHALL
-add the package of an app, or the port of an input, to the name.
+add the package of an app, or the port of an input, to the name. An input whose name is `HDMI` and
+the number of its own port, an input without a known port, and an app that is not of ADB's list SHALL
+keep the name. Where this does not make a name unique, the driver SHALL add a number.
 
 #### Scenario: Two apps with one name
 
 - **GIVEN** the apps `com.example.a` and `com.example.b` are both named `TV`
 - **WHEN** the Remote reads the media player
 - **THEN** `source_list` holds `TV (com.example.a)` and `TV (com.example.b)`
+
+#### Scenario: An input named as an app
+
+- **GIVEN** the user named the input HDMI 1 `Kodi`, and the app `org.xbmc.kodi` is named `Kodi`
+- **WHEN** the Remote reads the media player
+- **THEN** `source_list` holds `Kodi (HDMI 1)` and `Kodi (org.xbmc.kodi)`
 
 ### Requirement: The lists are read at every ADB connection and kept
 
@@ -135,15 +143,21 @@ images and how they are started SHALL stay as the `shield-apps` capability defin
 
 ### Requirement: A selected source is found in the lists of ADB
 
-For a TV with ADB the driver SHALL find a selected source in its lists by the name of an input or an
-app, regardless of case, by the package of an app, and by `HDMI` and the number of a port the TV has
-an input for. A source that is in none of them SHALL be resolved as for a TV without ADB.
+For a TV with ADB the driver SHALL find a selected source in its lists, in this order: by the name of
+an input or an app, regardless of case; by the package of an app; by `HDMI` and the number of a port
+the list has an input for. A source that is in none of them SHALL be resolved as for a TV without ADB.
 
 #### Scenario: A button from before ADB
 
 - **GIVEN** a button that selects `HDMI 1`, and a TV with ADB whose input at port 1 is named `Console`
 - **WHEN** the user presses it
 - **THEN** the TV shows the input HDMI 1
+
+#### Scenario: An input named as another port
+
+- **GIVEN** a TV with ADB whose input at port 1 the user named `HDMI 2`, and whose input at port 2 is named `Console`
+- **WHEN** the Remote selects the source `HDMI 2`
+- **THEN** the TV shows the input at port 1
 
 #### Scenario: A built-in app that is not installed
 

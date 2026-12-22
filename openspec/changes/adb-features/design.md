@@ -696,3 +696,27 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **For phase 4:** `device/task.rs` takes the client where an ADB attempt connects (`Input::AdbAttempt`),
   and drops it at its end (`Input::AdbEnded`) or at the machine's `Stop`. The keeper gets
   `client.requests()` at the first, and is told at the other two.
+
+### Phase 4
+
+- **Which name gets an addition** (D5): all apps and inputs of ADB with one name, not all but the first
+  as in the SHIELD's list. Some keep theirs: a name of the SHIELD's or the built-in list, by which that
+  app is found; an input named as its own port (`HDMI 2` at port 2); an input without a known port, which
+  has nothing to add. What is still not unique, or has no room for its package within 100 characters,
+  gets a number: `AV (2)`. The delta `adb-mode` says so.
+- **A name of the list comes before the port** (D6): an input at port 1 that the user named `HDMI 2` is
+  what the source `HDMI 2` selects, because the user sees it under that name. Of two inputs at one port,
+  `HDMI <n>` is the first of the list.
+- **The order of the inputs without a port** (D5): HDMI, DisplayPort, DVI, VGA, component, composite,
+  S-Video, SCART, others. Within one port or kind the identifier decides, since the TV's order can change.
+- **The answers contradict each other** (D5): an input only one of them has is offered. The helper's kind
+  counts, unless the shell tells the input of a device behind a connector, or more than "another one".
+  Hidden is what either tells as hidden. Another hardware input without a name is `Input`.
+- **The port without the shell's answer** (D5) is the number in the TV's own label, if the label is only
+  that (`HDMI 1`), so the key of the input stays the way while ADB is not connected. The user's label is
+  not used for it.
+- **No answer about the inputs is told apart from no inputs** (D3): `InputAnswers::offered` gives nothing
+  if neither the helper nor the shell answered, and the kept inputs stay. The keeper must also not join
+  without the helper on a TV whose lists came with it: the inputs would lose the TV's names.
+- **The file** (D5): `inputs` holds the identifier, the name without an addition, and the port. A list
+  without inputs has no such member. A damaged input is left out, and the rest of the file is used.

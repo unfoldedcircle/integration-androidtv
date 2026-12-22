@@ -87,7 +87,7 @@ Needs phases 1 and 2. Suggested agent: Opus, extra high effort. **Review by a fr
 Needs phase 3. Suggested agent: Opus, extra high effort, for 4.2 and 4.3; Opus, high effort, for the rest.
 **Review by a fresh agent**: the keeper (restarts, a slow TV, a task that ends).
 
-- [ ] 4.1 `adb/sources.rs`: the inputs joined from the helper and the two shell queries, which are
+- [x] 4.1 `adb/sources.rs`: the inputs joined from the helper and the two shell queries, which are
   offered, their names, order, unique names over inputs and apps, the lookup by name, package and
   `HDMI <n>`, the fallback of each entry (design D5, D6); unit tests with the outputs of the devices in
   `crates/adb-client/tests` (made anonymous there): a Hisense, a Philips and a Sony TV, a box without
@@ -106,7 +106,7 @@ Needs phase 3. Suggested agent: Opus, extra high effort, for 4.2 and 4.3; Opus, 
   `select_source` in the order of design D6; `apps` read again after "not found"; tests with the test
   client: each row of the table of design D6, a button with an earlier name, `HDMI 2` with a named
   input
-- [ ] 4.6 `tests/machine_has_no_io.rs` names `adb/sources.rs`
+- [x] 4.6 `tests/machine_has_no_io.rs` names `adb/sources.rs`
 
 ## 5. The setup, the texts and the guide (`src/adb/setup.rs`, `src/setup/`, `locales/`)
 

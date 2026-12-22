@@ -1,5 +1,5 @@
 //! ADB of a TV, where the driver has it ([`Tv::adb`](crate::store::Tv::adb); the change
-//! adb-features): what is kept for it.
+//! adb-features): where what is kept for it is, and its source list ([`sources`], pure).
 //!
 //! The connection is the device task's ([`device::machine`](crate::device::machine)), and what
 //! belongs to ADB is removed by the registry ([`device::registry`](crate::device::registry)).
@@ -10,6 +10,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::installed::file;
+
+pub mod sources;
 
 /// The directory of what is kept of ADB in the data directory: one directory per TV in it.
 pub const DIR_NAME: &str = "adb";
