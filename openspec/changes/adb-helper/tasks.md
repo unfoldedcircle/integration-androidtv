@@ -77,6 +77,13 @@ device, and every package that is not part of the TV's own software or of Androi
   without `shell_v2`; `launch::show_input` and `launch::open_app` on `Requests` with 10 s;
   `crates/adb-client/tests/simulated_launch.rs`: both against the simulated device with the
   answers `am start` gives, and a refusal that sends nothing
+- [x] 2.4 The ways to show an input on Philips and Sony TVs (design D7): `InputMethod` with the TV
+  app and the key of an HDMI port, the query `product`, `launch::input_methods` and
+  `launch::show_input_by`; unit tests of the command text, of the order per TV, of what is
+  recognised and of the rule for the next method; tests against the simulated device: the
+  fallback, no fallback after a key, no answer and a lost connection
+- [x] 2.5 `Inputs::shows` and `Inputs::port_input`: the input of a device connected by HDMI-CEC
+  counts as that of its port; unit tests with the fixtures of the Hisense and the Sony TV
 
 ## 3. The helper program and its build (`tools/adb-helper/`, `crates/adb-client/assets/`, CI)
 
@@ -180,6 +187,8 @@ device, and every package that is not part of the TV's own software or of Androi
   do, its file on the TV and `helper remove`, ADR 0012); the device checks of group 8; that titles,
   names and labels in the output are the tester's to remove before sharing; version 0.10.0 in
   `Cargo.toml` and the README
+- [x] 6.6 `adb input` with `--method auto|address|tv-app|key`, the input also by `HDMI <port>` or
+  the last part of its identifier, the check with 2.5; README, version 0.10.1
 
 ## 7. Records
 
@@ -215,6 +224,15 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   from another input: does the TV show the input, what does `am start` print, how long does it
   take. Where it does not switch: the command that does (another ADB integration's preset for
   that vendor), for a further method of design D7
+  *(2026-12-22, from #292 and #49, with version 0.10.0 or the commands by hand. Two Hisense TVs
+  (Android 14): the address works from the home screen, an app and another input; with a CEC device
+  on the port the probe said "NOT the input you asked for", which was wrong. Philips 48OLED806
+  (Android 11): the address does not switch, the address with `org.droidtv.playtv/.PlayTvActivity`
+  does; the keys of the Android TV Remote protocol do nothing, those over ADB were not tried. Sony
+  XR-77A80J (Android 12): the keys of HDMI 1 to 3 work over ADB; the address was tried with `HW1`
+  and `HDMI 1` for an identifier only, so it is untested. To do with 0.10.1: `input "HDMI <port>"`
+  on the Philips and the Sony TV, on the Philips TV `--method key`, and on the Sony TV `--method
+  address` and `--method tv-app`.)*
 - [ ] 8.6 `launch <package>` with and without `--activity` on every device: the app opens, also
   from an input and from the screensaver. An app that Android archived (`apps` lists it with
   `com.google.android.archive.ReactivateActivity`) is installed again when it is opened
@@ -281,7 +299,9 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
 - The change `adb-features` is proposed from the results of group 8: ADB in the driver's setup,
   state, sources and commands. Whether it waits for the Sony and Philips results is an open
   question of the design.
-- A method to show an input that a device check finds for a vendor is added as a small change of
-  its own, with the device it was checked on.
+- A method to show an input that a device check finds for a further vendor is added as a small
+  change of its own, with the device it was checked on.
+- The driver uses `launch::show_input_by` and `Inputs::shows` in its own change; until then it shows
+  an input by the address alone.
 - Archive this change after its device checks, in its own pull request. `adb-protocol` is
   archived before it.

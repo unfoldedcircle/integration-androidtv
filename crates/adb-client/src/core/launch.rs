@@ -7,6 +7,8 @@
 //! | What | Command |
 //! |---|---|
 //! | an input | `am start -a android.intent.action.VIEW -d 'content://android.media.tv/passthrough/<id>'` |
+//! | an input, with the TV's own TV app | the same and `-n '<package>/<activity>' -f 0x10000000` |
+//! | an input, by the key of its HDMI port | `input keyevent KEYCODE_TV_INPUT_HDMI_<port>` |
 //! | an app | `am start -n '<package>/<activity>' -a android.intent.action.MAIN -c <category>` |
 //!
 //! An app is always started by its activity. `am start` with a package alone (`-p`) finds only an
@@ -25,16 +27,7 @@ use super::query::{Query, apps};
 use super::shell::quote;
 use crate::Error;
 
-/// How an input is shown. TVs of different vendors may need different ways; the caller chooses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[non_exhaustive]
-pub enum InputMethod {
-    /// Views the address of the input in Android's TV input framework, the one Android's own
-    /// `TvContract.buildChannelUriForPassthroughInput` builds. Checked on two Hisense TVs with
-    /// Android 14; not yet on another vendor's.
-    #[default]
-    Passthrough,
-}
+pub use super::input_method::InputMethod;
 
 /// The category an app is started with: which of its activities the package alone stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -84,7 +77,8 @@ pub enum Launched {
     NoActivity,
 }
 
-/// The command line that shows the input with the identifier `id`.
+/// The command line that shows the input with the identifier `id` in the way `method`. The key of
+/// a port needs no identifier: with [`InputMethod::Key`], `id` is not looked at.
 ///
 /// ```
 /// use adb_client::core::launch::{InputMethod, input_command};
@@ -101,23 +95,36 @@ pub enum Launched {
 /// # Errors
 ///
 /// [`Error::InvalidRequest`] for an identifier that is empty, longer than [`IDENTIFIER_MAX`]
-/// bytes, or not printable ASCII.
+/// bytes, or not printable ASCII, unless the method is a key.
 pub fn input_command(id: &str, method: InputMethod) -> Result<String, Error> {
+    match method {
+        InputMethod::Passthrough => address_command(id),
+        // The flag is `FLAG_ACTIVITY_NEW_TASK`.
+        InputMethod::TvApp(app) => Ok(format!(
+            "{} -n {} -f 0x10000000",
+            address_command(id)?,
+            quote(app.component())
+        )),
+        InputMethod::Key(key) => Ok(format!(
+            "input keyevent KEYCODE_TV_INPUT_HDMI_{}",
+            key.port()
+        )),
+    }
+}
+
+/// The command line that views the address of the input `id`.
+fn address_command(id: &str) -> Result<String, Error> {
     let printable = id.bytes().all(|b| matches!(b, b' '..=b'~'));
     if id.is_empty() || id.len() > IDENTIFIER_MAX || !printable {
         return Err(Error::InvalidRequest(
             "an identifier of an input other than 1 to 255 printable ASCII characters",
         ));
     }
-    Ok(match method {
-        InputMethod::Passthrough => {
-            let address = format!("content://android.media.tv/passthrough/{}", encode(id));
-            format!(
-                "am start -a android.intent.action.VIEW -d {}",
-                quote(&address)
-            )
-        }
-    })
+    let address = format!("content://android.media.tv/passthrough/{}", encode(id));
+    Ok(format!(
+        "am start -a android.intent.action.VIEW -d {}",
+        quote(&address)
+    ))
 }
 
 /// Whether `package` is within the rule of a package.
@@ -156,22 +163,28 @@ pub fn app_command(package: &str, activity: &str, category: Category) -> Result<
     ))
 }
 
-/// Reads the answer of `am start`: started if no line of the output or the error text starts
+/// Reads the answer of `am start`, or of the key of an input, whose "started" says only that the
+/// TV was given the key: started if no line of the output or the error text starts
 /// with `Error:` and the exit code is 0. On a TV without `shell_v2` there is no exit code, and
 /// only the lines decide. A line `Warning: Activity not started, its current task has been
 /// brought to the front` is a success.
 pub fn read_answer(output: &CommandOutput) -> Launched {
-    let error = [&output.stdout, &output.stderr]
-        .into_iter()
-        .flat_map(|text| text.split(|&b| b == b'\n'))
-        .any(|line| line.starts_with(b"Error:"));
-    if error || (output.separated && output.exit_code != Some(0)) {
+    if has_error_line(output) || (output.separated && output.exit_code != Some(0)) {
         Launched::NotStarted {
             exit_code: output.exit_code,
         }
     } else {
         Launched::Started
     }
+}
+
+/// Whether a line of the output or the error text starts with `Error:`, as `am start` says that it
+/// started nothing.
+pub(super) fn has_error_line(output: &CommandOutput) -> bool {
+    [&output.stdout, &output.stderr]
+        .into_iter()
+        .flat_map(|text| text.split(|&b| b == b'\n'))
+        .any(|line| line.starts_with(b"Error:"))
 }
 
 /// `text` as a part of an address: every byte other than letters, digits, `-`, `.`, `_` and `~`
@@ -199,6 +212,7 @@ fn is_name(text: &str, dollar: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::input_method::{InputKey, TvApp};
     use super::*;
 
     fn input(id: &str) -> Result<String, Error> {
@@ -249,6 +263,39 @@ mod tests {
                      -d 'content://android.media.tv/passthrough/{encoded}'"
                 ))
             );
+        }
+    }
+
+    #[test]
+    fn the_command_lines_with_the_tv_app() {
+        let philips = InputMethod::TvApp(TvApp::Philips);
+        assert_eq!(
+            input_command("com.mediatek.tvinput/.hdmi.HDMIInputService/HW5", philips).as_deref(),
+            Ok("am start -a android.intent.action.VIEW \
+                -d 'content://android.media.tv/passthrough/\
+                com.mediatek.tvinput%2F.hdmi.HDMIInputService%2FHW5' \
+                -n 'org.droidtv.playtv/.PlayTvActivity' -f 0x10000000")
+        );
+        let sony = InputMethod::TvApp(TvApp::Sony);
+        let id = "com.sony.dtv.tvinput.external/.ExternalTvInputService/HW2";
+        assert_eq!(
+            input_command(id, sony).as_deref(),
+            Ok("am start -a android.intent.action.VIEW \
+                -d 'content://android.media.tv/passthrough/\
+                com.sony.dtv.tvinput.external%2F.ExternalTvInputService%2FHW2' \
+                -n 'com.sony.dtv.tvx/.MainActivity' -f 0x10000000")
+        );
+        assert!(input_command("a/b\nHW3", philips).is_err());
+    }
+
+    #[test]
+    fn the_command_line_of_a_key_needs_no_identifier() {
+        for port in 1..=4 {
+            let key = InputMethod::Key(InputKey::hdmi(port).expect("a key"));
+            let command = format!("input keyevent KEYCODE_TV_INPUT_HDMI_{port}");
+            for id in ["", "a/b\nHW3", "com.example/.Hdmi/HW3"] {
+                assert_eq!(input_command(id, key).as_ref(), Ok(&command));
+            }
         }
     }
 

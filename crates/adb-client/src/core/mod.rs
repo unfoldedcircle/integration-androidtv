@@ -3,8 +3,9 @@
 //! [`connection`] with its authorisation, its [streams](stream), the [packets](shell) of
 //! `shell_v2`, [commands](command), [writing a file](mod@file) and [liveness]. On top of the
 //! commands (change adb-helper): the values a TV tells ([`model`]), the [queries](query) of its
-//! shell, [showing an input and opening an app](launch), and the protocol of the
-//! [helper] program on the TV.
+//! shell, [showing an input and opening an app](launch) with the
+//! [ways to show an input](input_method) of a TV, and the protocol of the [helper] program on the
+//! TV.
 //!
 //! A part of the core takes received bytes, a request of the caller or the current time, and
 //! returns what to do. It owns no socket, task, timer or clock. `tests/core_has_no_io.rs` keeps
@@ -18,6 +19,7 @@ pub mod connection;
 pub mod description;
 pub mod file;
 pub mod helper;
+pub mod input_method;
 pub mod launch;
 pub mod liveness;
 pub mod message;

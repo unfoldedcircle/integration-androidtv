@@ -29,7 +29,8 @@ it needs from the crate `adb-client`, checked on TVs with `atv-probe` first.
   and are the fallback where the helper cannot run.
 - **Switching**: an input is shown by its identifier (the passthrough address of Android's TV
   input framework), and an app is opened by its package and activity. The command lines are
-  built by typed functions; a vendor's own way to switch an input can be added later.
+  built by typed functions. TVs of Philips and Sony get a way of their own to show an input, with
+  the plain address after it: the TV's own TV app, and on Sony the key of HDMI 1 to 4.
 - **A helper program on the TV** (`tools/adb-helper/`, Java, one dex file of some tens of KiB):
   started over ADB as one long-running command, it answers requests and pushes changes as lines
   of text.
@@ -49,14 +50,15 @@ it needs from the crate `adb-client`, checked on TVs with `atv-probe` first.
   SDK; CI builds it again and fails on a difference.
 - **A simulated helper** in the test crate `fake-tv`, for end-to-end tests.
 - **`atv-probe adb`**: `foreground`, `media`, `inputs`, `apps` (the shell queries), `input` and
-  `launch` (switching), and `helper info|apps|banner|inputs|watch|remove`. Version 0.10.0.
+  `launch` (switching), and `helper info|apps|banner|inputs|watch|remove`. Version 0.10.0; the
+  methods to show an input came with 0.10.1.
 - **ADR 0012**: a helper program runs on the TV; what it may do and how it is built, committed
   and verified. ADR 0011 is amended: the helper's file is the one file the driver writes on a TV.
 - **Records in `adb-protocol`**: the three community devices under its device checks, and what
   they mean for the driver change.
 
 Not in this change: anything in the driver (`adb-features`), ADB over TLS, Fire TV, keys over
-ADB, the choice of an audio output, and any change the helper could make on a TV (design D20).
+ADB other than those of HDMI 1 to 4, the choice of an audio output, and any change the helper could make on a TV (design D20).
 
 ## Capabilities
 

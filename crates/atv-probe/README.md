@@ -627,7 +627,7 @@ The output of `info` after pairing and of `apps`, here from the simulated SHIELD
 SHIELD prints its own values:
 
 ```text
-atv-probe 0.10.0 — SHIELD report for 192.168.1.20
+atv-probe 0.10.1 — SHIELD report for 192.168.1.20
 identity: stored in .
 port 8987: TLS handshake ok
   protocol        TLSv1_3
@@ -649,7 +649,7 @@ host information
 ```
 
 ```text
-atv-probe 0.10.0 — SHIELD apps for 192.168.1.20
+atv-probe 0.10.1 — SHIELD apps for 192.168.1.20
 connected with the stored identity: TLSv1_3, access level full, SHIELD "SHIELD"
   package                        name     category  TV app  enabled  banner
   com.google.android.youtube.tv  YouTube  video     yes     yes      http://192.168.1.20:40123/com.google.android.youtube.tv
@@ -789,7 +789,7 @@ atv-probe adb foreground 192.168.1.20                 # the app in front, and wh
 atv-probe adb media 192.168.1.20                      # what plays, with state, position and title
 atv-probe adb inputs 192.168.1.20                     # the TV's inputs, and the one it shows
 atv-probe adb apps 192.168.1.20                       # the apps of the TV's launcher
-atv-probe adb input 192.168.1.20 <input>              # show an input, as `inputs` lists it
+atv-probe adb input 192.168.1.20 "HDMI 2"             # show an input, the way this TV needs
 atv-probe adb launch 192.168.1.20 com.example.video   # open an app
 atv-probe adb helper info 192.168.1.20                # start the helper program and see what it can do
 ```
@@ -843,7 +843,7 @@ The output of `adb info` after `authorise`, here from the simulated TV of the te
 own values:
 
 ```text
-atv-probe 0.10.0 — ADB report for 192.168.1.20 port 5555
+atv-probe 0.10.1 — ADB report for 192.168.1.20 port 5555
 key: stored in ./atv-probe-adb-key.pem
 authorisation     the TV knows the key
   version         0x01000001 (without checksums)
@@ -968,7 +968,10 @@ error: the TV's answer to the query "inputs" of `adb inputs` is not recognised: 
 #### Showing an input and opening an app: `input`, `launch`
 
 ```shell
+atv-probe adb input 192.168.1.20 "HDMI 2"                                      # the input of an HDMI port
+atv-probe adb input 192.168.1.20 HW3                                           # the last part of an identifier
 atv-probe adb input 192.168.1.20 com.example.tvinput/.HdmiInputService/HW2     # the identifier from `adb inputs`
+atv-probe adb input 192.168.1.20 "HDMI 2" --method tv-app                      # this way only, and no other
 atv-probe adb launch 192.168.1.20 com.example.video                            # the package from `adb apps`
 atv-probe adb launch 192.168.1.20 com.example.video --activity com.example.video.tv.MainActivity
 atv-probe adb launch 192.168.1.20 com.example.phoneapp --launcher              # an app that is not in the TV's launcher
@@ -978,18 +981,51 @@ Without `--activity`, `launch` first asks the TV for the app's activity in its l
 the command they run, the TV's own answer and its time, and ask the TV 2 seconds later what it
 shows. **Look at the TV as well:** not every TV tells which input it shows.
 
+**TVs need different ways to show an input.** `input` asks the TV who made it and tries what is
+known for it, which is what the driver is to do:
+
+| `--method` | What it does | Tried by itself (`auto`, the default) |
+|---|---|---|
+| `address` | views the address of the input and leaves the rest to the TV | on every TV; on a Philips or Sony TV as the last |
+| `tv-app` | views the same address with the TV's own TV app | on a Philips TV first; on a Sony TV after the key |
+| `key` | presses the key of HDMI 1 to 4 | on a Sony TV first |
+
+The next method is tried only when the TV answers that it started nothing. If the TV took one
+and shows something else, the probe does not go on: you choose the next with `--method`. A TV does
+not say whether it took a key, so nothing follows a key by itself. `--method passthrough` of version
+0.10.0 is `address`.
+
+On a Philips TV:
+
 ```text
-$ am start -a android.intent.action.VIEW -d 'content://android.media.tv/passthrough/com.example.tvinput%2F.HdmiInputService%2FHW2'
+asked the TV's shell for its manufacturer and model: 41 ms
+asked the TV's shell for the inputs: 64 ms
+input: HDMI 2 (com.mediatek.tvinput/.hdmi.HDMIInputService/HW6)
+this is a Philips TV (manufacturer TPV, model 2021/22 Philips UHD Android TV); methods: tv-app, address
+`tv-app`: the address of the input, with the TV's own TV app org.droidtv.playtv/.PlayTvActivity
+$ am start -a android.intent.action.VIEW -d 'content://android.media.tv/passthrough/com.mediatek.tvinput%2F.hdmi.HDMIInputService%2FHW6' -n 'org.droidtv.playtv/.PlayTvActivity' -f 0x10000000
 Starting: Intent { act=android.intent.action.VIEW dat=content://android.media.tv/... }
 ---
 the TV took the command after 231 ms (exit code 0)
-after 2 s the TV shows: HDMI 1 (com.example.tvinput/.HdmiInputService/HW2): the input you asked for
+after 2 s the TV shows: HDMI 2 (com.mediatek.tvinput/.hdmi.HDMIInputService/HW6): the input you asked for
+method used: tv-app
 ```
 
-If the TV starts nothing, its answer is still printed, and the last line is an error with
-`(kind NotStarted)` that says what to check. An app without an activity in the launcher ends with
-`(kind NoActivity)`, and nothing is started. `--method passthrough` is the only way to show an
-input so far, and the default.
+With a device connected by HDMI-CEC, a TV may name that device as what it shows (`device on HDMI
+2`). It counts as the input of its port.
+
+If the TV starts nothing by any method, its answers are still printed, and the last line is an
+error with `(kind NotStarted)` that says what to check. A name that is no input of the TV, or more
+than one, ends with `(kind NoSuchInput)` and the inputs there are; a method that this TV or input
+does not have ends with `(kind NoMethod)`. An app without an activity in the launcher ends with
+`(kind NoActivity)`. In these cases nothing is started.
+
+**Which method works on your TV?** Tell us, above all for a TV that is not a Hisense. Start from
+another input or an app each time, and look at the TV:
+
+1. `atv-probe adb input <host> "HDMI 2"`: the whole output, and whether the TV showed the input.
+2. The same with `--method address`, `--method tv-app` (Philips and Sony) and `--method key`: for
+   each, did the TV show the input?
 
 #### The helper program: `helper`
 
@@ -1122,7 +1158,7 @@ Google TV if possible:
 
 #### The device checks of the queries and the helper
 
-These are for version 0.10.0 (change `adb-helper`, tasks group 8). Run `authorise` once before
+These are for version 0.10.1 (change `adb-helper`, tasks group 8). Run `authorise` once before
 (see above). Every number is one result: do as many as you like, in any order, and leave out what
 your device does not have. `<host>` is the address of the TV. The number in brackets is the task.
 
@@ -1158,7 +1194,7 @@ your device does not have. `<host>` is the address of the TV. The number in brac
 
 10. `adb inputs <host>` with each HDMI input shown in turn, chosen with the TV's own remote: is
     the right one marked with `*`? Do kind, port and device agree with the TV's input menu? (8.4)
-11. `adb input <host> <input>` for an HDMI input: from the home screen, from an app, and from
+11. `adb input <host> "HDMI <port>"`: from the home screen, from an app, and from
     another input. Does the TV show it, and how long does it take? If it does not: is there a
     command that works on this TV, for example from another ADB integration? (8.5)
 12. `adb launch <host> <package>` while an HDMI input is shown. (8.6)

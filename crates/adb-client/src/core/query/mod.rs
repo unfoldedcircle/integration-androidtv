@@ -29,6 +29,7 @@ pub mod foreground;
 pub mod input_labels;
 pub mod inputs;
 pub mod media;
+pub mod product;
 
 /// The time of each query: 10 s, the crate's default for a short command.
 pub const QUERY_TIME: Duration = DEFAULT_COMMAND_TIME;
@@ -197,6 +198,9 @@ mod tests {
             assert!(apps.activities.len() <= apps::APPS_MAX);
             assert!(apps.activities.iter().all(is_component));
         }
+        if let Some(product) = product::parse(output) {
+            assert!(is_text(product.manufacturer.as_ref()) && is_text(product.model.as_ref()));
+        }
         if let Some(value) = input_labels::parse(output) {
             assert!(value.labels.len() <= input_labels::LABELS_MAX);
             assert!(value.hidden.len() <= input_labels::LABELS_MAX);
@@ -208,7 +212,7 @@ mod tests {
     }
 
     /// Pieces of the known lines, so that random outputs get past the first check of a line.
-    const PIECES: [&str; 52] = [
+    const PIECES: [&str; 54] = [
         "ResumedActivity: ",
         "topResumedActivity=",
         "ActivityRecord{a1 u0 ",
@@ -249,6 +253,8 @@ mod tests {
         "inputId: ",
         "mainSessionToken: a@1",
         "2 activities found:",
+        "manufacturer ",
+        "model ",
         "labels\n",
         "\nhidden\n",
         "a%2Fb%2FHW1",
@@ -346,6 +352,7 @@ mod tests {
         assert_eq!(inputs::parse(unknown), None);
         assert_eq!(apps::parse(unknown), None);
         assert_eq!(input_labels::parse(unknown), None);
+        assert_eq!(product::parse(unknown), None);
 
         let foreground = foreground::parse("ResumedActivity: null\n").expect("recognised");
         assert_eq!(foreground.activity, None);
@@ -409,6 +416,7 @@ mod tests {
             inputs::QUERY,
             apps::QUERY,
             input_labels::QUERY,
+            product::QUERY,
         ] {
             assert_eq!(query.limits().time, Duration::from_secs(10));
             assert_eq!(query.limits().output, query.output);

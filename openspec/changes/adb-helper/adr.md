@@ -37,7 +37,9 @@ No ADR is superseded; all eleven are in force.
 - docs/adr/0011-adb-is-an-optional-further-connection-in-its-own-crate.md - amended: item 5 names
   the helper's file as the one file the driver writes on a TV and points to ADR 0012. Its rule
   "fixed and read-only, apart from what the user asks for" is what the queries, the switches
-  (design D2, D7) and the helper (design D8) are built to.
+  (design D2, D7) and the helper (design D8) are built to. Amended again on 2026-12-22: item 1 said
+  that keys stay with the Android TV Remote protocol; the keys of HDMI 1 to 4 are now sent over ADB
+  on a TV that needs them, and no other (design D7).
 
 ## Repository-Level ADRs Created
 
@@ -61,3 +63,4 @@ ADR 0012 was amended in place on 2026-12-22, before its first release, to say wh
 item 3 (the helper also exits when Android's system process is gone), item 4 (for what API that
 is not public is used) and its costs (what Android's own code does in the helper's process).
 ADR 0011's amendment and the index rows of both were checked against the code and are unchanged.
+Later that day item 1 of ADR 0011 was amended for the keys of the HDMI ports, as said above.

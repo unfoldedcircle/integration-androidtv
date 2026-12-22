@@ -824,23 +824,28 @@ mod tests {
     #[test]
     fn adb_input_and_launch_take_what_to_show() {
         use adb::Command as Adb;
-        use adb::launch::Method;
-        for args in [
-            &["input", "192.0.2.1", "com.example/.Hdmi/HW3"][..],
-            &[
-                "input",
-                "192.0.2.1",
-                "com.example/.Hdmi/HW3",
-                "--method",
-                "passthrough",
-            ],
-        ] {
-            let Ok(Adb::Input { tv, id, method, .. }) = adb(args) else {
+        use adb::input::Method;
+        let methods = [
+            (None, Method::Auto),
+            (Some("auto"), Method::Auto),
+            (Some("address"), Method::Address),
+            // The name of version 0.10.0.
+            (Some("passthrough"), Method::Address),
+            (Some("tv-app"), Method::TvApp),
+            (Some("key"), Method::Key),
+        ];
+        for (given, expected) in methods {
+            let mut args = vec!["input", "192.0.2.1", "HDMI 2"];
+            args.extend(given.iter().flat_map(|&name| ["--method", name]));
+            let Ok(Adb::Input {
+                tv, input, method, ..
+            }) = adb(&args)
+            else {
                 panic!("{args:?}");
             };
             assert_eq!(
-                (tv.host.as_str(), id.as_str(), method),
-                ("192.0.2.1", "com.example/.Hdmi/HW3", Method::Passthrough)
+                (tv.host.as_str(), input.as_str(), method),
+                ("192.0.2.1", "HDMI 2", expected)
             );
         }
         let Ok(Adb::Launch {

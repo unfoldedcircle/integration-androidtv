@@ -74,8 +74,9 @@
 //!
 //! - [`query`] asks the TV's shell for the app in front with the wakefulness, the media sessions,
 //!   the inputs with the one being shown, the labels the user gave the inputs with the inputs
-//!   the user hid, and the launcher's apps;
-//! - [`launch`] shows an input and opens an app;
+//!   the user hid, the launcher's apps, and the TV's manufacturer and model;
+//! - [`launch`] shows an input, the way the TV needs, and opens an app. The keys of HDMI 1 to 4 are
+//!   the only keys the crate sends;
 //! - [`helper`] is the client of the helper program on the TV.
 //!
 //! The values both sources share are exported from the crate root: [`Component`],
@@ -152,9 +153,9 @@
 //!
 //! | Bound | Value | When exceeded |
 //! |---|---|---|
-//! | A query's time ([`QUERY_TIME`](core::query::QUERY_TIME)), a switch's ([`launch::LAUNCH_TIME`]) | 10 s | no answer; the connection stays |
+//! | A query's time ([`QUERY_TIME`](core::query::QUERY_TIME)), a switch's ([`launch::LAUNCH_TIME`], each method to show an input) | 10 s | no answer; the connection stays |
 //! | The output of the query for the app in front | 16 KiB ([`FOREGROUND_OUTPUT_LIMIT`](core::query::FOREGROUND_OUTPUT_LIMIT)) | the query fails: its output was cut |
-//! | The output of the queries for the media sessions, the inputs, the user's labels and the apps | 256 KiB ([`QUERY_OUTPUT_LIMIT`](core::query::QUERY_OUTPUT_LIMIT)) | the query fails: its output was cut |
+//! | The output of the queries for the media sessions, the inputs, the user's labels, the apps and the manufacturer and model | 256 KiB ([`QUERY_OUTPUT_LIMIT`](core::query::QUERY_OUTPUT_LIMIT)) | the query fails: its output was cut |
 //! | Media sessions kept | 16 ([`SESSIONS_MAX`](core::query::media::SESSIONS_MAX)) | the rest is dropped |
 //! | Inputs kept | 64 ([`INPUTS_MAX`](core::query::inputs::INPUTS_MAX)) | the rest is dropped |
 //! | The user's labels of inputs, and the hidden inputs, kept | 64 each ([`LABELS_MAX`](core::query::input_labels::LABELS_MAX)) | the rest is dropped |

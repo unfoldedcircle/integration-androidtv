@@ -4,8 +4,8 @@
 //! They exist to check ADB on TVs before the driver uses it: whether the port answers and how,
 //! the dialog that allows the key, commands, a file, the connection through standby and wake, and
 //! a fixed report of read-only commands the next changes are designed from. What the driver will
-//! use on top of it is checked by [`query`] (what the TV's shell tells), [`launch`] (showing an
-//! input, opening an app) and [`helper`] (the helper program on the TV). The key is stored in
+//! use on top of it is checked by [`query`] (what the TV's shell tells), [`input`]
+//! and [`launch`] (showing an input, opening an app) and [`helper`] (the helper program on the TV). The key is stored in
 //! a private file in the directory of `--dir`, by default the current directory, next to the
 //! other identities; `--key <FILE>` uses a key file of the `adb` program instead. Nothing secret
 //! is printed: no private key.
@@ -97,6 +97,7 @@ macro_rules! say {
 }
 
 pub(crate) mod helper;
+pub(crate) mod input;
 pub(crate) mod launch;
 pub(crate) mod query;
 
@@ -210,16 +211,17 @@ pub(crate) enum Command {
         #[command(flatten)]
         files: Files,
     },
-    /// Show an input of the TV, and print 2 seconds later which input the TV shows.
+    /// Show an input of the TV, and print 2 seconds later which input the TV shows. TVs need
+    /// different ways; the probe picks those known for the TV, and --method chooses one.
     Input {
         #[command(flatten)]
         tv: Tv,
-        /// The identifier of the input, as `inputs` lists it.
-        #[arg(value_name = "INPUT")]
-        id: String,
+        /// The input: "HDMI 2", its identifier as `inputs` lists it, or the last part of that
+        /// (HW3).
+        input: String,
         /// How the input is shown.
-        #[arg(long, value_enum, default_value_t = launch::Method::Passthrough)]
-        method: launch::Method,
+        #[arg(long, value_enum, default_value_t = input::Method::Auto)]
+        method: input::Method,
         #[command(flatten)]
         files: Files,
     },
@@ -370,10 +372,10 @@ pub(crate) async fn run(command: Command) -> Result<ExitCode, Error> {
         Command::Apps { tv, files } => query::apps(&tv, &files, &mut out).await,
         Command::Input {
             tv,
-            id,
+            input,
             method,
             files,
-        } => launch::input(&tv, &id, method, &files, &mut out).await,
+        } => input::input(&tv, &input, method, &files, &mut out).await,
         Command::Launch {
             tv,
             package,

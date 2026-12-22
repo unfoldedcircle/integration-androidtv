@@ -139,6 +139,34 @@ none while an app or the home screen is in front.
 - **WHEN** the TV has no main session
 - **THEN** no input is reported as shown
 
+### Requirement: The input of a connected device counts as that of its HDMI port
+
+The client SHALL tell whether the TV shows a given input. When the TV names the input of a device
+connected by HDMI-CEC as the one shown, the input of the HDMI port the device is connected to SHALL
+count as shown, and the other way round. The inputs of two devices at one port SHALL be two inputs.
+While no input is reported as shown, the answer SHALL be that it is not known.
+
+#### Scenario: The TV names the device behind the port
+
+- **WHEN** the caller asks for the input of HDMI 2, `…/HW3`, and the TV reports `…/HDMI200004` as
+  the one shown
+- **THEN** the input of HDMI 2 is told as shown
+
+#### Scenario: Another port
+
+- **WHEN** the caller asks for the input of HDMI 1 and the TV reports `…/HDMI200004`
+- **THEN** the input of HDMI 1 is told as not shown
+
+### Requirement: The manufacturer and the model are read
+
+The client SHALL read the TV's manufacturer and model with one command of the shell. A value the TV
+does not have SHALL be reported as unknown.
+
+#### Scenario: A Philips TV
+
+- **WHEN** the TV prints the manufacturer `TPV` and the model `2021/22 Philips UHD Android TV`
+- **THEN** both are reported as printed
+
 ### Requirement: The labels the user gave the inputs are read
 
 The client SHALL read, with one command of the shell, the labels the user gave the TV's inputs and
@@ -219,8 +247,7 @@ and a result that was shortened SHALL say so.
 The client SHALL show an input by starting the address
 `content://android.media.tv/passthrough/<identifier>` on the TV, with the identifier encoded so
 that `/` is `%2F`, and SHALL report whether the TV started it. An identifier that is empty, too
-long or not printable ASCII SHALL be refused without sending anything. The way an input is shown
-SHALL be a choice of the caller, so that a vendor's own way can be added.
+long or not printable ASCII SHALL be refused without sending anything.
 
 #### Scenario: An HDMI input
 
@@ -238,6 +265,63 @@ SHALL be a choice of the caller, so that a vendor's own way can be added.
 
 - **WHEN** the caller gives an identifier with a line end
 - **THEN** it is refused and nothing is sent to the TV
+
+### Requirement: An input can be shown with the TV's own TV app or by the key of its port
+
+The caller SHALL be able to choose another way to show an input than its address alone: the address
+with the TV app of Philips or Sony named, or the key of an HDMI port from 1 to 4, which needs the
+port and not the identifier. The client SHALL send no other key.
+
+#### Scenario: The TV app is named
+
+- **WHEN** the caller shows an input with the TV app of Philips
+- **THEN** the TV is asked to view the same address with the activity
+  `org.droidtv.playtv/.PlayTvActivity`
+
+#### Scenario: The key of a port
+
+- **WHEN** the caller shows an input by the key of HDMI 2
+- **THEN** the TV is given the key `KEYCODE_TV_INPUT_HDMI_2`
+
+### Requirement: An input is shown the way its TV needs
+
+The client SHALL give the ways to show an input on a TV in their order, from the manufacturer, the
+model and the HDMI port of the input: for a Philips TV its TV app, then the address alone; for a
+Sony TV the key of HDMI 1 to 4, then its TV app, then the address alone; for every other TV the
+address alone. The identifiers of the inputs SHALL NOT decide which TV it is.
+
+#### Scenario: A Philips TV
+
+- **WHEN** an input is shown on a TV of the manufacturer `TPV`
+- **THEN** the TV app of Philips is named, and nothing else is sent once the TV took it
+
+#### Scenario: A Sony TV
+
+- **WHEN** the input of HDMI 3 is shown on a TV of the manufacturer `Sony`
+- **THEN** the key of HDMI 3 is sent, and nothing after it
+
+#### Scenario: Another TV
+
+- **WHEN** an input is shown on a TV that is neither, also one whose inputs have the identifiers of
+  a Philips TV
+- **THEN** the address alone is sent
+
+### Requirement: The next way is tried only when nothing was started
+
+The client SHALL try the next way to show an input only when the TV answered that nothing was
+started. It SHALL NOT try another after no answer in time or after the connection ended, since the
+TV may have shown the input, nor after a key, for which a TV has no such answer. The result SHALL
+say which way was used.
+
+#### Scenario: A TV without the activity
+
+- **WHEN** the TV answers that the activity does not exist
+- **THEN** the address alone is sent next, and the result names it as the way that was used
+
+#### Scenario: No answer
+
+- **WHEN** the TV does not answer the first way in time
+- **THEN** the result is "no answer" and no other way is tried
 
 ### Requirement: An app is opened by its package
 
