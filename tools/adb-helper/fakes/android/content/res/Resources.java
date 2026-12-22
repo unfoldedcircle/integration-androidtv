@@ -8,6 +8,8 @@
 
 package android.content.res;
 
+import android.app.ActivityThread;
+import android.fake.Picture;
 import android.fake.World;
 import android.graphics.drawable.Drawable;
 
@@ -24,6 +26,14 @@ public class Resources {
         Drawable drawable = World.drawable(packageName, id);
         if (drawable == null) {
             throw new IllegalStateException("Resource ID #0x" + Integer.toHexString(id));
+        }
+        if (drawable instanceof Picture && ((Picture) drawable).adaptive) {
+            // As Android's AdaptiveIconDrawable: the application of the current ActivityThread, used
+            // without a check, where the process has such a thread.
+            ActivityThread thread = ActivityThread.currentActivityThread();
+            if (thread != null) {
+                thread.getApplication().getPackageName();
+            }
         }
         return drawable;
     }

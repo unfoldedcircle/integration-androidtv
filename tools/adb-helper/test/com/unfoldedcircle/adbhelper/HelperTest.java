@@ -5,6 +5,7 @@
 
 package com.unfoldedcircle.adbhelper;
 
+import android.app.ActivityThread;
 import android.content.Context;
 import android.fake.Picture;
 import android.fake.Session;
@@ -316,6 +317,20 @@ public final class HelperTest {
         Check.equal("[error code=not-found]", run.ask("image package=com.example.bare kind=icon").toString());
         Check.equal("[error code=not-found]",
                 run.ask("image package=com.example.bare activity=com.example.bare.Main kind=icon").toString());
+        run.end();
+    }
+
+    /** Android draws an adaptive icon only in a process whose current ActivityThread has an application. */
+    static void testAnAdaptiveIconIsDrawnBecauseTheProcessHasAnApplication() throws Exception {
+        World.reset();
+        World.app("com.example.video", "com.example.video.MainActivity", "Video", 0);
+        Picture icon = new Picture(288, 288);
+        icon.adaptive = true;
+        World.icons.put("com.example.video", icon);
+        Run run = tv();
+        Check.equal("com.android.shell", ActivityThread.currentActivityThread().getApplication().getPackageName());
+        Check.that(run.ask("image package=com.example.video kind=icon").get(0)
+                .startsWith("image kind=icon format=png width=192 height=192 size=36864 hash="), "the icon");
         run.end();
     }
 

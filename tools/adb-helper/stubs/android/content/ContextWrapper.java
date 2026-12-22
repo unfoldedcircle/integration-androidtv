@@ -16,6 +16,10 @@ public class ContextWrapper extends Context {
         throw new RuntimeException("stub");
     }
 
+    protected void attachBaseContext(Context base) {
+        throw new RuntimeException("stub");
+    }
+
     @Override
     public String getPackageName() {
         throw new RuntimeException("stub");
