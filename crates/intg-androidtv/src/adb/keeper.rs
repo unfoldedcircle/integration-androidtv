@@ -3,30 +3,14 @@
 //! (`program`) and publishes two snapshots:
 //! - the **lists**, a `watch<Arc<Lists>>`: the TV's inputs and apps, kept in
 //!   `<data dir>/adb/<tv id>/apps.json` ([`crate::installed::file`]), with the apps whose image is
-//!   kept;
+//!   kept in the TV's artwork scope;
 //! - **now**, a `watch<Arc<Now>>`: the app in front, the input the TV shows and what the app plays,
 //!   as the helper tells them; empty while no helper runs.
 //!
-//! The lists are read once per connection, again when the TV is used after a standby on the same
-//! connection, and when it is asked for ([`Keeper::read_again`]); never on a timer. The helper tells
-//! the end of a standby; without it the device task does ([`Keeper::used_again`]). A reading is
-//! published and written once, when every question has an answer or failed. What a helper that ended
-//! left open is asked of the next one. [`Lists::after`] says what stays when an answer is missing.
-//!
-//! **Now** follows the events of the helper, which are taken all the time ([`front`](super::front),
-//! [`media`](super::media)). The one thing asked on a timer is the input the TV shows, every
-//! [`INPUT_INTERVAL`](super::front::INPUT_INTERVAL) while it shows one, and never beside a reading:
-//! the connection then has the helper, one question of the shell and one command of the user.
-//!
-//! **Images** (design D8, D9) are asked of the helper one at a time: the artwork of the session that
-//! is shown, of which the last one is held, and after each reading the image of every app that has
-//! none kept in the TV's artwork scope. An app that left the list loses its image, and
-//! [`Keeper::forget`] removes them all.
-//!
-//! The device task never waits for the TV here: what it tells the keeper is the newest value of a
-//! `watch`. What is asked of the TV runs in the keeper's task and is dropped with the connection or
-//! the keeper. The names of the inputs and apps are not for the log, [`Lists`] prints them; nor are
-//! the titles of what plays.
+//! [`Keeper`] says when the TV is asked for what. The device task never waits for the TV here: what
+//! it tells the keeper is the newest value of a `watch`. What is asked of the TV runs in the keeper's
+//! task and is dropped with the connection or the keeper. The names of the inputs and apps are not
+//! for the log, [`Lists`] prints them; nor are the titles of what plays.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -90,8 +74,23 @@ struct Wish {
     switches: u64,
 }
 
-/// The keeper of one TV's lists. Dropping it ends the task; [`Keeper::stop`] also waits for a write
-/// that runs.
+/// The keeper of what ADB tells of one TV. Dropping it ends the task; [`Keeper::stop`] also waits for
+/// a write that runs.
+///
+/// **The lists** are read once per connection, again when the TV is used after a standby on the same
+/// connection, and when it is asked for ([`Keeper::read_again`]); never on a timer. The helper tells
+/// the end of a standby; without it the device task does ([`Keeper::used_again`]). A reading is
+/// published and written once, when every question has an answer or failed. What a helper that ended
+/// left open is asked of the next one. [`Lists::after`] says what stays when an answer is missing.
+///
+/// **Now** follows the events of the helper, which are taken all the time ([`front`](super::front),
+/// [`media`](super::media)). The one thing asked on a timer is the input the TV shows, every
+/// [`INPUT_INTERVAL`](super::front::INPUT_INTERVAL) while it shows one, and never beside a reading:
+/// the connection then has the helper, one question of the shell and one command of the user.
+///
+/// **Images** (design D8, D9) are asked of the helper one at a time: the artwork of the session that
+/// is shown, of which the last one is held, and after each reading the image of every app that has
+/// none kept. An app that left the list loses its image, and [`Keeper::forget`] removes them all.
 #[derive(Debug)]
 pub struct Keeper {
     wish: watch::Sender<Wish>,
@@ -935,12 +934,10 @@ impl Session {
                 // Without the helper the reading may be done.
                 self.unpublished = true;
                 // And nothing is told of the TV as it is now. An image that is being asked for
-                // ends by itself; the images that are left are planned again with the next
-                // reading.
+                // ends by itself; the images that are left are asked of the next helper.
                 self.told.ended();
                 self.sessions.clear();
                 (self.input, self.art, self.no_art) = (None, None, None);
-                self.jobs.clear();
             }
             Step::Input(Ok(inputs)) => {
                 self.input = None;

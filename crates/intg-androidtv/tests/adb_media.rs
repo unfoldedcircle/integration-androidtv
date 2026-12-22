@@ -135,12 +135,28 @@ async fn with_adb_only_the_media_player_shows_what_the_app_in_front_plays() {
 /// connection's.
 #[tokio::test]
 async fn the_app_in_front_is_the_one_reported_last() {
-    let mut player = Player::start(adb_tv(TV, A), playing(VIDEO, Vec::new()), None, VIDEO).await;
-    player.attributes_where(|a| a["source"] == "Video").await;
+    let film = HelperSession {
+        title: Some("A film".to_owned()),
+        ..HelperSession::playing("film", VIDEO)
+    };
+    let config = playing(VIDEO, vec![film.clone()]);
+    let mut player = Player::start(adb_tv(TV, A), config, None, VIDEO).await;
+    let shown = player.titled("A film").await;
+    assert_eq!(shown["source"], "Video");
 
-    // The remote connection tells first; ADB follows, and repeats nothing.
+    // The remote connection tells first. ADB still tells the app before, and what it plays: that
+    // is no report of the app.
     player.report_app(MUSIC);
-    player.attributes_where(|a| a["source"] == "Music").await;
+    player.titled("Music").await;
+    player.adb.change_helper(in_state(film, 2, 30, 0.0));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let shown = player.attributes().await;
+    assert_eq!(
+        (&shown["source"], &shown["media_title"]),
+        (&json!("Music"), &json!("Music"))
+    );
+    assert_eq!(shown["state"], "PLAYING", "not the film that is paused");
+    // ADB follows.
     player.adb.change_helper(front_of(MUSIC));
     pass(SECOND).await;
 

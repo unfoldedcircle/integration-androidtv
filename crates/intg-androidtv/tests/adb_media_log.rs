@@ -60,6 +60,9 @@ async fn the_log_holds_neither_a_title_nor_a_name() {
         assert!(text.contains(line), "{line:?} in {text}");
     }
     assert!(text.contains("TRACE "), "the crates' lines, too: {text}");
+    // The images of the apps are no change of the list.
+    let changed = text.matches("the lists of the TV changed").count();
+    assert_eq!(changed, 1, "{text}");
     for name in [
         "Verysecret",
         "Music",
