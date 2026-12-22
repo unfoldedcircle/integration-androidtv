@@ -21,7 +21,7 @@ use std::time::Duration;
 use adb_client::core::launch::{app_command, input_command};
 use adb_client::core::message::AUTH_SIGNATURE;
 use adb_client::helper::{AppImage, Event, Helper, HelperOptions};
-use adb_client::launch::{Category, InputMethod, open_app, show_input};
+use adb_client::launch::{Category, InputMethod, Launched, open_app, show_input};
 use adb_client::{
     Authorisation, Channel, Client, Command, CommandEvent, CommandLimits, CommandStream, Key,
     Options, core, query,
@@ -445,12 +445,17 @@ async fn a_full_run_at_the_most_detailed_log_level() {
     let shown = within(show_input(&requests, INPUT, InputMethod::Passthrough)).await;
     tracing::debug!(?shown, "the switch as Debug");
     assert!(shown.is_ok());
-    let command = app_command(PACKAGE, None, Category::LeanbackLauncher).expect("a command");
+    let command = app_command(
+        PACKAGE,
+        &format!("{PACKAGE}.Main"),
+        Category::LeanbackLauncher,
+    )
+    .expect("a command");
     adb.set_command(&command, Script::answer("", "Error: qx7error\n", 1));
     let opened = open_app(&requests, PACKAGE, None, Category::LeanbackLauncher);
     let opened = within(opened).await;
     tracing::debug!(?opened, "the start of an app as Debug");
-    assert!(opened.is_ok());
+    assert!(matches!(opened, Ok(Launched::NotStarted { .. })));
 
     // A session with the helper.
     let banner = image_bytes(9000, 1);

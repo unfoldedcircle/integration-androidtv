@@ -41,6 +41,7 @@ pub use crate::core::query::input_labels::{InputLabel, InputLabels};
 pub use crate::core::query::inputs::{Inputs, TvInput};
 pub use crate::core::query::media::{Media, MediaSession};
 
+use crate::core::launch::Category;
 use crate::core::query::{Query, apps, decode, foreground, input_labels, inputs, media};
 use crate::{Error, Requests};
 
@@ -141,7 +142,15 @@ pub async fn input_labels(requests: &Requests) -> Result<InputLabels, QueryError
 ///
 /// As for [`foreground`](fn@foreground).
 pub async fn apps(requests: &Requests) -> Result<Apps, QueryError> {
-    run(requests, &apps::QUERY, apps::parse, |value| {
+    activities(requests, Category::LeanbackLauncher).await
+}
+
+/// Asks for the activities with `category`: [`apps`](fn@apps) for either launcher.
+pub(crate) async fn activities(
+    requests: &Requests,
+    category: Category,
+) -> Result<Apps, QueryError> {
+    run(requests, category.activities(), apps::parse, |value| {
         value.activities.len()
     })
     .await

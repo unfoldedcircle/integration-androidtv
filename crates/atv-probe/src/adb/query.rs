@@ -49,7 +49,11 @@ pub(super) fn query_failed(tv: &Tv, files: &Files, error: &QueryError) -> Error 
         other => return Error::Adb(other.to_string()),
     };
     let source = SOURCES.iter().find(|(name, ..)| *name == query);
-    let (command, file) = source.map_or((query, "the files"), |(_, command, file)| (command, file));
+    // The list of a phone's launcher is in no file of the report.
+    let (command, file) = source.map_or(
+        ("adb launch --launcher", "the files"),
+        |(_, command, file)| (*command, *file),
+    );
     Error::Adb(format!(
         "the TV's answer to the query \"{query}\" of `{command}` {what}. Run `{} --out report` \
          and attach {file} to your report (kind {kind})",

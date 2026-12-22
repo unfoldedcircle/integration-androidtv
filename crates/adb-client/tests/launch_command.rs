@@ -98,8 +98,8 @@ fn every_character_of_a_name_is_read_as_it_is() {
         .collect();
     let activity = format!("{package}$HOME$1$");
     let calls = arguments(&[
-        app_command(&package, Some(&activity), Category::LeanbackLauncher).expect("allowed"),
-        app_command(&package, None, Category::Launcher).expect("allowed"),
+        app_command(&package, &activity, Category::LeanbackLauncher).expect("allowed"),
+        app_command(&package, &activity, Category::Launcher).expect("allowed"),
     ]);
     let component = format!("{package}/{activity}");
     assert_eq!(
@@ -116,12 +116,12 @@ fn every_character_of_a_name_is_read_as_it_is() {
             ],
             vec![
                 "start",
+                "-n",
+                &component,
                 "-a",
                 "android.intent.action.MAIN",
                 "-c",
-                "android.intent.category.LAUNCHER",
-                "-p",
-                &package
+                "android.intent.category.LAUNCHER"
             ],
         ]
     );
