@@ -321,10 +321,10 @@ method is a value, `InputMethod`, open for more (`#[non_exhaustive]`):
 
 | Method | Command | Known |
 |---|---|---|
-| `Passthrough` | the one above | works on two Hisense TVs; not on a Philips 48OLED806 |
-| `TvApp(Philips)` | the same and `-n org.droidtv.playtv/.PlayTvActivity -f 0x10000000` | in use for years on the 48OLED806 |
-| `TvApp(Sony)` | the same and `-n com.sony.dtv.tvx/.MainActivity -f 0x10000000` | from another integration; the activity is on the XR-77A80J, the command is not tried there |
-| `Key(HDMI 1 to 4)` | `input keyevent KEYCODE_TV_INPUT_HDMI_<port>` | HDMI 1 to 3 work on the XR-77A80J; not tried over ADB on another TV |
+| `Passthrough` | the one above | works on two Hisense TVs and the Sony XR-77A80J; not on a Philips 48OLED806 |
+| `TvApp(Philips)` | the same and `-n org.droidtv.playtv/.PlayTvActivity -f 0x10000000` | works on the 48OLED806, HDMI 1 to 4 |
+| `TvApp(Sony)` | the same and `-n com.sony.dtv.tvx/.MainActivity -f 0x10000000` | works on the XR-77A80J |
+| `Key(HDMI 1 to 4)` | `input keyevent KEYCODE_TV_INPUT_HDMI_<port>` | HDMI 1 to 3 work on the XR-77A80J; nothing happens on the 48OLED806 and a Hisense U7 |
 
 `input_methods(product, port)` gives the methods of a TV in their order, and `show_input_by` tries
 them:
@@ -387,8 +387,8 @@ without `shell_v2` there is no exit code and only the `Error:` line decides. A w
 - **`input keyevent KEYCODE_TV_INPUT_HDMI_1` on every TV.** Rejected: over ADB it is known to work
   on one Sony TV only, and no TV says that it ignored a key. On a Sony TV it is the first method.
   That a TV ignores the same key of the Android TV Remote protocol says nothing about ADB: users of
-  several TVs reported that it fails there (#49, and earlier reports to the maintainer). Whether a
-  Philips or Hisense TV takes it over ADB is part of device check 8.5.
+  several TVs reported that it fails there (#49, and earlier reports to the maintainer). Over ADB,
+  too, a Philips 48OLED806 and a Hisense U7 ignore it (#292, version 0.10.1).
 - **Every method on every TV until the input is shown.** Rejected: it needs the question what the
   TV shows after each, which some TVs do not answer, and a start that a TV takes and does wrong is
   not undone.
