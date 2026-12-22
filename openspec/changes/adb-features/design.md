@@ -841,3 +841,58 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **An options page without the ADB field** (D12) leaves ADB as it is, unlike the other checkboxes: turning
   it off deletes the key, and the user has to go to the TV to allow another one.
 - **For the tests**, `SimulatedAdb::set_dialog` of `fake-tv` changes the answer to the next dialog.
+
+### Phase 6
+
+- **A second snapshot** (D3, D7, D8): the keeper publishes "now" (`adb::front::Now`: the app in front, the
+  input shown, the shown session, its artwork) as a `watch` beside the lists, and the device task hands it to
+  the view (`TvView::adb_now`). It is empty while no helper runs, also when the keeper's task ends.
+- **Which part decides what** (D7). The keeper holds back the home screen for 2 s (`adb::front::Told`),
+  since only it sees the helper's events; the entity keeps the last change of either source
+  (`adb::front::Newest`). "If the remote connection tells it too, at once" follows from that: its report is
+  a change of its own. A TV that is not in use changes nothing in the entity, and the first app after it
+  counts as a change, as the first one after a connection. When the helper tells nothing any more, the app
+  is the one the remote connection told last. For a TV without ADB every report counts, as before.
+- **The keeper needs the app tables** (D7), to know a home screen and a screensaver: `DeviceHooks::apps`
+  and `DeviceTask::with_apps`, the built-in ones by default.
+- **The input shown** (D7):
+  - "After it switched an input" is told by the device task (`Keeper::input_switched`) when its command
+    ended well; the TV is asked 1 s later, since it needs a moment.
+  - It is asked for by a question of its own and not taken from a reading, which may be much older. The
+    question waits while a reading asks the shell, and one that runs is dropped when a reading starts
+    (Bounds: four streams).
+  - The identifier is turned into that of the port's input in the keeper (`Inputs::port_input`), since the
+    view has only the list.
+  - When another app comes to the front, the input told before stays until the TV answered: the TV's input
+    app comes to the front after the input is shown, and the name would disappear for a moment. If the TV
+    does not answer then, it is no longer shown.
+  - An input that is not offered (the user hid it) shows the app, with no media information.
+- **What is held of the sessions** (D8): the session and the last position reported
+  (`adb::media::Sessions`). The keeper applies the rule of the 5 s, so that a repeated state ends there and
+  the device task is not woken. The moment of the line is the one `recv_with_time` gives; no clock of the TV
+  is compared with the Remote's.
+- **Artwork** (D8): the picture got a variant of its own (`Picture::Artwork` with the bytes) instead of
+  `Media` holding either, so that the code and the tests of Google Cast stay as they are. While the next
+  image of the same session is loaded, the one before stays, so that the image of the app does not show
+  between two songs. An image the TV does not give is not asked for again. It is shown only with a title,
+  and never while an input is shown, whatever the input app's session says (seen on a Sony and a Philips
+  TV). The SDK writes each image it serves into its cache, as it does for Google Cast.
+- **`media_type`** is not set by ADB: the helper does not tell it. A TV with both options has the feature
+  from Google Cast.
+- **Images of the apps** (D9):
+  - One image is asked of the helper at a time, the artwork first, then the images of the apps.
+  - The apps with a kept image are marked in the published list (`InstalledApps::with_banners`, as for a
+    SHIELD) once, when all of a reading are done. The marks are not in the file and no reason to write it
+    (`Lists::same_kept`). At its start the keeper looks which images of the kept list are there, so the
+    media player shows them before ADB is connected.
+  - An app without an image, or with one over 128 KiB, is not asked about again until the driver starts
+    again or ADB is set up anew. This is kept in memory only: one request per such app and start.
+  - When the kept images are at their limit, no further one is loaded on that connection.
+  - The images under these keys are the SHIELD's banners while a SHIELD is paired for its apps: ADB then
+    loads and removes none.
+- **Turned off** (D12, the note of phase 4): `Keeper::forget` removes the images by what the keeper knows
+  in memory, when the device task ends the keeper because the TV has no ADB any more. The registry's job by
+  the file stays, for a TV without a running task.
+- **For the tests**, the TV set of `tests/support/adb.rs` shows a home screen the driver knows, so that the
+  tests of the lists ask the TV nothing more; `readings` counts the question for the user's labels, since
+  the inputs are now also asked for between the readings.

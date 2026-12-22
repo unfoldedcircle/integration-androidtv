@@ -101,8 +101,8 @@ the Android TV Remote Service, only for the apps; the remote control does not de
 
 ## Inputs and installed apps with ADB
 
-ADB (Android Debug Bridge, network debugging) tells what the Android TV Remote Service does not: the inputs of the TV
-and its installed apps. The preview can use it next to the Android TV Remote Service. It is off until you set it up for a
+ADB (Android Debug Bridge, network debugging) tells what the Android TV Remote Service does not: the inputs of the TV,
+its installed apps, and what plays. The preview can use it next to the Android TV Remote Service. It is off until you set it up for a
 TV, and the remote control does not depend on it: without ADB, or while ADB does not answer, the TV works as before.
 
 ### What you get
@@ -117,6 +117,17 @@ TV, and the remote control does not depend on it: without ADB, or while ADB does
   not show the input, please [tell us](https://github.com/unfoldedcircle/integration-androidtv/issues/292).
 - **Opening an app** starts it directly. An app that Android archived to save space is in the list like the others;
   opening it installs it again, as on the TV itself.
+- **What plays** in the app in front is shown by the media player: title, artist, album, duration, position, whether it
+  plays or is paused, and its picture, for every app that tells Android what it plays. What an app plays in the
+  background is not shown, and seeking stays with Google Cast.
+  - With the option *Media information from Google Cast*, what Google Cast reports comes first when it has a title;
+    otherwise what ADB tells is shown. The two are never mixed.
+  - The picture of what plays comes from the TV itself. Not every app gives one.
+- **The input the TV shows** is the source and the title of the media player while the TV shows one of the inputs of its
+  source list. If you switch the input with the remote of the TV, the Remote follows within about 10 seconds.
+- **The picture of the app in front**, while nothing with a picture plays, is the one the TV shows for the app: its
+  banner, or its icon. The pictures are loaded from the TV once, kept by the driver, and deleted with the app or when you
+  turn ADB off. They need no internet.
 - Buttons and activities made before keep working, for example `HDMI 2` or the name of a built-in app. While ADB is not
   connected, an app opens by its link and an input by its key, as without ADB.
 
