@@ -961,10 +961,17 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   and the hold about 600 ms later (remote-ui#127), which would run the command twice. A held button whose
   command waits, runs, or ended less than 1 s ago therefore does not run it again. The price: a tap and a
   quick hold of the same button after it are one run. Two taps are two runs.
+- **A hold the SDK ends while the button is still held** (D10, review) is the same press if the button goes on
+  within 1 s: after 300 ms without a sign of the button, and when another command of the TV replaced the
+  hold. The time commands of the TV take meanwhile does not count. A real release ends the press at once, so
+  a quick new press runs the command again. The remote entity tells the two apart by the SDK's reason
+  (`Command::Interrupted`). A gap of more than 1.3 s in the signs of a held button still runs it again.
 - **On the activity screen** a held button sends `send_cmd` with `repeat: 4` again and again (`remote-entity`
-  D9). By the rule of D10 each of them is refused, because four commands are more than 8 s. So the command
+  D9). By the rule of D10 each of them is refused, because four commands are more than 8 s. The first refusal
+  is in the log at info, the same one again within 2 s at debug; the handler of the entity remembers the last
+  one for it, behind a lock of its own that nothing else uses. So the command
   runs once if the Remote sends a tap without a `repeat` first, and not at all if it does not. Which one it
-  is needs a look at the log in device check 8.10. Reading `repeat: 4` as a held button was rejected in
+  is needs a look at the log in device check 8.10; the guide says where a held button runs. Reading `repeat: 4` as a held button was rejected in
   `remote-entity`.
 - **No command replaces another one** (D10): the same `send_cmd` again replaces what is left of a repeated
   key. For a shell command this would answer "ok" for one that never ran.
@@ -979,5 +986,6 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   not connected, and when the Remote stopped waiting before the command had its turn. The debug log quotes
   the text as Rust does: a `"` in it shows as `\"`, and a line break cannot make a line of its own.
 - **The name of an `adb` entry** (D10) must be one the Remote accepts as a simple command. A lower-case name
-  is one of the media player's own commands, which stay keys. A name that starts with `ADB:` is refused, too:
-  it would never be looked up.
+  is one of the media player's own commands, which stay keys. A name that starts with `ADB:` is refused for
+  every entry and every simple command of a profile (review): it is a shell command itself, so an entry would
+  never be looked up.

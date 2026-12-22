@@ -100,7 +100,7 @@ Commands that change nothing for good:
 | Command | What it does |
 |---|---|
 | `ADB:settings get global device_name` | Reads the name of the TV. A good first try: the answer "ok" says that commands work |
-| `ADB:input keyevent KEYCODE_WAKEUP` | Wakes the TV up, and does nothing on a TV that is on |
+| `ADB:input keyevent KEYCODE_WAKEUP` | Wakes the TV up, but only a TV that keeps ADB open in standby. Otherwise the answer is "service unavailable": use the power command |
 | `ADB:am start -a android.settings.SETTINGS` | Opens the settings of the TV |
 
 A user of a Philips TV reported these two, which work on that TV. Other TVs may differ:
@@ -127,12 +127,23 @@ These two change a setting of the TV, which stays as it is until you change it b
 "bad request". Put more commands into one with `;` or `&&`, such as `ADB:input keyevent 3; sleep 1; input keyevent 20`,
 or use a macro of the Remote. The other commands of the TV wait until a shell command has ended.
 
-**A held button** runs its command once. The answer comes when the command is sent, so a later failure is only in the
-log. A button that is held again within a second after its command ended counts as the same press.
+**A held button.** A normal, short press runs the command everywhere. What happens when you hold the button depends on
+where it is:
+
+| Button | When it is held |
+|---|---|
+| On the remote screen or on a page of the remote entity | The command runs once |
+| A physical button on the activity screen | The command runs once, when you press it. The Remote then asks for it again and again while you hold it, and the driver refuses that |
+| A button on the display of the activity screen | The command may not run at all: the Remote asks only for repetitions, and the driver refuses them |
+
+So press a button with a shell command only shortly on the activity screen. Where a held button runs its command, the
+answer comes when the command is sent, so a later failure is only in the log. A button that is held again within a
+second after its command ended counts as the same press.
 
 **The log** holds the text of your commands, because we cannot help without it: do not put a password into a command.
 With the log level *debug* it holds each command with its time and exit code. A command that failed or was not run is
-there also with the level *info*, with the reason and the first 200 characters of what the TV wrote. What a command that
+there also with the level *info*, with the reason and the first 200 characters of what the TV wrote; when the same one
+is refused again and again, only the first time. What a command that
 worked wrote is never in the log.
 
 ### Proposed button mapping and pages

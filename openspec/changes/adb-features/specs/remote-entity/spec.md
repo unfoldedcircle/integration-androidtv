@@ -71,12 +71,25 @@ or at once when it waits behind another command.
 - **WHEN** the Remote sends `send_cmd` with a shell command and reports the same button as held 0.6 seconds later
 - **THEN** the command is run once
 
+#### Scenario: Held, with a gap
+
+- **GIVEN** a held button whose shell command ended 2 seconds ago
+- **WHEN** no sign of the button arrives for 0.4 seconds, or another command of the TV arrives, and the button is then still held
+- **THEN** the command is not run again
+
+#### Scenario: Released and held again
+
+- **GIVEN** a held button whose shell command ended 2 seconds ago
+- **WHEN** the user releases the button and holds it again
+- **THEN** the command is run again
+
 ### Requirement: Shell commands are in the log
 
 The driver SHALL log the text of a user's shell command, its duration and its exit code at debug. A
 shell command that failed, had no answer or was refused SHALL be logged at info, with its text, the
 reason and at most 200 characters of what the TV wrote. The output of a command that ended with the
-exit code 0 SHALL NOT be logged.
+exit code 0 SHALL NOT be logged. The same shell command refused again within 2 seconds MAY be logged at
+debug only.
 
 #### Scenario: A command that fails
 

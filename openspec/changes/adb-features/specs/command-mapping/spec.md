@@ -42,7 +42,8 @@ number of milliseconds). A `description` member and unknown members SHALL be ign
 A command that a profile maps to an ADB command SHALL be offered as a simple command only for a TV
 with ADB, and SHALL be run and answered as a user's own shell command (`remote-entity`). For a TV
 without ADB it SHALL be answered "bad request". A mapping to an ADB command whose name is no simple
-command name, or whose text is out of the bounds of a shell command, SHALL be ignored and reported.
+command name, or whose text is out of the bounds of a shell command, SHALL be ignored and reported, and
+so SHALL any mapping and any simple command whose name starts with `ADB:`.
 
 #### Scenario: Offered with ADB
 
