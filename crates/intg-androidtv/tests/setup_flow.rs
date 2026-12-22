@@ -728,6 +728,7 @@ async fn the_menu_offers_the_actions_of_the_normal_and_the_advanced_setup() {
             "backup",
             "restore",
             "pair_again",
+            "setup_adb",
             "log_level"
         ]
     );
