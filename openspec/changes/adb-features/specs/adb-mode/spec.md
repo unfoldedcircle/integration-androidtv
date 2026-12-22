@@ -1,0 +1,391 @@
+# Spec Delta
+
+## Purpose
+
+ADB (the Android Debug Bridge) as an optional part of a TV: its inputs and installed apps as
+sources, the app in front, what plays on the TV, and the images of the apps. ADB adds to the Android
+TV Remote connection and never replaces it.
+
+## ADDED Requirements
+
+### Requirement: ADB adds to a TV and takes nothing away
+
+ADB SHALL be off for every TV until the user sets it up. A TV without ADB SHALL behave as if this
+capability did not exist. For a TV with ADB, a failure of ADB SHALL NOT disable a function the TV
+has without ADB. The driver SHALL NOT send keys, text, volume or power commands over ADB on its own.
+
+#### Scenario: Not set up
+
+- **GIVEN** a TV without ADB
+- **WHEN** a Remote uses the TV
+- **THEN** the driver opens no ADB connection to it
+
+#### Scenario: Keys with ADB
+
+- **GIVEN** a TV with ADB connected
+- **WHEN** the Remote sends `cursor_enter`
+- **THEN** the key is sent through the Android TV Remote connection
+
+### Requirement: The source list of a TV with ADB holds its inputs and its apps
+
+For a TV with ADB whose lists were read, `source_list` SHALL hold the inputs of the TV in the order
+of their ports, followed by the installed apps with a launcher entry for the TV, in the order of
+their names. The apps SHALL have the names the TV shows for them. On a TV without inputs the list
+SHALL hold the apps only.
+
+#### Scenario: A TV set
+
+- **GIVEN** a TV with ADB, three HDMI inputs and the apps `Netflix` and `ARD Mediathek`
+- **WHEN** the Remote reads the media player
+- **THEN** `source_list` holds the three inputs, then `ARD Mediathek`, then `Netflix`
+
+#### Scenario: A streaming box
+
+- **GIVEN** a streaming box with ADB
+- **WHEN** the Remote reads the media player
+- **THEN** `source_list` holds the installed apps only
+
+### Requirement: Which inputs are offered
+
+The driver SHALL offer the inputs of the TV's connectors, also when nothing is connected to them. It
+SHALL NOT offer a tuner, the input of an app, the extra input the TV lists for a device behind a
+connector, an input the user hid on the TV, or one that the TV does not allow to be shown directly.
+
+#### Scenario: An input the user hid
+
+- **GIVEN** the user hid the input HDMI 3 in the TV's settings
+- **WHEN** the driver has read the inputs
+- **THEN** `source_list` does not hold it
+
+#### Scenario: Nothing connected
+
+- **GIVEN** nothing is connected to HDMI 2
+- **WHEN** the driver has read the inputs
+- **THEN** `source_list` holds HDMI 2
+
+### Requirement: The name of an input
+
+An input SHALL have the first of these names that is not empty: the name the user gave it on the TV;
+the name the TV gives it; `HDMI` and the number of its port; the kind of its connector. The name of
+the connected device SHALL NOT be used, since it changes with the device.
+
+#### Scenario: Named by the user
+
+- **GIVEN** the user named the input HDMI 1 `Console` on the TV
+- **WHEN** the driver has read the inputs
+- **THEN** `source_list` holds `Console`
+
+#### Scenario: Without a name
+
+- **GIVEN** the TV gives the input at port 2 no name
+- **WHEN** the driver has read the inputs
+- **THEN** `source_list` holds `HDMI 2`
+
+### Requirement: Each name of the source list with ADB is unique
+
+A name SHALL be at most 100 characters long. When two entries have the same name, the driver SHALL
+add the package of an app, or the port of an input, to the name.
+
+#### Scenario: Two apps with one name
+
+- **GIVEN** the apps `com.example.a` and `com.example.b` are both named `TV`
+- **WHEN** the Remote reads the media player
+- **THEN** `source_list` holds `TV (com.example.a)` and `TV (com.example.b)`
+
+### Requirement: The lists are read at every ADB connection and kept
+
+The driver SHALL read the apps and the inputs each time ADB is connected, when the TV comes out of
+standby while ADB stays connected, and when the TV refused to open an entry of the list. It SHALL keep the last lists across restarts and use them while ADB is
+not connected. Before the first list, `source_list` SHALL hold the built-in apps.
+
+#### Scenario: A new app
+
+- **GIVEN** an app was installed while the Remote was in standby
+- **WHEN** the Remote wakes up and ADB is connected again
+- **THEN** `source_list` holds the new app
+
+#### Scenario: A new app on a connection that stays
+
+- **GIVEN** an app was installed on a TV whose ADB stays connected, and the TV went to standby after it
+- **WHEN** the TV is switched on
+- **THEN** `source_list` holds the new app
+
+#### Scenario: Driver restart
+
+- **GIVEN** a TV with ADB whose lists were read, and which is off
+- **WHEN** the driver restarts
+- **THEN** `source_list` holds the inputs and apps that were read last
+
+#### Scenario: Damaged file
+
+- **GIVEN** the kept lists cannot be read
+- **WHEN** the driver starts
+- **THEN** the log says so, and the lists are read again at the next ADB connection
+
+### Requirement: A SHIELD paired for its apps keeps the SHIELD's list
+
+On an NVIDIA SHIELD paired for its installed apps, the apps of the source list, their names, their
+images and how they are started SHALL stay as the `shield-apps` capability defines, also with ADB.
+
+#### Scenario: Both set up
+
+- **GIVEN** a SHIELD paired for its apps, with ADB
+- **WHEN** the Remote selects the source `Netflix`
+- **THEN** the SHIELD's own service starts the app
+
+### Requirement: A selected source is found in the lists of ADB
+
+For a TV with ADB the driver SHALL find a selected source in its lists by the name of an input or an
+app, regardless of case, by the package of an app, and by `HDMI` and the number of a port the TV has
+an input for. A source that is in none of them SHALL be resolved as for a TV without ADB.
+
+#### Scenario: A button from before ADB
+
+- **GIVEN** a button that selects `HDMI 1`, and a TV with ADB whose input at port 1 is named `Console`
+- **WHEN** the user presses it
+- **THEN** the TV shows the input HDMI 1
+
+#### Scenario: A built-in app that is not installed
+
+- **GIVEN** a TV with ADB whose list does not hold the HBO Max app
+- **WHEN** the Remote selects the source `HBO Max`
+- **THEN** the TV is asked to open `https://play.hbomax.com`
+
+### Requirement: An input is shown through ADB
+
+When a selected source is an input of the list, the driver SHALL ask the TV over ADB to show that
+input, and SHALL answer "ok" when the TV took the request. While ADB is not connected, it SHALL send
+the key of the inputs HDMI 1 to HDMI 4, and answer "service unavailable" for every other input.
+
+#### Scenario: Switch
+
+- **GIVEN** a TV with ADB connected and the input `Console` at HDMI 1
+- **WHEN** the Remote selects the source `Console`
+- **THEN** the TV shows the input HDMI 1 and the result is "ok"
+
+#### Scenario: ADB not connected
+
+- **GIVEN** a TV with ADB, not connected, and the input `Console` at HDMI 1
+- **WHEN** the Remote selects the source `Console`
+- **THEN** one short press of `KEYCODE_TV_INPUT_HDMI_1` is sent
+
+#### Scenario: An input without a key
+
+- **GIVEN** a TV with ADB, not connected, and the input `Component` in its list
+- **WHEN** the Remote selects it
+- **THEN** the result is "service unavailable"
+
+### Requirement: An app is started through ADB
+
+When a selected source is an app of ADB's list, the driver SHALL start its launcher entry over ADB
+and answer "ok" when the TV started it and "not found" when the TV did not. While ADB is not
+connected, the driver SHALL open the link of the built-in app with that package, or without one the
+package through the Play Store.
+
+#### Scenario: Started
+
+- **GIVEN** a TV with ADB connected and `Kodi` in its list
+- **WHEN** the Remote selects the source `Kodi`
+- **THEN** the TV starts Kodi and the result is "ok"
+
+#### Scenario: Removed on the TV
+
+- **GIVEN** Kodi was removed on the TV after the list was read
+- **WHEN** the Remote selects the source `Kodi`
+- **THEN** the result is "not found" and the list is read again
+
+#### Scenario: ADB not connected
+
+- **GIVEN** a TV with ADB, not connected, whose list holds `org.xbmc.kodi` as `Kodi`
+- **WHEN** the Remote selects the source `Kodi`
+- **THEN** the TV is asked to open `market://launch?id=org.xbmc.kodi`
+
+### Requirement: A selection sent over ADB has no fallback
+
+When the TV does not answer a selection over ADB within 5 seconds, the result SHALL be "timeout".
+When the ADB connection ends meanwhile, it SHALL be "service unavailable". In both cases the driver
+SHALL NOT try another way, since the TV may have done it.
+
+#### Scenario: No answer
+
+- **GIVEN** a TV that does not answer a request over ADB
+- **WHEN** the Remote selects the source `Kodi`
+- **THEN** the result is "timeout" after 5 seconds and no link is opened
+
+### Requirement: The app in front comes from the newest report
+
+For a TV with ADB, the driver SHALL use the app in front that was reported last by either the
+Android TV Remote connection or ADB, where a repeated report of the same app by the same connection
+does not count. The power state SHALL come from the Android TV Remote connection only. An app that
+ADB tells while the TV is not in use SHALL NOT be used.
+
+#### Scenario: The remote connection tells first
+
+- **GIVEN** a TV with ADB that shows YouTube
+- **WHEN** the Android TV Remote connection reports Netflix and ADB still tells YouTube
+- **THEN** `source` is `Netflix`
+
+#### Scenario: Only ADB tells
+
+- **GIVEN** a TV whose Android TV Remote connection does not report the app in front
+- **WHEN** ADB tells that Netflix is in front
+- **THEN** `source` is `Netflix`
+
+#### Scenario: Standby
+
+- **GIVEN** a TV in standby that still names Netflix as its app over ADB
+- **WHEN** the Remote reads the media player
+- **THEN** its state is `OFF`
+
+### Requirement: A home screen that shows for a moment is not reported
+
+A home screen that only ADB tells SHALL be reported when it has been in front for 2 seconds.
+
+#### Scenario: End of the screensaver
+
+- **GIVEN** a TV with ADB whose screensaver ends
+- **WHEN** ADB tells an activity of the home screen for one second and then Netflix
+- **THEN** `source` changes to `Netflix` without the home screen between
+
+### Requirement: The input being shown is the source
+
+While a TV with ADB shows one of its offered inputs, `source` and `media_title` SHALL be the name of
+that input, the state SHALL be `PLAYING`, and no media information SHALL be shown. A change of the
+input made on the TV itself SHALL be reported within 15 seconds.
+
+#### Scenario: Switched on the TV
+
+- **GIVEN** a TV with ADB connected that shows HDMI 1
+- **WHEN** the user switches to HDMI 2 with the TV's own remote
+- **THEN** within 15 seconds `source` is the name of the input HDMI 2
+
+#### Scenario: The input app reports playback
+
+- **GIVEN** a TV that shows an input, and whose input app reports that it plays
+- **WHEN** the Remote reads the media player
+- **THEN** `media_title` is the name of the input and there is no artist, position or duration
+
+### Requirement: What the app in front plays is shown
+
+For a TV with ADB connected, the media player SHALL show what the app in front plays: title, artist,
+album, duration, position, artwork and the playback state. Playback of an app that is not in front,
+or while the TV shows its home screen, its screensaver or an input, SHALL NOT be shown.
+
+#### Scenario: A song
+
+- **GIVEN** a TV with ADB connected and a music app in front
+- **WHEN** the app plays a song
+- **THEN** the media player shows its title, artist, album, duration, position and artwork, and the state `PLAYING`
+
+#### Scenario: Paused
+
+- **WHEN** the user pauses the app in front
+- **THEN** the state is `PAUSED` and the title stays
+
+#### Scenario: An old session of another app
+
+- **GIVEN** a music app that was paused and is no longer in front
+- **WHEN** YouTube is in front and plays a video
+- **THEN** the media player shows the video of YouTube
+
+#### Scenario: Loading
+
+- **WHEN** the app in front reports that it plays at speed 0
+- **THEN** the state is `BUFFERING`
+
+### Requirement: Playback without a title shows the app
+
+When the app in front reports a playback state without a title, the media player SHALL show the
+state, with the name of the app as `media_title` and without artist, album, position and duration.
+
+#### Scenario: No title
+
+- **WHEN** the app in front reports that it is paused and no title
+- **THEN** the state is `PAUSED` and `media_title` is the name of the app
+
+### Requirement: Google Cast media comes before ADB media
+
+For a TV with both, the media player SHALL show the media information of Google Cast while it belongs
+to the app in front and has a title, and otherwise that of ADB. It SHALL NOT mix the two.
+
+#### Scenario: Cast to the TV
+
+- **GIVEN** a TV with ADB and Google Cast media information
+- **WHEN** a phone casts a video whose title Google Cast reports
+- **THEN** the media player shows the information of Google Cast, and `seek` acts on that video
+
+#### Scenario: Played on the TV
+
+- **GIVEN** a TV with ADB and Google Cast media information
+- **WHEN** the app in front plays something Google Cast does not report
+- **THEN** the media player shows the information of ADB
+
+### Requirement: The position is reported when it does not follow
+
+The driver SHALL report `media_position` of ADB media when the media, the state or the duration
+changes, and when the position differs by more than 5 seconds from the one that follows from the last
+report. It SHALL NOT report a state again when nothing visible changed.
+
+#### Scenario: Steady playback
+
+- **WHEN** an app repeats its playback state every second during steady playback
+- **THEN** the Remote gets no change for it
+
+#### Scenario: Skipped on the TV
+
+- **WHEN** the user skips forward by one minute on the TV
+- **THEN** the Remote gets the new position
+
+### Requirement: ADB adds media features
+
+A TV with ADB SHALL have the features `media_artist`, `media_album`, `media_position` and
+`media_duration` in addition to those it has without ADB, and SHALL lose them when ADB is turned off.
+ADB SHALL NOT add `seek`.
+
+#### Scenario: Set up
+
+- **GIVEN** a TV without Google Cast media information
+- **WHEN** the user sets up ADB for it
+- **THEN** the media player offers the four features and no `seek`
+
+### Requirement: The images of the apps come from the TV
+
+For each app of ADB's list the driver SHALL load the banner of the app from the TV, or its icon when
+it has no banner, keep it across restarts, and delete it when the app leaves the list. It SHALL NOT
+need the internet for them, and SHALL NOT load an image again that it kept.
+
+#### Scenario: Image of the app in front
+
+- **GIVEN** a TV with ADB whose images were loaded
+- **WHEN** Netflix is in front and plays nothing
+- **THEN** `media_image_url` shows the banner of Netflix from the TV
+
+### Requirement: A TV without the helper gets its inputs
+
+When the driver's helper program has never run on a TV with ADB, the source list SHALL hold the
+inputs of the TV followed by the built-in apps. While it does not run, selecting an input SHALL
+work, and the media player SHALL show the app in front and media information as without ADB. The
+driver SHALL NOT try the helper again before the next ADB connection.
+
+#### Scenario: The helper cannot run
+
+- **GIVEN** a TV with ADB on which the helper never ran, because Android does not allow it
+- **WHEN** the Remote reads the media player
+- **THEN** `source_list` starts with the inputs of the TV, followed by the built-in apps
+
+### Requirement: The helper is started again with a limit
+
+When the helper ends while ADB stays connected, the driver SHALL clear what ADB told about playback,
+and start the helper again after at least 5 seconds, at most three times in a row. After that it SHALL
+wait for the next ADB connection.
+
+#### Scenario: Ended once
+
+- **GIVEN** the helper on the TV is ended by Android
+- **WHEN** 10 seconds have passed
+- **THEN** the media player shows what the app in front plays again
+
+#### Scenario: Ends again and again
+
+- **WHEN** the helper ends four times in a row soon after its start
+- **THEN** it is not started again on this connection and the log says so

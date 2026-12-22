@@ -1,0 +1,631 @@
+# Design
+
+## Context
+
+See proposal.md for why. Constraints:
+- ADR 0002: one task per TV, channels and `watch` snapshots, no shared state behind locks; when the
+  SDK does not fit, ask, do not work around it.
+- ADR 0003: one state machine without I/O owns every connection of a TV; protocol clients never
+  reconnect.
+- ADR 0009: the device task sequences the commands of a TV; an ADB command is one of them.
+- ADR 0011: ADB is used in addition to the Android TV Remote protocol, never instead of it; off by
+  default, in the expert mode only; the key is a secret and is offered only while the user is in the
+  setup; the driver's own commands are fixed; a user's own command is run as written, and is in the
+  log (item 5, amended by decision 6); classic ADB over TCP only.
+- ADR 0012: the helper only reads; it is one file on the TV, never required, deleted when ADB is
+  turned off.
+- The changes `adb-protocol` and `adb-helper` (their designs, notes for this change and device
+  checks) and `shield-apps`, whose structure this change follows.
+
+### Decisions of the maintainers
+
+| # | Decision | Where |
+|---|---|---|
+| 1 | Classic ADB with RSA authorisation only; Android 11 and newer; no Fire TV. A TV reached through the app ADB Auto-Enable is supported. | D2, D11 |
+| 2 | The helper only reads in this version; no keys over ADB. | D6, D10 |
+| 3 | This change does not wait for the results of the Sony and Philips TVs: best effort, adapted when feedback comes. The input switch is verified on Hisense only; `InputMethod` stays open. | D5, D6, Risks |
+| 4 | Commands: inputs as sources; an ADB command kind in device profiles; a raw shell command through the remote entity, `ADB:<command>`. | D5, D6, D10 |
+| 5 | Texts for the user in all 15 languages. | D15 |
+| 6 | The text of a user's own command is logged: without it, support is almost impossible (2026-12-22). | D10, D14 |
+| 7 | The user's own commands have no switch of their own: they are part of ADB (2026-12-22). | D10, D11 |
+
+What is called "seen" below was seen on a device by the maintainers or by a tester of #292; the rest
+is marked as from AOSP (Android's published source), as assumed, or as a device check.
+
+### Current State Analysis
+
+Measured against `rust` at `28a42e6` (#299) and the SDK at `4889755` (`Cargo.toml:64`). The Python
+driver has no ADB: no Python code is replaced. Paths without a crate are in
+`crates/intg-androidtv/src/`.
+
+**The client.** `crates/adb-client`: `Client::connect(host, port, Options)` (`src/client.rs:489`)
+with `Options::offer_key` (`:131`), `Requests::shell` (`:232`), `Error::kind` (`src/error.rs:377`,
+kinds `:322`); the queries `inputs`, `input_labels`, `apps`, `media`, `foreground`
+(`src/query.rs:82-144`); `show_input`, `open_app` (`src/launch.rs:51`, `:91`); the helper
+(`src/helper.rs`: `start` `:339`, `apps` `:413`, `image` `:429`, `inputs` `:452`, `watch` `:484`,
+`artwork` `:498`, `Events::recv_with_time` `:299`, `remove` `:219`). It logs the first word of a
+command at debug (`src/core/connection.rs:1311`, `src/core/shell.rs:260`). The driver does not
+depend on it yet; `atv-probe` and `fake-tv` do.
+
+**The driver.**
+
+| Area | Where | Today |
+|---|---|---|
+| The machine | `device/machine.rs:97` `Target`, `:207` `Route`, `:523` `Effect`; Cast `:1652-1850`; SHIELD `:1856-2045` | Three parts with their own states and generations. Cast sleeps while the TV is off (`cast_power`, `:1729`): an open connection is kept, a lost one is opened when the TV is on |
+| The task | `device/task.rs:76` (5 s for a SHIELD launch), `:725` `follow_keeper`, `:1622` `send_shield` | One client per part; a keeper task per SHIELD; commands answered below the SDK's 10 s |
+| The network seam | `device/network.rs:101` `ShieldConnector`, `:161` `Network` | Remote, Cast, SHIELD |
+| Commands | `device/commands.rs:53` `Command`, `:132` `route`, `:279` `CommandError` | `Command` prints itself completely in the log (`entities/media_player.rs:145`) |
+| Removal | `device/registry.rs:275` `forget_shield`, `:51` 5 s, `:429` leftovers at the start | A job per removed SHIELD pairing, 4 at a time |
+| Installed apps | `shield/list.rs` `ShieldApps` (names, order, lookups, banners), `shield/keeper.rs` (file, atomic write), `shield/banners.rs` | Nothing in the list and the file is specific to a SHIELD but the source of the entries and the quiet time of reports |
+| State | `entities/state.rs:82` `PlayerState`, `:214` `apply`, `:289` `derive` | The app in front from the remote connection only; Cast's session over it |
+| Media | `entities/cast.rs:75` `Shown`, `:130` `CastView`, `:34-37` | A session is shown while its app is in front; the position when it jumps by more than 5 s, else every 30 s |
+| Name and picture | `entities/present.rs:24` `Picture`, `:59` `present` | SHIELD list, tables, internet, package; media address, kept banner, icon, Android TV image |
+| Features | `entities/media_player.rs:39` `CAST_FEATURES`, `:69` `features` | Seven features with the Cast option |
+| Sources | `entities/plan.rs:106` `select_source_in`; `apps.rs:36` `INPUTS`, `:229` `select` | SHIELD list, tables, input names as keys, else the text as a link |
+| Remote entity | `entities/remote/plan.rs:113` `resolve_name`, `:225` `check`; `entities/remote/mod.rs:230` `log_planned` | Names are checked before anything is sent and are written to the log |
+| Profiles | `profiles.rs:85` `Mapping`, `:471` `entry` | A mapping is a key with an action; shipped files only |
+| Store | `store/record.rs:269` `Options`, `:429` `Tv`, `:676` `changed`, `:709` `merge`, `:1058`; `store/checks.rs:14`, `:125` | The member `shield` with its mark is the pattern |
+| Setup | `setup/mod.rs:154` `menu_actions`, `:163` `action_applies`; `setup/settings.rs:85`; `setup/device_page.rs`; `shield/setup.rs` | A conversation of its own for the SHIELD, used by the menu action |
+| Texts | `locales/*.json`, 15 languages | — |
+
+**The SDK** (`crates/ucr-integration/src/` at `4889755`). `MenuAction::advanced`
+(`setup/devices/ui.rs:348`) offers an action only in the advanced setup. `ArtworkStore::keep` takes
+bytes with a key (`artwork/mod.rs:565`); an `ArtworkSource` can be made of bytes
+(`artwork/source.rs:147`). A command is given up after 10 s (`integration.rs:102`). **At debug the
+SDK writes every message of the Remote to the log, `entity_command` with its parameters**
+(`transport.rs:517`, `protocol/trace.rs`; hidden are only secrets by known names and texts over 256
+characters), and the name of a held command (`engine/core.rs:1927`, `entity/worker.rs:291`).
+
+**What was seen on devices** and decides something here:
+- A TV can take about 6 minutes after a restart until ADB answers (Hisense with ADB Auto-Enable,
+  twice; Philips in the network only after 6 minutes). One Hisense listens on port 42481.
+- The SHIELD reset an ADB connection after about 11 minutes of standby once, and kept one for 15.5
+  minutes another time. The onn kept one for 15 minutes.
+- The greeting of the helper comes after 0.3 to 1.4 s; 24 apps in 270 ms, a banner in about 45 ms,
+  3 to 61 KB each.
+- The input being shown is told by the TV's input service, not by the app in front, which is the
+  same app for every input. That app has a media session which is not playback.
+
+## Goals / Non-Goals
+
+**Goals:**
+- A user who set up ADB gets the inputs, the apps with names and banners, the app in front, what
+  plays, and their own commands, without a change to the remote control.
+- No failure of ADB costs a user something that worked before: every source falls back to what the
+  driver does today.
+- As little on the TV and in the driver as this needs: one connection, one helper, no timer that
+  asks the TV while nothing changes, with the one exception of a shown input (D7).
+
+**Non-Goals:** those of the proposal ("Not in this change").
+
+## Decisions
+
+### D1 Modules
+
+| Module | What | Pure |
+|---|---|---|
+| `device/machine.rs` | the ADB part (D2) | yes |
+| `device/network.rs`, `task.rs`, `commands.rs` | the ADB connector; the client; the commands with their limits (D2, D6, D10) | — |
+| `installed/list.rs`, `installed/file.rs` (moved from `shield/list.rs`, `shield/keeper.rs`) | `InstalledApps` (today `ShieldApps`) and its file, with an optional activity per app | list: yes |
+| `adb/sources.rs` (new) | the inputs joined from three answers, names, order, lookups, fallbacks (D5, D6) | yes |
+| `adb/media.rs` (new) | which session is shown and how (D8) | yes |
+| `adb/front.rs` (new) | the app in front, the short home screen, when the shown input is asked for (D7) | yes |
+| `adb/keeper.rs` (new) | per TV: the kept lists, the helper and its restarts, the images; two `watch` snapshots (D3, D9) | — |
+| `adb/setup.rs` (new) | the conversation "Set up ADB" (D11) | — |
+| `entities/…` | sources, state, media, pictures, features, `ADB:` names | as today |
+| `profiles.rs`, `store/`, `setup/`, `device/registry.rs` | the `adb` entry, the member, the options page and the mark, the removal | as today |
+
+`tests/machine_has_no_io.rs` is extended to the pure modules. The driver's targets for "debug for
+this driver only" (`setup/mod.rs:42`) gain `adb_client`.
+
+### D2 The connection is a fourth part of the TV's machine
+
+Modelled on Google Cast and the SHIELD, with states and generations of its own, the TV's
+reconnection settings and a limit of 10 s per attempt:
+
+| State | Means |
+|---|---|
+| `Off` | not wanted: no ADB member, the remote connection is not up, or nobody uses the TV |
+| `Connecting`, `Connected` | an attempt runs; ready |
+| `Waiting` | after a failure, until the next attempt |
+| `Asleep` | the connection ended or failed while the TV is off: opened when the TV reports that it is on |
+| `Stopped` | the TV does not know the key, or it asks for TLS |
+
+- **Wanted** while the remote connection is up and the TV has an ADB member without the mark. It
+  closes with the remote connection, so a Remote in standby holds no ADB connection. It is never a
+  `Link`: the entities stay available whatever ADB does.
+- **Retry with patience.** "Connection failed", "lost" and "protocol" wait the delay of the TV's
+  reconnection settings (0.5 s doubling to 5 s by default), without an end. A TV that needs 6
+  minutes after a restart is found within one delay. Only the first failure in a row is written at
+  info, the others at debug. A failure never sets the mark.
+- **"Not authorised" stops** and stores the mark (D13), for the key the attempt used, so that a key
+  stored meanwhile is never marked. The driver never offers the key: the TV would show a dialog
+  nobody expects. Out of `Stopped` leads a new member from the setup.
+- **"TLS required" stops** without a mark, until the remote connection is opened the next time. The
+  setup tells the user what it means (D11).
+- **Standby.** The pattern of Google Cast: an open connection is kept while the TV is off, for as
+  long as the TV keeps it. When it ends then, the machine goes to `Asleep`: no warning, no attempt.
+  When the TV reports that it is on, ADB is opened at once. This fits both things the SHIELD did,
+  and needs no rule per device.
+
+*Alternative: close ADB when the TV reports that it is off.* It cannot keep a TV from its deep
+sleep, and behaves the same on every TV. It costs a new connection and a new helper at every wake
+(about 1 to 2 s until the media shows) and the user's commands in standby. Not chosen, because no
+device showed harm: the remote connection has traffic in standby as well, and the helper asks only
+whether the TV is in use then. If device check 8.7 shows a TV that no longer reaches its standby, the
+change is one line in the machine.
+
+*Alternative: hold ADB without the remote connection.* Rejected: ADR 0011 item 1, and nobody would
+see its information.
+
+### D3 One keeper per TV runs the helper
+
+As the SHIELD's keeper, one Tokio task per TV with an ADB member, started and stopped by the device
+task. The device task owns the client and gives the keeper its `Requests` at each connection. The
+keeper publishes two snapshots, which the device task passes to the view: the **lists** (apps,
+inputs; kept in a file) and **now** (the app in front, the input shown, the media). A `watch` holds
+the newest value only, so a slow reader costs no memory.
+
+At each connection:
+1. start the helper and ask it to report the app in front and the media;
+2. read the apps (not on a SHIELD paired for its apps, D5) and the inputs, publish them, write the
+   file if they changed;
+3. load the images that are not kept yet, one at a time (D9).
+
+Steps 2 and 3 run again when the helper tells that the TV is in use after a standby on the same
+connection. Without that, the lists of a Remote that stays awake for days would be as old as the
+connection, since it is kept in standby (D2).
+
+Events are taken all the time, also while 2 and 3 run. After `Event::Missed` the keeper forgets the
+sessions and asks to watch again, as the crate says.
+
+**Restarts of the helper** are the keeper's:
+
+| The helper ended as | The keeper |
+|---|---|
+| ended | starts it again after 5 s; after exit code 69 (Android's system process is gone) after 30 s |
+| the fourth end in a row | leaves it off until the next connection; a helper that ran for 10 minutes starts a new count |
+| unavailable (also exit code 71) | leaves it off until the next connection (D4) |
+| connection | nothing: the machine decides |
+
+30 s after code 69 is assumed: no device showed how long Android takes (`adb-helper` 8.16). While no
+helper runs, "now" is empty and the lists stay.
+
+*Alternative: the helper in the device task.* Rejected: the task would wait for requests between
+the user's key presses, and it is the largest module already.
+
+### D4 A TV that cannot run the helper gets its inputs and commands, nothing more
+
+The shell can also tell the app in front, the sessions with their titles, and the packages of the
+apps. The driver does not use this:
+- the app in front comes from the remote connection already;
+- the sessions would have to be asked for every few seconds, each time with a `dumpsys` on the TV,
+  for a title without artist, duration and artwork;
+- the apps have no names: a list of package names is worse than the built-in list.
+
+Such a TV keeps the built-in list of apps, gets its inputs in front of it (D5) from the shell's
+query, and runs the user's commands. No device is known that needs this: the helper ran on both
+devices it was tried on, and has not been tried on a TV set. If a report shows a TV set without the
+helper, polling can be added in `adb/keeper.rs` as a change of its own.
+
+### D5 The source list: the inputs, then the apps
+
+**Inputs.** Read once per connection from three answers, joined by the identifier: the helper's
+inputs (labels, passthrough), the shell's `inputs` (kind, HDMI port) and `input_labels` (the names
+the user gave, the hidden inputs). Offered are the inputs of a connector (HDMI, composite,
+component and the like). Left out: a tuner (it needs a channel), the input of an app, the extra input
+of a device connected by HDMI-CEC (it shows the same port), an input the user hid on the TV, and one
+the helper tells as not passthrough: it cannot be shown by its address. An input with
+nothing plugged in is offered: the device may be off. A streaming box has none.
+
+**The name of an input** is the first that is not empty: the user's name for it, the TV's label,
+`HDMI <port>`, the name of its kind. The name of the connected device is not used: it would change
+with the device and break the buttons that hold the name.
+
+**Apps.** The helper's list with the TV's names, read at each connection and when the TV comes out of
+standby (D3). The TV does not report an installation, so a new app is in the list after the next time
+the Remote or the TV wakes. One name per app: names are cleaned, cut at 100 characters and made
+unique as in the SHIELD's list, over inputs and apps together (an input gets `(HDMI <port>)`, an app
+its package).
+
+**An archived app** (Android 14 removes an unused app and keeps its place in the launcher; seen on
+the onn) is in the list like any other. Opening it installs it again, as in the TV's launcher. Hiding
+it would make a button fail because Android saved space.
+
+**Order.** The inputs first, by port, because they are few and always at the same place; then the
+apps by name. *Alternative: apps first, as today.* It hides the inputs at the end of a long list.
+
+**One list of apps per TV.** On a SHIELD paired for its apps, the SHIELD's list, its launch and its
+banners stay, and ADB does not read the apps. The SHIELD reports installed apps by itself and tells
+whether a launch worked. Mixing both would change names with the connection that is up. The
+device task tells the keeper which case applies; when the SHIELD's apps are turned off, the keeper reads
+the apps at once.
+
+| TV | The apps of the source list |
+|---|---|
+| SHIELD paired for its apps, list read | the SHIELD's |
+| ADB, list read | ADB's |
+| any other, or before the first list | the built-in list |
+
+The kept file `<data dir>/adb/<tv id>/apps.json` has the format of the SHIELD's file with an activity
+per app and the inputs; the version stays 1, since the new members are optional.
+
+### D6 Selecting a source
+
+The order of the lookup: the inputs and apps of the source list by name, in any case, or the package
+of an app; on a TV with an input at that HDMI port, `HDMI <n>` as that input, whatever its name is
+now; then as today the built-in apps, the input names as keys, the text as a link. So the buttons
+made before ADB keep working.
+
+| Selected | ADB connected | ADB not connected |
+|---|---|---|
+| an input | `show_input(id, Passthrough)` | the key of HDMI 1 to 4 by its port; else "service unavailable" |
+| an app of ADB's list | `open_app(package, activity)` | the link of the built-in app, else the package through the remote connection, as `shield-apps` D5 |
+| an app of the SHIELD's list | as today | as today |
+
+- The activity is known from the list, so the TV gets one command, not two (`adb-helper` D7).
+- **Answer** within 5 s: started → "ok"; not started → "not found", and the list is read again; no
+  answer → "timeout"; the connection ended meanwhile → "service unavailable". After a command was
+  sent there is no fallback: the TV may have done it.
+- "ok" for an input means that the TV took the command. Whether it shows the input is told by the
+  source a moment later (D7). On a TV where the passthrough address does nothing, "ok" is wrong; only
+  a device can show that (device check 9.2).
+- **A TV in standby.** ADB can be connected then (D2), and the selection is sent over it. Whether
+  `am start` switches the screen on is not known: a start by the SHIELD's own service does, for ADB no
+  device was tried. If it does not, "ok" is answered and the TV stays off, with the app or the input in
+  front after the power key. The fallback is not used instead: an activity that switches the TV on and
+  selects an input a moment later would then send a key many TV sets ignore, only because the TV had
+  not reported yet that it is on. Device check 8.3 tells; if it does not wake the TV, a wake-up key
+  before the start is a small change in the machine.
+- The key of an input was ignored on the Hisense TV that was tried. It is still the fallback: it is
+  what the driver does today, and other TV sets may take it.
+- The Play Store as the last fallback has no option here. `store_fallback` belongs to a SHIELD paired
+  for its apps and is shown only there; ADB's list always uses the fallback. A setting nobody can see
+  must not decide.
+
+`Command::Adb(AdbCommand)` has the kinds open app, show input and own command (D10).
+`Route::AdbOrRemote { fallback }` and `Route::Adb` decide in the machine, at the moment the command is
+sent. A new rejection "ADB is not connected" is answered "service unavailable".
+
+### D7 The app in front, and the input being shown
+
+**The last change of either source counts.** Today the remote connection reports the app in front.
+The helper reports it as well. The keeper's app in front is applied as a report of the remote
+connection would be, when it differs from the last one the helper told; and a report of the remote
+connection when it differs from the last one it told. So neither is slower than today, a source that
+repeats an old app changes nothing, and a TV whose remote service does not report an app gets it from
+ADB. The first app after a connection of ADB counts as a change.
+
+*Alternative: ADB first while it is connected.* Rejected: the helper looks once a second, so a switch
+would show up to a second later than today.
+
+- **Power stays with the remote connection.** The helper's "not in use" clears "now"; it never sets
+  the entity to off. In standby the TV still names the last app: it is not shown.
+- **The screensaver** (`com.google.android.backdrop`) is known to the driver: the state is
+  `STANDBY`, as today.
+- **A short home screen.** Around a wake-up and the end of the screensaver, an activity of the
+  launcher is in front for about a second (seen on both devices). A home screen that only the helper
+  tells is applied after 2 s; if the remote connection tells it too, at once.
+- **The input being shown.** While an input is shown, the TV's input app is in front, the same for
+  every input. For a TV with inputs in its list, the keeper asks `query::inputs` for the input shown
+  when an app comes to the front that is neither home screen nor screensaver, after it switched an
+  input, and every 10 s while an input is shown. The entity then shows the input's name as `source`
+  and as title, `PLAYING`, and no media. A TV without inputs is never asked.
+
+The 10 s are the only timer that asks the TV. Without it, a change from one HDMI port to another with
+the TV's own remote would not be seen, because the app in front stays the same.
+
+### D8 What plays
+
+**Which session.** The keeper keeps the sessions the helper reports (at most 8). Shown is a session
+of the app in front, while the TV is in use, the app is neither home screen nor screensaver, and no
+input is shown. Of several: the one that gets the media keys (told from Android 13 on), then one that
+plays, then the first in the TV's order. This leaves out the paused session of a music app behind
+another app, and the session of the TV's input app, without a list of names. Music that goes on in
+the background is not shown, as with Google Cast today.
+
+**What it shows.**
+
+| Session | State | Texts, position, artwork |
+|---|---|---|
+| playing, fast forwarding, rewinding | `PLAYING` | shown if it has a title |
+| playing with speed 0 (YouTube while loading) | `BUFFERING` | the same |
+| paused | `PAUSED` | the same |
+| buffering, connecting, skipping | `BUFFERING` | the same |
+| stopped, none, error, unknown | as without a session | not shown |
+
+A session without a title gives only the state: the title is the name of the app. Without an artist,
+the subtitle is not used as one: apps put many things there.
+
+**Google Cast first.** With the option for Google Cast, its session is shown when it is that of the
+app in front and has a title of its own; otherwise ADB's; otherwise what Cast shows today (the name of
+its app, the state). The two are never mixed, so the position, the seek and the artwork belong to the
+same thing. Seek stays with Google Cast.
+*Alternative: ADB first, since it is pushed.* Rejected: seeking would act on another session than the
+one shown, and users of the Cast option would see a change.
+
+**Position.** The helper tells the position when the app sets it. The driver counts it to the moment
+the line arrived (`position_now`, `recv_with_time`) and reports it with that time; the Remote counts
+on. A new report follows a change of the media, the state or the duration, or a position that differs
+by more than 5 s from the expected one: the rule of Google Cast (`entities/cast.rs:260`), moved to a
+function both use. Repeated states without a visible change end here.
+
+**Artwork.** At most 128 KiB per image, named by a hash. The keeper asks for an image when the shown
+session names a hash it does not have, and holds the last one. The picture `Media` becomes an address
+(Google Cast) or bytes with the hash as the key; the SDK scales and serves both. The address of
+artwork in the internet, which an app may give in place of an image, is not used: the apps seen while
+playing gave an image (`adb-helper` 8.10), and it would be a new kind of server the driver contacts,
+with a new text for the user.
+
+**Features.** A TV with ADB has `media_artist`, `media_album`, `media_position` and `media_duration`
+in addition to its profile. No `media_type`: the helper does not tell it. No `seek`. Setting ADB up or
+turning it off changes the features as the Cast option does today.
+
+When the helper or the connection ends, "now" is empty and the entity shows the app as without ADB.
+
+### D9 Images of the apps
+
+The banner of each app of ADB's list, or its icon if it has no banner, is kept with the SDK
+(`ArtworkStore::keep`, key: the package, scope: the TV), as the SHIELD's banners are. They are loaded
+one after another after the lists, about 1 s for 24 apps, and only those that are not kept. An app that
+leaves the list loses its image. An app that changes its banner keeps the old one until it leaves the
+list or ADB is turned off: loading everything at each connection would write up to 1 MB to the flash
+of the Remote each time. The limit of the kept images of all TVs stays at 16 MB, room for about 20 TVs
+with 24 apps.
+
+**Names and pictures, first that applies:**
+
+| | Order |
+|---|---|
+| Name | the input being shown; the SHIELD's or ADB's list; the driver's tables; the name from the internet; the package |
+| Picture | the media (Google Cast or ADB, D8); the kept image of the app; the icon from the internet; the Android TV image |
+
+### D10 The user's own commands
+
+Two places a user or a profile puts a command (ADR 0011 item 5):
+- **The remote entity:** a name of `send_cmd` or `send_cmd_sequence` that starts with `ADB:`, in any
+  case, for example `ADB:settings put global hdmi_system_audio_control_enabled 1`. The rest is run by
+  the TV's shell as written.
+- **A device profile:** an entry `"AUDIO_ARC": { "adb": "settings put …" }` in the `command_map`, in
+  place of `keycode` and `action`. Its name can be a simple command, so it is offered on the Remote,
+  only for a TV with ADB. Profiles are shipped with the driver; none has such an entry yet. It becomes
+  useful to users when profiles can be uploaded, or when a tester finds a command for a device.
+
+**Who can run it.** Everybody who can send a command to the entity: the Remote with its buttons,
+activities and macros, and clients of the Remote's own API. The driver cannot tell them apart. There
+is no second switch (decision 7); the text of the setup says it.
+
+**Rules.**
+
+| | |
+|---|---|
+| Without ADB set up | "bad request", nothing is sent |
+| ADB not connected | "service unavailable"; no fallback |
+| Length | 1 to 1000 characters, no NUL; else "bad request" |
+| Time | 5 s; then "timeout", and the stream is closed. What the TV did is not known |
+| In a sequence, or repeated | each own command counts as 5 s towards the 8 s a command may take (`entities/remote/plan.rs:225`). So one own command fits next to key presses; two are refused. The shell takes `a; b` in one command |
+| A held button | sent once |
+| Output | thrown away; over 256 KiB the command is ended and answered "failed" |
+| Result | exit code 0 → "ok"; another → "failed" with the code in the message |
+
+No list of forbidden commands: it would be incomplete, and the user asked for the shell.
+
+**In the log** (decision 6). Support has to see what was run and what the TV said:
+- debug: the text of each own command, its time and its exit code. The names of a sequence are logged
+  as today (`entities/remote/mod.rs:230`);
+- info: a command that failed, had no answer or was refused, with its text, the reason, and the first
+  200 characters of its error text, or of its output if it wrote no error text. So a failure can be
+  seen without the debug log.
+
+The output of a command that ended well is not logged. `adb-client` stays as it is: it logs the program
+of a command at debug, and the driver logs the rest. The guide says that own commands are in the log
+and that a password does not belong in one.
+
+*Alternative: hide the text*, as ADR 0011 said before. Rejected by the maintainers: a user who reports
+"my command does not work" would send a log that does not tell which one. It also needed a change in the
+SDK, which logs every message of the Remote at debug.
+
+### D11 "Set up ADB" in the advanced setup
+
+A menu action for a configured TV, `MenuAction::for_device(…).advanced()`. It applies to a TV whose
+Android version is not known or is 11 or newer. It is not a step after the pairing: ADB needs a
+preparation at the TV that takes minutes, and an action can be repeated. The same action changes the
+port, and authorises again.
+
+1. **The page** says what network debugging means, how to turn it on, and asks for the port (5555, or
+   the stored one; 1 to 65535).
+   > Every device in the network that the TV once allowed can control the TV completely. The
+   > connection is not encrypted. Backups of this integration hold the key. Buttons can run commands
+   > on the TV.
+2. **Connect without an offer**, with the stored key or a new one (RSA 2048, made off the async
+   threads). The TV lets the driver in → step 6.
+3. **Offer the key**: a page asks the user to tick "Always allow from this computer" and to allow it
+   on the TV; it waits 120 s. The name the TV stores is the client name of the pairings.
+4. Not confirmed → one attempt without the offer, because the TV may have stored the key all the same
+   (`adb-protocol`, notes). Else the page of step 1 again, which asks the user to close the dialog on
+   the TV. After three offers the action ends without a change.
+5. **Check that the TV keeps the key**: connect once more without an offer. "Not authorised" now means
+   that "Always allow" was not ticked: the page says so, and step 3 follows (it counts as an offer).
+6. The TV gets the member `adb`. The registry follows the store, and the device task connects. The
+   lists are read then; the setup does not read them, so it needs neither the helper nor the data
+   directory.
+
+| Failure | What the page says |
+|---|---|
+| connection failed | nothing answers at this port: turn on network debugging, check the port; after a restart a TV can take several minutes |
+| TLS required | the TV offers wireless debugging only, which is not supported; the guide names ADB Auto-Enable |
+| not confirmed | close the dialog on the TV, then try again |
+| anything else | the connection failed; try again |
+
+Each shows the page of step 1 again with the message. An abort leaves the TV as it was.
+
+**The guide** (`docs/settings.md`) has the preparation per kind of TV, ADB Auto-Enable as an example
+of another developer's app with its risks, the 7 days (Risks), how to remove the key on the TV, and
+the devices ADB was checked on. The setup names no third-party app: the texts live in 15 languages,
+the app may change.
+
+The fingerprint of the dialog is not shown: it is an MD5 of the key, the driver has no MD5, and the
+user stands at the TV they chose a moment ago.
+
+### D12 Turning ADB off, the mark, the device page
+
+- **The options page** of the advanced setup shows the checkbox "ADB" for a TV with the member.
+  Cleared, the member is removed.
+- **What is removed**, when ADB is turned off, the TV is removed or a restore replaces it: the device
+  task closes the helper and the connection; a job connects once with the old key, deletes the
+  helper's file (`helper::remove`) and closes, in at most 5 s, in the queue of the SHIELD's jobs (4 at
+  a time); the kept lists and, unless they are the SHIELD's, the kept images are deleted in any case.
+  The key stays in the TV's list of allowed keys: ADB has no command to remove it. The guide says how.
+- **The mark**: `Attention::AdbNotAuthorised`, after the existing ones, with the text "set up ADB
+  again: the TV no longer knows the key". The remote control keeps working.
+- **The device page** has the row "ADB" for a TV with the member: set up, or not authorised.
+
+### D13 What is stored
+
+```json
+"adb": { "key": "-----BEGIN PRIVATE KEY-----…", "port": 5555, "needs_authorisation": false }
+```
+
+- **One key per TV**, as the Android TV identity and the SHIELD's: turning ADB off for one TV, or a
+  leaked record, touches one TV. *Alternative: one key per installation* saves a dialog for nobody,
+  since each TV has to allow it anyway.
+- `Debug` shows the port and the mark only. A member with a value out of range reads as absent, with a
+  warning that names the TV; a port that is missing reads as 5555.
+- `changed`: another member is a change of the connection; a member that comes or goes is a change of
+  the entities (D8 features). The remote connection is not opened again for it.
+- `merge`: the setup's member; the stored mark while the key is the same and the setup did not change
+  it, as for the SHIELD.
+- `check_backup` loads the key and refuses a backup whose key does not load, without quoting it.
+
+### D14 Logging
+
+Info: ADB connected, the first failure in a row with its kind, stopped with the reason, set up and
+turned off, the helper given up, the number of apps and inputs of a list that changed. Debug: every
+attempt, each start and end of the helper with its exit code, entries the crate left out
+(`Helper::unread`), the package of the app in front, the state of a session. **Never**: the key, a
+title, an artist, an album, the name of an app or an input, an image. A test captures a setup and a
+connection with a session at trace level. A user's own command is logged with its text (D10).
+
+### D15 Texts
+
+New keys in all 15 catalogs, named by their place: `menu.setup_adb`, `adb.*` (the pages and messages of
+D11), `settings.adb`, `device.adb*`, `attention.adb_not_authorised`. About 20 texts. "ADB", "Always
+allow from this computer" and "Allow USB debugging?" name what the TV shows; the last two are texts of
+Android, which exist in the language of the TV. German and French are written with care, the other
+languages are first translations, listed in the pull request for review.
+
+### Bounds
+
+| Bound | Value | When exceeded |
+|---|---|---|
+| ADB attempt | 10 s | failed; the delay of the TV's reconnection settings |
+| Retry delay | the TV's reconnection settings (0.5 s to 5 s by default), without an end | — |
+| Starts of the helper in a row | 1 and 3 again, after 5 s, or 30 s after exit code 69 | off until the next connection |
+| Apps, inputs, sessions, texts | the crate's: 512, 64, 8, 200 characters | the crate's |
+| A name in the source list | 100 characters | cut |
+| `apps.json` | 1 MiB | ignored with a warning, read again from the TV |
+| An image | 128 KiB (the crate), one request at a time | not kept |
+| Kept images of all TVs | 16 MB (the SDK's limit) | not kept; the next picture is shown |
+| Artwork held per TV | the last image, 128 KiB | replaced |
+| Selecting a source, an own command | 5 s | "timeout", no fallback |
+| An own command | 1000 characters, 256 KiB output, 5 of the 8 s of a command | D10 |
+| A home screen only the helper tells | 2 s | applied |
+| The input shown is asked for | every 10 s while an input is shown, one query at a time | the next one is left out |
+| A position that does not follow | 5 s | reported at once |
+| The dialog on the TV | 120 s, 3 offers | the action ends without a change |
+| Removal of the helper's file | 5 s, 4 jobs at a time with the SHIELD's | the file stays on the TV |
+| Streams on the connection | at most 4 of the crate's 8: helper, query, command, removal | — |
+
+### What the SDK does not provide
+
+Nothing: advanced menu actions, `action_applies`, kept images and images from bytes exist at `4889755`.
+
+### Order of the archives
+
+The living specs do not hold the text of the open changes yet. As `shield-apps` did, a MODIFIED
+requirement here repeats the newest text of the open changes and adds to it, and behaviour in a
+capability that is not archived is ADDED. `adb-protocol`, `adb-helper`, `remote-entity`,
+`app-metadata`, `voice-assistant` and `shield-apps` are archived before this change; otherwise their
+text would overwrite this one.
+
+## Risks / Trade-offs
+
+**The connection**
+- [ADB answers minutes after the TV] → Attempts without an end, no mark, the kept lists and the
+  fallbacks meanwhile (D2, D6).
+- [The TV forgets the key after 7 days without a connection (Android 11 and later, `adb-protocol`),
+  for example during holidays] → The mark, and the menu action. The guide names the developer option
+  that turns this limit off.
+- [A TV turns network debugging off at a restart or an update] → As a TV that does not answer: the
+  driver keeps trying, quietly. Nothing on the entity shows it; the source list stays and falls back.
+- [The SHIELD ends the connection in standby] → `Asleep`, no warning (D2).
+- [An open connection keeps a TV from its deep standby] → Not seen, not measured: device check 8.7;
+  the alternative of D2 is ready.
+- [Another ADB client runs next to the driver] → Each has a connection of its own; on a Sony and a
+  Philips TV other clients were connected while the probe ran (#292). Two drivers with a helper each:
+  device check 8.8.
+
+**What is shown**
+- [Two sources for the app in front contradict each other] → The last change counts (D7). After two
+  quick changes the helper can tell the first app after the remote connection told the second: it shows
+  for up to a second, until the helper looks again.
+- [A session of the TV's input app is shown as media] → No media while an input is shown, and only the
+  app in front (D7, D8).
+- [The input shown is not told by a vendor's TV] → Then `source` is the input app, as today. The query
+  is asked again only while an input is shown.
+- [An app sends its state several times a second] → The helper limits it to one line in 250 ms per
+  session, the view compares before it sends (D8).
+- [Names change when ADB is set up, buttons hold the old ones] → The old names still resolve (D6).
+
+**Sources and commands**
+- [The passthrough address does nothing on a vendor's TV, and the answer is "ok"] → Known only from a
+  report. `InputMethod` takes another way; a small change per vendor.
+- [A source selected while the TV is in standby may leave the TV off, and the answer is "ok"] → D6,
+  device check 8.3.
+- [Opening an archived app installs it] → As in the TV's launcher; the guide says so (D5).
+- [A user's command damages the TV] → The user wrote it. The warning in the setup, ADB off by default
+  (D10, D11).
+- [A user's command blocks the remote control] → One command at a time per TV: at most 5 s (D10).
+
+**Secrets and files**
+- [The key is in backups] → The warning in the setup and the guide; the same as for the pairing keys.
+- [The key is on a Remote that is given away] → As the pairing keys; the TV's list of allowed keys can
+  be cleared.
+- [A damaged `apps.json`, a full disk] → Ignored and read again; a warning, no effect on the TV (D5).
+- [The helper's file stays on a TV that was off at the removal] → 51 KB in a directory for temporary
+  files. It does nothing by itself.
+
+**The driver**
+- [The machine and the task grow by a fourth part] → A part with its own states, tested as the others,
+  including properties: at most one attempt, never a `Link`, late events dropped. A common type for
+  the parts is not made here: Cast, SHIELD and ADB differ in when they sleep and stop.
+- [The Remote has little memory] → Per TV: one connection, 8 sessions, the lists, one image. Measured
+  in device check 8.9.
+
+## Migration Plan
+
+Nothing is migrated. Every stored TV starts without the member and behaves as before. The move of the
+SHIELD's list to `installed/` changes no file: `shield/<tv id>/apps.json` stays readable. Rollback: an
+older driver keeps the member as unknown and shows the built-in list.
+
+Verification:
+- unit tests of the pure modules with the outputs seen on devices, made anonymous: the join of the
+  inputs, names and order, the lookup, the choice of the session, the app in front from two sources,
+  the positions; property tests of the machine's ADB part;
+- the task and the keeper against the simulated ADB device of `fake-tv`, which has the helper, its
+  faults, the authorisation and commands with exit codes; the fake SHIELD next to it for a TV with
+  both;
+- the setup with the SDK's test client: every row of the table in D11, an abort at each page, the
+  options page, the mark, a restore;
+- the media player and the remote entity with the test client: the source list, each answer, the
+  fallbacks, the media, the features;
+- the log test of D14;
+- device checks with the maintainers' SHIELD and onn 4K Pro and the testers of #292 (tasks groups 8
+  and 9).
+
+## Open Questions
+
+None. Both questions of the first draft were decided by the maintainers on 2026-12-22:
+- **Where may the text of a user's command appear in the log?** *Decided: it is logged* (decision 6, D10).
+  ADR 0011 item 5 is amended.
+- **Do the user's own commands need a switch of their own?** *Decided: no* (decision 7).

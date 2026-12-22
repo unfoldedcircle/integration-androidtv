@@ -5,7 +5,7 @@
 | **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-20                                                                          |
-| **Amended**    | 2026-12-21: item 6 and its cost, `rsa` also reads and writes the key's PKCS#1 and PKCS#8 forms, and the signature is blinded with random numbers of `aws-lc-rs`, a direct dependency of `adb-client` (change `adb-protocol`, design D3, D4); item 7, TLS with pairing is not supported, after the device checks on a Chromecast with Google TV on Android 14 (design D5); 2026-12-21: item 5 and the costs, the helper program's file is the one file the driver writes on a TV, and the helper only reads (ADR 0012, change `adb-helper`) |
+| **Amended**    | 2026-12-21: item 6 and its cost, `rsa` also reads and writes the key's PKCS#1 and PKCS#8 forms, and the signature is blinded with random numbers of `aws-lc-rs`, a direct dependency of `adb-client` (change `adb-protocol`, design D3, D4); item 7, TLS with pairing is not supported, after the device checks on a Chromecast with Google TV on Android 14 (design D5); 2026-12-21: item 5 and the costs, the helper program's file is the one file the driver writes on a TV, and the helper only reads (ADR 0012, change `adb-helper`); 2026-12-22: item 5, a user's own command is logged with its text, for support (change `adb-features`, design D10) |
 | **Deciders**   | integration-androidtv maintainers                                                   |
 | **Related**    | ADR 0003, ADR 0005, ADR 0006, ADR 0010, ADR 0012; change `adb-protocol` (design D1, D3, D4, D5, D14); issues #49, #59 |
 
@@ -51,8 +51,9 @@ implementation without adb server".
    dialog.
 5. **What the driver runs on a TV is fixed and read-only, apart from what the user asks for.**
    The driver's own commands read state or do what the user selected (open an app, switch an
-   input). A command a user wrote themselves is run as written, only from a place the user put it,
-   and its text is never logged. The one file the driver writes on a TV is its helper program,
+   input). A command a user wrote themselves is run as written, only from a place the user put it.
+   It is logged with its text, because support is almost impossible without it; the guide says
+   so. The one file the driver writes on a TV is its helper program,
    which only reads (ADR 0012).
 6. **The signature of classic ADB is made with the crate `rsa`** (0.10 or later), because
    `aws-lc-rs` does not sign with SHA-1. `rsa` also reads and writes the key's PKCS#1 and PKCS#8
