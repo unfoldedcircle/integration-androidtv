@@ -1079,7 +1079,7 @@ async fn clearing_the_apps_removes_the_pairing_on_the_shield_and_the_kept_list()
     tv.set_shield(Some(shield_pairing(&shield, CLIENT)));
     let data = TestDir::new();
     let dir = keeper::dir_of(data.path(), LIVING).expect("a plain name");
-    let apps = intg_androidtv::installed::list::ShieldApps::of_names([(
+    let apps = intg_androidtv::installed::list::InstalledApps::of_names([(
         "org.xbmc.kodi".to_owned(),
         "Kodi".to_owned(),
     )]);

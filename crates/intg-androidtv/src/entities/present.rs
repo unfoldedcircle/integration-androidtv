@@ -119,7 +119,7 @@ mod tests {
     use crate::apps::Apps;
     use crate::device::machine::Report;
     use crate::entities::cast::Moment;
-    use crate::installed::list::ShieldApps;
+    use crate::installed::list::InstalledApps;
     use crate::metadata::policy::{Entry, Pause};
 
     const HOME: &str = "com.google.android.apps.tv.launcherx";
@@ -307,7 +307,7 @@ mod tests {
     /// `state` on a SHIELD whose source list names `com.example.unknown` `Example`, Plex by a
     /// name of its own and Netflix as the tables do.
     fn on_shield(mut state: PlayerState) -> PlayerState {
-        let listed = ShieldApps::of_names([
+        let listed = InstalledApps::of_names([
             (UNKNOWN.to_owned(), "Example".to_owned()),
             (PLEX.to_owned(), "Plex: Movies & TV".to_owned()),
             (NETFLIX.to_owned(), "Netflix".to_owned()),

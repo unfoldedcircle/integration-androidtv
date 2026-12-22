@@ -27,13 +27,13 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 Suggested agent: Opus, high effort (a move without a change in behaviour).
 
-- [ ] 1.1 `ShieldApps` moves to `installed/list.rs` as `InstalledApps`, with an optional activity per
+- [x] 1.1 `ShieldApps` moves to `installed/list.rs` as `InstalledApps`, with an optional activity per
   app; the source of the entries (the SHIELD's `enabled` and `tv_app`) and the quiet time of reports
   stay in `shield/` (design D1); the existing unit tests move with it and pass unchanged
-- [ ] 1.2 The file (`render`, `parse`, `load`, `store`, `remove`, `remove_others`) moves to
+- [x] 1.2 The file (`render`, `parse`, `load`, `store`, `remove`, `remove_others`) moves to
   `installed/file.rs`, with the directory name given by the caller; a file of the last version is read
   and written unchanged, an app with an activity round-trips; `tests/shield_apps.rs` passes unchanged
-- [ ] 1.3 `tests/machine_has_no_io.rs` names `installed/list.rs`
+- [x] 1.3 `tests/machine_has_no_io.rs` names `installed/list.rs`
 
 ## 2. The stored member (`src/store/`)
 

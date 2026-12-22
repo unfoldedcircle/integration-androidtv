@@ -441,7 +441,10 @@ async fn remove_unpaired_lists(
         .filter(|tv| tv.shield().is_some())
         .map(|tv| tv.id().to_owned())
         .collect();
-    let removed = tokio::task::spawn_blocking(move || file::remove_others(&data_dir, &keep)).await;
+    let removed = tokio::task::spawn_blocking(move || {
+        file::remove_others(&data_dir, keeper::DIR_NAME, &keep)
+    })
+    .await;
     let removed = removed.unwrap_or_default();
     if removed.is_empty() {
         return;

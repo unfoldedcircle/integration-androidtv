@@ -2,23 +2,22 @@
 //! per TV paired for the SHIELD's apps, started by the TV's device task. It takes the lists the
 //! task reads and the reports the SHIELD sends, applies the reports after their quiet time
 //! ([`Pending`]), keeps the list in `<data dir>/shield/<tv id>/apps.json` across restarts, and
-//! publishes it as a `watch<Arc<ShieldApps>>` only when it differs.
+//! publishes it as a `watch<Arc<InstalledApps>>` only when it differs.
 //!
 //! With the driver's artwork store, its worker loads the banners of the apps after each list and
 //! batch of reports and keeps them in the TV's artwork scope ([`super::banners`], design D6); the
 //! published list says which apps have a kept banner. When the TV's SHIELD apps are turned off,
 //! [`Keeper::forget`] removes the kept banners.
 //!
-//! The file holds only the package and the name of each app and when the list was read; never a
-//! banner address. It is written atomically (a temporary file, synced, then renamed), read when
-//! the keeper starts, and ignored with a warning when it is damaged, too large or of another
-//! version: the next list the SHIELD sends replaces it.
+//! The file ([`crate::installed::file`]) is read when the keeper starts, and ignored with a warning
+//! when it is damaged, too large or of another version: the next list the SHIELD sends replaces
+//! it.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use std::collections::{BTreeSet, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
@@ -32,10 +31,13 @@ use ucr_integration::artwork::ArtworkStore;
 
 use super::banners::{self, Job, Wanted, Worker};
 use super::reports::{Batch, Change, Pending, Report};
-use crate::installed::file::{load, store};
-use crate::installed::list::ShieldApps;
+use crate::installed::file::{self, load, store};
+use crate::installed::list::InstalledApps;
 
-pub use crate::installed::file::{DIR_NAME, FILE_NAME, dir_of};
+pub use crate::installed::file::FILE_NAME;
+
+/// The directory of the kept lists of SHIELDs in the data directory: one directory per TV in it.
+pub const DIR_NAME: &str = "shield";
 
 /// The inputs that can wait for the keeper. A further one is dropped; the list is read again at
 /// the next connection to the SHIELD.
@@ -47,6 +49,12 @@ pub const STOP_LIMIT: Duration = Duration::from_secs(2);
 /// How long the keeper waits at its end for the worker of the banners to keep the banner it is
 /// keeping; then it is aborted.
 const WORKER_STOP: Duration = Duration::from_secs(1);
+
+/// The directory of the SHIELD `tv` in `data_dir` ([`file::dir_of`]).
+#[must_use]
+pub fn dir_of(data_dir: &Path, tv: &str) -> Option<PathBuf> {
+    file::dir_of(data_dir, DIR_NAME, tv)
+}
 
 /// What the device task hands the keeper, with the address of the SHIELD's connection it came
 /// on: the only host banners are loaded from.
@@ -63,7 +71,7 @@ enum Input {
 #[derive(Debug)]
 pub struct Keeper {
     input: mpsc::Sender<Input>,
-    apps: watch::Receiver<Arc<ShieldApps>>,
+    apps: watch::Receiver<Arc<InstalledApps>>,
     /// Set by [`Keeper::forget`]: the kept banners are removed at the end.
     forget: Arc<AtomicBool>,
     task: JoinHandle<()>,
@@ -77,7 +85,7 @@ impl Keeper {
     #[must_use]
     pub fn start(tv: String, dir: Option<PathBuf>, artwork: Option<ArtworkStore>) -> Self {
         let (input, inputs) = mpsc::channel(INPUT);
-        let (published, apps) = watch::channel(Arc::new(ShieldApps::default()));
+        let (published, apps) = watch::channel(Arc::new(InstalledApps::default()));
         let forget = Arc::new(AtomicBool::new(false));
         let banners = artwork.map(|artwork| Banners::start(&tv, artwork.scoped(tv.as_str())));
         let keeping = Keeping {
@@ -99,7 +107,7 @@ impl Keeper {
 
     /// The published list: empty until a list was kept or read.
     #[must_use]
-    pub fn apps(&self) -> watch::Receiver<Arc<ShieldApps>> {
+    pub fn apps(&self) -> watch::Receiver<Arc<InstalledApps>> {
         self.apps.clone()
     }
 
@@ -212,7 +220,7 @@ impl Banners {
 struct Keeping {
     tv: String,
     dir: Option<PathBuf>,
-    published: watch::Sender<Arc<ShieldApps>>,
+    published: watch::Sender<Arc<InstalledApps>>,
     banners: Option<Banners>,
     /// The address of the SHIELD's connection of the last input.
     address: String,
@@ -242,7 +250,7 @@ impl Keeping {
             let current = self.published.borrow().clone();
             let new = match next {
                 Some(Input::List(list, address)) => {
-                    let apps = ShieldApps::from(&list);
+                    let apps = InstalledApps::from(&list);
                     info!(
                         tv = self.tv,
                         apps = apps.len(),
@@ -326,7 +334,7 @@ impl Keeping {
 
     /// Asks the worker to load the banners of the apps a batch installed or updated, and to
     /// remove those of the apps it removed from the list.
-    fn banners_of(&self, batch: &Batch, apps: &ShieldApps) {
+    fn banners_of(&self, batch: &Batch, apps: &InstalledApps) {
         let Some(banners) = &self.banners else {
             return;
         };
@@ -357,7 +365,7 @@ impl Keeping {
 
     /// Publishes `new` with the apps that have a kept banner, if that differs from `current`,
     /// and writes it if its apps differ.
-    async fn publish(&self, current: &Arc<ShieldApps>, new: ShieldApps) {
+    async fn publish(&self, current: &Arc<InstalledApps>, new: InstalledApps) {
         let new = match &self.banners {
             Some(banners) => new.with_banners(&banners.kept.borrow()),
             None => new,
@@ -384,7 +392,7 @@ impl Keeping {
 
 /// The apps of the source list `apps` with the banner addresses `list` gives them; the first
 /// address of a package that comes twice, none without an address.
-fn wanted(list: &AppList, apps: &ShieldApps) -> Vec<Wanted> {
+fn wanted(list: &AppList, apps: &InstalledApps) -> Vec<Wanted> {
     let mut seen = HashSet::new();
     list.apps
         .iter()
@@ -476,12 +484,35 @@ mod tests {
         }
     }
 
-    async fn changed(apps: &mut watch::Receiver<Arc<ShieldApps>>) -> Arc<ShieldApps> {
+    async fn changed(apps: &mut watch::Receiver<Arc<InstalledApps>>) -> Arc<InstalledApps> {
         tokio::time::timeout(Duration::from_secs(5), apps.changed())
             .await
             .expect("in time")
             .expect("published");
         apps.borrow_and_update().clone()
+    }
+
+    /// The file of a SHIELD is written byte for byte as by the versions before `installed`, and
+    /// read back.
+    #[test]
+    fn the_file_of_a_shield_is_the_one_of_the_last_version() {
+        const FILE: &str = concat!(
+            r#"{"version":1,"read":"2027-01-15T08:00:00Z","apps":["#,
+            r#"{"package":"org.xbmc.kodi","name":"Kodi"},"#,
+            r#"{"package":"org.xbmc.kodi.beta","name":"Kodi"},"#,
+            r#"{"package":"com.netflix.ninja","name":"Netflix"}]}"#,
+        );
+        let apps = InstalledApps::from(&list(vec![
+            app("org.xbmc.kodi.beta", "Kodi"),
+            app("com.netflix.ninja", "Netflix"),
+            app("org.xbmc.kodi", "Kodi"),
+        ]));
+        let read = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        assert_eq!(
+            String::from_utf8(file::render(&apps, read)).as_deref(),
+            Ok(FILE)
+        );
+        assert_eq!(file::parse(FILE.as_bytes()), Ok(apps));
     }
 
     /// Spec "kept across restarts": a list read is kept and published at the next start before
@@ -568,7 +599,7 @@ mod tests {
             without,
             app("com.netflix.ninja", "Netflix"),
         ]);
-        let apps = ShieldApps::from(&list);
+        let apps = InstalledApps::from(&list);
         let wanted = wanted(&list, &apps);
         let wanted: Vec<(&str, &str)> = wanted
             .iter()

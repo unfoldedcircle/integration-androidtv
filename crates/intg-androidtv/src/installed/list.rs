@@ -1,7 +1,7 @@
-//! The source list of an NVIDIA SHIELD paired for its apps (design D3 and D5 of the change
-//! shield-apps): its order and names, the lookups of a selected source, the fallback link of a
-//! launch while the SHIELD's app service is not connected, and which apps have a kept banner
-//! (design D6).
+//! The list of the installed apps of a TV (design D3 and D5 of the change shield-apps, design D1
+//! of the change adb-features): its order and names, the lookups of a selected source, the
+//! fallback link of a launch while the connection that starts the apps is down, and which apps
+//! have a kept banner (design D6 of the change shield-apps).
 //!
 //! Pure: no I/O and no clock.
 //!
@@ -10,45 +10,55 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use shield_remote::MAX_APPS;
-
 use crate::apps::Apps;
 
 /// The longest name of an app in the source list, in characters; a longer one is cut.
 pub const MAX_NAME_CHARS: usize = 100;
 
-/// One app of a SHIELD's source list.
+/// The most apps of a list; the rest are left out.
+pub const MAX_APPS: usize = 1000;
+
+/// One installed app of a TV.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShieldApp {
-    /// The Android package, which the SHIELD starts.
+pub struct InstalledApp {
+    /// The Android package.
     pub package: String,
-    /// The name in the source list: unique, regardless of case.
+    /// The name in the source list: unique, regardless of case. In what a list is made of, the
+    /// TV's name.
     pub name: String,
+    /// The activity that opens the app, if the TV told it; a SHIELD does not.
+    pub activity: Option<String>,
 }
 
-/// The source list of a SHIELD (design D3): its enabled apps with a TV launcher entry, by the
-/// SHIELD's names, sorted by name regardless of case, each name once.
+/// The installed apps of a TV as its source list: by the TV's names, sorted by name regardless of
+/// case, each name once.
 ///
-/// Empty until the SHIELD's list was read once: the entity then shows the built-in apps
+/// Empty until the TV's list was read once: the entity then shows the built-in apps
 /// (`shield-apps` "A SHIELD's source list holds its installed TV apps").
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ShieldApps {
+pub struct InstalledApps {
     /// The apps in the order of the source list.
-    apps: Vec<ShieldApp>,
-    /// The SHIELD's names, cleaned, by package: what reports change and what is kept.
+    apps: Vec<InstalledApp>,
+    /// The TV's names, cleaned, by package: what reports change and what is kept.
     names: BTreeMap<String, String>,
     /// The packages of the list whose banner the SDK keeps (design D6).
     banners: BTreeSet<String>,
 }
 
-impl ShieldApps {
-    /// The source list of these packages and names, already chosen: a kept list (design D4).
-    /// Names are cleaned again; a package that comes twice keeps its first name; at most
-    /// [`MAX_APPS`] packages.
+impl InstalledApps {
+    /// The source list of these apps with the TV's names, already chosen: what a TV told, or a
+    /// kept list. Names are cleaned; a package that comes twice counts once, the first time; at
+    /// most [`MAX_APPS`] packages.
     #[must_use]
-    pub fn of_names(apps: impl IntoIterator<Item = (String, String)>) -> Self {
+    pub fn new(apps: impl IntoIterator<Item = InstalledApp>) -> Self {
         let mut names = BTreeMap::new();
-        for (package, name) in apps {
+        let mut activities = BTreeMap::new();
+        for app in apps {
+            let InstalledApp {
+                package,
+                name,
+                activity,
+            } = app;
             if package.is_empty() || names.contains_key(&package) {
                 continue;
             }
@@ -56,13 +66,30 @@ impl ShieldApps {
                 break;
             }
             let name = clean_name(&name, &package);
+            if let Some(activity) = activity {
+                activities.insert(package.clone(), activity);
+            }
             names.insert(package, name);
         }
-        Self::build(names)
+        Self::build(names, activities)
     }
 
-    /// The list of the cleaned names: sorted, with the names made unique.
-    pub(crate) fn build(names: BTreeMap<String, String>) -> Self {
+    /// [`new`](Self::new) for packages and names without activities.
+    #[must_use]
+    pub fn of_names(apps: impl IntoIterator<Item = (String, String)>) -> Self {
+        Self::new(apps.into_iter().map(|(package, name)| InstalledApp {
+            package,
+            name,
+            activity: None,
+        }))
+    }
+
+    /// The list of the cleaned names, with the activities by package: sorted, with the names made
+    /// unique.
+    pub(crate) fn build(
+        names: BTreeMap<String, String>,
+        mut activities: BTreeMap<String, String>,
+    ) -> Self {
         let mut sorted: Vec<(String, &String, &String)> = names
             .iter()
             .map(|(package, name)| (name.to_lowercase(), name, package))
@@ -78,9 +105,10 @@ impl ShieldApps {
                 group = Some(lower.as_str());
                 (*name).clone()
             };
-            apps.push(ShieldApp {
+            apps.push(InstalledApp {
                 package: (*package).clone(),
                 name,
+                activity: activities.remove(*package),
             });
         }
         Self {
@@ -108,16 +136,16 @@ impl ShieldApps {
         self.banners.contains(package)
     }
 
-    /// Whether both lists hold the same apps under the same names, whatever their banners: what
-    /// the keeper writes.
+    /// Whether both lists hold the same apps with the same names and activities, whatever their
+    /// banners: what is written.
     #[must_use]
     pub fn same_apps(&self, other: &Self) -> bool {
-        self.names == other.names
+        self.names == other.names && self.apps == other.apps
     }
 
     /// The apps in the order of the source list.
     #[must_use]
-    pub fn apps(&self) -> &[ShieldApp] {
+    pub fn apps(&self) -> &[InstalledApp] {
         &self.apps
     }
 
@@ -127,7 +155,7 @@ impl ShieldApps {
         self.apps.iter().map(|app| app.name.clone()).collect()
     }
 
-    /// Whether the list holds no app: the SHIELD's list was not read yet.
+    /// Whether the list holds no app: the TV's list was not read yet.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.apps.is_empty()
@@ -139,8 +167,8 @@ impl ShieldApps {
         self.apps.len()
     }
 
-    /// The SHIELD's names by package, cleaned and without the suffix of a name that comes
-    /// twice: what is kept.
+    /// The TV's names by package, cleaned and without the suffix of a name that comes twice: what
+    /// is kept.
     #[must_use]
     pub fn names(&self) -> &BTreeMap<String, String> {
         &self.names
@@ -148,7 +176,7 @@ impl ShieldApps {
 
     /// The app with this name in the source list, regardless of case.
     #[must_use]
-    pub fn by_name(&self, name: &str) -> Option<&ShieldApp> {
+    pub fn by_name(&self, name: &str) -> Option<&InstalledApp> {
         let wanted = name.to_lowercase();
         self.apps
             .iter()
@@ -157,7 +185,7 @@ impl ShieldApps {
 
     /// The app with this package.
     #[must_use]
-    pub fn by_package(&self, package: &str) -> Option<&ShieldApp> {
+    pub fn by_package(&self, package: &str) -> Option<&InstalledApp> {
         self.apps.iter().find(|app| app.package == package)
     }
 
@@ -165,7 +193,7 @@ impl ShieldApps {
     /// SHIELD's list first"): a name of the source list regardless of case, else a package of
     /// the list.
     #[must_use]
-    pub fn find(&self, source: &str) -> Option<&ShieldApp> {
+    pub fn find(&self, source: &str) -> Option<&InstalledApp> {
         self.by_name(source).or_else(|| self.by_package(source))
     }
 
@@ -177,8 +205,8 @@ impl ShieldApps {
     }
 }
 
-/// The SHIELD's name trimmed, without control characters, cut at [`MAX_NAME_CHARS`]; the
-/// package for an empty one.
+/// The TV's name trimmed, without control characters, cut at [`MAX_NAME_CHARS`]; the package for
+/// an empty one.
 #[must_use]
 pub fn clean_name(name: &str, package: &str) -> String {
     let cleaned: String = name.chars().filter(|c| !c.is_control()).collect();
@@ -191,10 +219,11 @@ pub fn clean_name(name: &str, package: &str) -> String {
     }
 }
 
-/// What a launch of a SHIELD app opens while the SHIELD's app service is not connected (design
-/// D5): the link of the built-in app of the package's name in the tables, when it is no store
-/// link; else the package itself, which the remote connection opens as its Play Store link,
-/// while the option `store_fallback` is on; else nothing.
+/// What a launch of an app opens while the connection that starts the apps is down (design D5 of
+/// the change shield-apps, design D6 of the change adb-features): the link of the built-in app of
+/// the package's name in the tables, when it is no store link; else the package itself, which the
+/// remote connection opens as its Play Store link, while the option `store_fallback` is on; else
+/// nothing.
 #[must_use]
 pub fn fallback(package: &str, apps: &Apps, store_fallback: bool) -> Option<String> {
     let link = apps
@@ -213,41 +242,29 @@ pub fn is_store_link(link: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use shield_remote::{App, AppList};
-
     use super::*;
 
-    fn app(package: &str, name: &str) -> App {
-        App {
+    fn app(package: &str, name: &str) -> InstalledApp {
+        InstalledApp {
             package: package.to_owned(),
             name: name.to_owned(),
-            enabled: true,
-            tv_app: true,
-            ..App::default()
+            activity: None,
         }
     }
 
-    fn list(apps: Vec<App>) -> AppList {
-        AppList {
-            received: apps.len(),
-            apps,
-            announced: false,
-        }
-    }
-
-    fn names(apps: &ShieldApps) -> Vec<&str> {
+    fn names(apps: &InstalledApps) -> Vec<&str> {
         apps.apps().iter().map(|app| app.name.as_str()).collect()
     }
 
     /// Spec "Installed apps".
     #[test]
     fn the_apps_are_sorted_by_name_regardless_of_case() {
-        let apps = ShieldApps::from(&list(vec![
+        let apps = InstalledApps::new(vec![
             app("com.netflix.ninja", "Netflix"),
             app("org.xbmc.kodi", "Kodi"),
             app("com.google.android.youtube.tv", "YouTube"),
             app("com.example.alpha", "alpha"),
-        ]));
+        ]);
         assert_eq!(names(&apps), ["alpha", "Kodi", "Netflix", "YouTube"]);
         assert_eq!(apps.source_list(), ["alpha", "Kodi", "Netflix", "YouTube"]);
         assert_eq!(apps.len(), 4);
@@ -257,13 +274,13 @@ mod tests {
     #[test]
     fn names_are_trimmed_cleaned_and_cut_and_an_empty_one_is_the_package() {
         let long = "é".repeat(150);
-        let apps = ShieldApps::from(&list(vec![
+        let apps = InstalledApps::new(vec![
             app("a.trimmed", "  Trimmed \t"),
             app("b.control", "Con\u{7}trol\nled"),
             app("c.long", &long),
             app("d.empty", "  "),
             app("e.only.control", "\u{1}\u{2}"),
-        ]));
+        ]);
         let by = |package: &str| apps.name_of(package).expect("listed").to_owned();
         assert_eq!(by("a.trimmed"), "Trimmed");
         assert_eq!(by("b.control"), "Controlled");
@@ -279,12 +296,12 @@ mod tests {
     /// Spec "Two apps with one name".
     #[test]
     fn a_name_that_comes_twice_names_the_other_packages_with_the_package() {
-        let apps = ShieldApps::from(&list(vec![
+        let apps = InstalledApps::new(vec![
             app("org.xbmc.kodi.beta", "Kodi"),
             app("org.xbmc.kodi", "Kodi"),
             app("org.xbmc.kodi.nightly", "kodi"),
             app("com.example.z", "Zed"),
-        ]));
+        ]);
         assert_eq!(
             names(&apps),
             [
@@ -296,18 +313,18 @@ mod tests {
         );
         assert_eq!(apps.name_of("org.xbmc.kodi"), Some("Kodi"));
         // The same list in another order gives the same names.
-        let again = ShieldApps::from(&list(vec![
+        let again = InstalledApps::new(vec![
             app("com.example.z", "Zed"),
             app("org.xbmc.kodi.nightly", "kodi"),
             app("org.xbmc.kodi", "Kodi"),
             app("org.xbmc.kodi.beta", "Kodi"),
-        ]));
+        ]);
         assert_eq!(again, apps);
     }
 
     #[test]
     fn a_package_that_comes_twice_keeps_its_first_name() {
-        let apps = ShieldApps::of_names([
+        let apps = InstalledApps::of_names([
             ("org.xbmc.kodi".to_owned(), "Kodi".to_owned()),
             ("org.xbmc.kodi".to_owned(), "Other".to_owned()),
             (String::new(), "No package".to_owned()),
@@ -316,13 +333,45 @@ mod tests {
     }
 
     #[test]
+    fn a_thousand_apps_are_listed_and_more_are_cut() {
+        let apps = InstalledApps::new((0..1200).map(|n| {
+            app(
+                &format!("com.example.app{n:04}"),
+                &format!("App {}", n % 500),
+            )
+        }));
+        assert_eq!(apps.len(), MAX_APPS);
+        let source_list = apps.source_list();
+        let unique: BTreeSet<String> = source_list.iter().map(|name| name.to_lowercase()).collect();
+        assert_eq!(unique.len(), MAX_APPS, "every name once");
+        assert!(apps.find("App 7").is_some());
+    }
+
+    #[test]
+    fn an_app_has_the_activity_the_tv_told_and_another_one_is_a_change() {
+        let with = |activity: Option<&str>| {
+            let mut kodi = app("org.xbmc.kodi", "Kodi");
+            kodi.activity = activity.map(str::to_owned);
+            InstalledApps::new([kodi, app("org.xbmc.kodi.beta", "Kodi")])
+        };
+        let apps = with(Some("org.xbmc.kodi.Splash"));
+        let activity = |source: &str| apps.find(source).expect("listed").activity.as_deref();
+        assert_eq!(activity("Kodi"), Some("org.xbmc.kodi.Splash"));
+        assert_eq!(activity("org.xbmc.kodi.beta"), None);
+        assert!(apps.same_apps(&with(Some("org.xbmc.kodi.Splash"))));
+        assert!(!apps.same_apps(&with(Some("org.xbmc.kodi.Main"))));
+        assert!(!apps.same_apps(&with(None)));
+    }
+
+    /// Spec "By package", and the order of the lookups.
+    #[test]
     fn a_source_is_found_by_name_regardless_of_case_then_by_package() {
-        let apps = ShieldApps::from(&list(vec![
+        let apps = InstalledApps::new(vec![
             app("org.xbmc.kodi", "Kodi"),
             app("com.netflix.ninja", "Netflix"),
             // A name that is another app's package.
             app("com.example.tricky", "org.xbmc.kodi"),
-        ]));
+        ]);
         assert_eq!(
             apps.find("kodi").map(|app| app.package.as_str()),
             Some("org.xbmc.kodi")
@@ -390,12 +439,12 @@ mod tests {
 
     #[test]
     fn the_kept_names_rebuild_the_same_list() {
-        let apps = ShieldApps::from(&list(vec![
+        let apps = InstalledApps::new(vec![
             app("org.xbmc.kodi.beta", "Kodi"),
             app("org.xbmc.kodi", "Kodi"),
             app("com.netflix.ninja", " Netflix "),
-        ]));
-        let kept = ShieldApps::of_names(
+        ]);
+        let kept = InstalledApps::of_names(
             apps.names()
                 .iter()
                 .map(|(package, name)| (package.clone(), name.clone())),

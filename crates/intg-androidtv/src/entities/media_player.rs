@@ -28,7 +28,7 @@ use crate::apps::{Apps, Kind};
 use crate::device::commands::{Command, DeviceCommands, Run, Step};
 use crate::device::machine::{Report, TvInfo};
 use crate::device::view::TvView;
-use crate::installed::list::ShieldApps;
+use crate::installed::list::InstalledApps;
 use crate::metadata::Lookups;
 use crate::metadata::policy::Known;
 use crate::profiles::Profile;
@@ -254,7 +254,7 @@ impl TvView for MediaPlayerView {
 
     // The source list, the lookup of a selected source and the name of the app in front follow
     // the SHIELD's list (design D3 to D5 of the change shield-apps).
-    fn shield_apps(&mut self, apps: &Arc<ShieldApps>) {
+    fn shield_apps(&mut self, apps: &Arc<InstalledApps>) {
         if self.state.set_shield_apps(apps.clone(), &self.apps) {
             debug!(
                 tv = %self.id,

@@ -26,7 +26,7 @@ use ucr_integration::setup::{Confirmation, Field, Form, SetupError, SetupUi};
 
 use super::keeper;
 use crate::installed::file;
-use crate::installed::list::ShieldApps;
+use crate::installed::list::InstalledApps;
 use crate::setup::search::PairingNetwork;
 use crate::setup::texts::keys;
 use crate::store::{ShieldPairing, Tv};
@@ -327,7 +327,7 @@ impl<N: PairingNetwork> Conversation<'_, N> {
                     return;
                 }
             };
-            let apps = ShieldApps::from(&list);
+            let apps = InstalledApps::from(&list);
             info!(
                 tv = name,
                 id,

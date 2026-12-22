@@ -19,7 +19,7 @@ use ucr_integration::DeviceHandle;
 
 use super::commands::DeviceCommands;
 use super::machine::{Report, TvInfo};
-use crate::installed::list::ShieldApps;
+use crate::installed::list::InstalledApps;
 use crate::profiles::Profiles;
 use crate::store::Tv;
 
@@ -63,7 +63,7 @@ pub trait TvView: Send + 'static {
     /// shield-apps): what the keeper published, also the kept list at the task's start. Empty
     /// when no list was read yet, and when the TV is no longer paired for the SHIELD's apps: the
     /// built-in apps apply then. Nothing by default.
-    fn shield_apps(&mut self, apps: &Arc<ShieldApps>) {
+    fn shield_apps(&mut self, apps: &Arc<InstalledApps>) {
         let _ = apps;
     }
 }

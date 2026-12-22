@@ -5,8 +5,8 @@
 //! uses it ([`device`]), offers a media-player entity per TV ([`entities`]) with the device
 //! profiles ([`profiles`]) and the app tables ([`apps`]), looks app names and icons up on the
 //! internet for TVs with that option ([`metadata`](mod@metadata)), keeps the installed apps of a
-//! TV ([`installed`]), which a SHIELD paired for them tells ([`shield`]), and sets TVs up on the SDK's standard setup flow
-//! ([`setup`]).
+//! TV ([`installed`]), which a SHIELD paired for them tells ([`shield`]), and sets TVs up on the
+//! SDK's standard setup flow ([`setup`]).
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.

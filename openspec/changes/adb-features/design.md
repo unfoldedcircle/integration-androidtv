@@ -632,6 +632,24 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 
 ## Deviations found while implementing
 
+### Phase 1
+
+- **What stays with the SHIELD is `shield/reports.rs`**, not `shield/list.rs` (D1): the source of
+  the entries (`InstalledApps::from(&AppList)`) and the quiet time with `InstalledApps::apply`. It is
+  pure, and `tests/machine_has_no_io.rs` names it next to `installed/list.rs`.
+- **The fallback of a launch moved with the list** (`installed::list::fallback`), since D6 uses the
+  same one for ADB's apps.
+- **The list has a bound of its own**, `installed::list::MAX_APPS`, 1000 as `shield-remote` has it, so
+  that the module does not depend on the SHIELD's crate. The helper's 512 apps are below it.
+- **`shield::keeper` keeps `DIR_NAME`, `dir_of(data_dir, tv)` and `FILE_NAME`**, thin names over
+  `installed::file`: the directory `shield` is named in one place, and `tests/shield_apps.rs` passes
+  without an edit.
+- **The unit tests of the list and the file make their lists of plain entries**, no longer of a
+  SHIELD's answer; what they assert is unchanged. The test of 1000 apps is split in two, one for the
+  list and one for the reports.
+- **For phase 4:** `InstalledApps` makes names unique among the apps only. `adb/sources.rs`, which
+  makes them unique over inputs and apps (D5), starts from `names()`, the TV's cleaned names.
+
 ### Phase 2
 
 - **The dependency `adb-client` comes with phase 2, not with 3.1** (D1): `check_backup` loads the key.

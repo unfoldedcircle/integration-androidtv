@@ -53,7 +53,7 @@ use super::retry;
 use super::sequencer::{self, Payload, ReplyId, Sequencer, StepId};
 use super::view::TvView;
 use crate::entities::cast::{self, CastRequest};
-use crate::installed::list::ShieldApps;
+use crate::installed::list::InstalledApps;
 use crate::profiles::Profiles;
 use crate::shield::keeper::{self, Keeper};
 use crate::shield::reports::Report as AppReport;
@@ -683,7 +683,7 @@ struct Runner<N: Network, V: TvView> {
     /// Where the keeper keeps the banners; `None` without the driver's artwork store.
     artwork: Option<ArtworkStore>,
     /// The keeper of the SHIELD's list and what it publishes, while the TV has a SHIELD pairing.
-    keeper: Option<(Keeper, watch::Receiver<Arc<ShieldApps>>)>,
+    keeper: Option<(Keeper, watch::Receiver<Arc<InstalledApps>>)>,
     /// Whether another certificate of the SHIELD than the paired one was logged in this run.
     other_shield_noticed: bool,
 }
@@ -741,7 +741,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 if let Some((keeper, _)) = self.keeper.take() {
                     keeper.forget().await;
                 }
-                self.view.shield_apps(&Arc::new(ShieldApps::default()));
+                self.view.shield_apps(&Arc::new(InstalledApps::default()));
             }
             _ => {}
         }
@@ -2241,7 +2241,7 @@ async fn shield_event(
 
 /// Waits until the keeper publishes another list; forever without a keeper.
 async fn published(
-    keeper: &mut Option<(Keeper, watch::Receiver<Arc<ShieldApps>>)>,
+    keeper: &mut Option<(Keeper, watch::Receiver<Arc<InstalledApps>>)>,
 ) -> Result<(), watch::error::RecvError> {
     match keeper {
         Some((_, apps)) => apps.changed().await,

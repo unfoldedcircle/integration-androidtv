@@ -10,9 +10,9 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use shield_remote::{App, AppList, Event, MAX_APPS};
+use shield_remote::{App, AppList, Event};
 
-use crate::installed::list::{ShieldApps, clean_name};
+use crate::installed::list::{InstalledApps, MAX_APPS, clean_name};
 
 /// Reports are applied this long after the last one (design D4).
 pub const QUIET_TIME: Duration = Duration::from_secs(2);
@@ -21,7 +21,7 @@ pub const QUIET_TIME: Duration = Duration::from_secs(2);
 /// come (design D4).
 pub const MAX_WAIT: Duration = Duration::from_secs(10);
 
-impl From<&AppList> for ShieldApps {
+impl From<&AppList> for InstalledApps {
     /// The source list of the SHIELD's answer to a list request.
     fn from(list: &AppList) -> Self {
         Self::of_names(
@@ -33,10 +33,11 @@ impl From<&AppList> for ShieldApps {
     }
 }
 
-impl ShieldApps {
+impl InstalledApps {
     /// The list after a batch of reports (design D4): an installed or updated app that is
     /// enabled and has a TV launcher entry is in the list with its new name, any other one and a
-    /// removed one is not. A new package beyond [`MAX_APPS`] is left out.
+    /// removed one is not. A new package beyond [`MAX_APPS`] is left out. A SHIELD's list has no
+    /// activities, and neither has the new one.
     #[must_use]
     pub fn apply(&self, batch: &Batch) -> Self {
         let mut names = self.names().clone();
@@ -52,7 +53,7 @@ impl ShieldApps {
                 }
             }
         }
-        Self::build(names)
+        Self::build(names, BTreeMap::new())
     }
 }
 
@@ -196,7 +197,7 @@ mod tests {
         }
     }
 
-    fn names(apps: &ShieldApps) -> Vec<&str> {
+    fn names(apps: &InstalledApps) -> Vec<&str> {
         apps.apps().iter().map(|app| app.name.as_str()).collect()
     }
 
@@ -206,31 +207,16 @@ mod tests {
         disabled.enabled = false;
         let mut phone = app("com.example.phone", "Phone");
         phone.tv_app = false;
-        let apps = ShieldApps::from(&list(vec![disabled, phone, app("org.xbmc.kodi", "Kodi")]));
+        let apps = InstalledApps::from(&list(vec![disabled, phone, app("org.xbmc.kodi", "Kodi")]));
         assert_eq!(names(&apps), ["Kodi"]);
     }
 
     #[test]
-    fn a_thousand_apps_are_listed_and_more_are_cut() {
-        let many: Vec<App> = (0..1200)
-            .map(|n| {
-                app(
-                    &format!("com.example.app{n:04}"),
-                    &format!("App {}", n % 500),
-                )
-            })
-            .collect();
-        let apps = ShieldApps::of_names(
-            many.iter()
-                .map(|app| (app.package.clone(), app.name.clone())),
+    fn a_report_renames_an_app_of_a_full_list_and_adds_none() {
+        let apps = InstalledApps::of_names(
+            (0..MAX_APPS).map(|n| (format!("com.example.app{n:04}"), format!("App {n}"))),
         );
         assert_eq!(apps.len(), MAX_APPS);
-        let source_list = apps.source_list();
-        let unique: std::collections::BTreeSet<String> =
-            source_list.iter().map(|name| name.to_lowercase()).collect();
-        assert_eq!(unique.len(), MAX_APPS, "every name once");
-        assert!(apps.find("App 7").is_some());
-        // A report does not grow the list beyond the bound, but renames a listed app.
         let mut pending = Pending::default();
         let start = Instant::now();
         pending.report(Report::Installed(app("com.example.new", "New")), start);
@@ -245,7 +231,6 @@ mod tests {
         assert_eq!(after.name_of("com.example.app0000"), Some("Renamed"));
     }
 
-    /// Spec "By package", and the order of the lookups.
     fn at(start: Instant, millis: u64) -> Instant {
         start + Duration::from_millis(millis)
     }
@@ -269,7 +254,7 @@ mod tests {
         assert_eq!(batch.len(), 2);
         assert!(pending.is_empty());
         assert_eq!(pending.due(), None);
-        let apps = ShieldApps::default().apply(&batch);
+        let apps = InstalledApps::default().apply(&batch);
         assert_eq!(names(&apps), ["A", "B"]);
     }
 
@@ -298,7 +283,7 @@ mod tests {
     #[test]
     fn removed_then_installed_within_the_batch_is_an_update_that_stays_in_place() {
         let start = Instant::now();
-        let before = ShieldApps::from(&list(vec![
+        let before = InstalledApps::from(&list(vec![
             app("com.netflix.ninja", "Netflix"),
             app("org.xbmc.kodi", "Kodi"),
         ]));
@@ -329,7 +314,7 @@ mod tests {
     #[test]
     fn a_removal_stays_a_removal_and_an_installed_then_removed_app_is_removed() {
         let start = Instant::now();
-        let before = ShieldApps::from(&list(vec![
+        let before = InstalledApps::from(&list(vec![
             app("com.netflix.ninja", "Netflix"),
             app("org.xbmc.kodi", "Kodi"),
         ]));

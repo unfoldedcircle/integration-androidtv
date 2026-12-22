@@ -1,9 +1,10 @@
-//! The file of a kept app list (design D4 of the change shield-apps):
-//! `<data dir>/shield/<tv id>/apps.json`.
+//! The file that keeps the list of installed apps of a TV across restarts (design D4 of the change
+//! shield-apps, design D5 of the change adb-features): `<data dir>/<directory>/<tv id>/apps.json`.
+//! The directory is the caller's: each source of a list has its own.
 //!
-//! The file holds only the package and the name of each app and when the list was read; never a
-//! banner address. It is written atomically (a temporary file, synced, then renamed), and ignored
-//! when it is damaged, too large or of another version.
+//! The file holds only the package, the name and, if there is one, the activity of each app, and
+//! when the list was read; never a banner address. It is written atomically (a temporary file,
+//! synced, then renamed), and ignored when it is damaged, too large or of another version.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -20,10 +21,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tracing::debug;
 
-use super::list::ShieldApps;
-
-/// The directory of the kept lists in the data directory: one directory per TV in it.
-pub const DIR_NAME: &str = "shield";
+use super::list::{InstalledApp, InstalledApps};
 
 /// The name of the kept list in the directory of a TV.
 pub const FILE_NAME: &str = "apps.json";
@@ -34,11 +32,12 @@ pub const MAX_FILE: u64 = 1024 * 1024;
 /// The version of the kept list.
 pub const VERSION: u32 = 1;
 
-/// The directory of the TV `tv` in `data_dir`; `None` for an identifier that is no plain name:
-/// only ASCII letters, digits, `-`, `_`, `:` and `.`, not starting with a dot.
+/// The directory of the TV `tv` in the directory `name` of `data_dir`; `None` for an identifier
+/// that is no plain name: only ASCII letters, digits, `-`, `_`, `:` and `.`, not starting with a
+/// dot.
 #[must_use]
-pub fn dir_of(data_dir: &Path, tv: &str) -> Option<PathBuf> {
-    is_plain_name(tv).then(|| data_dir.join(DIR_NAME).join(tv))
+pub fn dir_of(data_dir: &Path, name: &str, tv: &str) -> Option<PathBuf> {
+    is_plain_name(tv).then(|| data_dir.join(name).join(tv))
 }
 
 fn is_plain_name(name: &str) -> bool {
@@ -81,11 +80,13 @@ struct KeptFile {
 struct KeptApp {
     package: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    activity: Option<String>,
 }
 
 /// The content of a kept list.
 #[must_use]
-pub fn render(apps: &ShieldApps, read: SystemTime) -> Vec<u8> {
+pub fn render(apps: &InstalledApps, read: SystemTime) -> Vec<u8> {
     let file = KeptFile {
         version: VERSION,
         read: OffsetDateTime::from(read)
@@ -101,6 +102,7 @@ pub fn render(apps: &ShieldApps, read: SystemTime) -> Vec<u8> {
                     .get(&app.package)
                     .cloned()
                     .unwrap_or_else(|| app.name.clone()),
+                activity: app.activity.clone(),
             })
             .collect(),
     };
@@ -113,7 +115,7 @@ pub fn render(apps: &ShieldApps, read: SystemTime) -> Vec<u8> {
 /// # Errors
 ///
 /// [`Ignored::Damaged`] for anything but a kept list of [`VERSION`].
-pub fn parse(bytes: &[u8]) -> Result<ShieldApps, Ignored> {
+pub fn parse(bytes: &[u8]) -> Result<InstalledApps, Ignored> {
     let file: KeptFile =
         serde_json::from_slice(bytes).map_err(|error| Ignored::Damaged(error.to_string()))?;
     if file.version != VERSION {
@@ -121,15 +123,18 @@ pub fn parse(bytes: &[u8]) -> Result<ShieldApps, Ignored> {
     }
     OffsetDateTime::parse(&file.read, &Rfc3339)
         .map_err(|error| Ignored::Damaged(format!("the time: {error}")))?;
-    Ok(ShieldApps::of_names(
-        file.apps.into_iter().map(|app| (app.package, app.name)),
-    ))
+    let apps = file.apps.into_iter().map(|app| InstalledApp {
+        package: app.package,
+        name: app.name,
+        activity: app.activity,
+    });
+    Ok(InstalledApps::new(apps))
 }
 
 /// Reads the kept list of `dir`: `None` if there is none, and `None` with the reason if it cannot
 /// be used. Blocking.
 #[must_use]
-pub fn load(dir: &Path) -> (Option<ShieldApps>, Option<Ignored>) {
+pub fn load(dir: &Path) -> (Option<InstalledApps>, Option<Ignored>) {
     let file = match fs::File::open(dir.join(FILE_NAME)) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return (None, None),
@@ -154,7 +159,7 @@ pub fn load(dir: &Path) -> (Option<ShieldApps>, Option<Ignored>) {
 /// # Errors
 ///
 /// When the directory cannot be created or written.
-pub fn store(dir: &Path, apps: &ShieldApps, read: SystemTime) -> io::Result<()> {
+pub fn store(dir: &Path, apps: &InstalledApps, read: SystemTime) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join(FILE_NAME);
     let temporary = dir.join(format!("{FILE_NAME}.tmp"));
@@ -182,11 +187,11 @@ pub fn remove(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Deletes the directories in `<data_dir>/shield/` of every TV not in `keep` (design D10 of the
-/// change shield-apps), and returns the TVs they were of. What cannot be deleted is logged.
-/// Blocking.
-pub fn remove_others(data_dir: &Path, keep: &HashSet<String>) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(data_dir.join(DIR_NAME)) else {
+/// Deletes from the directory `name` of `data_dir` the directory of every TV not in `keep`
+/// (design D10 of the change shield-apps), and returns the TVs they were of. What cannot be
+/// deleted is logged. Blocking.
+pub fn remove_others(data_dir: &Path, name: &str, keep: &HashSet<String>) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(data_dir.join(name)) else {
         return Vec::new();
     };
     let mut removed = Vec::new();
@@ -212,8 +217,6 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
-    use shield_remote::{App, AppList};
-
     use super::*;
 
     struct Dir(PathBuf);
@@ -233,7 +236,7 @@ mod tests {
         }
 
         fn tv(&self) -> PathBuf {
-            dir_of(&self.0, "0A1B2C3D4E5F").expect("a plain name")
+            dir_of(&self.0, "shield", "0A1B2C3D4E5F").expect("a plain name")
         }
     }
 
@@ -243,32 +246,21 @@ mod tests {
         }
     }
 
-    fn app(package: &str, name: &str) -> App {
-        App {
+    fn app(package: &str, name: &str) -> InstalledApp {
+        InstalledApp {
             package: package.to_owned(),
             name: name.to_owned(),
-            enabled: true,
-            tv_app: true,
-            banner_url: format!("http://192.0.2.1:8987/{package}.png"),
-            ..App::default()
-        }
-    }
-
-    fn list(apps: Vec<App>) -> AppList {
-        AppList {
-            received: apps.len(),
-            apps,
-            announced: false,
+            activity: None,
         }
     }
 
     #[test]
     fn a_kept_list_comes_back_with_only_package_and_name() {
-        let apps = ShieldApps::from(&list(vec![
+        let apps = InstalledApps::new(vec![
             app("org.xbmc.kodi.beta", "Kodi"),
             app("org.xbmc.kodi", "Kodi"),
             app("com.netflix.ninja", "Netflix"),
-        ]));
+        ]);
         let bytes = render(
             &apps,
             SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
@@ -277,6 +269,24 @@ mod tests {
         assert!(text.starts_with(r#"{"version":1,"read":"2027-01-15T08:00:00Z","apps":["#));
         assert!(!text.contains("http"), "no banner address: {text}");
         assert!(text.contains(r#"{"package":"org.xbmc.kodi.beta","name":"Kodi"}"#));
+        assert_eq!(parse(&bytes), Ok(apps));
+    }
+
+    #[test]
+    fn an_activity_is_kept_and_an_app_without_one_has_no_member_for_it() {
+        let mut netflix = app("com.netflix.ninja", "Netflix");
+        netflix.activity = Some("com.netflix.ninja.MainActivity".to_owned());
+        let apps = InstalledApps::new([netflix, app("org.xbmc.kodi", "Kodi")]);
+        let bytes = render(&apps, SystemTime::UNIX_EPOCH);
+        assert_eq!(
+            String::from_utf8(bytes.clone()).expect("UTF-8"),
+            concat!(
+                r#"{"version":1,"read":"1970-01-01T00:00:00Z","apps":["#,
+                r#"{"package":"org.xbmc.kodi","name":"Kodi"},"#,
+                r#"{"package":"com.netflix.ninja","name":"Netflix","#,
+                r#""activity":"com.netflix.ninja.MainActivity"}]}"#,
+            )
+        );
         assert_eq!(parse(&bytes), Ok(apps));
     }
 
@@ -308,7 +318,7 @@ mod tests {
         assert_eq!(load(&tv), (None, Some(Ignored::TooLarge)));
         fs::write(tv.join(FILE_NAME), "[]").expect("written");
         assert!(matches!(load(&tv), (None, Some(Ignored::Damaged(_)))));
-        let apps = ShieldApps::from(&list(vec![app("org.xbmc.kodi", "Kodi")]));
+        let apps = InstalledApps::new(vec![app("org.xbmc.kodi", "Kodi")]);
         store(&tv, &apps, SystemTime::now()).expect("kept");
         assert_eq!(load(&tv), (Some(apps), None));
         assert!(!tv.join(format!("{FILE_NAME}.tmp")).exists());
@@ -318,15 +328,15 @@ mod tests {
     fn only_plain_names_get_a_directory() {
         let data = Path::new("/data");
         assert_eq!(
-            dir_of(data, "AA:BB:CC:DD:EE:FF"),
+            dir_of(data, "shield", "AA:BB:CC:DD:EE:FF"),
             Some(PathBuf::from("/data/shield/AA:BB:CC:DD:EE:FF"))
         );
         assert_eq!(
-            dir_of(data, "living-room_2.tv"),
+            dir_of(data, "shield", "living-room_2.tv"),
             Some(PathBuf::from("/data/shield/living-room_2.tv"))
         );
         for name in ["", ".", "..", ".hidden", "a/b", "a\\b", "ä", "a b"] {
-            assert_eq!(dir_of(data, name), None, "{name:?}");
+            assert_eq!(dir_of(data, "shield", name), None, "{name:?}");
         }
     }
 
@@ -334,19 +344,22 @@ mod tests {
     fn the_directories_of_other_tvs_are_deleted() {
         let dir = Dir::new();
         for tv in ["KEEP", "GONE", "ALSO_GONE"] {
-            let path = dir_of(&dir.0, tv).expect("a plain name");
+            let path = dir_of(&dir.0, "shield", tv).expect("a plain name");
             fs::create_dir_all(&path).expect("a directory");
             fs::write(path.join(FILE_NAME), "{}").expect("written");
         }
-        fs::create_dir_all(dir.0.join(DIR_NAME).join(".other")).expect("a directory");
+        fs::create_dir_all(dir.0.join("shield").join(".other")).expect("a directory");
+        let other = dir_of(&dir.0, "other", "GONE").expect("a plain name");
+        fs::create_dir_all(&other).expect("a directory");
         let keep = HashSet::from(["KEEP".to_owned()]);
-        let mut removed = remove_others(&dir.0, &keep);
+        let mut removed = remove_others(&dir.0, "shield", &keep);
         removed.sort();
         assert_eq!(removed, ["ALSO_GONE", "GONE"]);
         assert!(dir.0.join("shield/KEEP/apps.json").exists());
         assert!(!dir.0.join("shield/GONE").exists());
         assert!(dir.0.join("shield/.other").exists(), "not a TV's");
-        assert!(remove_others(&dir.0.join("nothing"), &keep).is_empty());
+        assert!(other.exists(), "in another directory");
+        assert!(remove_others(&dir.0.join("nothing"), "shield", &keep).is_empty());
         remove(&dir.0.join("shield/KEEP")).expect("deleted");
         remove(&dir.0.join("shield/KEEP")).expect("deleted twice is fine");
     }
@@ -355,10 +368,10 @@ mod tests {
     /// alone is published but not written.
     #[test]
     fn the_marks_of_kept_banners_do_not_change_the_apps() {
-        let apps = ShieldApps::from(&list(vec![
+        let apps = InstalledApps::new(vec![
             app("org.xbmc.kodi", "Kodi"),
             app("com.netflix.ninja", "Netflix"),
-        ]));
+        ]);
         let kept = BTreeSet::from(["org.xbmc.kodi".to_owned(), "com.example.gone".to_owned()]);
         let marked = apps.clone().with_banners(&kept);
         assert!(marked.has_banner("org.xbmc.kodi"));

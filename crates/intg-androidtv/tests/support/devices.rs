@@ -23,7 +23,7 @@ use intg_androidtv::device::network::{
     Connection, Network, ShieldConnector, TvNetwork, TvRequests, TvSession,
 };
 use intg_androidtv::device::view::{DeviceHooks, TvView};
-use intg_androidtv::installed::list::ShieldApps;
+use intg_androidtv::installed::list::InstalledApps;
 use intg_androidtv::metadata;
 use intg_androidtv::store::{ShieldPairing, StoredIdentity, Tv};
 use serde_json::{Value, json};
@@ -1021,7 +1021,7 @@ impl TvView for TestView {
     }
 
     /// `<id> shield apps <names, by commas>`.
-    fn shield_apps(&mut self, apps: &Arc<ShieldApps>) {
+    fn shield_apps(&mut self, apps: &Arc<InstalledApps>) {
         self.viewed.push(format!(
             "{} shield apps {}",
             self.id,
