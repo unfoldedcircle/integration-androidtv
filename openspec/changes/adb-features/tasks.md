@@ -92,7 +92,8 @@ Needs phase 3. Suggested agent: Fable, high effort, for 4.2 and 4.3; Opus, high 
 - [ ] 4.2 `adb/keeper.rs`: per TV, given the client's requests at each connection; starts the helper,
   reads apps and inputs, publishes the lists and writes the file when they changed; the restarts of
   design D3 (design D3, D5); tests with the simulated ADB device and paused time: a list, a kept list
-  after a restart, a damaged file, each row of the table of restarts, exit codes 69 and 71
+  after a restart, a damaged file, each row of the table of restarts, exit codes 69 and 71, an app
+  installed during a standby on a connection that stays
 - [ ] 4.3 A TV whose helper cannot run: the inputs from the shell, the built-in apps (design D4); a
   test with the simulated device without a helper
 - [ ] 4.4 A SHIELD paired for its apps: ADB does not read the apps (design D5); a test with the
@@ -184,7 +185,8 @@ Remote 3 (name it) and the preview archive of PR 3 for 8.1 to 8.5, of PR 4 for t
   with the same port: no dialog
 - [ ] 8.2 The source list: every app of the TV's launcher with its name; on the SHIELD once with and once
   without the pairing of its apps
-- [ ] 8.3 Start apps from the source list, also from standby; note the time. On the onn an archived app
+- [ ] 8.3 Start apps from the source list; note the time. On the onn an archived app. The same with the
+  TV in standby: does the screen come on, and is the app in front (design D6)?
 - [ ] 8.4 Restart the TV: the remote control works, sources fall back; note when ADB is back
 - [ ] 8.5 Clear the allowed keys on the TV: no dialog shows, the device page has the mark, the remote
   control works; set up ADB again. Turn ADB off: `/data/local/tmp` holds no file of the driver
@@ -209,7 +211,7 @@ version. Report no titles and no app lists.
 - [ ] 9.1 Hisense (Android 14, ADB Auto-Enable; one TV on another port than 5555): the setup with the
   port, the inputs with the names given on the TV
 - [ ] 9.2 Hisense, Sony (Android 12), Philips (Android 11): select each HDMI input. Does the TV show it?
-  If not, what did the Remote answer?
+  If not, what did the Remote answer? Once with the TV in standby
 - [ ] 9.3 The same TVs: is an input missing in the list, or one too many? Does an input hidden on the TV
   stay away?
 - [ ] 9.4 Does the helper run (the installed apps are in the source list)? If not, the debug log

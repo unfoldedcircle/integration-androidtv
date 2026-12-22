@@ -94,14 +94,20 @@ add the package of an app, or the port of an input, to the name.
 
 ### Requirement: The lists are read at every ADB connection and kept
 
-The driver SHALL read the apps and the inputs each time ADB is connected and when the TV refused to
-open an entry of the list. It SHALL keep the last lists across restarts and use them while ADB is
+The driver SHALL read the apps and the inputs each time ADB is connected, when the TV comes out of
+standby while ADB stays connected, and when the TV refused to open an entry of the list. It SHALL keep the last lists across restarts and use them while ADB is
 not connected. Before the first list, `source_list` SHALL hold the built-in apps.
 
 #### Scenario: A new app
 
 - **GIVEN** an app was installed while the Remote was in standby
 - **WHEN** the Remote wakes up and ADB is connected again
+- **THEN** `source_list` holds the new app
+
+#### Scenario: A new app on a connection that stays
+
+- **GIVEN** an app was installed on a TV whose ADB stays connected, and the TV went to standby after it
+- **WHEN** the TV is switched on
 - **THEN** `source_list` holds the new app
 
 #### Scenario: Driver restart
@@ -357,9 +363,9 @@ need the internet for them, and SHALL NOT load an image again that it kept.
 ### Requirement: A TV without the helper gets its inputs
 
 When the driver's helper program has never run on a TV with ADB, the source list SHALL hold the
-inputs of the TV followed by the built-in apps. While it does not run, selecting an input SHALL work, and the media player SHALL show the
-app in front and media information as without ADB. The driver SHALL NOT try the helper again before
-the next ADB connection.
+inputs of the TV followed by the built-in apps. While it does not run, selecting an input SHALL
+work, and the media player SHALL show the app in front and media information as without ADB. The
+driver SHALL NOT try the helper again before the next ADB connection.
 
 #### Scenario: The helper cannot run
 

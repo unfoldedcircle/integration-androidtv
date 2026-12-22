@@ -170,6 +170,10 @@ At each connection:
    file if they changed;
 3. load the images that are not kept yet, one at a time (D9).
 
+Steps 2 and 3 run again when the helper tells that the TV is in use after a standby on the same
+connection. Without that, the lists of a Remote that stays awake for days would be as old as the
+connection, since it is kept in standby (D2).
+
 Events are taken all the time, also while 2 and 3 run. After `Event::Missed` the keeper forgets the
 sessions and asks to watch again, as the crate says.
 
@@ -216,9 +220,9 @@ nothing plugged in is offered: the device may be off. A streaming box has none.
 `HDMI <port>`, the name of its kind. The name of the connected device is not used: it would change
 with the device and break the buttons that hold the name.
 
-**Apps.** The helper's list with the TV's names, read at each connection. The TV does not report an
-installation, so a new app is in the list after the next connection, which comes each time the Remote
-wakes. One name per app: names are cleaned, cut at 100 characters and made unique as in the SHIELD's
+**Apps.** The helper's list with the TV's names, read at each connection and when the TV comes out of
+standby (D3). The TV does not report an installation, so a new app is in the list after the next time
+the Remote or the TV wakes. One name per app: names are cleaned, cut at 100 characters and made unique as in the SHIELD's
 list, over inputs and apps together (an input gets `(HDMI <port>)`, an app its package).
 
 **An archived app** (Android 14 removes an unused app and keeps its place in the launcher; seen on
@@ -263,6 +267,13 @@ made before ADB keep working.
 - "ok" for an input means that the TV took the command. Whether it shows the input is told by the
   source a moment later (D7). On a TV where the passthrough address does nothing, "ok" is wrong; only
   a device can show that (device check 9.2).
+- **A TV in standby.** ADB can be connected then (D2), and the selection is sent over it. Whether
+  `am start` switches the screen on is not known: a start by the SHIELD's own service does, for ADB no
+  device was tried. If it does not, "ok" is answered and the TV stays off, with the app or the input in
+  front after the power key. The fallback is not used instead: an activity that switches the TV on and
+  selects an input a moment later would then send a key many TV sets ignore, only because the TV had
+  not reported yet that it is on. Device check 8.3 tells; if it does not wake the TV, a wake-up key
+  before the start is a small change in the machine.
 - The key of an input was ignored on the Hisense TV that was tried. It is still the fallback: it is
   what the driver does today, and other TV sets may take it.
 - The Play Store as the last fallback has no option here. `store_fallback` belongs to a SHIELD paired
@@ -568,6 +579,8 @@ text would overwrite this one.
 **Sources and commands**
 - [The passthrough address does nothing on a vendor's TV, and the answer is "ok"] → Known only from a
   report. `InputMethod` takes another way; a small change per vendor.
+- [A source selected while the TV is in standby may leave the TV off, and the answer is "ok"] → D6,
+  device check 8.3.
 - [Opening an archived app installs it] → As in the TV's launcher; the guide says so (D5).
 - [A user's command damages the TV] → The user wrote it. The warning in the setup, ADB off by default
   (D10, D11).
