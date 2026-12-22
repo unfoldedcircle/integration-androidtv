@@ -11,13 +11,13 @@
 use std::io::Write;
 use std::time::Duration;
 
-use adb_client::core::launch::{app_command, input_command, read_answer};
-use adb_client::launch::{Category, InputMethod, LAUNCH_TIME, Launched};
+use adb_client::core::launch::{app_command, check_package, input_command, read_answer};
+use adb_client::launch::{Category, InputMethod, LAUNCH_TIME, Launched, find_activity};
 use adb_client::{CommandLimits, Requests, query};
 use clap::ValueEnum;
 use tokio::time::Instant;
 
-use super::query::{connection_ended, query_failed, shown};
+use super::query::{connection_ended, query_failed, shown, timed};
 use super::{Files, Tv, connect, failed, header, notes, write_block};
 use crate::Error;
 
@@ -139,7 +139,11 @@ pub(crate) async fn launch(
         Category::LeanbackLauncher
     };
     // Refused before the TV is connected to.
-    let command = app_command(package, activity, category).map_err(|e| failed(tv, files, &e))?;
+    let allowed = match activity {
+        Some(activity) => app_command(package, activity, category).map(drop),
+        None => check_package(package),
+    };
+    allowed.map_err(|e| failed(tv, files, &e))?;
     let client = connect(tv, files, out).await?;
     let requests = client.requests();
     let result = async {
@@ -148,6 +152,27 @@ pub(crate) async fn launch(
              try --launcher",
             tv.command("apps", files)
         );
+        let found;
+        let activity = match activity {
+            Some(activity) => activity,
+            None => {
+                let query = find_activity(&requests, package, category);
+                let Some(component) = timed("the app's activity", query, out)
+                    .await
+                    .map_err(|e| query_failed(tv, files, &e))?
+                else {
+                    let whose = if launcher { "a phone's" } else { "the TV's" };
+                    return Err(Error::Adb(format!(
+                        "{package} has no activity for {whose} launcher, or is not installed; \
+                         nothing was started. {hint} (kind NoActivity)"
+                    )));
+                };
+                found = component;
+                found.activity()
+            }
+        };
+        let command =
+            app_command(package, activity, category).map_err(|e| failed(tv, files, &e))?;
         start(&requests, &command, &hint, tv, files, out).await?;
         tokio::time::sleep(SETTLE).await;
         let after = SETTLE.as_secs();
@@ -197,7 +222,10 @@ fn unknown(
 
 #[cfg(test)]
 mod tests {
-    use adb_client::core::query::{foreground::QUERY as FOREGROUND, inputs::QUERY as INPUTS};
+    use adb_client::core::query::{
+        apps::PHONE_QUERY, apps::QUERY as APPS, foreground::QUERY as FOREGROUND,
+        inputs::QUERY as INPUTS,
+    };
     use fake_tv::adb::{AdbConfig, Script};
 
     use super::*;
@@ -321,8 +349,12 @@ mod tests {
     async fn launch_prints_the_command_the_answer_and_the_app_in_front_after_it() {
         let setup = Setup::new().await;
         let started = Script::output("Starting: Intent { }\n");
-        let package = "am start -a android.intent.action.MAIN -c \
-                       android.intent.category.LEANBACK_LAUNCHER -p 'com.example.1'";
+        // The activity the TV's launcher has for the package.
+        let package = "am start -n 'com.example.1/com.example.1.app.activity.ShellActivity' -a \
+                       android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER";
+        setup
+            .adb
+            .set_command(APPS.command, Script::output(fixture!("apps-onn")));
         let activity = "am start -n 'com.example.1/com.example.1.Main$Tv' -a \
                         android.intent.action.MAIN -c android.intent.category.LAUNCHER";
         setup.adb.set_command(package, started.clone());
@@ -373,7 +405,8 @@ mod tests {
     async fn launch_the_tv_does_not_start_is_an_error() {
         // A TV without `shell_v2`: only the line decides.
         let setup = Setup::with(AdbConfig::default().without_shell_v2()).await;
-        let command = app_command("com.example.9", None, Category::LeanbackLauncher);
+        let activity = "com.example.9.Main";
+        let command = app_command("com.example.9", activity, Category::LeanbackLauncher);
         setup.adb.set_command(
             &command.expect("a command"),
             Script::output("Error: Activity not started, unable to resolve Intent\n"),
@@ -382,7 +415,7 @@ mod tests {
         let run = launch(
             &setup.tv,
             "com.example.9",
-            None,
+            Some(activity),
             false,
             &setup.files,
             &mut out,
@@ -396,5 +429,39 @@ mod tests {
             ],
         );
         assert_lines(&text(out), &["Error: Activity not started", "no shell_v2"]);
+    }
+
+    #[tokio::test]
+    async fn launch_of_a_package_without_an_activity_starts_nothing() {
+        let setup = Setup::new().await;
+        for (query, launcher, whose) in
+            [(APPS, false, "the TV's"), (PHONE_QUERY, true, "a phone's")]
+        {
+            let list = Script::output(fixture!("apps-onn"));
+            setup.adb.set_command(query.command, list);
+            let mut out = Vec::new();
+            let run = launch(
+                &setup.tv,
+                "com.example.9",
+                None,
+                launcher,
+                &setup.files,
+                &mut out,
+            );
+            let error = within(run).await.expect_err("no activity").to_string();
+            assert_lines(
+                &error,
+                &[
+                    &format!("com.example.9 has no activity for {whose} launcher"),
+                    "(kind NoActivity)",
+                ],
+            );
+            assert_lines(
+                &text(out),
+                &["asked the TV's shell for the app's activity: "],
+            );
+        }
+        let commands: Vec<_> = setup.adb.record().streams;
+        assert!(commands.iter().all(|s| !s.command.starts_with("am start")));
     }
 }

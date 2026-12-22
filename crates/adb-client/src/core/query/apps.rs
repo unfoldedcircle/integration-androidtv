@@ -23,10 +23,19 @@ pub const QUERY: Query = Query {
     output: QUERY_OUTPUT_LIMIT,
 };
 
+/// Asks for the activities of the launcher of a phone, in the same form: for an app that has none
+/// for a TV.
+pub const PHONE_QUERY: Query = Query {
+    name: "phone-apps",
+    command: "cmd package query-activities --brief -a android.intent.action.MAIN \
+              -c android.intent.category.LAUNCHER",
+    output: QUERY_OUTPUT_LIMIT,
+};
+
 /// The most activities kept.
 pub const APPS_MAX: usize = 512;
 
-/// The activities the TV's launcher offers.
+/// The activities the TV's launcher offers, or those of a phone's launcher.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Apps {
@@ -36,7 +45,7 @@ pub struct Apps {
     pub truncated: bool,
 }
 
-/// Reads the output of [`QUERY`]. `None` if it holds neither an activity nor the line that says
+/// Reads the output of [`QUERY`] or [`PHONE_QUERY`]. `None` if it holds neither an activity nor the line that says
 /// there is none.
 #[must_use]
 pub fn parse(output: &str) -> Option<Apps> {
@@ -88,6 +97,12 @@ mod tests {
              -c android.intent.category.LEANBACK_LAUNCHER"
         );
         assert_eq!(QUERY.output, 256 * 1024);
+        assert_eq!(
+            PHONE_QUERY.command,
+            "cmd package query-activities --brief -a android.intent.action.MAIN \
+             -c android.intent.category.LAUNCHER"
+        );
+        assert_eq!(PHONE_QUERY.output, QUERY.output);
     }
 
     #[test]

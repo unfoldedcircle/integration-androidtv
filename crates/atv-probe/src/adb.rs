@@ -229,8 +229,8 @@ pub(crate) enum Command {
         tv: Tv,
         /// The package of the app, for example com.example.tv, as `apps` lists it.
         package: String,
-        /// The full name of the activity, as `apps` lists it. Without it the TV chooses the one
-        /// of its launcher.
+        /// The full name of the activity, as `apps` lists it. Without it the probe asks
+        /// the TV for the one of its launcher.
         #[arg(long)]
         activity: Option<String>,
         /// Start it as a phone's launcher does: for an app that is not in the TV's launcher.

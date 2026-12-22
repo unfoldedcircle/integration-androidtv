@@ -7,8 +7,12 @@
 //! | What | Command |
 //! |---|---|
 //! | an input | `am start -a android.intent.action.VIEW -d 'content://android.media.tv/passthrough/<id>'` |
-//! | an app by package and activity | `am start -n '<package>/<activity>' -a android.intent.action.MAIN -c <category>` |
-//! | an app by its package | `am start -a android.intent.action.MAIN -c <category> -p '<package>'` |
+//! | an app | `am start -n '<package>/<activity>' -a android.intent.action.MAIN -c <category>` |
+//!
+//! An app is always started by its activity. `am start` with a package alone (`-p`) finds only an
+//! activity that also declares the category `DEFAULT`, which an activity for a launcher need not:
+//! on an onn 4K Pro (Android 14) it could not start Kodi. For a package alone, the TV is first
+//! asked for the activities of its launcher ([`Category::activities`]).
 //!
 //! The rules for an identifier, a package and an activity leave nothing for the TV's shell to
 //! interpret; they are quoted all the same.
@@ -17,6 +21,7 @@ use std::fmt::Write as _;
 
 use super::command::CommandOutput;
 use super::model::IDENTIFIER_MAX;
+use super::query::{Query, apps};
 use super::shell::quote;
 use crate::Error;
 
@@ -51,6 +56,15 @@ impl Category {
             Self::Launcher => "android.intent.category.LAUNCHER",
         }
     }
+
+    /// The query that lists the activities with the category; [`apps::parse`] reads its output.
+    #[must_use]
+    pub fn activities(self) -> &'static Query {
+        match self {
+            Self::LeanbackLauncher => &apps::QUERY,
+            Self::Launcher => &apps::PHONE_QUERY,
+        }
+    }
 }
 
 /// What the TV did with a request to show an input or to open an app.
@@ -65,6 +79,9 @@ pub enum Launched {
         /// The exit code of the command; `None` on a TV without `shell_v2`.
         exit_code: Option<u8>,
     },
+    /// The package has no activity with the category asked for, or is not installed. The TV was
+    /// not asked to start anything.
+    NoActivity,
 }
 
 /// The command line that shows the input with the identifier `id`.
@@ -103,31 +120,31 @@ pub fn input_command(id: &str, method: InputMethod) -> Result<String, Error> {
     })
 }
 
-/// The command line that opens an app by its package and, if it is known, its activity, as the
-/// launcher would.
+/// Whether `package` is within the rule of a package.
 ///
 /// # Errors
 ///
 /// [`Error::InvalidRequest`] for a package that is empty, longer than [`IDENTIFIER_MAX`]
-/// characters or holds others than ASCII letters, digits, `.` and `_`, and for an activity
-/// likewise, which may also hold `$`.
-pub fn app_command(
-    package: &str,
-    activity: Option<&str>,
-    category: Category,
-) -> Result<String, Error> {
-    if !is_name(package, false) {
-        return Err(Error::InvalidRequest(
+/// characters or holds others than ASCII letters, digits, `.` and `_`.
+pub fn check_package(package: &str) -> Result<(), Error> {
+    if is_name(package, false) {
+        Ok(())
+    } else {
+        Err(Error::InvalidRequest(
             "a package other than 1 to 255 letters, digits, '.' and '_'",
-        ));
+        ))
     }
+}
+
+/// The command line that opens the activity `activity` of an app as the launcher would.
+///
+/// # Errors
+///
+/// Those of [`check_package`], and [`Error::InvalidRequest`] for an activity likewise, which may
+/// also hold `$`.
+pub fn app_command(package: &str, activity: &str, category: Category) -> Result<String, Error> {
+    check_package(package)?;
     let category = category.name();
-    let Some(activity) = activity else {
-        let package = quote(package);
-        return Ok(format!(
-            "am start -a android.intent.action.MAIN -c {category} -p {package}"
-        ));
-    };
     if !is_name(activity, true) {
         return Err(Error::InvalidRequest(
             "an activity other than 1 to 255 letters, digits, '.', '_' and '$'",
@@ -263,32 +280,31 @@ mod tests {
     fn the_command_lines_of_an_app() {
         let tv = Category::default();
         assert_eq!(
-            app_command("com.example.tv", Some("com.example.tv.Main$Inner"), tv).as_deref(),
+            app_command("com.example.tv", "com.example.tv.Main$Inner", tv).as_deref(),
             Ok("am start -n 'com.example.tv/com.example.tv.Main$Inner' \
                 -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER")
         );
         assert_eq!(
-            app_command("com.example.tv", Some(".Main"), Category::Launcher).as_deref(),
-            Ok("am start -n 'com.example.tv/.Main' \
+            app_command("com.example_2.tv", ".Main", Category::Launcher).as_deref(),
+            Ok("am start -n 'com.example_2.tv/.Main' \
                 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
         );
-        assert_eq!(
-            app_command("com.example.tv", None, tv).as_deref(),
-            Ok("am start -a android.intent.action.MAIN \
-                -c android.intent.category.LEANBACK_LAUNCHER -p 'com.example.tv'")
-        );
-        assert_eq!(
-            app_command("com.example_2.tv", None, Category::Launcher).as_deref(),
-            Ok("am start -a android.intent.action.MAIN \
-                -c android.intent.category.LAUNCHER -p 'com.example_2.tv'")
-        );
+    }
+
+    #[test]
+    fn a_category_has_the_query_of_its_activities() {
+        for category in [Category::LeanbackLauncher, Category::Launcher] {
+            let command = category.activities().command;
+            let asked = format!("-c {}", category.name());
+            assert!(command.ends_with(&asked), "{command}");
+        }
     }
 
     #[test]
     fn a_package_or_an_activity_that_is_not_a_name_is_refused() {
         let app = |package, activity| app_command(package, activity, Category::default());
         let longest = "x".repeat(255);
-        assert!(app(&longest, Some(&longest)).is_ok());
+        assert!(app(&longest, &longest).is_ok());
         let long = "x".repeat(256);
         for name in [
             "",
@@ -304,17 +320,18 @@ mod tests {
             "a`b",
             "é",
         ] {
-            let package = app(name, None);
+            assert!(check_package(name).is_err(), "{name:?}");
+            let package = app(name, "Main");
             assert!(matches!(package, Err(Error::InvalidRequest(_))), "{name:?}");
-            let activity = app("com.example.tv", Some(name));
+            let activity = app("com.example.tv", name);
             assert!(
                 matches!(activity, Err(Error::InvalidRequest(_))),
                 "{name:?}"
             );
         }
         // Only an activity may hold it.
-        assert!(app("com.example$tv", None).is_err());
-        assert!(app("com.example.tv", Some("Main$1")).is_ok());
+        assert!(app("com.example$tv", "Main").is_err());
+        assert!(app("com.example.tv", "Main$1").is_ok());
     }
 
     #[test]

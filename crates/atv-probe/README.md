@@ -974,8 +974,9 @@ atv-probe adb launch 192.168.1.20 com.example.video --activity com.example.video
 atv-probe adb launch 192.168.1.20 com.example.phoneapp --launcher              # an app that is not in the TV's launcher
 ```
 
-Both print the command they run, the TV's own answer and its time, and ask the TV 2 seconds later
-what it shows. **Look at the TV as well:** not every TV tells which input it shows.
+Without `--activity`, `launch` first asks the TV for the app's activity in its launcher. Both print
+the command they run, the TV's own answer and its time, and ask the TV 2 seconds later what it
+shows. **Look at the TV as well:** not every TV tells which input it shows.
 
 ```text
 $ am start -a android.intent.action.VIEW -d 'content://android.media.tv/passthrough/com.example.tvinput%2F.HdmiInputService%2FHW2'
@@ -986,7 +987,8 @@ after 2 s the TV shows: HDMI 1 (com.example.tvinput/.HdmiInputService/HW2): the 
 ```
 
 If the TV starts nothing, its answer is still printed, and the last line is an error with
-`(kind NotStarted)` that says what to check. `--method passthrough` is the only way to show an
+`(kind NotStarted)` that says what to check. An app without an activity in the launcher ends with
+`(kind NoActivity)`, and nothing is started. `--method passthrough` is the only way to show an
 input so far, and the default.
 
 #### The helper program: `helper`

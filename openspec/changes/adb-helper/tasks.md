@@ -216,7 +216,9 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   take. Where it does not switch: the command that does (another ADB integration's preset for
   that vendor), for a further method of design D7
 - [ ] 8.6 `launch <package>` with and without `--activity` on every device: the app opens, also
-  from an input and from the screensaver
+  from an input and from the screensaver. An app that Android archived (`apps` lists it with
+  `com.google.android.archive.ReactivateActivity`) is installed again when it is opened. Seen on
+  the onn 4K Pro: Kodi and an archived app
 - [ ] 8.7 `helper info` on every device: the helper starts under the 32-bit `app_process`, the
   time to the greeting, every capability or the reason it is missing, and the error text if it
   does not start

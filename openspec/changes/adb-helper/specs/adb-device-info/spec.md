@@ -242,8 +242,9 @@ SHALL be a choice of the caller, so that a vendor's own way can be added.
 ### Requirement: An app is opened by its package
 
 The client SHALL open an app by its package and activity, or by its package alone, as the TV's
-launcher would, and SHALL report whether the TV started it. A package or activity with other
-characters than a name of Android may hold SHALL be refused without sending anything.
+launcher would, and SHALL report whether the TV started it. For a package alone, the client SHALL
+ask the TV for the package's launcher activity and start that activity. A package or activity with
+other characters than a name of Android may hold SHALL be refused without sending anything.
 
 #### Scenario: Package and activity
 
@@ -254,7 +255,12 @@ characters than a name of Android may hold SHALL be refused without sending anyt
 #### Scenario: The package alone
 
 - **WHEN** the caller opens `com.example.tv` without an activity
-- **THEN** the TV is asked to start the launcher activity of that package
+- **THEN** the TV is asked for its launcher's activities, and then to start the one of that package
+
+#### Scenario: A package without a launcher activity
+
+- **WHEN** the caller opens a package without an activity, and the TV's launcher has none for it
+- **THEN** the result says that there is no activity, and the TV is not asked to start anything
 
 #### Scenario: A package that is not a name
 

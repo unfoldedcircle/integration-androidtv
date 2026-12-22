@@ -8,7 +8,9 @@
 
 use std::time::Duration;
 
+use adb_client::core::query::apps;
 use adb_client::launch::{Category, InputMethod, LAUNCH_TIME, Launched, open_app, show_input};
+use adb_client::query::QueryError;
 use adb_client::{Client, CommandLimits, Error, ErrorKind, Key, Options, Requests};
 use fake_tv::adb::{AdbConfig, Script, SimulatedAdb};
 
@@ -22,8 +24,21 @@ const SHOW_INPUT: &str = "am start -a android.intent.action.VIEW -d \
     'content://android.media.tv/passthrough/com.example.tvinput%2F.hdmi.HdmiInputService%2FHW3'";
 const OPEN_ACTIVITY: &str = "am start -n 'com.example.tv/com.example.tv.MainActivity' \
     -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER";
-const OPEN_PACKAGE: &str = "am start -a android.intent.action.MAIN \
-    -c android.intent.category.LEANBACK_LAUNCHER -p 'com.example.tv'";
+/// What the TV's launcher offers: the app is neither the first nor alone in its name.
+const ACTIVITIES: &str = "4 activities found:
+  Activity #0:
+    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
+    com.example.tv.other/.Main
+  Activity #1:
+    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
+    com.example.tv/.MainActivity
+  Activity #2:
+    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
+    com.example.tv/.SecondActivity
+  Activity #3:
+    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true
+    com.example.music/.Main
+";
 
 const STARTING: &str = "Starting: Intent { act=android.intent.action.VIEW \
     dat=content://android.media.tv/passthrough/... }\n";
@@ -166,46 +181,86 @@ mod an_app_is_opened_by_its_package {
         assert_eq!(commands(&adb), [OPEN_ACTIVITY]);
     }
 
+    async fn open(requests: &Requests, category: Category) -> Result<Launched, QueryError> {
+        within(open_app(requests, "com.example.tv", None, category)).await
+    }
+
+    /// The TV is asked for the activity: `am start` with a package alone does not find one
+    /// without the category `DEFAULT` (seen on an onn 4K Pro).
     #[tokio::test]
     async fn the_package_alone() {
         let script = Script::output(STARTING);
-        let (adb, _client, requests) = tv(AdbConfig::default(), OPEN_PACKAGE, script).await;
-        let result = open_app(
-            &requests,
-            "com.example.tv",
-            None,
-            Category::LeanbackLauncher,
-        );
-        assert_eq!(within(result).await, Ok(Launched::Started));
-        assert_eq!(commands(&adb), [OPEN_PACKAGE]);
+        let (adb, _client, requests) = tv(AdbConfig::default(), OPEN_ACTIVITY, script).await;
+        adb.set_command(apps::QUERY.command, Script::output(ACTIVITIES));
+        let result = open(&requests, Category::LeanbackLauncher).await;
+        assert_eq!(result, Ok(Launched::Started));
+        assert_eq!(commands(&adb), [apps::QUERY.command, OPEN_ACTIVITY]);
+    }
+
+    #[tokio::test]
+    async fn an_app_of_a_phones_launcher() {
+        let command = OPEN_ACTIVITY.replace("LEANBACK_LAUNCHER", "LAUNCHER");
+        let script = Script::output(STARTING);
+        let (adb, _client, requests) = tv(AdbConfig::default(), &command, script).await;
+        adb.set_command(apps::PHONE_QUERY.command, Script::output(ACTIVITIES));
+        let result = open(&requests, Category::Launcher).await;
+        assert_eq!(result, Ok(Launched::Started));
+        assert_eq!(commands(&adb), [apps::PHONE_QUERY.command, &command]);
     }
 
     /// An app without an activity for a TV, or one that is not installed.
     #[tokio::test]
+    async fn a_package_without_an_activity_for_the_launcher() {
+        for output in [
+            "No activities found\n",
+            "1 activities found:\n  Activity #0:\n    com.example.tv.other/.Main\n",
+        ] {
+            let query = apps::QUERY.command;
+            let script = Script::output(output);
+            let (adb, _client, requests) = tv(AdbConfig::default(), query, script).await;
+            let result = open(&requests, Category::LeanbackLauncher).await;
+            assert_eq!(result, Ok(Launched::NoActivity));
+            assert_eq!(commands(&adb), [query]);
+            assert_open(&requests).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_that_is_not_recognised_starts_nothing() {
+        let query = apps::QUERY.command;
+        let script = Script::output("Something else\n");
+        let (adb, _client, requests) = tv(AdbConfig::default(), query, script).await;
+        let result = open(&requests, Category::LeanbackLauncher).await;
+        assert_eq!(result, Err(QueryError::Unrecognised { query: "apps" }));
+        assert_eq!(commands(&adb), [query]);
+        assert_open(&requests).await;
+    }
+
+    #[tokio::test]
     async fn the_tv_reports_an_error() {
         let script = Script::answer(STARTING, ERROR, 1);
-        let (_adb, _client, requests) = tv(AdbConfig::default(), OPEN_PACKAGE, script).await;
-        let result = open_app(
-            &requests,
-            "com.example.tv",
-            None,
-            Category::LeanbackLauncher,
-        );
+        let (adb, _client, requests) = tv(AdbConfig::default(), OPEN_ACTIVITY, script).await;
+        adb.set_command(apps::QUERY.command, Script::output(ACTIVITIES));
         let exit_code = Some(1);
-        assert_eq!(within(result).await, Ok(Launched::NotStarted { exit_code }));
+        assert_eq!(
+            open(&requests, Category::LeanbackLauncher).await,
+            Ok(Launched::NotStarted { exit_code })
+        );
         assert_open(&requests).await;
     }
 
     #[tokio::test]
     async fn a_package_that_is_not_a_name() {
         let script = Script::output(STARTING);
-        let (adb, _client, requests) = tv(AdbConfig::default(), OPEN_PACKAGE, script).await;
+        let (adb, _client, requests) = tv(AdbConfig::default(), OPEN_ACTIVITY, script).await;
         let open = |package, activity| open_app(&requests, package, activity, Category::Launcher);
+        let refused =
+            |result: &_| matches!(result, Err(QueryError::Client(Error::InvalidRequest(_))));
         for name in ["com.example tv", "com.example'tv", "com.example\"tv", ""] {
             let result = within(open(name, None)).await;
-            assert!(matches!(result, Err(Error::InvalidRequest(_))), "{name:?}");
+            assert!(refused(&result), "{name:?}");
             let result = within(open("com.example.tv", Some(name))).await;
-            assert!(matches!(result, Err(Error::InvalidRequest(_))), "{name:?}");
+            assert!(refused(&result), "{name:?}");
         }
         assert_open(&requests).await;
         assert_eq!(commands(&adb), ["echo hello"]);

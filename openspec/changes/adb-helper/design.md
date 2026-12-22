@@ -318,13 +318,20 @@ Two typed functions build a command line, run it as a short command of 10 s, and
 | Known | Command |
 |---|---|
 | package and activity | `am start -n <package>/<activity> -a android.intent.action.MAIN -c <category>` |
-| package | `am start -a android.intent.action.MAIN -c <category> -p <package>` |
+| package | first the query of D6 for `<category>`, then as above with the package's first activity in the TV's order |
 
 - The category is `android.intent.category.LEANBACK_LAUNCHER`, or `…LAUNCHER` when the caller
   asks for it (an app without a TV activity).
 - A package is 1 to 255 characters of letters, digits, `.` and `_`; an activity may also hold
   `$`. Anything else is refused locally. Both are quoted with `quote` as well.
-- Not checked on a TV yet: device check 8.6.
+- **`am start` with a package alone (`-p`) does not work**, which was the first design. Android
+  resolves such a start with `MATCH_DEFAULT_ONLY` (`ActivityTaskSupervisor.resolveIntent`, read for
+  Android 14): only an activity that also declares the category `DEFAULT` is found, and one for a
+  launcher need not. On the onn 4K Pro (Android 14) it could start neither Kodi nor Disney+
+  ("unable to resolve Intent"); Kodi opened by its activity, given or asked for. A start by the activity does not
+  resolve anything.
+- A package without an activity for the category is `NoActivity`, and nothing is started.
+- With the activity checked on the onn only: device check 8.6.
 
 **The answer.** `am start` prints `Starting: Intent { … }`, and a line that starts with `Error:`
 when it could not start anything. The result is "started" when the exit code is 0 and no line of
@@ -1792,6 +1799,17 @@ structs of M9 are non-exhaustive; `Input`, `Output`, `Words` and `Fields` print 
 `Foreground::activity` is none for a package without an activity; an exit with code 69 before
 the greeting is `Ended::Exited`; `Events::recv` can return `Event::Missed` before the end; the
 cleanup command keeps one more file.
+
+#### After the first device checks
+
+- **An app is opened by its activity, always (D7, 2026-12-22).** `app_command` takes the activity;
+  `launch::find_activity` asks the TV for it when the caller has the package alone, with the query
+  of D6 or the same one for a phone's launcher (`apps::PHONE_QUERY`). `Launched::NoActivity` is
+  new, and `launch::open_app` returns a `QueryError`, as the query can fail.
+- **An archived app is in the TV's launcher too.** On the onn, Android 14 lists the apps it
+  archived to save space with the activity `com.google.android.archive.ReactivateActivity`. Opening
+  one (Disney+) downloads and installs the app again, with the Play Store in front meanwhile. How
+  the driver shows and opens them is for the change `adb-features`.
 
 #### Records of phase 7
 
