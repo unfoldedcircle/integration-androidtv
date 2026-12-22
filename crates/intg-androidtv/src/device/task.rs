@@ -31,8 +31,8 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use adb_client::launch::{self, Category, InputMethod, Launched};
-use adb_client::query::QueryError;
+use adb_client::launch::{self, Category, Launched};
+use adb_client::query::{Product, QueryError};
 use androidtv_remote::keycode::Direction;
 use androidtv_remote::session::{Event as TvEvent, Options, State, VoiceEvent};
 use androidtv_remote::{Error, ErrorKind, Identity};
@@ -1982,10 +1982,11 @@ impl<N: Network, V: TvView> Runner<N, V> {
             return;
         }
         let requests = live.client.requests();
+        let product = product(&self.target.borrow(), live.client.info());
         let tv = self.id.clone();
         let abort = self.io.sending.spawn(async move {
             let started = Instant::now();
-            let result = send_adb(&requests, &command).await;
+            let result = send_adb(&tv, &requests, &product, &command).await;
             debug!(tv, ?command, ?result, time = ?started.elapsed(), "ADB command");
             (step, result.map(|()| Done::Handed))
         });
@@ -2477,12 +2478,26 @@ async fn launch_shield(
     }
 }
 
+/// What the TV is, by which the ways to show an input are chosen: the stored manufacturer and
+/// model, which the Android TV Remote connection told. Without a model, the one the ADB connection
+/// told when it was opened, so that the TV is not asked for it.
+fn product(tv: &Tv, adb: &adb_client::ConnectionInfo) -> Product {
+    let model = match tv.model() {
+        "" => adb.description.model.as_deref().unwrap_or_default(),
+        model => model,
+    };
+    Product::new(tv.manufacturer(), model)
+}
+
 /// Does an ADB command, at most [`ADB_COMMAND_LIMIT`] (design D6 of the change adb-features): "not
 /// found" when the TV did not start the app or the input, "timeout" without an answer, and
 /// "service unavailable" when the connection ended meanwhile, without a fallback: the TV may have
-/// done it.
+/// done it. An input is shown in the ways that `product` has, and the next one is tried only when
+/// the TV said that it started nothing.
 async fn send_adb(
+    tv: &str,
     requests: &adb_client::Requests,
+    product: &Product,
     command: &AdbCommand,
 ) -> Result<(), CommandError> {
     let launched = async {
@@ -2493,9 +2508,11 @@ async fn send_adb(
                 let category = Category::LeanbackLauncher;
                 launch::open_app(requests, package, activity.as_deref(), category).await
             }
-            AdbCommand::ShowInput { id, .. } => {
-                let shown = launch::show_input(requests, id, InputMethod::Passthrough).await;
-                shown.map_err(QueryError::from)
+            AdbCommand::ShowInput { id, port, .. } => {
+                let methods = launch::input_methods(product, *port);
+                let shown = launch::show_input_by(requests, id, &methods).await?;
+                debug!(tv, method = ?shown.method, "asked the TV for the input");
+                Ok(shown.launched)
             }
         }
     };

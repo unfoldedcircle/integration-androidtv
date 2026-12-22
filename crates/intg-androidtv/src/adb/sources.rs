@@ -443,6 +443,7 @@ impl Sources {
         match &entry.what {
             What::Input { id, port } => Some(AdbCommand::ShowInput {
                 id: id.clone(),
+                port: *port,
                 fallback: input_key(source, *port),
             }),
             What::App { package, activity } => Some(AdbCommand::OpenApp {
@@ -1520,26 +1521,48 @@ mod tests {
             ],
             vec![app("com.example.a", "A")],
         );
-        for (source, id, key) in [
-            ("Console", "a/.S/HW1", Some("KEYCODE_TV_INPUT_HDMI_1")),
-            ("CONSOLE", "a/.S/HW1", Some("KEYCODE_TV_INPUT_HDMI_1")),
-            ("HDMI 1", "a/.S/HW1", Some("KEYCODE_TV_INPUT_HDMI_1")),
-            ("hdmi 4", "a/.S/HW4", Some("KEYCODE_TV_INPUT_HDMI_4")),
-            ("HDMI 5", "a/.S/HW5", None),
-            ("Component", "a/.S/HW6", None),
+        for (source, id, port, key) in [
+            (
+                "Console",
+                "a/.S/HW1",
+                Some(1),
+                Some("KEYCODE_TV_INPUT_HDMI_1"),
+            ),
+            (
+                "CONSOLE",
+                "a/.S/HW1",
+                Some(1),
+                Some("KEYCODE_TV_INPUT_HDMI_1"),
+            ),
+            (
+                "HDMI 1",
+                "a/.S/HW1",
+                Some(1),
+                Some("KEYCODE_TV_INPUT_HDMI_1"),
+            ),
+            (
+                "hdmi 4",
+                "a/.S/HW4",
+                Some(4),
+                Some("KEYCODE_TV_INPUT_HDMI_4"),
+            ),
+            ("HDMI 5", "a/.S/HW5", Some(5), None),
+            ("Component", "a/.S/HW6", None, None),
             // Without an HDMI port: the key the name has without ADB. At a port only that of it.
             (
                 "composite 1",
                 "a/.S/HW7",
+                None,
                 Some("KEYCODE_TV_INPUT_COMPOSITE_1"),
             ),
-            ("VGA 1", "a/.S/HW8", None),
+            ("VGA 1", "a/.S/HW8", Some(6), None),
         ] {
             let command = select(&sources, source).expect("found");
             assert_eq!(
                 command,
                 AdbCommand::ShowInput {
                     id: id.to_owned(),
+                    port,
                     fallback: key.map(|key| key.parse().expect("a key")),
                 },
                 "{source}"

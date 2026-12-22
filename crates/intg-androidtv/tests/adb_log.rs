@@ -1,6 +1,6 @@
 //! The log of ADB holds neither the key nor its public form, and no name of an app or an input
-//! (design D14 of the change adb-features, tasks 3.6 and 4.2). Alone in its test program: the log of one thread is captured, and no
-//! other test may meet the same log lines first without it.
+//! (design D14 of the change adb-features, tasks 3.6 and 4.2). Alone in its test program: the log of
+//! one thread is captured, and no other test may meet the same log lines first without it.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -8,11 +8,14 @@
 mod support;
 
 use adb_client::ErrorKind;
+use adb_client::core::launch::input_command;
+use adb_client::launch::{InputMethod, TvApp};
 use fake_tv::adb::Script;
+use intg_androidtv::device::commands::{AdbCommand, Command};
 use intg_androidtv::store::Adb;
 use support::adb::{
-    ALL_ANSWERS, PORT, Running, TV, TestKey, allowing, has_inputs, helper, key, open_netflix,
-    other_key,
+    ALL_ANSWERS, PORT, Running, TV, TestKey, allowing, has_inputs, helper, input_id, key,
+    open_netflix, other_key,
 };
 use support::{CapturedLog, eventually};
 
@@ -32,6 +35,9 @@ fn secrets(key: &TestKey) -> Vec<&str> {
 async fn the_log_holds_neither_the_key_nor_a_name() {
     let log = CapturedLog::start();
     let running = Running::with(allowing()).await;
+    running
+        .net
+        .report_product("TPV", "2021/22 Philips UHD Android TV");
     has_inputs(&running.adb);
     running.adb.set_helper(helper(&["Verysecret"]));
     let _remote = running.connected().await;
@@ -43,6 +49,18 @@ async fn the_log_holds_neither_the_key_nor_a_name() {
         .adb
         .set_command(command, Script::output("Starting\n"));
     assert_eq!(running.send(open_netflix()).await, Ok(()));
+    // An input, shown in the way of its TV.
+    let philips = InputMethod::TvApp(TvApp::Philips);
+    let command = input_command(&input_id(2), philips).expect("a command");
+    running
+        .adb
+        .set_command(&command, Script::output("Starting\n"));
+    let console = Command::Adb(AdbCommand::ShowInput {
+        id: input_id(2),
+        port: Some(1),
+        fallback: None,
+    });
+    assert_eq!(running.send(console).await, Ok(()));
 
     // Another key, which the TV does not know.
     running
@@ -75,6 +93,7 @@ async fn the_log_holds_neither_the_key_nor_a_name() {
         "DEBUG message=ADB cannot be reached",
         "INFO message=ADB of the TV is turned off",
         "DEBUG message=ADB command",
+        "DEBUG message=asked the TV for the input tv=\"0A1B2C3D4E01\" method=TvApp(Philips)",
         "INFO message=the lists of the TV changed",
         "DEBUG message=the helper program runs on the TV",
     ] {

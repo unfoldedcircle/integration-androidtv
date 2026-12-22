@@ -398,10 +398,11 @@ mod tests {
             apps: InstalledApps::of_names([("org.xbmc.kodi".to_owned(), "Kodi".to_owned())]),
             ..Lists::default()
         };
-        let show = |id: &str, name: &str| {
+        let show = |port: u8| {
             Command::Adb(AdbCommand::ShowInput {
-                id: id.to_owned(),
-                fallback: Some(key(name)),
+                id: format!("a/.S/HW{port}"),
+                port: Some(port),
+                fallback: Some(key(&format!("TV_INPUT_HDMI_{port}"))),
             })
         };
         let open = Command::Adb(AdbCommand::OpenApp {
@@ -413,8 +414,8 @@ mod tests {
         // The option for the Play Store is the SHIELD's: it changes nothing here.
         for store in [true, false] {
             for (source, expected) in [
-                ("console", show("a/.S/HW1", "TV_INPUT_HDMI_1")),
-                ("HDMI 2", show("a/.S/HW2", "TV_INPUT_HDMI_2")),
+                ("console", show(1)),
+                ("HDMI 2", show(2)),
                 ("Kodi", open.clone()),
                 ("org.xbmc.kodi", open.clone()),
             ] {
@@ -434,10 +435,7 @@ mod tests {
             );
         }
         let run = select_source_with_adb("Console", &apps, &shield, false, &both);
-        assert_eq!(
-            run.steps(),
-            [Step::Send(show("a/.S/HW1", "TV_INPUT_HDMI_1"))]
-        );
+        assert_eq!(run.steps(), [Step::Send(show(1))]);
         // Without ADB.
         for source in ["Console", "HDMI 1", "Kodi", "org.xbmc.kodi", "Netflix", ""] {
             for shield in [&none, &shield] {

@@ -129,6 +129,9 @@ pub enum AdbCommand {
     ShowInput {
         /// The TV's identifier of the input.
         id: String,
+        /// The number of its HDMI port, by which some TVs are asked for it; `None` for another
+        /// connector, or if it is not known.
+        port: Option<u8>,
         /// The key pressed instead; `None` for an input without one.
         fallback: Option<KeyCode>,
     },
@@ -875,6 +878,7 @@ mod tests {
             (
                 Command::Adb(AdbCommand::ShowInput {
                     id: "com.example.tvinput/.Hdmi/HW5".to_owned(),
+                    port: Some(1),
                     fallback: Some(hdmi),
                 }),
                 Route::AdbOrRemote,
@@ -882,6 +886,7 @@ mod tests {
             (
                 Command::Adb(AdbCommand::ShowInput {
                     id: "com.example.tvinput/.Tuner/HW0".to_owned(),
+                    port: None,
                     fallback: None,
                 }),
                 Route::Adb,
@@ -906,6 +911,7 @@ mod tests {
         );
         let show = |fallback| AdbCommand::ShowInput {
             id: "com.example.tvinput/.Hdmi/HW6".to_owned(),
+            port: Some(2),
             fallback,
         };
         assert_eq!(

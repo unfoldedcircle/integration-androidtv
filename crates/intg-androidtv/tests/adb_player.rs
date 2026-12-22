@@ -11,6 +11,7 @@ mod support;
 use std::time::Duration;
 
 use adb_client::core::launch::{Category, InputMethod, app_command, input_command};
+use adb_client::launch::TvApp;
 use fake_tv::adb::helper::{HelperApp, HelperConfig};
 use fake_tv::adb::{AdbRecord, Script, SimulatedAdb};
 use fake_tv::shield::{ShieldConfig, SimulatedShield, app};
@@ -98,7 +99,11 @@ fn show(hardware: u8) -> String {
 /// What the TV was asked to start over ADB, in order.
 fn started(record: &AdbRecord) -> Vec<String> {
     let commands = record.streams.iter().map(|stream| &stream.command);
-    let started = commands.filter(|command| command.starts_with("am "));
+    let started = commands.filter(|command| {
+        ["am ", "input "]
+            .iter()
+            .any(|start| command.starts_with(start))
+    });
     started.cloned().collect()
 }
 
@@ -464,6 +469,27 @@ async fn an_input_and_an_app_with_one_name_are_told_apart() {
     let app = "Kodi (org.xbmc.kodi)";
     player.selects(app, &[open(KODI)], &[]).await;
     player.selects("Kodi", &[open(KODI)], &[]).await;
+    player.stop().await;
+}
+
+/// Spec "A Sony TV": an input at an HDMI port by its key over ADB, another one by the TV app of Sony.
+#[tokio::test]
+async fn a_sony_tv_shows_an_input_by_the_key_of_its_port() {
+    let mut sony = adb_tv(TV, A);
+    sony.set_manufacturer("Sony".to_owned());
+    sony.set_model("BRAVIA 4K VH2".to_owned());
+    let net = ScriptedNetwork::default();
+    let mut player = Player::start(sony, net, Some(three_apps()), TestDir::new()).await;
+    let key = |port: u8| format!("input keyevent KEYCODE_TV_INPUT_HDMI_{port}");
+    let app = input_command(&input_id(6), InputMethod::TvApp(TvApp::Sony)).expect("a command");
+    for command in [&key(1), &key(2), &app] {
+        player.adb.set_command(command, Script::output(""));
+    }
+    player.subscribe().await;
+    player.source_list(&LIST).await;
+    player.selects("HDMI 2 (Game)", &[key(2)], &[]).await;
+    player.selects("Console", &[key(1)], &[]).await;
+    player.selects("AV", &[app], &[]).await;
     player.stop().await;
 }
 
