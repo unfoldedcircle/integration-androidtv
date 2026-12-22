@@ -125,21 +125,7 @@ final class Tv implements Device, Events.Source {
                 MediaSessionManager manager = (MediaSessionManager) service;
                 // The call Android checks the shell's rights for (design D9).
                 manager.getActiveSessions(null);
-                boolean button = false;
-                if (Build.VERSION.SDK_INT >= API_33) {
-                    // The manager names its context's package when it is asked for the session of the
-                    // media keys. Tried with the helper's context; put back when that does not work.
-                    Object before = Shell.swap(manager, context);
-                    if (before != null) {
-                        try {
-                            manager.getMediaKeyEventSession();
-                            manager.getActiveSessions(null);
-                            button = true;
-                        } catch (Throwable error) {
-                            Shell.swap(manager, before);
-                        }
-                    }
-                }
+                boolean button = Build.VERSION.SDK_INT >= API_33 && tellsButton(manager);
                 HandlerThread thread = new HandlerThread("uc-adb-helper-callbacks");
                 thread.start();
                 media = new Media(context, manager, new Handler(thread.getLooper()), events, button, jpeg);
@@ -157,6 +143,34 @@ final class Tv implements Device, Events.Source {
             caps.missing(Caps.ARTWORK, noJpeg);
         }
         return caps;
+    }
+
+    /**
+     * Whether the TV tells the session of the media keys. The manager names the package of its context
+     * with the question. Android 13 and 14 as AOSP builds them take any package from the shell user, so
+     * the manager is asked as Android made it first. Only a TV that refuses that is asked again with the
+     * helper's context in the manager, which names the shell's package; the manager's own context is put
+     * back when that does not work either.
+     */
+    private boolean tellsButton(MediaSessionManager manager) {
+        try {
+            manager.getMediaKeyEventSession();
+            return true;
+        } catch (Throwable error) {
+            // Refused with the package of the system context.
+        }
+        Object before = Shell.swap(manager, context);
+        if (before == null) {
+            return false;
+        }
+        try {
+            manager.getMediaKeyEventSession();
+            manager.getActiveSessions(null);
+            return true;
+        } catch (Throwable error) {
+            Shell.swap(manager, before);
+            return false;
+        }
     }
 
     @Override

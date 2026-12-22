@@ -152,8 +152,27 @@ public final class HelperTest {
         Run run = tv();
         Check.equal("- hello v=1 helper=0.1.0 sdk=34 " + ALL, run.hello());
         Check.that(World.modules && World.looper, "the looper and the modules of Android were not prepared");
-        // From API 33 the media session manager names the shell's package.
+        // The session of the media keys is told to the manager as Android made it: nothing of it is changed.
+        Check.equal("android", World.context.media.names());
+        World.sessions.add(new Session("com.example.video"));
+        World.button = World.sessions.get(0);
+        run.ask("watch media=1 foreground=0");
+        Check.equal("[media id=1 rank=0 button=1 package=com.example.video state=0 position=-1 updated=0 "
+                + "now=1000000 speed=0]", run.events(1, 1).toString());
+        run.end();
+    }
+
+    static void testATvThatChecksThePackageIsAskedForTheSessionOfTheMediaKeysAsTheShell() throws Exception {
+        World.reset();
+        World.buttonChecksPackage = true;
+        Run run = tv();
+        Check.equal("- hello v=1 helper=0.1.0 sdk=34 " + ALL, run.hello());
         Check.equal("com.android.shell", World.context.media.names());
+        World.sessions.add(new Session("com.example.video"));
+        World.button = World.sessions.get(0);
+        run.ask("watch media=1 foreground=0");
+        Check.equal("[media id=1 rank=0 button=1 package=com.example.video state=0 position=-1 updated=0 "
+                + "now=1000000 speed=0]", run.events(1, 1).toString());
         run.end();
     }
 
@@ -179,6 +198,7 @@ public final class HelperTest {
 
     static void testAManagerThatRefusesTheSessionOfTheMediaKeysGetsItsContextBack() throws Exception {
         World.reset();
+        World.buttonChecksPackage = true;
         World.buttonRefused = true;
         Run run = tv();
         Check.equal("- hello v=1 helper=0.1.0 sdk=34 " + ALL, run.hello());

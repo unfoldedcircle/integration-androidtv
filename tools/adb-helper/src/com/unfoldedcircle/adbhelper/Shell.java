@@ -95,8 +95,8 @@ final class Shell {
 
     /**
      * Sets the context a manager of Android names in its calls, its hidden field {@code mContext}. With
-     * the helper's context it sends the shell's package instead of the system context's, which Android
-     * refuses for uid 2000.
+     * the helper's context it sends the shell's package instead of the system context's, for a TV that
+     * refuses the system context's from uid 2000.
      *
      * @return the context the manager had before, or {@code null} when the field could not be set
      */
