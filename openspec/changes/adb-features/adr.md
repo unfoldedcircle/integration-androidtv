@@ -32,10 +32,11 @@ No ADR is superseded; all twelve are in force.
 - docs/adr/0010-the-shield-service-is-an-optional-second-connection-in-its-own-crate.md - followed: a
   SHIELD paired for its apps keeps the SHIELD's list, launch and banners, also with ADB (design D5).
 - docs/adr/0011-adb-is-an-optional-further-connection-in-its-own-crate.md - followed: in addition and never
-  instead (item 1), off by default in the advanced setup with a text on debugging (item 2), the key a
-  secret that is offered only in the setup (item 4), the driver's own commands fixed (item 5), classic
-  TCP only (item 7). **Item 5 is amended in place** with this change: the text of a user's command is
-  logged (decision of the maintainers, 2026-12-22, design D10).
+  instead (item 1, with its exception: a Sony TV gets the key of an HDMI port over ADB when the user
+  selects that input, design D6), off by default in the advanced setup with a text on debugging (item
+  2), the key a secret that is offered only in the setup (item 4), the driver's own commands fixed (item
+  5), classic TCP only (item 7). **Item 5 is amended in place** with this change: the text of a user's
+  command is logged (decision of the maintainers, 2026-12-22, design D10).
 - docs/adr/0012-a-helper-program-on-the-tv-only-reads-and-is-a-committed-dex.md - followed: the helper only reads, a TV
   without it keeps working (design D4), and its file is deleted when ADB is turned off (design D12).
 

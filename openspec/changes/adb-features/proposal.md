@@ -36,7 +36,7 @@ their TV.
 
 Not in this change:
 - keys, text, volume, power, seek or playback control over ADB (ADR 0011, ADR 0012: the helper only
-  reads);
+  reads), except the key of an HDMI port to show an input that was selected (ADR 0011 item 1);
 - ADB over TLS with a pairing code, Fire TV, Android 10 and older;
 - media information and the app in front on a TV that cannot run the helper (design D4: such a TV
   gets its inputs and the user's commands);

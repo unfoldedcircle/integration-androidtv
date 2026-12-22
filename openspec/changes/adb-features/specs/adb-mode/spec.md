@@ -13,6 +13,7 @@ TV Remote connection and never replaces it.
 ADB SHALL be off for every TV until the user sets it up. A TV without ADB SHALL behave as if this
 capability did not exist. For a TV with ADB, a failure of ADB SHALL NOT disable a function the TV
 has without ADB. The driver SHALL NOT send keys, text, volume or power commands over ADB on its own.
+The one exception is the key of an HDMI port, to show an input that the user selected.
 
 #### Scenario: Not set up
 
@@ -103,10 +104,9 @@ keep the name. Where this does not make a name unique, the driver SHALL add a nu
 ### Requirement: The lists are read at every ADB connection and kept
 
 The driver SHALL read the apps and the inputs each time ADB is connected, when the TV comes out of
-standby while ADB stays connected, and when the TV refused to open an entry of the list. It SHALL keep
-the last lists across restarts and use them while ADB is not connected. When the TV does not tell
-something it told before, the driver SHALL keep the last inputs or apps as they are. Before the first
-list, `source_list` SHALL hold the built-in apps.
+standby while ADB stays connected, also on a TV without the helper, and when the TV refused to open an
+entry of the list. It SHALL keep the last lists across restarts and use them while ADB is not
+connected. Before the first list, `source_list` SHALL hold the built-in apps.
 
 #### Scenario: A new app
 
@@ -132,11 +132,35 @@ list, `source_list` SHALL hold the built-in apps.
 - **WHEN** the driver starts
 - **THEN** the log says so, and the lists are read again at the next ADB connection
 
+#### Scenario: A standby of a TV without the helper
+
+- **GIVEN** a TV with ADB on which the helper does not run, whose user named an input anew
+- **WHEN** the TV is switched on again while ADB stays connected
+- **THEN** `source_list` holds the new name
+
+### Requirement: A missing answer takes nothing from the lists
+
+When the TV does not tell something it told before, or names no input of a connector any more, the
+driver SHALL keep the last inputs or apps as they are. An input the user hid SHALL leave the list, also
+when no input is left then.
+
 #### Scenario: An answer is missing
 
 - **GIVEN** a TV with ADB whose inputs were read, with a name the user gave and an input the user hid
 - **WHEN** the next reading fails to get the names of the user
 - **THEN** `source_list` holds the inputs as before, with that name and without the hidden input
+
+#### Scenario: A TV that names no input
+
+- **GIVEN** a TV with ADB whose inputs were read, and which has just started
+- **WHEN** it answers the next reading without any input
+- **THEN** `source_list` holds the inputs as before
+
+#### Scenario: Every input hidden
+
+- **GIVEN** a TV with ADB whose inputs were read
+- **WHEN** the user hides all of them on the TV and the lists are read again
+- **THEN** `source_list` holds no input
 
 ### Requirement: A SHIELD paired for its apps keeps the SHIELD's list
 
@@ -151,9 +175,15 @@ images and how they are started SHALL stay as the `shield-apps` capability defin
 
 ### Requirement: A selected source is found in the lists of ADB
 
-For a TV with ADB the driver SHALL find a selected source in its lists, in this order: by the name of
-an input or an app, regardless of case; by the package of an app; by `HDMI` and the number of a port
-the list has an input for. A source that is in none of them SHALL be resolved as for a TV without ADB.
+For a TV with ADB the driver SHALL find a selected source in its lists, in this order, with names
+regardless of case:
+
+1. by the name of an input or an app in `source_list`;
+2. by the package of an app;
+3. by `HDMI` and the number of a port the list has an input for;
+4. by a name an entry had before, as the next requirement defines.
+
+A source that is in none of them SHALL be resolved as for a TV without ADB.
 
 #### Scenario: A button from before ADB
 
@@ -173,18 +203,83 @@ the list has an input for. A source that is in none of them SHALL be resolved as
 - **WHEN** the Remote selects the source `HBO Max`
 - **THEN** the TV is asked to open `https://play.hbomax.com`
 
+### Requirement: A stored name is found after its entry changed it
+
+The name of an entry changes when another entry gets or loses the same name. The driver SHALL still find
+a selected source: first by the name an entry has without its addition, then by the name an entry would
+have with its package or port added. When an input and an app both have the name without the addition, the
+input SHALL be taken, but the app when the driver has a built-in app of that name.
+
+#### Scenario: A stored name whose entry got an addition
+
+- **GIVEN** a button that selects the input `Console` at HDMI 1, and an app `Console` that was installed later
+- **WHEN** the user presses the button, while `source_list` holds `Console (HDMI 1)`
+- **THEN** the TV shows the input HDMI 1
+
+#### Scenario: A stored name whose entry lost its addition
+
+- **GIVEN** a button that selects `Console (HDMI 1)`, and the app `Console` was removed from the TV
+- **WHEN** the user presses the button, while `source_list` holds `Console`
+- **THEN** the TV shows the input HDMI 1
+
+#### Scenario: A button of a built-in app from before ADB
+
+- **GIVEN** a button that selects `Kodi`, and a TV with ADB with an input and an app that are both named `Kodi`
+- **WHEN** the user presses it
+- **THEN** the TV starts the app
+
 ### Requirement: An input is shown through ADB
 
 When a selected source is an input of the list, the driver SHALL ask the TV over ADB to show that
-input, and SHALL answer "ok" when the TV took the request. While ADB is not connected, it SHALL send
-the key of the inputs HDMI 1 to HDMI 4, and for an input without an HDMI port the key that the
-selected name has on a TV without ADB. It SHALL answer "service unavailable" for every other input.
+input, and SHALL answer "ok" when the TV took the request and "not found" when the TV started nothing.
 
 #### Scenario: Switch
 
 - **GIVEN** a TV with ADB connected and the input `Console` at HDMI 1
 - **WHEN** the Remote selects the source `Console`
 - **THEN** the TV shows the input HDMI 1 and the result is "ok"
+
+#### Scenario: Started by no way
+
+- **GIVEN** a TV with ADB connected that answers every way with an error
+- **WHEN** the Remote selects an input
+- **THEN** the result is "not found" and the list is read again
+
+### Requirement: An input is asked for in the way its TV needs
+
+The driver SHALL choose the way by the manufacturer and the model of the TV. It SHALL try the next way
+only when the TV answered that it started nothing.
+
+| TV | Asked for the input by |
+|---|---|
+| Philips | the TV app of Philips, then the address of the input |
+| Sony, HDMI 1 to HDMI 4 | the key of the port |
+| Sony, another input | the TV app of Sony, then the address of the input |
+| every other | the address of the input |
+
+#### Scenario: A Philips TV
+
+- **GIVEN** a Philips TV with ADB connected that answers that it does not have the TV app of Philips
+- **WHEN** the Remote selects an input
+- **THEN** the TV is asked for the address of the input and the result is "ok"
+
+#### Scenario: A Sony TV
+
+- **GIVEN** a Sony TV with ADB connected and an input at HDMI 2
+- **WHEN** the Remote selects that input
+- **THEN** `KEYCODE_TV_INPUT_HDMI_2` is sent over ADB, and nothing else
+
+#### Scenario: Another TV
+
+- **GIVEN** a Hisense TV with ADB connected
+- **WHEN** the Remote selects an input
+- **THEN** the TV is asked for the address of the input, and for nothing else
+
+### Requirement: An input is selected by its key while ADB is not connected
+
+While ADB is not connected, the driver SHALL send the key of the inputs HDMI 1 to HDMI 4 through the
+Android TV Remote connection, and for an input without an HDMI port the key that the selected name has
+on a TV without ADB. It SHALL answer "service unavailable" for every other input.
 
 #### Scenario: ADB not connected
 
@@ -231,8 +326,9 @@ package through the Play Store.
 
 ### Requirement: A selection sent over ADB has no fallback
 
-When the TV does not answer a selection over ADB within 5 seconds, the result SHALL be "timeout".
-When the ADB connection ends meanwhile, it SHALL be "service unavailable". In both cases the driver
+When the TV does not answer a selection over ADB within 5 seconds, the result SHALL be "timeout". The
+5 seconds are for the whole selection, also when an input is asked for in more than one way. When the
+ADB connection ends meanwhile, the result SHALL be "service unavailable". In both cases the driver
 SHALL NOT try another way, since the TV may have done it.
 
 #### Scenario: No answer
@@ -418,3 +514,16 @@ wait for the next ADB connection.
 
 - **WHEN** the helper ends four times in a row soon after its start
 - **THEN** it is not started again on this connection and the log says so
+
+### Requirement: A helper whose start ends the connection is left out
+
+When three ADB connections in a row end while the helper is being started, the driver SHALL no longer
+start it and SHALL read the inputs without it, until ADB is set up again or the driver starts again. A
+connection the driver closes SHALL NOT count. When a connection without the helper ends before the
+inputs are read, the driver SHALL start the helper again on the next one.
+
+#### Scenario: The start of the helper ends the connection
+
+- **GIVEN** a TV that ends the ADB connection each time the helper is started
+- **WHEN** ADB is connected for the fourth time
+- **THEN** the helper is not started, `source_list` holds the inputs of the TV, and the log says so
