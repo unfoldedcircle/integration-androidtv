@@ -1482,3 +1482,34 @@ user's labels of inputs (task 1.8).
   - *Unrecognised* is also an output in which only one of the two can be read: else a caller
     would show "nothing hidden" for a setting that failed. An identifier has to begin with
     `<package>/`, which tells an entry from an error text on a TV without `shell_v2`.
+- **The user's labels are part of `adb inputs` and `adb helper inputs`, not a command (D19).** A
+  tester pastes one output with kind, port, device, the TV's label and the user's. A TV on which
+  the labels cannot be read gets a line that says so, and the inputs are listed.
+- **`adb input` and `adb launch` run the command lines of `core::launch` themselves (D7, D19).**
+  D19 wants the TV's answer printed, and `launch::show_input` and `launch::open_app` return only
+  whether it started. The command, the time limit and the reading of the answer are the crate's.
+  An answer "not started" ends the command with an error, without the query after 2 s. A query
+  after it that is not recognised is a note: the TV took the command.
+- **`helper banner` has `--activity` (D19).** Without it the helper gives the image of the
+  application, and an app may have a banner at its activity only. `helper apps --banners` asks
+  with the activity, and prints it for this option.
+- **`--out` of `helper banner` is not overwritten**, as the files of `--banners` and `--artwork`
+  are not; an existing file is refused before the TV is connected to. A file that holds the same
+  image counts as "there already".
+- **File names (D19)** are `<package>-<banner|icon|artwork>-<hash>.<png|jpg>`, with the characters
+  that `shield apps --banners` allows, and `_` before a name Windows takes for a device
+  (`con.example`, `com1.example`).
+- **`helper watch` runs until Ctrl+C without `--seconds` (D19)**, `adb watch` for a time. Device
+  check 8.12 is about Ctrl+C, so the probe takes it, asks the helper to exit and closes. That uses
+  tokio's feature `signal`; its crates were in `Cargo.lock` before, and none was added. Artwork is
+  asked for one at a time next to the events, so a transfer does not delay a line.
+- **After missed events the probe asks for the state again** with a second `watch`, as the
+  deviations of Phase 4 leave it to the owner of the helper.
+- **A missing capability ends a command without an error**, with the helper's word, what it means,
+  and the command of the shell to use instead.
+- **`14-input-labels` of `report` is the query of task 1.8**, with both settings; D19 names the
+  first one only. So a report holds what the parser reads.
+- **Control characters in texts of the helper become spaces in the output.** The helper's texts
+  are not cleaned as those of the shell queries are, and a title must not steer the terminal.
+- **The helper's error text is printed only when it ends before its greeting (D19)**; for a later
+  end the probe prints the exit code.

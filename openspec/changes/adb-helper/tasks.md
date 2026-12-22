@@ -166,17 +166,17 @@ device, and every package that is not part of the TV's own software or of Androi
 
 ## 6. `atv-probe adb` (`crates/atv-probe`)
 
-- [ ] 6.1 `foreground`, `media`, `inputs`, `apps` (design D19) with `--port`, `--dir`, `--key`;
+- [x] 6.1 `foreground`, `media`, `inputs`, `apps` (design D19) with `--port`, `--dir`, `--key`;
   the line for "unrecognised" names the command; unit tests of the argument parsing; tests
   against the simulated device with a fixture each
-- [ ] 6.2 `input` and `launch`: the command sent, the answer, and the query after 2 s; tests
+- [x] 6.2 `input` and `launch`: the command sent, the answer, and the query after 2 s; tests
   against the simulated device for started and not started
-- [ ] 6.3 `helper info|apps|banner|inputs|watch|remove`: the files of `--banners` and `--artwork`
+- [x] 6.3 `helper info|apps|banner|inputs|watch|remove`: the files of `--banners` and `--artwork`
   named by package and hash, never overwriting another file; the helper's error text printed when
   it ends before its greeting; tests against the simulated helper for each command, for a missing
   capability and for a helper that cannot start
-- [ ] 6.4 `report`: the commands `13-uptime` and `14-input-labels`; the test of `report` updated
-- [ ] 6.5 README: the commands with examples; a section on the helper (what it is, what it may
+- [x] 6.4 `report`: the commands `13-uptime` and `14-input-labels`; the test of `report` updated
+- [x] 6.5 README: the commands with examples; a section on the helper (what it is, what it may
   do, its file on the TV and `helper remove`, ADR 0012); the device checks of group 8; that titles,
   names and labels in the output are the tester's to remove before sharing; version 0.10.0 in
   `Cargo.toml` and the README

@@ -627,7 +627,7 @@ The output of `info` after pairing and of `apps`, here from the simulated SHIELD
 SHIELD prints its own values:
 
 ```text
-atv-probe 0.9.0 — SHIELD report for 192.168.1.20
+atv-probe 0.10.0 — SHIELD report for 192.168.1.20
 identity: stored in .
 port 8987: TLS handshake ok
   protocol        TLSv1_3
@@ -649,7 +649,7 @@ host information
 ```
 
 ```text
-atv-probe 0.9.0 — SHIELD apps for 192.168.1.20
+atv-probe 0.10.0 — SHIELD apps for 192.168.1.20
 connected with the stored identity: TLSv1_3, access level full, SHIELD "SHIELD"
   package                        name     category  TV app  enabled  banner
   com.google.android.youtube.tv  YouTube  video     yes     yes      http://192.168.1.20:40123/com.google.android.youtube.tv
@@ -696,8 +696,9 @@ the fingerprint identify the SHIELD; shorten them if you like.
 ADB (Android Debug Bridge) is the service of a TV for developers: once debugging is turned on,
 a client in the network can run commands on the TV. It gives what the Android TV Remote protocol
 cannot: the names of the installed apps, the app in the foreground, what plays, and the TV's
-inputs. The driver does not use it yet; `atv-probe adb` checks it on TVs first, and its `report`
-collects what the next steps are designed from. It is optional and meant for advanced users:
+inputs. The driver does not use it yet; `atv-probe adb` checks it on TVs first: the connection,
+what the TV's shell tells, showing an input and opening an app, and a small helper program on the
+TV for what the shell does not tell. It is optional and meant for advanced users:
 debugging has to be turned on on the TV, and the TV has to allow this computer's key once. The
 commands above (`pair`, `connect`, `key`, …) do not need it.
 
@@ -781,6 +782,18 @@ atv-probe adb report 192.168.1.20 --out report-mytv   # the fixed list of read-o
 atv-probe adb info 192.168.1.20 --port 5556           # a TV that listens on another port
 ```
 
+Further commands, each with a section below:
+
+```shell
+atv-probe adb foreground 192.168.1.20                 # the app in front, and whether the TV is awake
+atv-probe adb media 192.168.1.20                      # what plays, with state, position and title
+atv-probe adb inputs 192.168.1.20                     # the TV's inputs, and the one it shows
+atv-probe adb apps 192.168.1.20                       # the apps of the TV's launcher
+atv-probe adb input 192.168.1.20 <input>              # show an input, as `inputs` lists it
+atv-probe adb launch 192.168.1.20 com.example.video   # open an app
+atv-probe adb helper info 192.168.1.20                # start the helper program and see what it can do
+```
+
 `authorise` creates a key on its first run and stores it in `atv-probe-adb-key.pem` in the current
 directory, or in the directory of `--dir <DIR>`, which every `adb` command takes. Only the owner
 can read it; it is secret, and nothing prints it. `--key <FILE>` uses a key of the `adb` program
@@ -826,11 +839,11 @@ error: cannot reach ADB at 192.168.1.20 port 5555: connection failed: connection
 error: TLS required: the TV offers wireless debugging (with a pairing code) only, which is not supported. Turn on network debugging or USB debugging instead, if the TV has it (kind TlsRequired)
 ```
 
-The output of `info` after `authorise`, here from the simulated TV of the tests; a TV prints its
+The output of `adb info` after `authorise`, here from the simulated TV of the tests; a TV prints its
 own values:
 
 ```text
-atv-probe 0.9.0 — ADB report for 192.168.1.20 port 5555
+atv-probe 0.10.0 — ADB report for 192.168.1.20 port 5555
 key: stored in ./atv-probe-adb-key.pem
 authorisation     the TV knows the key
   version         0x01000001 (without checksums)
@@ -868,12 +881,215 @@ exit code, sizes and time; the probe prints it at the end.
 | `10-app-process.txt` | `ls -l /system/bin/app_process*` |
 | `11-id.txt` | `id`: the user and groups of the shell |
 | `12-tmp-writable.txt` | whether the shell may write in `/data/local/tmp` (a file is created and removed) |
+| `13-uptime.txt` | `cat /proc/uptime`: the TV's clock, from which the position of what plays is worked out |
+| `14-input-labels.txt` | `settings get secure` of `tv_input_custom_labels` and `tv_input_hidden_inputs`: the names you gave the inputs, and the inputs you hid |
 
 **Read the files before you attach them to an issue.** They hold the names of the installed apps,
-the title of what plays and the name of the TV's inputs, and the build fingerprint identifies the
+the title of what plays, the name of the TV's inputs and the names you gave them, and the build fingerprint identifies the
 TV's software. Remove what you do not want to share.
 
-#### The device checks
+#### What the TV's shell tells: `foreground`, `media`, `inputs`, `apps`
+
+These four ask the TV once with commands that only read, and print the answer in words with the
+time it took. They write nothing to the TV.
+
+> **Read the output before you share it.** The titles, app names, device names and labels that
+> these commands and the `helper` commands print are yours: they show what you watch and what you
+> installed. Replace what you do not want in a public issue; the rest of a line is still useful.
+
+The examples leave out the first lines (version, key, connection). Names and titles are invented.
+
+`foreground`: the app in front, its activity, and whether the TV is awake. In standby a TV still
+names the last app; the wakefulness tells the difference.
+
+```text
+asked the TV's shell for the app in front: 58 ms
+in front       com.example.video
+  activity     com.example.video.tv.MainActivity
+wakefulness    Awake: the TV is in use
+```
+
+`media`: every media session of the TV. `*` marks the one the TV sends media keys to. An app sets
+its position only when something changes; the probe works out where it is now by the TV's clock.
+
+```text
+asked the TV's shell for the media sessions: 71 ms
+the TV's clock (/proc/uptime): 5:12:44 since its start
+2 media sessions in the TV's order; * marks the one the TV sends media keys to
+* com.example.video
+    session         player
+    active          yes
+    state           playing
+    position        0:12:31 now; the app set 0:12:04 27.0 s before, at speed 1
+    title           An Invented Film
+    subtitle        Example Pictures
+  com.example.music
+    session         music
+    active          no
+    state           none
+```
+
+`inputs`: every input with what it is and its HDMI port, its state, and its identifier for
+`adb input`. Below it, if there is any: the connected device, and the name you gave the input or
+that you hid it in the TV's settings. `*` marks the input the TV shows. A streaming box has no
+inputs, or only those of apps.
+
+```text
+asked the TV's shell for the inputs: 64 ms
+asked the TV's shell for your labels of the inputs: 122 ms
+the TV's settings hold 1 labels you gave and 1 inputs you hid
+3 inputs in the TV's order; * marks the one the TV shows
+  tuner             connected                     com.example.tvinput/.TunerInputService/HW0
+    hidden          yes, by you in the TV's settings
+* HDMI 1            connected                     com.example.tvinput/.HdmiInputService/HW2
+    device          Example Box
+    your label      Games console
+  HDMI 2            standby or nothing plugged in com.example.tvinput/.HdmiInputService/HW3
+shown now: HDMI 1 (com.example.tvinput/.HdmiInputService/HW2)
+```
+
+`apps`: the package and activity of every app in the TV's launcher. The shell does not tell their
+names; `adb helper apps` does.
+
+```text
+asked the TV's shell for the launcher's apps: 83 ms
+2 activities in the TV's launcher; the shell does not tell their names: atv-probe adb helper apps 192.168.1.20
+  com.example.video  com.example.video.tv.MainActivity
+  com.example.music  com.example.music.MainActivity
+```
+
+A TV may print an answer in a form the probe does not know. That is a result worth reporting: the
+error names the command and the file of `report` to attach.
+
+```text
+error: the TV's answer to the query "inputs" of `adb inputs` is not recognised: this TV prints it in another form, or does not have the service. Run `atv-probe adb report 192.168.1.20 --out report` and attach 06-tv-input.txt to your report (kind Unrecognised)
+```
+
+#### Showing an input and opening an app: `input`, `launch`
+
+```shell
+atv-probe adb input 192.168.1.20 com.example.tvinput/.HdmiInputService/HW2     # the identifier from `adb inputs`
+atv-probe adb launch 192.168.1.20 com.example.video                            # the package from `adb apps`
+atv-probe adb launch 192.168.1.20 com.example.video --activity com.example.video.tv.MainActivity
+atv-probe adb launch 192.168.1.20 com.example.phoneapp --launcher              # an app that is not in the TV's launcher
+```
+
+Both print the command they run, the TV's own answer and its time, and ask the TV 2 seconds later
+what it shows. **Look at the TV as well:** not every TV tells which input it shows.
+
+```text
+$ am start -a android.intent.action.VIEW -d 'content://android.media.tv/passthrough/com.example.tvinput%2F.HdmiInputService%2FHW2'
+Starting: Intent { act=android.intent.action.VIEW dat=content://android.media.tv/... }
+---
+the TV took the command after 231 ms (exit code 0)
+after 2 s the TV shows: HDMI 1 (com.example.tvinput/.HdmiInputService/HW2): the input you asked for
+```
+
+If the TV starts nothing, its answer is still printed, and the last line is an error with
+`(kind NotStarted)` that says what to check. `--method passthrough` is the only way to show an
+input so far, and the default.
+
+#### The helper program: `helper`
+
+**What it is.** The shell does not tell everything: no names and banners of apps, no labels of
+inputs, no artist, album, duration or artwork, and nothing by itself when something changes. For
+that the probe can run a small program of this project on the TV, the helper. It is no app: nothing
+is installed, and it does not show in the TV's app list. The `helper` commands start it, ask it,
+and end it.
+
+**What it may do.** It only reads. It opens no network connection, writes no file, changes no
+setting, presses no key and starts no app. It has the rights of the TV's ADB shell and asks for no
+more; a TV may refuse it some things, which `helper info` shows. It runs only while a `helper`
+command runs: it ends with the command, and by itself when it hears nothing from the probe. Its
+source is in [`tools/adb-helper`](../../tools/adb-helper); the rules are in
+[ADR 0012](../../docs/adr/0012-a-helper-program-on-the-tv-only-reads-and-is-a-committed-dex.md).
+
+**What stays on the TV.** One file of about 50 KB,
+`/data/local/tmp/uc-adb-helper-<16 characters>.dex`. The probe writes it when a `helper` command
+first needs it; a newer version replaces it. **`atv-probe adb helper remove <host>` deletes it.**
+
+It needs Android 11 or later and `shell_v2` (see `adb info`). It may work on Android 8 to 10; a
+report of `helper info` from such a TV is welcome.
+
+```shell
+atv-probe adb helper info 192.168.1.20                          # does it start, and what can it do on this TV
+atv-probe adb helper apps 192.168.1.20                          # the apps with their names
+atv-probe adb helper apps 192.168.1.20 --banners banners        # and their banners or icons, into ./banners
+atv-probe adb helper banner 192.168.1.20 com.example.video --out video.png          # one banner
+atv-probe adb helper banner 192.168.1.20 com.example.video --out icon.png --icon    # the icon instead
+atv-probe adb helper inputs 192.168.1.20                        # the inputs with the TV's labels and yours
+atv-probe adb helper watch 192.168.1.20                         # what plays and the app in front, until Ctrl+C
+atv-probe adb helper watch 192.168.1.20 --seconds 600 --artwork artwork   # for 10 minutes, saving artwork
+atv-probe adb helper remove 192.168.1.20                        # delete the helper's file from the TV
+```
+
+`helper info`, on a TV that refuses the media sessions:
+
+```text
+starting the helper on the TV …
+its file: /data/local/tmp/uc-adb-helper-0123456789abcdef.dex, written now
+it greeted after 870 ms
+helper version    0.1.0
+protocol          1
+size of its file  49220 bytes
+Android API level 30
+what it can do on this TV:
+  apps        yes  the apps with their names
+  images      yes  the banners and icons of the apps
+  inputs      yes  the inputs with the TV's labels
+  foreground  yes  the app in front as it changes
+  media       NO   what plays as it changes: no-permission: the TV refuses it to the user of ADB; `adb media` asks for it
+  artwork     NO   the artwork of what plays: no-permission: the TV refuses it to the user of ADB; nothing else tells it
+```
+
+A `NO` is not an error of yours or of the probe: it is what we want to know. If the helper does
+not start at all, the probe prints the helper's own error text; send all of it.
+
+`helper apps --banners banners`:
+
+```text
+2 apps after 412 ms:
+  banner  com.example.video  Example Video
+          activity com.example.video.tv.MainActivity
+  icon    com.example.music  Example Music
+          activity com.example.music.MainActivity
+saving the banner, or else the icon, of each app into banners …
+  com.example.video: banner 320 x 180 pixels, png, 18211 bytes, 64 ms: saved as banners/com.example.video-banner-3121103eeb6d51dd.png
+  com.example.music: icon 192 x 192 pixels, png, 9120 bytes, 41 ms: saved as banners/com.example.music-icon-f8ee7e19860dac1e.png
+images: 2 saved, 0 there already, 0 failed; per image 41 to 64 ms, 52 ms on average
+```
+
+The files are named by the package and by the content of the image, and no file is ever
+overwritten: run it again and the same images are "there already". `helper banner` without
+`--activity` asks for the image of the app as a whole; if there is none, give the activity that
+`helper apps` lists.
+
+`helper inputs` lists the inputs like `adb inputs`, with the TV's own label:
+
+```text
+* HDMI 1            connected                     com.example.tvinput/.HdmiInputService/HW2
+    TV's label      HDMI 1 (ARC)
+    your label      Games console
+    device          Example Box
+```
+
+`helper watch` prints a line for each change, with the seconds since it began to watch:
+
+```text
+watching until Ctrl+C; the current state comes first …
+[    0.02 s] media 1 com.example.music: playing at 0:01:02 of 0:03:45, gets the media keys; title "Morning Demo"; artist "The Examples"; album "Invented Songs"; artwork 82396ec9191a2292, 40312 bytes
+[    0.02 s] in front: com.example.music/com.example.music.MainActivity; the TV is in use
+[    0.11 s] artwork 82396ec9191a2292: artwork 480 x 480 pixels, jpeg, 40312 bytes, 88 ms: saved as artwork/com.example.music-artwork-82396ec9191a2292.jpg
+[    9.47 s] media 1 com.example.music: paused at 0:01:11 of 0:03:45, gets the media keys; title "Morning Demo"; artist "The Examples"; album "Invented Songs"; artwork 82396ec9191a2292, 40312 bytes
+[   31.90 s] in front: com.example.video/com.example.video.tv.MainActivity; the TV is in use
+[   44.18 s] stopped; closing
+2 lines of the app in front, 2 of media, 0 sessions gone, 0 events missed, 1 artworks transferred
+the helper was asked to exit and its command is closed, after 12 ms
+```
+
+End it with Ctrl+C: the probe then ends the helper on the TV and says so in the last line.
+
+#### The device checks of the connection
 
 What the maintainers and testers check with `adb` before the driver uses it (change
 `adb-protocol`, tasks group 8), on a Philips TV, a Sony TV, a SHIELD TV and a Chromecast with
@@ -899,11 +1115,73 @@ Google TV if possible:
     neither affects the other.
 11. `report` on every device.
 
+#### The device checks of the queries and the helper
+
+These are for version 0.10.0 (change `adb-helper`, tasks group 8). Run `authorise` once before
+(see above). Every number is one result: do as many as you like, in any order, and leave out what
+your device does not have. `<host>` is the address of the TV. The number in brackets is the task.
+
+**On every device** (streaming box or TV set):
+
+1. On the home screen, and again with an app playing: `adb foreground <host>`,
+   `adb media <host>`, `adb inputs <host>`, `adb apps <host>`. Does each agree with what the TV
+   shows? If one says "not recognised", send the file of `report` it names. (8.1)
+2. `adb foreground <host>` with the screensaver on, and in standby. (8.2)
+3. `adb media <host>` while a video plays: is the line "the TV's clock" there, and is the position
+   "now" within 2 seconds of the player's? (8.3)
+4. `adb launch <host> <package>` with a package that `adb apps` lists, then again with
+   `--activity <activity>`: does the app open? Try it also from the screensaver. (8.6)
+5. `adb helper info <host>`: the whole output, also if the helper does not start. (8.7)
+6. `adb helper apps <host> --banners banners`: are the names those of the TV's launcher, in the
+   TV's language? Do the images open, and are they the right ones? The line that starts with
+   "images:" has the times. (8.8)
+7. `adb helper watch <host> --artwork artwork` during playback in YouTube, in a film or series app,
+   in a music app and in a live TV app. Compare title, artist, album, duration and position with
+   the screen. Press pause, play and next: how long until the line comes? Is the artwork saved,
+   and is the same image saved only once? Which app shows nothing? (8.10)
+8. `adb helper watch <host>` while you change between apps, then put the TV in standby and wake it
+   after 15 minutes: is there a line for the app in front each time, does "not in use (standby)"
+   come, does the watch survive, and does the TV go to standby as it does without it? (8.11)
+9. The end of the helper: stop `adb helper watch` with Ctrl+C, then run
+   `adb shell <host> "ps -A | grep uc-adb-helper"`. It has to print no process and end with
+   exit code 1. Do the same after you cut the computer's network during a watch: wait 90 seconds,
+   connect again, and look. Then `adb shell <host> "ls -la /data/local/tmp"`: only the one file
+   of the helper is there. At last `adb helper remove <host>` and the same `ls` again: it is
+   gone. (8.12)
+
+**On a TV set with HDMI inputs, also:**
+
+10. `adb inputs <host>` with each HDMI input shown in turn, chosen with the TV's own remote: is
+    the right one marked with `*`? Do kind, port and device agree with the TV's input menu? (8.4)
+11. `adb input <host> <input>` for an HDMI input: from the home screen, from an app, and from
+    another input. Does the TV show it, and how long does it take? If it does not: is there a
+    command that works on this TV, for example from another ADB integration? (8.5)
+12. `adb launch <host> <package>` while an HDMI input is shown. (8.6)
+13. `adb helper inputs <host>`: is "TV's label" the name in the TV's input menu? Then rename one
+    input in the TV's settings, hide another one if the TV can, and run `adb helper inputs <host>`
+    and `adb report <host> --out report` again: do "your label" and "hidden" show it? Please send
+    `14-input-labels.txt` as well: no TV has shown us its form yet. (8.9)
+14. `adb helper watch <host>` while you change between an app and an HDMI input. (8.11)
+
+**If you like to look deeper:**
+
+15. After 10 minutes of `adb helper watch`, in a second terminal: the memory and processor use of
+    the helper, with `adb shell <host> "ps -A -o PID,RSS,NAME | grep uc-adb-helper"` and
+    `adb shell <host> "top -b -n 1 | grep uc-adb-helper"`. (8.13)
+16. Two `adb helper watch` at the same time, or one next to another program that uses ADB: do both
+    work, and does one go on when the other ends? (8.14)
+17. A device with Android 8 to 10: `adb helper info <host>` alone.
+
+When you are done, `adb helper remove <host>` deletes the helper's file, and you can turn
+debugging off again.
+
 #### What to report
 
 The make and model of the TV, its Android version and how debugging was turned on,
-then for each check above the lines the probe printed and what you saw on the TV. For `report`,
-the directory as a zip file, after reading it.
+then for each check above its number, the lines the probe printed and what you saw on the TV. For
+`report`, the directory as a zip file, after reading it. Titles, app names and labels in the output
+are yours: replace them before you share it if you do not want them in public. Banners and artwork
+need not be sent; say whether they were the right images.
 
 ## What to report
 
