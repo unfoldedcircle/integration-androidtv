@@ -107,7 +107,6 @@ parses the output of an Android command. The driver (`crates/intg-androidtv`) do
 - Anything in the driver: which media session is shown, how often the shell is asked, when the
   helper is started again, sources, setup (`adb-features`; notes at the end).
 - Any change on the TV by the helper (D20).
-- A vendor's own way to switch an input; the place for it is there (D7).
 - Android versions below 11 as a promise (D8).
 
 ## Decisions
@@ -118,7 +117,7 @@ parses the output of an Android command. The driver (`crates/intg-androidtv`) do
 |---|---|---|
 | Shared types | `core/model.rs`: `Component`, `Wakefulness`, `PlaybackState`, `Position`, `InputKind`, `InputState` | re-exported from the crate root |
 | Shell queries | `core/query/`: the command texts and the parsers `foreground`, `media`, `inputs`, `apps` | `query.rs`: one function per query on `Requests` |
-| Switching | `core/launch.rs`: the command lines and how their answer is read | `launch.rs`: `show_input`, `open_app` |
+| Switching | `core/launch.rs`: the command lines and how their answer is read; `core/input_method.rs`: the ways to show an input and their order per TV | `launch.rs`: `show_input`, `show_input_by`, `open_app` |
 | Helper | `core/helper/`: `line` (lines, fields, Base64), `message` (requests, answers, events), `machine` (greeting, requests in flight, limits, liveness), `install` (path, check and start command lines) | `helper.rs`: `Helper::start`, the requests, the events, `remove` |
 
 - The parts under `src/core` are functions of their inputs: text or bytes and the time go in,
@@ -146,6 +145,7 @@ parses the output of an Android command. The driver (`crates/intg-androidtv`) do
 | `media` | `echo "uptime $(cat /proc/uptime)"; dumpsys media_session` | 256 KiB |
 | `inputs` | `dumpsys tv_input` | 256 KiB |
 | `apps` | `cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER` | 256 KiB |
+| `product` | `echo "manufacturer $(getprop ro.product.manufacturer)"; echo "model $(getprop ro.product.model)"` | 256 KiB |
 
 - The commands are constants. Nothing of a caller or a user is put into them. They only read.
 - Each has 10 s (the crate's default). The largest output seen is 19 KiB (`dumpsys tv_input` on
@@ -285,6 +285,12 @@ Per session the parser keeps:
   session and the token was `null`. Not seen on the Philips TV. Device check 8.4.
 - **The app in front does not tell the input**: it is the TV's input app for every input
   (`com.sony.dtv.tvx`, `com.vt.tv.tvcenter`).
+- **A TV can name the input of a CEC device instead of that of its port** as the one being shown
+  (#292, 2026-12-22: `…/HDMI200004` for `…/HW3` on a Hisense, `…/HDMI34000B` for `…/HW4` on the
+  Sony TV). `Inputs::shows(id)` tells whether the TV shows an input and takes either for the other;
+  `Inputs::port_input(id)` gives the input of the port. They go by the HDMI port, and by the input
+  service if two inputs have the same port. The port of a device that is missing in the list is
+  read from its identifier. Two devices at one port, behind a receiver, stay two inputs.
 - **Labels are not in this output.** The helper gives them (D8).
 - At most 64 inputs are kept.
 
@@ -308,12 +314,46 @@ Two typed functions build a command line, run it as a short command of 10 s, and
   `TvContract.buildChannelUriForPassthroughInput` builds.
 - The identifier must be 1 to 255 bytes of printable ASCII, or the request is refused locally.
   The encoded address is quoted with `quote` as well.
-- **Checked on the two Hisense TVs only**, by the tester by hand. Whether the Sony and Philips TVs
-  show the input for it is device check 8.5. Another ADB integration ships a method per vendor,
-  two for Philips, so some TVs need another command.
-- The function takes the method as a value: `InputMethod::Passthrough` today, and the type is
-  open for more (`#[non_exhaustive]`). A vendor's method is added as a further value with its own
-  command line; callers and the result do not change.
+- It works on the two Hisense TVs, from every starting point, and does not switch the Philips TV.
+
+**An input on Philips and Sony TVs** (2026-12-22, from the reports under device check 8.5). The
+method is a value, `InputMethod`, open for more (`#[non_exhaustive]`):
+
+| Method | Command | Known |
+|---|---|---|
+| `Passthrough` | the one above | works on two Hisense TVs; not on a Philips 48OLED806 |
+| `TvApp(Philips)` | the same and `-n org.droidtv.playtv/.PlayTvActivity -f 0x10000000` | in use for years on the 48OLED806 |
+| `TvApp(Sony)` | the same and `-n com.sony.dtv.tvx/.MainActivity -f 0x10000000` | from another integration; the activity is on the XR-77A80J, the command is not tried there |
+| `Key(HDMI 1 to 4)` | `input keyevent KEYCODE_TV_INPUT_HDMI_<port>` | HDMI 1 to 3 work on the XR-77A80J; nothing happens on the 48OLED806 |
+
+`input_methods(product, port)` gives the methods of a TV in their order, and `show_input_by` tries
+them:
+
+| TV | Order |
+|---|---|
+| Philips | TV app, address |
+| Sony | key for HDMI 1 to 4, TV app, address |
+| every other | address, as before |
+
+- **How a TV is recognised**: by what it says about itself, as whole words in any case. Philips:
+  the manufacturer `TPV`, `TP Vision` or `Philips`, or `Philips` in the model. Sony: the
+  manufacturer `Sony`, or `BRAVIA` in the model. The manufacturer decides before the model. Either
+  is enough, because a caller may have only one: the connection of ADB tells the model alone. The
+  query `product` asks for both.
+- **Not by the identifiers of the inputs.** Those of the Philips TV are of the chip's maker
+  (`com.mediatek.tvinput`, `com.mediatek.tis` on models of 2023), and other TVs have the same: some
+  answer that the activity of Philips does not exist, some need the address alone (#49).
+- **The next method only after the answer that nothing was started**: a line that starts with
+  `Error:`, or the exit code of a command that failed (1 to 127, and 255, which an exception gives:
+  an activity ADB may not start). Not after no answer, a lost connection or a command that was
+  killed: the TV may have shown the input, and a second start could show something else.
+- **A key ends the list.** `input keyevent` succeeds whether or not the TV does something with the
+  key. The methods after it are what the probe names for a person to try.
+- A TV of TPV with another brand costs one start that fails, then gets the address.
+- **The key of an HDMI port is the only key sent over ADB** (ADR 0011 item 1). There is no
+  function that takes the name of a key.
+- What it does not see: a TV that takes a command and shows something else. `Inputs::shows` (D5)
+  tells that afterwards on a TV that tells its input; a caller decides what to do.
 
 **An app.**
 
@@ -344,8 +384,13 @@ without `shell_v2` there is no exit code and only the `Error:` line decides. A w
 *Alternatives.*
 - **`monkey -p <package> -c … 1`.** Rejected: it starts a test tool that injects an event, and it
   takes longer.
-- **`input keyevent KEYCODE_TV_INPUT_HDMI_1`.** Rejected: the Android TV Remote protocol's
-  `TV_INPUT_HDMI_1` was ignored on the Hisense, and it is the same key.
+- **`input keyevent KEYCODE_TV_INPUT_HDMI_1` on every TV.** Rejected: the Android TV Remote
+  protocol's `TV_INPUT_HDMI_1` was ignored on the Hisense, and the key over ADB on the Philips TV,
+  and no TV says that it ignored a key. On a Sony TV it is the first method: it works there over
+  ADB, and there is a report that it does not over the Android TV Remote protocol.
+- **Every method on every TV until the input is shown.** Rejected: it needs the question what the
+  TV shows after each, which some TVs do not answer, and a start that a TV takes and does wrong is
+  not undone.
 - **Switching through the helper** (`TvView.tune`). Rejected: the helper only reads (ADR 0012),
   and a `TvView` needs a window.
 
@@ -807,7 +852,7 @@ with the fixtures as their output.
 | `adb media <host>` | the shell query: the sessions with state, position (as set, and advanced by the clock), title and subtitle; the button session marked |
 | `adb inputs <host>` | the shell query: the inputs with kind, HDMI port, state, device name; the input being shown marked |
 | `adb apps <host>` | the shell query: the launcher's activities |
-| `adb input <host> <input id> [--method passthrough]` | shows an input; prints the command sent, the TV's answer, and after 2 s the input being shown |
+| `adb input <host> <input> [--method auto\|address\|tv-app\|key]` | shows an input, given as its identifier, the last part of it or `HDMI <port>`; prints the methods it tries and why, each command sent with the TV's answer, after 2 s the input being shown, and the method that was used. `auto` is D7's order; `passthrough` is accepted for `address` |
 | `adb launch <host> <package> [--activity <a>] [--launcher]` | opens an app; prints the command, the answer, and after 2 s the app in front |
 | `adb helper info <host>` | installs the helper if needed, starts it, prints the path and whether it was written, the time to the greeting, the versions, the API level, and each capability or why it is missing |
 | `adb helper apps <host> [--banners <dir>]` | the apps with their names; with `--banners`, each banner (else icon) as a file |
@@ -826,7 +871,7 @@ with the fixtures as their output.
 - The README's section "ADB" documents the commands, the helper (what it is, what it may do, its
   file on the TV and how to remove it), and the device checks of tasks group 8. The titles and
   labels the commands print are the tester's to remove before sharing.
-- The probe's version becomes 0.10.0.
+- The probe's version becomes 0.10.0; with the methods of `adb input` 0.10.1.
 
 ### D20 What is left out, and why
 
@@ -835,19 +880,19 @@ with the fixtures as their output.
 | Any action by the helper: media keys or seeking through a controller, starting an activity, a setting | ADR 0012: the helper only reads. Keys go through the Android TV Remote protocol, switching through the shell (D7). The helper stays read-only in this version (maintainers, 2026-12-22); the protocol is prepared for more (Open Questions) |
 | Choosing the audio output (speakers, ARC), asked for in #292 | A setting of the vendor, different on every TV; not part of this mode |
 | Artwork behind a `content:` address | Reading another app's content provider as the shell user needs a grant per provider |
-| A vendor's own input switching | No evidence yet; device check 8.5 collects it, D7 has the place |
+| The input switching of vendors other than Philips and Sony | No evidence yet; device check 8.5 collects it, D7 has the place |
 | A task listener for the foreground | D13 |
 | The custom labels of inputs from the helper | Android refuses them to a process that is no app on most TVs (Phase 3). The shell's query `input_labels` reads them (Phase 6); its form is from AOSP and is confirmed on no TV yet (device check 8.9) |
 | Android below 11 as a promise | No report of such a TV (D8). Android 11 and later is the supported range (maintainers, 2026-12-22) |
-| TLS, Fire TV, keys over ADB | `adb-protocol` D5, D14; ADR 0011 |
+| TLS, Fire TV, keys over ADB other than those of HDMI 1 to 4 (D7) | `adb-protocol` D5, D14; ADR 0011 |
 
 ### Bounds
 
 | Bound | Value | When exceeded |
 |---|---|---|
-| A shell query, a switch: time | 10 s | the client's "no answer"; the connection stays |
+| A shell query, a switch (each method of an input): time | 10 s | the client's "no answer"; the connection stays |
 | Output of `foreground` | 16 KiB | cut: the query fails |
-| Output of `media`, `inputs`, `apps`, `input_labels` | 256 KiB | cut: the query fails |
+| Output of `media`, `inputs`, `apps`, `input_labels`, `product` | 256 KiB | cut: the query fails |
 | Media sessions kept by the parser | 16 | the rest is dropped; the result says truncated |
 | Inputs kept | 64 | the same |
 | The user's labels of inputs, and hidden inputs, kept | 64 each | the same |
@@ -893,8 +938,9 @@ with the fixtures as their output.
   know and reports "unrecognised" instead of a wrong value; `atv-probe` says which command; a
   fixture per print form (D2).
 - [A title with a comma is split wrong by the shell query] → Stated (D4); the helper is exact.
-- [The passthrough address does not switch the input on a TV] → Device check 8.5 before the
-  driver offers inputs for a vendor; the method is a value (D7).
+- [A TV takes the command for an input and does not show it] → The methods per vendor (D7), from
+  reports of one Philips and one Sony TV; another model can differ. `atv-probe adb input` tries
+  each method alone, and a further one is a value (D7). Device check 8.5.
 - [An image fills the Remote's memory] → 128 KiB per image, checked on both sides; artwork only
   on request (D11).
 - [Titles and labels in a log] → D17 and its test.
@@ -1823,6 +1869,23 @@ cleanup command keeps one more file.
   archived to save space with the activity `com.google.android.archive.ReactivateActivity`. Opening
   one (Disney+) downloads and installs the app again, with the Play Store in front meanwhile. How
   the driver shows and opens them is for the change `adb-features`.
+
+#### Showing an input on Philips and Sony TVs
+
+Recorded 2026-12-22, from the reports to version 0.10.0 of the probe (#292, #49; tasks 2.4, 2.5,
+6.6). D5, D7 and D19 were changed in place.
+
+- **`Passthrough` keeps its name in the crate**, since the driver uses it; the probe calls it
+  `address`, and takes `passthrough` too.
+- **`show_input` stays one method**, without a next one. `show_input_by` takes the list, so a caller
+  can put in what it knows, and returns `InputShown` with the method that was used.
+- **A sixth query, `product`.** The connection tells the model and not the manufacturer, which is
+  the surer sign of a Philips TV. A caller that has both from the Android TV Remote connection does
+  not need it (`Product::new`).
+- **The probe asks for the list of inputs also for a whole identifier** with `auto` and `key`, for
+  its port. If the TV does not give the list, or not this input, it goes on without the port.
+- **The probe runs the methods itself**, as before, because it prints each answer; the order and
+  the rule for the next one are the crate's (`input_methods`, `tries_next`).
 
 #### Records of phase 7
 
