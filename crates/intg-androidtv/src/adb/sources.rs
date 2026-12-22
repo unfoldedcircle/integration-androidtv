@@ -3,8 +3,9 @@
 //! unique, and what a selected source asks of the TV.
 //!
 //! [`InputAnswers::offered`] joins what the TV told about its inputs. The result and the installed
-//! apps are the [`Lists`] of the TV: what is published and kept, with the TV's own names. From
-//! them, [`Sources::new`] makes the source list, whose names are unique.
+//! apps are the [`Lists`] of the TV: what is published and kept, with the TV's own names.
+//! [`Lists::after`] says what stays of them when an answer is missing. From them,
+//! [`Sources::new`] makes the source list, whose names are unique.
 //!
 //! Pure: no I/O and no clock. The names of inputs and apps are not for the log (design D14).
 //!
@@ -78,7 +79,38 @@ pub struct InputAnswers<'a> {
     pub labels: Option<&'a query::InputLabels>,
 }
 
+/// Which of the [`InputAnswers`] there are, or a list of inputs was joined from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ToldBy {
+    /// The helper's inputs.
+    pub helper: bool,
+    /// The inputs of the TV's shell.
+    pub shell: bool,
+    /// The user's labels and the inputs the user hid.
+    pub labels: bool,
+}
+
+impl ToldBy {
+    /// Whether every answer of `other` is among these.
+    #[must_use]
+    pub fn covers(self, other: Self) -> bool {
+        (self.helper || !other.helper)
+            && (self.shell || !other.shell)
+            && (self.labels || !other.labels)
+    }
+}
+
 impl InputAnswers<'_> {
+    /// Which answers there are.
+    #[must_use]
+    pub fn told_by(&self) -> ToldBy {
+        ToldBy {
+            helper: self.helper.is_some(),
+            shell: self.shell.is_some(),
+            labels: self.labels.is_some(),
+        }
+    }
+
     /// The offered inputs in their order (`adb-mode` "Which inputs are offered", "The name of an
     /// input"): by HDMI port, then those without a port by the kind of their connector. Inputs of
     /// one port or kind are in the order of their identifiers, so the order does not depend on the
@@ -226,9 +258,42 @@ pub struct Lists {
     /// The offered inputs in their order ([`InputAnswers::offered`]); none on a streaming box, and
     /// before they were read.
     pub inputs: Vec<Input>,
+    /// The answers `inputs` was joined from; none before they were read. Only [`Lists::after`]
+    /// needs it.
+    pub inputs_told_by: ToldBy,
     /// The installed apps; empty before they were read, on a TV that cannot run the helper, and on
     /// a SHIELD paired for its apps.
     pub apps: InstalledApps,
+}
+
+impl Lists {
+    /// The lists after the TV was asked again. `inputs` and `apps` are what it answered; an answer
+    /// that is missing never takes away what an earlier one told (design D3):
+    /// - **The apps** are replaced by the helper's answer. Without one they stay, and so with one
+    ///   that names no app: a TV has at least its settings, and no app means "not read" here.
+    /// - **The inputs** are joined again only if every answer the current ones were joined from is
+    ///   there again. If one is missing, all of them stay as they are. So they lose neither the
+    ///   TV's names (the helper's) nor the ports (the shell's) nor the user's names (the labels'),
+    ///   and no input the user hid comes back. Inputs that never had an answer do not wait for it:
+    ///   a TV without the helper has those of its shell.
+    #[must_use]
+    pub fn after(&self, inputs: &InputAnswers<'_>, apps: Option<&[helper::App]>) -> Self {
+        let mut lists = self.clone();
+        let told_by = inputs.told_by();
+        if told_by.covers(self.inputs_told_by)
+            && let Some(offered) = inputs.offered()
+        {
+            lists.inputs = offered;
+            lists.inputs_told_by = told_by;
+        }
+        if let Some(apps) = apps
+            .map(InstalledApps::from)
+            .filter(|apps| !apps.is_empty())
+        {
+            lists.apps = apps;
+        }
+        lists
+    }
 }
 
 /// The source list of a TV with ADB: its inputs, then its apps, each name once regardless of case.
@@ -586,6 +651,7 @@ mod tests {
         Lists {
             inputs,
             apps: InstalledApps::new(apps),
+            ..Lists::default()
         }
     }
 
@@ -712,6 +778,129 @@ mod tests {
         assert_eq!(answers.offered(), None);
         assert_eq!(InputAnswers::default().offered(), None);
         assert_eq!(of_helper(&[]), []);
+    }
+
+    /// Design D3: every combination of the answers the kept inputs were joined from and the ones that
+    /// are there now. They change only if none of the first is missing.
+    #[test]
+    fn inputs_are_joined_again_only_with_every_answer_they_came_from() {
+        let combinations = || {
+            (0..8_u8).map(|bits| ToldBy {
+                helper: bits & 1 != 0,
+                shell: bits & 2 != 0,
+                labels: bits & 4 != 0,
+            })
+        };
+        let shell = shell(output!("inputs-sony-input"));
+        let labels = sony_labels();
+        let helper = helper_of(&shell, |_| "Of the TV".to_owned());
+        for (before, now) in combinations().flat_map(|a| combinations().map(move |b| (a, b))) {
+            let kept = Lists {
+                inputs: vec![input("a/.S/HW3", "Kept", Some(1))],
+                inputs_told_by: before,
+                ..Lists::default()
+            };
+            let answers = InputAnswers {
+                helper: now.helper.then_some(&helper[..]),
+                shell: now.shell.then_some(&shell),
+                labels: now.labels.then_some(&labels),
+            };
+            assert_eq!(answers.told_by(), now);
+            let after = kept.after(&answers, None);
+            let missing = (before.helper && !now.helper)
+                || (before.shell && !now.shell)
+                || (before.labels && !now.labels);
+            // The labels alone do not tell which inputs there are.
+            if missing || !(now.helper || now.shell) {
+                assert_eq!(after, kept, "{before:?}, {now:?}");
+            } else {
+                assert_eq!(Some(after.inputs), answers.offered(), "{before:?}, {now:?}");
+                assert_eq!(after.inputs_told_by, now);
+            }
+        }
+    }
+
+    /// The names of the user and the TV, and what the user hid, survive the answers that fail.
+    #[test]
+    fn a_failed_answer_costs_no_name_and_shows_no_hidden_input() {
+        let shell = shell(output!("inputs-sony-input"));
+        let labels = sony_labels();
+        let helper = helper_of(&shell, |_| "Of the TV".to_owned());
+        let all = InputAnswers {
+            helper: Some(&helper),
+            shell: Some(&shell),
+            labels: Some(&labels),
+        };
+        let read = Lists::default().after(&all, None);
+        assert_eq!(
+            names(&read.inputs),
+            [
+                "Küche: Radio, 映画 & 100 %",
+                "Bob's_box-(old)!~*.",
+                "Games console",
+                "Of the TV"
+            ]
+        );
+        for answers in [
+            InputAnswers {
+                helper: None,
+                ..all
+            },
+            InputAnswers { shell: None, ..all },
+            InputAnswers {
+                labels: None,
+                ..all
+            },
+            InputAnswers::default(),
+        ] {
+            assert_eq!(read.after(&answers, None), read, "{:?}", answers.told_by());
+        }
+        // A TV without the helper gets what its shell tells, the user's names included.
+        let without = InputAnswers {
+            helper: None,
+            ..all
+        };
+        assert_eq!(
+            names(&Lists::default().after(&without, None).inputs),
+            [
+                "Küche: Radio, 映画 & 100 %",
+                "Bob's_box-(old)!~*.",
+                "Games console",
+                "HDMI 4"
+            ]
+        );
+        // A box: no input is an answer like any other.
+        let none = shell_of_a_box();
+        let answers = InputAnswers {
+            shell: Some(&none),
+            ..all
+        };
+        let none = InputAnswers {
+            helper: Some(&[]),
+            ..answers
+        };
+        assert_eq!(read.after(&none, None).inputs, []);
+    }
+
+    fn shell_of_a_box() -> query::Inputs {
+        shell(output!("inputs-onn-home"))
+    }
+
+    /// The apps stay without an answer, and with one that names none.
+    #[test]
+    fn the_apps_are_replaced_only_by_apps() {
+        let lists = lists(Vec::new(), vec![app("org.xbmc.kodi", "Kodi")]);
+        let none = InputAnswers::default();
+        assert_eq!(lists.after(&none, None), lists);
+        assert_eq!(lists.after(&none, Some(&[])), lists);
+        let plex = helper::App {
+            component: Component::new("com.plexapp.android", "com.plexapp.android.Main")
+                .expect("a component"),
+            label: "Plex".to_owned(),
+            banner: true,
+        };
+        let after = lists.after(&none, Some(&[plex]));
+        assert_eq!(after.apps.source_list(), ["Plex"]);
     }
 
     /// Spec "The name of an input": each name in turn, and the next one for an empty one.
@@ -939,8 +1128,8 @@ mod tests {
             InstalledApps::from(&apps[..])
         };
         let lists = Lists {
-            inputs: Vec::new(),
             apps: of(output!("apps-onn")),
+            ..Lists::default()
         };
         assert_eq!(lists.apps.len(), 6);
         let sources = Sources::new(&lists, None, &Apps::built_in());

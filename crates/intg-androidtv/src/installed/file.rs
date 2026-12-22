@@ -6,9 +6,10 @@
 //! when the list was read; never a banner address. It is written atomically (a temporary file,
 //! synced, then renamed), and ignored when it is damaged, too large or of another version.
 //!
-//! For a TV with ADB it also holds the TV's inputs, in the optional member `inputs`
-//! ([`load_lists`], [`store_lists`]). A list without inputs is written without the member, so the
-//! file of a SHIELD ([`load`], [`store`]) does not know it.
+//! For a TV with ADB it also holds the TV's inputs, in the optional member `inputs`, and which
+//! answers of the TV they were joined from, in `inputs_from` ([`load_lists`], [`store_lists`]). A
+//! list without them is written without the members, so the file of a SHIELD ([`load`], [`store`])
+//! does not know them.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -27,7 +28,7 @@ use time::format_description::well_known::Rfc3339;
 use tracing::debug;
 
 use super::list::{InstalledApp, InstalledApps};
-use crate::adb::sources::{Input, Lists, bounded};
+use crate::adb::sources::{Input, Lists, ToldBy, bounded};
 
 /// The name of the kept list in the directory of a TV.
 pub const FILE_NAME: &str = "apps.json";
@@ -83,7 +84,15 @@ struct KeptFile {
     /// A list of [`KeptInput`], read one by one; null without inputs.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     inputs: Value,
+    /// The names of [`ToldBy`] in a list; null if the inputs were never read.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    inputs_from: Value,
 }
+
+/// The names of the answers in the member `inputs_from`.
+const HELPER: &str = "helper";
+const SHELL: &str = "shell";
+const LABELS: &str = "labels";
 
 #[derive(Serialize, Deserialize)]
 struct KeptApp {
@@ -104,16 +113,21 @@ struct KeptInput {
 /// The content of a kept list of apps.
 #[must_use]
 pub fn render(apps: &InstalledApps, read: SystemTime) -> Vec<u8> {
-    render_with(apps, &[], read)
+    let lists = Lists {
+        apps: apps.clone(),
+        ..Lists::default()
+    };
+    render_lists(&lists, read)
 }
 
 /// The content of the kept lists of a TV with ADB.
 #[must_use]
 pub fn render_lists(lists: &Lists, read: SystemTime) -> Vec<u8> {
-    render_with(&lists.apps, &lists.inputs, read)
-}
-
-fn render_with(apps: &InstalledApps, inputs: &[Input], read: SystemTime) -> Vec<u8> {
+    let Lists {
+        inputs,
+        inputs_told_by,
+        apps,
+    } = lists;
     let inputs: Vec<KeptInput> = inputs
         .iter()
         .map(|input| KeptInput {
@@ -145,9 +159,28 @@ fn render_with(apps: &InstalledApps, inputs: &[Input], read: SystemTime) -> Vec<
         } else {
             serde_json::to_value(inputs).unwrap_or_default()
         },
+        inputs_from: told_by_names(*inputs_told_by),
     };
     // Plain strings and numbers always serialise.
     serde_json::to_vec(&file).unwrap_or_default()
+}
+
+/// The member `inputs_from`; null for none.
+fn told_by_names(told_by: ToldBy) -> Value {
+    let ToldBy {
+        helper,
+        shell,
+        labels,
+    } = told_by;
+    let names: Vec<&str> = [(HELPER, helper), (SHELL, shell), (LABELS, labels)]
+        .into_iter()
+        .filter_map(|(name, told)| told.then_some(name))
+        .collect();
+    if names.is_empty() {
+        Value::Null
+    } else {
+        names.into()
+    }
 }
 
 /// Reads the apps of a kept list.
@@ -161,7 +194,8 @@ pub fn parse(bytes: &[u8]) -> Result<InstalledApps, Ignored> {
 
 /// Reads the content of the kept lists of a TV with ADB. An input that cannot be read is left out,
 /// and a member `inputs` that is no list counts as none: the rest of the file is still good, and
-/// the inputs are read from the TV again at the next connection.
+/// the inputs are read from the TV again at the next connection. A name in `inputs_from` that is
+/// not known is left out: whatever the TV answers next then replaces the inputs.
 ///
 /// # Errors
 ///
@@ -179,7 +213,16 @@ pub fn parse_lists(bytes: &[u8]) -> Result<Lists, Ignored> {
         name: app.name,
         activity: app.activity,
     });
+    let told = |name: &str| {
+        let names = file.inputs_from.as_array();
+        names.is_some_and(|names| names.iter().any(|told| told == name))
+    };
     Ok(Lists {
+        inputs_told_by: ToldBy {
+            helper: told(HELPER),
+            shell: told(SHELL),
+            labels: told(LABELS),
+        },
         inputs: inputs(file.inputs),
         apps: InstalledApps::new(apps),
     })
@@ -490,6 +533,11 @@ mod tests {
                 input("a/.S/HW3", "Kodi", Some(2)),
                 input("a/.S/HW6", "AV", None),
             ],
+            inputs_told_by: ToldBy {
+                helper: true,
+                shell: true,
+                labels: false,
+            },
             apps: InstalledApps::new([kodi]),
         }
     }
@@ -505,7 +553,7 @@ mod tests {
                 r#"{"version":1,"read":"1970-01-01T00:00:00Z","apps":["#,
                 r#"{"package":"org.xbmc.kodi","name":"Kodi","activity":"org.xbmc.kodi.Splash"}],"#,
                 r#""inputs":[{"id":"a/.S/HW3","name":"Kodi","port":2},"#,
-                r#"{"id":"a/.S/HW6","name":"AV"}]}"#,
+                r#"{"id":"a/.S/HW6","name":"AV"}],"inputs_from":["helper","shell"]}"#,
             )
         );
         assert_eq!(parse_lists(&bytes), Ok(lists.clone()));
@@ -522,13 +570,46 @@ mod tests {
     #[test]
     fn a_file_without_inputs_is_that_of_the_apps_alone() {
         let lists = Lists {
-            inputs: Vec::new(),
-            ..tv_lists()
+            apps: tv_lists().apps,
+            ..Lists::default()
         };
         let bytes = render_lists(&lists, SystemTime::UNIX_EPOCH);
         assert_eq!(bytes, render(&lists.apps, SystemTime::UNIX_EPOCH));
         assert!(!String::from_utf8_lossy(&bytes).contains("inputs"));
         assert_eq!(parse_lists(&bytes), Ok(lists));
+    }
+
+    /// A box has no inputs, and that was told by its answers. Names of answers that are not known,
+    /// and a member that is no list, count as not told.
+    #[test]
+    fn the_answers_the_inputs_came_from_are_kept_without_inputs_too() {
+        let all = ToldBy {
+            helper: true,
+            shell: true,
+            labels: true,
+        };
+        let lists = Lists {
+            inputs_told_by: all,
+            ..Lists::default()
+        };
+        let bytes = render_lists(&lists, SystemTime::UNIX_EPOCH);
+        assert_eq!(parse_lists(&bytes), Ok(lists));
+        for (member, labels) in [
+            (r#"["labels","later",7]"#, true),
+            (r#""labels""#, false),
+            ("null", false),
+            ("{}", false),
+        ] {
+            let file = format!(
+                r#"{{"version":1,"read":"2026-12-19T10:00:00Z","apps":[],"inputs_from":{member}}}"#
+            );
+            let expected = ToldBy {
+                labels,
+                ..ToldBy::default()
+            };
+            let lists = parse_lists(file.as_bytes()).expect("read");
+            assert_eq!(lists.inputs_told_by, expected, "{member}");
+        }
     }
 
     #[test]
