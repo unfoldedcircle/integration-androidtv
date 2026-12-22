@@ -668,3 +668,28 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   and the driver notices it only after the action has started: ADB would be marked although the TV
   allowed the key. The SHIELD does not have this, since each pairing issues a new identity. The action
   has to remove the stored mark itself after a success, before it returns the TV.
+
+### Phase 3
+
+- **The commands** (D6): `Route::AdbOrRemote` has no field `fallback`: a command without a fallback has
+  the route `Adb`. "Not started" is an error of its own, `CommandError::AdbNotStarted`, answered "not
+  found": the error of the SHIELD makes the device task read the SHIELD's list again. Phase 4 reads
+  ADB's list again there. When the client has already ended as the command is to be sent, the fallback
+  is used, since nothing was sent.
+- **The TV's standby is one flag of the machine**, shared by Google Cast and ADB (D2).
+- **A lost connection waits the delay, too** (D2), 0.5 s by default after one that was up for long. The
+  SHIELD and Google Cast are opened again at once then.
+- **What a changed member is** (D2): another key, another port, a member that comes or goes, or a mark
+  that is taken away with the same key. A record written before the mark was stored changes nothing, so
+  it does not lead out of `Stopped`. **For phase 5:** if the mark could not be written to the disk, a
+  setup with the same key gives the same member, and ADB stays stopped until the driver starts again.
+- **The images of ADB's apps** (D12) are removed by the packages of the kept list, since they share the
+  artwork scope with the pictures of the media player. With a SHIELD pairing they stay. Nothing keeps
+  such an image before phase 6.
+- **A TV that has ADB again** when its removal has its turn, or while it runs, keeps what is kept: it
+  belongs to the new member.
+- **One command at a time per TV** (ADR 0009) holds for ADB as for the SHIELD: a selection the TV does
+  not answer keeps the next command of this TV waiting for up to 5 s.
+- **For phase 4:** `device/task.rs` takes the client where an ADB attempt connects (`Input::AdbAttempt`),
+  and drops it at its end (`Input::AdbEnded`) or at the machine's `Stop`. The keeper gets
+  `client.requests()` at the first, and is told at the other two.
