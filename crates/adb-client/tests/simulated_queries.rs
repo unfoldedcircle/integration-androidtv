@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use adb_client::core::query::{self, FOREGROUND_OUTPUT_LIMIT, QUERY_TIME, Query};
-use adb_client::query::{QueryError, apps, foreground, inputs, media};
+use adb_client::query::{QueryError, apps, foreground, input_labels, inputs, media};
 use adb_client::{
     Client, Error, ErrorKind, InputKind, Key, Options, PlaybackState, Requests, Wakefulness,
 };
@@ -26,6 +26,7 @@ const FOREGROUND: Query = query::foreground::QUERY;
 const MEDIA: Query = query::media::QUERY;
 const INPUTS: Query = query::inputs::QUERY;
 const APPS: Query = query::apps::QUERY;
+const LABELS: Query = query::input_labels::QUERY;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -84,12 +85,13 @@ impl Tv {
 }
 
 /// The result of each query, without its value.
-async fn each(requests: &Requests) -> [(Query, Result<(), QueryError>); 4] {
+async fn each(requests: &Requests) -> [(Query, Result<(), QueryError>); 5] {
     [
         (FOREGROUND, within(foreground(requests)).await.map(drop)),
         (MEDIA, within(media(requests)).await.map(drop)),
         (INPUTS, within(inputs(requests)).await.map(drop)),
         (APPS, within(apps(requests)).await.map(drop)),
+        (LABELS, within(input_labels(requests)).await.map(drop)),
     ]
 }
 
@@ -153,6 +155,21 @@ mod the_value_of_a_query {
         assert_eq!(value.activities[7].package(), "com.example.14");
     }
 
+    /// Requirement: The user's labels of the inputs and the hidden inputs are read. The labels
+    /// are those of the inputs the query of the inputs lists.
+    #[tokio::test]
+    async fn an_input_the_user_named_and_one_the_user_hid() {
+        let tv = Tv::answering(LABELS, fixture!("input-labels")).await;
+        tv.prints(INPUTS, fixture!("inputs-sony-input"));
+        let labels = within(input_labels(&tv.requests)).await.expect("a value");
+        let inputs = within(inputs(&tv.requests)).await.expect("a value");
+        let shown = inputs.shown.expect("an input is shown");
+        assert_eq!(labels.label(&shown), Some("Games console"));
+        let hidden = |id: &&str| labels.is_hidden(id);
+        let ids = inputs.inputs.iter().map(|input| input.id.as_str());
+        assert_eq!(ids.filter(hidden).count(), 2);
+    }
+
     /// A TV without `shell_v2` prints through a terminal: line ends are `\r\n`, and there is no
     /// exit code.
     #[tokio::test]
@@ -162,6 +179,7 @@ mod the_value_of_a_query {
         tv.prints(MEDIA, fixture!("media-shield-playing"));
         tv.prints(INPUTS, fixture!("inputs-shield-home"));
         tv.prints(APPS, fixture!("apps-shield"));
+        tv.prints(LABELS, "labels\nnull\nhidden\nnull\n");
         let front = within(foreground(&tv.requests)).await.expect("a value");
         assert_eq!(
             front.activity.expect("an activity").package(),
@@ -180,6 +198,8 @@ mod the_value_of_a_query {
                 .len(),
             2
         );
+        let labels = within(input_labels(&tv.requests)).await.expect("a value");
+        assert!(labels.labels.is_empty() && labels.hidden.is_empty());
         assert_eq!(
             within(apps(&tv.requests))
                 .await
@@ -211,7 +231,7 @@ mod output_that_is_not_recognised_is_told_apart_from_nothing {
     #[tokio::test]
     async fn another_print_form() {
         let tv = Tv::start(AdbConfig::default()).await;
-        for query in [FOREGROUND, MEDIA, INPUTS, APPS] {
+        for query in [FOREGROUND, MEDIA, INPUTS, APPS, LABELS] {
             tv.prints(query, "Something else\n  value=1\n");
         }
         for (query, result) in each(&tv.requests).await {
@@ -254,7 +274,7 @@ mod queries_are_fixed_read_only_and_bounded {
     #[tokio::test]
     async fn too_much_output() {
         let tv = Tv::start(AdbConfig::default()).await;
-        for query in [FOREGROUND, MEDIA, INPUTS, APPS] {
+        for query in [FOREGROUND, MEDIA, INPUTS, APPS, LABELS] {
             // Every line is a known one, so only the limit can fail the query.
             let line = "  mWakefulness=Awake\n";
             tv.prints(query, &line.repeat(query.output / line.len() + 1));
@@ -307,7 +327,8 @@ mod queries_are_fixed_read_only_and_bounded {
                 FOREGROUND.command,
                 MEDIA.command,
                 INPUTS.command,
-                APPS.command
+                APPS.command,
+                LABELS.command
             ]
         );
     }

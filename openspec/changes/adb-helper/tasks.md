@@ -58,6 +58,11 @@ device, and every package that is not part of the TV's own software or of Androi
   `fake-tv` with a fixture as the scripted output, and each of the four results, one test per
   scenario of the spec delta `adb-device-info` that needs the client; `tests/data/query/README.md`
   names the device and state each fixture comes from and what was replaced
+- [x] 1.8 `input_labels`: the user's labels of the inputs and the inputs the user hid, which the
+  helper cannot read (design, Phase 3): one command that prints both secure settings, the parser
+  of the form AOSP writes them in, `input_labels` on `Requests`; at most 64 entries each; an
+  invented fixture, unit tests per scenario of the requirement, the property tests of 1.6, the
+  tests of 1.7 and of the log (5.5). The form is not checked on a TV: device check 8.9
 
 ## 2. Showing an input, opening an app (`src/core/launch.rs`, `src/launch.rs`)
 
@@ -219,7 +224,9 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   language, the images open and are the right ones, their sizes, the time for the list and per
   image
 - [ ] 8.9 `helper inputs` on the TV sets: the labels against the TV's input menu, and after
-  renaming an input in the TV's settings; `report` file `14-input-labels`
+  renaming an input in the TV's settings; `report` file `14-input-labels`. `inputs` and `helper
+  inputs` show "your label" for the renamed input and mark one that was hidden, both from the
+  query of task 1.8, whose form is from AOSP alone
 - [ ] 8.10 `helper watch --artwork <dir>` during playback in YouTube, a film or series app, a
   music app and a live TV app: title, artist, album and duration against the screen; the position
   against the player; pause, resume and the next track as events with the time from the key press

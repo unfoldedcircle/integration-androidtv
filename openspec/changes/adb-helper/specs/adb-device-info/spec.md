@@ -139,6 +139,32 @@ none while an app or the home screen is in front.
 - **WHEN** the TV has no main session
 - **THEN** no input is reported as shown
 
+### Requirement: The labels the user gave the inputs are read
+
+The client SHALL read, with one command of the shell, the labels the user gave the TV's inputs and
+the inputs the user hid, each by the input's identifier. It SHALL report a setting the TV does not
+print in the known form as not recognised, told apart from a user who set nothing.
+
+#### Scenario: An input the user named
+
+- **WHEN** the user's settings hold the label "Games console" for an HDMI input
+- **THEN** that label is reported with the input's identifier
+
+#### Scenario: A label with the separators of the setting
+
+- **WHEN** a label holds a comma, a colon or characters outside ASCII
+- **THEN** exactly that label is reported
+
+#### Scenario: An input the user hid
+
+- **WHEN** the user's settings name an input as hidden
+- **THEN** its identifier is reported among the hidden inputs
+
+#### Scenario: The user set nothing
+
+- **WHEN** the TV prints `null` for both settings
+- **THEN** the result is no label and no hidden input
+
 ### Requirement: The launcher's apps are listed
 
 The client SHALL list the activities the TV's launcher offers, each as package and activity, with

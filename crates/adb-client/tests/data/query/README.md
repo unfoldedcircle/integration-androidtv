@@ -92,3 +92,10 @@ services, callbacks and connections, which are not read, are cut.
 `07-launcher-apps.txt` of a report, cut to six to eight activities; the number at the top is that
 of the file. `apps-shield.txt`, `apps-philips.txt`, `apps-sony.txt`, `apps-onn.txt`: the list does
 not depend on the state of the TV. The Hisense tester had removed the list.
+
+## `input-labels.txt`
+
+Invented as a whole: no report holds the two settings yet. The form is that of AOSP
+(`TvInputInfo.TvInputSettings`, the same in Android 11, 12 and 14), with the inputs of
+`inputs-sony-input.txt`: three inputs with a label, one of them with the separators of the setting
+in it, and two hidden inputs.

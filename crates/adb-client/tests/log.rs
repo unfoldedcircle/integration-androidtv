@@ -409,6 +409,10 @@ async fn a_full_run_at_the_most_detailed_log_level() {
         (core::query::media::QUERY, media_output.as_str()),
         (core::query::inputs::QUERY, inputs_output.as_str()),
         (core::query::apps::QUERY, apps_output.as_str()),
+        (
+            core::query::input_labels::QUERY,
+            "labels\na%2Fb,qx7userlabel%20K%C3%BCche\nhidden\na%2Fb\n",
+        ),
     ] {
         adb.set_command(query.command, Script::output(output));
     }
@@ -428,6 +432,12 @@ async fn a_full_run_at_the_most_detailed_log_level() {
     assert!(devices.any(|device| device == "qx7device Stick"));
     let apps = within(query::apps(&requests)).await.expect("a value");
     assert_eq!(apps.activities[0].package(), PACKAGE);
+
+    let labels = within(query::input_labels(&requests))
+        .await
+        .expect("a value");
+    assert_eq!(labels.label("a/b"), Some("qx7userlabel Küche"));
+    tracing::debug!(?labels, "the user's labels as Debug");
 
     // A switch to an input, and to an app.
     let command = input_command(INPUT, InputMethod::Passthrough).expect("a command");
@@ -529,6 +539,7 @@ async fn a_full_run_at_the_most_detailed_log_level() {
         "query=\"media\"",
         "query=\"inputs\"",
         "query=\"apps\"",
+        "query=\"input-labels\"",
         "package=\"com.example.1\"",
         "asked the TV to start",
         "the helper runs",

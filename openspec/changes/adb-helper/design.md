@@ -796,9 +796,10 @@ with the fixtures as their output.
 |---|---|---|
 | A shell query, a switch: time | 10 s | the client's "no answer"; the connection stays |
 | Output of `foreground` | 16 KiB | cut: the query fails |
-| Output of `media`, `inputs`, `apps` | 256 KiB | cut: the query fails |
+| Output of `media`, `inputs`, `apps`, `input_labels` | 256 KiB | cut: the query fails |
 | Media sessions kept by the parser | 16 | the rest is dropped; the result says truncated |
 | Inputs kept | 64 | the same |
+| The user's labels of inputs, and hidden inputs, kept | 64 each | the same |
 | Launcher activities kept | 512 | the same |
 | A text from the TV (title, subtitle, label, device name) | 200 characters | cut |
 | An identifier from the TV (package, activity, input, tag) | 255 bytes | the entry is dropped |
@@ -1460,3 +1461,24 @@ no test found an error in the client.
   keeps the crate, not its caller, from logging the list.
 - **Every scenario of `adb-device-info` had its test already (task 5.4).** "The TV's clock cannot
   be read" is `the_clock_of_the_tv_cannot_be_read`; the others carry the scenario's name.
+
+### Phase 6
+
+Recorded 2026-12-22 while building the commands of the probe (tasks group 6) and the query for the
+user's labels of inputs (task 1.8).
+
+- **A fifth query, `input_labels` (D2, D20, task 1.8).** The helper cannot read the labels the
+  user gave the inputs, nor which inputs the user hid (Phase 3); the shell can. The query prints
+  both secure settings, each after a line with its name: `echo labels; settings get secure
+  tv_input_custom_labels; echo hidden; settings get secure tv_input_hidden_inputs`, with 256 KiB
+  and 10 s as the others. The row of D20 that left this out no longer holds.
+  - *The form is from AOSP*, read on `android-11.0.0_r1`, `android-12.0.0_r1` and
+    `android-14.0.0_r1`: the class `TvInputSettings` inside
+    `media/java/android/media/tv/TvInputInfo.java`, the same text on all three. Entries are joined
+    by `:`, an identifier and its label by `,`, each encoded by `Uri.encode`, which leaves letters,
+    digits and `_-!.~'()*` as they are. `settings get` prints `null` for a setting that was never
+    written and reads the user account the TV shows. **No TV was seen to print it**, and a
+    vendor's settings app may keep the labels elsewhere: device check 8.9.
+  - *Unrecognised* is also an output in which only one of the two can be read: else a caller
+    would show "nothing hidden" for a setting that failed. An identifier has to begin with
+    `<package>/`, which tells an entry from an error text on a TV without `shell_v2`.

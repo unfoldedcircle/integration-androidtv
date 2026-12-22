@@ -26,6 +26,7 @@ use super::model::{Component, IDENTIFIER_MAX, TEXT_MAX};
 
 pub mod apps;
 pub mod foreground;
+pub mod input_labels;
 pub mod inputs;
 pub mod media;
 
@@ -126,7 +127,7 @@ mod tests {
     use super::*;
 
     /// A fixture of each print form.
-    const FIXTURES: [&str; 14] = [
+    const FIXTURES: [&str; 15] = [
         fixture!("foreground-shield-home"),
         fixture!("foreground-hisense-input"),
         fixture!("media-shield-lines"),
@@ -141,6 +142,7 @@ mod tests {
         fixture!("apps-philips"),
         fixture!("apps-sony"),
         fixture!("apps-onn"),
+        fixture!("input-labels"),
     ];
 
     fn is_text(text: Option<&String>) -> bool {
@@ -193,10 +195,18 @@ mod tests {
             assert!(apps.activities.len() <= apps::APPS_MAX);
             assert!(apps.activities.iter().all(is_component));
         }
+        if let Some(value) = input_labels::parse(output) {
+            assert!(value.labels.len() <= input_labels::LABELS_MAX);
+            assert!(value.hidden.len() <= input_labels::LABELS_MAX);
+            assert!(value.hidden.iter().all(|id| is_identifier(id)));
+            for entry in &value.labels {
+                assert!(is_identifier(&entry.id) && is_text(Some(&entry.label)));
+            }
+        }
     }
 
     /// Pieces of the known lines, so that random outputs get past the first check of a line.
-    const PIECES: [&str; 44] = [
+    const PIECES: [&str; 52] = [
         "ResumedActivity: ",
         "topResumedActivity=",
         "ActivityRecord{a1 u0 ",
@@ -237,6 +247,14 @@ mod tests {
         "inputId: ",
         "mainSessionToken: a@1",
         "2 activities found:",
+        "labels\n",
+        "\nhidden\n",
+        "a%2Fb%2FHW1",
+        "a/b/HW2,",
+        "Games%20console",
+        "%C3",
+        ",",
+        ":",
         "/",
         "\n",
         "\r\n",
@@ -306,6 +324,7 @@ mod tests {
             assert_eq!(media::parse(&terminal), media::parse(fixture));
             assert_eq!(inputs::parse(&terminal), inputs::parse(fixture));
             assert_eq!(apps::parse(&terminal), apps::parse(fixture));
+            assert_eq!(input_labels::parse(&terminal), input_labels::parse(fixture));
         }
     }
 
@@ -324,6 +343,7 @@ mod tests {
         assert_eq!(media::parse(unknown), None);
         assert_eq!(inputs::parse(unknown), None);
         assert_eq!(apps::parse(unknown), None);
+        assert_eq!(input_labels::parse(unknown), None);
 
         let foreground = foreground::parse("ResumedActivity: null\n").expect("recognised");
         assert_eq!(foreground.activity, None);
@@ -333,6 +353,8 @@ mod tests {
         assert!(inputs.inputs.is_empty());
         let apps = apps::parse("0 activities found:\n").expect("recognised");
         assert!(apps.activities.is_empty());
+        let labels = input_labels::parse("labels\nnull\nhidden\nnull\n").expect("recognised");
+        assert!(labels.labels.is_empty() && labels.hidden.is_empty());
     }
 
     #[test]
@@ -379,7 +401,13 @@ mod tests {
 
     #[test]
     fn the_limits_are_those_of_the_design() {
-        for query in [foreground::QUERY, media::QUERY, inputs::QUERY, apps::QUERY] {
+        for query in [
+            foreground::QUERY,
+            media::QUERY,
+            inputs::QUERY,
+            apps::QUERY,
+            input_labels::QUERY,
+        ] {
             assert_eq!(query.limits().time, Duration::from_secs(10));
             assert_eq!(query.limits().output, query.output);
         }

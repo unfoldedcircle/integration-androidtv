@@ -37,10 +37,11 @@ use tracing::debug;
 
 pub use crate::core::query::apps::Apps;
 pub use crate::core::query::foreground::Foreground;
+pub use crate::core::query::input_labels::{InputLabel, InputLabels};
 pub use crate::core::query::inputs::{Inputs, TvInput};
 pub use crate::core::query::media::{Media, MediaSession};
 
-use crate::core::query::{Query, apps, decode, foreground, inputs, media};
+use crate::core::query::{Query, apps, decode, foreground, input_labels, inputs, media};
 use crate::{Error, Requests};
 
 /// Why a query has no value (design D2).
@@ -111,6 +112,25 @@ pub async fn inputs(requests: &Requests) -> Result<Inputs, QueryError> {
     run(requests, &inputs::QUERY, inputs::parse, |value| {
         value.inputs.len()
     })
+    .await
+}
+
+/// Asks for the labels the user gave the TV's inputs, and for the inputs the user hid, of the user
+/// account the TV shows. The TV's own labels are told by the helper only
+/// ([`Helper::inputs`](crate::helper::Helper::inputs)), which cannot read these.
+///
+/// The form of the settings it reads is from Android's source and not checked on a TV yet.
+///
+/// # Errors
+///
+/// As for [`foreground`](fn@foreground).
+pub async fn input_labels(requests: &Requests) -> Result<InputLabels, QueryError> {
+    run(
+        requests,
+        &input_labels::QUERY,
+        input_labels::parse,
+        |value| value.labels.len() + value.hidden.len(),
+    )
     .await
 }
 
