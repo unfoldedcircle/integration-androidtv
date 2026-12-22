@@ -11,9 +11,16 @@ package android.content;
 import android.content.pm.PackageManager;
 
 public class ContextWrapper extends Context {
-    private final Context base;
+    private Context base;
 
     public ContextWrapper(Context base) {
+        this.base = base;
+    }
+
+    protected void attachBaseContext(Context base) {
+        if (this.base != null) {
+            throw new IllegalStateException("Base context already set");
+        }
         this.base = base;
     }
 

@@ -5,6 +5,7 @@
 
 package com.unfoldedcircle.adbhelper;
 
+import android.app.Application;
 import android.content.AttributionSource;
 import android.content.Context;
 import android.content.ContextWrapper;
@@ -22,8 +23,8 @@ import java.lang.reflect.Method;
  *
  * <p>What is named here, and nowhere else in the helper: the class {@code android.app.ActivityThread} with
  * its private constructor, its static method {@code initializeMainlineModules}, its fields
- * {@code sCurrentActivityThread} and {@code mSystemThread} and its method {@code getSystemContext}; and the
- * field {@code mContext} of the media session manager.
+ * {@code sCurrentActivityThread}, {@code mSystemThread} and {@code mInitialApplication} and its method
+ * {@code getSystemContext}; and the field {@code mContext} of the media session manager.
  */
 final class Shell {
     /** The package of uid 2000. */
@@ -77,13 +78,25 @@ final class Shell {
         if (!(base instanceof Context)) {
             throw new IllegalStateException("no system context");
         }
-        return new Wrapper((Context) base);
+        Wrapper context = new Wrapper((Context) base);
+        try {
+            // Android's own code asks the current ActivityThread for the application of the process and
+            // uses it without a check: an adaptive icon, which most apps have, reads the shape of its mask
+            // from that application's resources. A process that is no app has none, so it is given one
+            // that stands for the helper. It is an object in this process and nothing on the TV.
+            Field application = type.getDeclaredField("mInitialApplication");
+            application.setAccessible(true);
+            application.set(thread, new Program(context));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            // The icons of most apps cannot be drawn then; everything else works.
+        }
+        return context;
     }
 
     /**
      * Sets the context a manager of Android names in its calls, its hidden field {@code mContext}. With
-     * the helper's context it sends the shell's package instead of the system context's, which Android
-     * refuses for uid 2000.
+     * the helper's context it sends the shell's package instead of the system context's, for a TV that
+     * refuses the system context's from uid 2000.
      *
      * @return the context the manager had before, or {@code null} when the field could not be set
      */
@@ -96,6 +109,13 @@ final class Shell {
             return before;
         } catch (ReflectiveOperationException | RuntimeException e) {
             return null;
+        }
+    }
+
+    /** The application Android finds for the helper's process: the helper's context and nothing else. */
+    static final class Program extends Application {
+        Program(Context base) {
+            attachBaseContext(base);
         }
     }
 

@@ -408,25 +408,28 @@ Every class of Android the helper calls:
 
 | Class | What is used | API | Needs |
 |---|---|---|---|
-| `android.os.Looper`, `Handler`, `HandlerThread` | `prepareMainLooper`, a thread with a looper for callbacks | SDK, 1 | — |
+| `android.os.Looper`, `Handler`, `HandlerThread` | `prepareMainLooper`; a thread with a looper for callbacks (`HandlerThread(String)`, `start`, `getLooper`, `Handler(Looper)`) | SDK, 1 | — |
 | `android.os.Build.VERSION` | `SDK_INT` | SDK, 4 | — |
 | `android.os.SystemClock` | `elapsedRealtime` | SDK, 1 | — |
-| `android.app.ActivityThread` | private constructor; fields `sCurrentActivityThread`, `mSystemThread`; `getSystemContext()` | **hidden** | — |
+| `android.app.ActivityThread` | static `initializeMainlineModules()`; private constructor; fields `sCurrentActivityThread`, `mSystemThread`, `mInitialApplication`; `getSystemContext()` | **hidden** | — |
+| `android.app.Application` | extended: the public constructor and `attachBaseContext` of `ContextWrapper`, for the application the `ActivityThread` is given | SDK, 1 | — |
 | `android.content.ContextWrapper`, `Context` | extended; `getPackageName`, `getOpPackageName`, `getApplicationContext`, `getSystemService`, `getPackageManager` | SDK, 1 | — |
-| `android.content.AttributionSource` | built for `getAttributionSource` of the wrapper, on API 31 and later only | SDK, 31 | — |
-| `android.content.Intent`, `ComponentName` | the launcher intent; names of activities | SDK, 1 | — |
-| `android.content.pm.PackageManager` | `queryIntentActivities`, `getActivityBanner`, `getApplicationBanner`, `getActivityIcon`, `getApplicationIcon` | SDK, 20 | sees every package as uid 2000 |
-| `android.content.pm.ResolveInfo`, `ActivityInfo` | `loadLabel`, `activityInfo.packageName`, `.name` | SDK, 1 | — |
-| `android.graphics.Bitmap`, `Canvas`, `drawable.Drawable` | draw a banner or icon into a bitmap, scale, `compress` as PNG or JPEG | SDK, 1 | — |
-| `android.app.ActivityManager` | `getRunningTasks(1)`, `RunningTaskInfo.topActivity` | SDK, 1 | `REAL_GET_TASKS`, which the shell package holds on Android 11, 12 and 14; without it Android returns no task |
+| `android.content.AttributionSource` | `Builder(int)`, `setPackageName`, `build`, for `getAttributionSource` of the wrapper, on API 31 and later only | SDK, 31 | — |
+| `android.content.Intent`, `ComponentName` | the launcher intent (`Intent(String)`, `addCategory`); names of activities (`ComponentName(String, String)`, `getPackageName`, `getClassName`) | SDK, 1 | — |
+| `android.content.pm.PackageManager` | `queryIntentActivities`, `getActivityInfo`, `getApplicationInfo` (both with `GET_SHARED_LIBRARY_FILES`), `getResourcesForApplication(ApplicationInfo)`, `NameNotFoundException` | SDK, 1 | sees every package as uid 2000 |
+| `android.content.pm.PackageManager` | `checkPermission("android.permission.REAL_GET_TASKS", "com.android.shell")`, up to API 30 only | SDK, 1 | — ; it looks a right up and asks for none |
+| `android.content.pm.ResolveInfo`, `ActivityInfo`, `ApplicationInfo` | `loadLabel`, `activityInfo`; `packageName`, `name`, `applicationInfo`, `getBannerResource` (20), `getIconResource`; `icon`, `banner` (20) | SDK, 1 | — |
+| `android.content.res.Resources` | `getDrawableForDensity(id, density, null)`: a banner at 320 dpi, an icon at 640 dpi | SDK, 21 | reads the app's APK as uid 2000 |
+| `android.graphics.Bitmap`, `Canvas`, `drawable.Drawable` | `createBitmap`, `createScaledBitmap`, `getWidth`, `getHeight`, `compress` as PNG or JPEG, `recycle`, `Config.ARGB_8888`; `Canvas(Bitmap)`; `getIntrinsicWidth`, `getIntrinsicHeight`, `setBounds`, `draw` | SDK, 1 | — |
+| `android.app.ActivityManager` | `getRunningTasks(1)`, `RunningTaskInfo.topActivity` | SDK, 1 | `REAL_GET_TASKS`, which the shell package holds on Android 11, 12 and 14. Without it Android 12 and later return no task, and Android 11 the home task: there the right is looked up (row above) |
 | `android.os.PowerManager` | `isInteractive` | SDK, 20 | — |
-| `android.media.session.MediaSessionManager` | `getActiveSessions(null)`, `addOnActiveSessionsChangedListener(listener, null, handler)` | SDK, 21 | see below |
-| `android.media.session.MediaSessionManager` | `getMediaKeyEventSession()`, on API 33 and later only; the manager's context is replaced by the wrapper through its field `mContext` (**hidden**) | SDK, 33 | the same; without the field no session is marked |
-| `android.media.session.MediaController`, `.Callback`, `MediaSession.Token` | the public constructor with the wrapper and a session's token; `getPackageName`, `getPlaybackState`, `getMetadata`, `registerCallback`, `unregisterCallback`; `onPlaybackStateChanged`, `onMetadataChanged`, `onSessionDestroyed` | SDK, 21 | — |
+| `android.media.session.MediaSessionManager` | `getActiveSessions(null)`, `addOnActiveSessionsChangedListener(listener, null, handler)`, `OnActiveSessionsChangedListener` | SDK, 21 | see below |
+| `android.media.session.MediaSessionManager` | `getMediaKeyEventSession()`, on API 33 and later only. Only where the TV refuses it to the manager as Android made it, the manager's context is replaced by the wrapper through its field `mContext` (**hidden**) | SDK, 33 | the same; where both ways are refused no session is marked |
+| `android.media.session.MediaController`, `.Callback`, `MediaSession.Token` | the public constructor with the wrapper and a session's token; `getSessionToken`, `getPackageName`, `getPlaybackState`, `getMetadata`, `registerCallback(callback, handler)`, `unregisterCallback`; `onPlaybackStateChanged`, `onMetadataChanged`, `onSessionDestroyed` | SDK, 21 | — |
 | `android.media.session.PlaybackState` | `getState`, `getPosition`, `getLastPositionUpdateTime`, `getPlaybackSpeed` | SDK, 21 | — |
 | `android.media.MediaMetadata` | `getString`, `getLong`, `getBitmap` with the keys of title, display title, artist, album artist, album, display subtitle, duration, art, album art, display icon and their addresses | SDK, 21 | — |
 | `android.media.tv.TvInputManager` | `getTvInputList`, `getInputState` | SDK, 21 | — |
-| `android.media.tv.TvInputInfo` | `getId`, `getType`, `getParentId`, `isPassthroughInput`, `loadLabel`, and `loadCustomLabel`, `isHidden` (SDK, 24) | SDK, 21 | the last two read a secure setting through the wrapper's content resolver, which may be refused: then they are left out |
+| `android.media.tv.TvInputInfo` | `getId`, `getType`, `getParentId`, `isPassthroughInput`, `loadLabel`, and `loadCustomLabel`, `isHidden` (SDK, 24) | SDK, 21 | the last two read a secure setting through the system context's content resolver, which Android refuses a process that is no app: they are left out |
 
 **The permission for media sessions.** Android checks the caller of `getActiveSessions` in
 `MediaSessionService.enforceMediaPermissions`: it passes with `STATUS_BAR_SERVICE`, or with
@@ -1163,6 +1166,170 @@ What stays true beside "reads only", and a reviewer should know:
 The classes and members against the table of D9: every row is used as the table says, with the
 differences the deviations name. One row is used for less: `Looper` for `prepareMainLooper`
 alone.
+
+### Phase 3 review
+
+Done on 2026-12-22 by a reviewer who did not write the helper, on the source as committed with the
+deviations above. It is the only check the helper got before it runs on a TV: there was no device
+and no emulator. What is said here about Android is read from AOSP's `frameworks/base` at
+`android-11.0.0_r1`, `android-12.0.0_r1`, `android-13.0.0_r1` and `android-14.0.0_r1`, and from
+scrcpy's server (`Workarounds.java`, `FakeContext.java`). A vendor's build can differ from all of
+it.
+
+**No line changed.** `testdata/lines.txt` and the version of the protocol are as they were. What a
+client can see of the changes: `not-found` for the icon of an app that has none (2), no line of
+what is no longer watched after the answer to a `watch` (6), and a `media` line up to 250 ms
+after a read that told nothing new (5).
+
+#### What was found and changed
+
+1. **The icons of most apps could not be drawn.** Android's `AdaptiveIconDrawable` reads the shape
+   of its mask from `ActivityThread.currentActivityThread().getApplication().getResources()`
+   whenever the process has a current `ActivityThread`, and does not check the application (the
+   same lines in all four versions). The helper sets the current `ActivityThread` and had no
+   application, so every adaptive icon ended in a `NullPointerException` inside Android and was
+   answered `failed`; Android's own default icon is adaptive as well. The helper now gives its
+   `ActivityThread` an application of its own, which holds the helper's context and nothing else:
+   the field `mInitialApplication`, a further member of hidden API, by reflection in `Shell`, with
+   the failure ignored. scrcpy's server sets the same field. The application is made with the
+   public constructor and `attachBaseContext`, so the dex still does not name `Instrumentation`.
+2. **Banners and icons came at the lowest density.** The helper's process is no app: Android
+   gives it no configuration of the TV, and the resources of every app it opens have an empty
+   one. Asked for a drawable without a density, Android then takes the image for 160 dpi where
+   the app has one and enlarges it to the display's density: an icon of 48 pixels drawn at 96,
+   and a banner of 160 x 90 for an app that ships one for that density. The helper now takes the
+   number of the banner or icon from the activity or the application
+   (`getBannerResource`, `getIconResource`, `ApplicationInfo.banner`, `.icon`) and loads it with
+   `Resources.getDrawableForDensity`: a banner at 320 dpi, where the banner of a TV app is
+   320 x 180 pixels, an icon at 640 dpi, where an icon is 192 x 192. All of it is public API; it
+   replaces `getActivityBanner`, `getApplicationBanner`, `getActivityIcon` and
+   `getApplicationIcon`. **An app without an icon is now answered `not-found`**: before, Android's
+   default icon was sent as the app's. The sentence on this in "Images (D11)" above no longer
+   holds.
+3. **On Android 11 a TV that hides tasks would have been told as showing its launcher.** The
+   deviation above names it. Up to API 30 the helper now also looks up whether the shell's
+   package holds `REAL_GET_TASKS` (`PackageManager.checkPermission`) and lists `foreground` as
+   missing for lack of permission when it does not. From API 31 Android tells no task then, which
+   the helper took as the sign before.
+4. **The session of the media keys is asked for before the manager is changed.** Android 13 and 14
+   in AOSP take any package from the shell user (`enforcePackageName` of the media session
+   service returns for `SHELL_UID`), so the manager answers as Android made it. The helper asks
+   that way first and replaces the manager's `mContext` only on a TV that refuses. Before, the
+   field was replaced first, and no session was marked when it could not be set.
+5. **An app could keep the helper reading and encoding.** The 250 ms between two lines of a
+   session counted from the last line written, so a session that sets the same state or the same
+   metadata again and again was read on every callback, with a scaled bitmap and a JPEG for every
+   new metadata object. Now every read counts for the 250 ms. Metadata too large to unpack
+   (`OutOfMemoryError`) leaves its texts out of the line; it ended the helper with code 70.
+6. **A line could follow the answer to the `watch` that turned it off.** A `media` line whose state
+   was read, or a check of the app in front that was under way, was written after the answer. The
+   thread now decides and writes a line as one step, and the end of a watch waits for that step
+   and counts. The end of the watch of the app in front is set before the answer. Android's
+   callbacks still never wait for the client: the end of the media watch is told outside the lock
+   they take.
+7. **The build.** `build.sh` unsets `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `JDK_JAVAC_OPTIONS`
+   and `_JAVA_OPTIONS`: with one set, the JDK writes a line before its version, which the script
+   took as the version, and which the tests of the helper's standard error would fail on. The
+   version is looked for in the whole output. The rest of the script was read for differences
+   between GNU and BSD tools (`sha256sum` and `shasum`, `mktemp`, `find`, `sort` under
+   `LC_ALL=C`, `wc`, `sed`, `cmp`) and none was found. It gave the same dex with four patch
+   versions of JDK 17 (17.0.3, 17.0.14, 17.0.18 and 17.0.21), on macOS. It was still not run on
+   Linux.
+
+The table of D9 was brought up to what the helper calls now.
+
+#### What the review confirmed
+
+- **The start.** The members of `ActivityThread` the helper names are there with the same names
+  and types in all four versions. A program started with `app_process` is not under the
+  restriction of hidden API and has a pool of binder threads, so callbacks arrive. The class
+  `AttributionSource` is named in one method that Android 11 never calls. On Android 11
+  `initializeMainlineModules` exists and sets nothing the helper needs; from Android 12 it sets
+  what the media session manager needs.
+- **Every stub** has the name, the parameters, the return type and the static or instance form
+  of Android's member in API 30 to 34. Three are declared one class lower than in Android
+  (`RunningTaskInfo.topActivity` is a field of `TaskInfo`; `packageName`, `name`, `icon`,
+  `banner` of `PackageItemInfo`; `applicationInfo`, `getBannerResource`, `getIconResource` of
+  `ComponentInfo`), which Android's runtime resolves. `getMediaKeyEventSession` is the one member
+  newer than API 30 that is called directly, and it is behind the check of the version.
+- **The rights.** `getActiveSessions` passes with `STATUS_BAR_SERVICE`, which AOSP's shell
+  package holds in all versions; registering a callback at a session and reading its state and
+  metadata are not checked. The lists of inputs and of launcher activities are not checked for
+  uid 2000.
+- **The end.** Every path ends in `Runtime.halt`: the end of standard input, a failed write
+  (Android's runtime blocks `SIGPIPE`, so the write fails with an error), `bye`, the 90 s, an
+  exception on any thread. The thread of Android's callbacks is not a daemon thread and would
+  keep a process that returned from `main`; none does. While a writer waits for the client, the
+  request thread waits too, reads no line, and the 90 s end the helper.
+
+#### What a review against ADR 0012 item 2 should know in addition
+
+- **Android starts a program of its own inside the helper's process**, once, when the helper
+  first loads the system's resources: `/system/bin/idmap2 create-multiple`, on a TV whose vendor
+  ships overlays of the framework's resources that cannot be turned off. It is Android's code
+  (`OverlayConfig.createImmutableFrameworkIdmapsInZygote`), the same for every program started
+  with `app_process`. For a uid other than root and system `idmap2` skips every overlay and
+  writes nothing (`UidHasWriteAccessToPath`). The helper's own view of the system's resources is
+  therefore without these overlays, which touches the shape of adaptive icons at most.
+- **The helper reads the APK files of apps itself** when it loads a label, a banner or an icon:
+  `PackageManager` opens them in the helper's process. No code of an app is loaded or run.
+- **`checkPermission` looks a right up.** It asks for none and grants none.
+- **The application object** of (1) is an object in the helper's process. Nothing is started.
+
+#### What is still most likely to fail on a TV
+
+In the order of how likely and how much it costs. Each names what `atv-probe adb helper` shows.
+
+1. **A vendor's build that refuses the shell user a call.** Media sessions (`info` lists
+   `media:no-permission`), tasks (`foreground:no-permission`), the launcher's activities. The
+   fallback is the shell query; only a report tells.
+2. **The context cannot be made** on a build that changed `ActivityThread` or what the system
+   context needs: `info` ends as unavailable with exit code 71 and one line of error text that
+   names the exception. scrcpy's server sets two more members of its `ActivityThread` than the
+   helper: from Android 12 a `ConfigurationController`, which its source says some Samsung
+   devices need to give a system context at all (the text would name a `NullPointerException` in
+   `getConfiguration`), and `mBoundApplication.appInfo` with the shell's package, for code that
+   asks for the package of the process. Neither is added: both are further hidden API, AOSP needs
+   neither on the helper's paths, and the one vendor named makes no Android TV. The error text
+   of a report says which one a TV needs.
+3. **Images.** Drawing a drawable of another app in a process that is no app is the least proven
+   part: scrcpy loads labels this way and no images. `image … kind=icon` answering `failed` for
+   many apps means (1) does not hold on that build. A banner that looks coarse or is 160 x 90
+   means it was over 128 KiB as PNG at 320 x 180 and was drawn again at half the size: a banner
+   that is a photo can be. Whether the limit or the format of banners changes is open.
+4. **The resources of an app are read without the TV's configuration** apart from its language,
+   which Android takes from the system's locale, and the density of (2). A label, banner or icon
+   that an app defines only for `television`, for a screen size or for landscape is not found:
+   the label is then the default one or the name of the class, the image is answered `failed`.
+   Giving the process the TV's configuration needs further hidden API
+   (`IActivityManager.getConfiguration`, `ResourcesManager.applyConfigurationToResources`); it is
+   not done.
+5. **`apps` on a slow TV with many apps.** Each label opens an APK. The answer is written when
+   all are read, and the client waits 15 s for it. `atv-probe adb helper apps` tells the time.
+6. **A TV with more than one Android user** (a children's profile is one). The helper runs as
+   user 0 and asks for that user's media sessions; the shell query asks for all users. `watch`
+   shows no session while the shell query shows one.
+7. **The screensaver.** From Android 11 a screensaver is an activity; it is the app in front
+   while it shows, with `interactive=1`. `watch` shows it.
+8. **The labels the user gave the inputs** stay out (`custom`, `hidden`), as the deviation above
+   says. A shell query of the two secure settings would give them without the helper.
+9. **Memory.** A list of many apps, or many images in a row, opens many APKs before Android's
+   garbage collector frees them; a 32-bit process has the address space of one. Device check
+   8.13.
+10. **Android's system restarts while the helper runs** (a crash of `system_server`; the ADB
+    daemon is not restarted with it, and over Ethernet the connection can stay). Every call of
+    the helper then fails (`foreground` answers `failed`) and no callback arrives any more, but
+    the helper does not end: a client that only watches media hears nothing and is not told.
+    Whether the helper ends itself when a call tells that the system died
+    (`DeadSystemException`), so that its owner starts it again, is open.
+
+#### Left as it is, for the maintainers
+
+- `button=1` could be told on Android 12 too: `getMediaKeyEventSession()` is there without a
+  package and needs `MEDIA_CONTENT_CONTROL`, which AOSP's shell package holds from Android 12. It
+  is not public API on API 31 and 32, so it stays behind API 33.
+- The listener of the session list is not taken away when a watch ends; Android drops it with
+  the process.
 
 ### Phase 4
 

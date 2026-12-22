@@ -15,6 +15,7 @@ import android.fake.World;
 public final class ActivityThread {
     private static volatile ActivityThread sCurrentActivityThread;
     boolean mSystemThread = false;
+    Application mInitialApplication;
 
     private ActivityThread() {
         if (Boolean.getBoolean("fake.nocontext")) {
@@ -23,6 +24,15 @@ public final class ActivityThread {
         if (!World.looper) {
             throw new RuntimeException("Can't create handler inside thread that has not called Looper.prepare()");
         }
+    }
+
+    public static ActivityThread currentActivityThread() {
+        return sCurrentActivityThread;
+    }
+
+    /** As Android: {@code null} in a process that is not an app, unless the process sets one. */
+    public Application getApplication() {
+        return mInitialApplication;
     }
 
     public static void initializeMainlineModules() {

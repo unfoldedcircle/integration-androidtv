@@ -10,22 +10,26 @@ package android.content.pm;
 
 import android.content.ComponentName;
 import android.content.Intent;
-import android.graphics.drawable.Drawable;
+import android.content.res.Resources;
 import java.util.List;
 
 /** SDK, API 1. */
 public abstract class PackageManager {
+    /** SDK, API 1: the files of the shared libraries of an app, which its resources may need. */
+    public static final int GET_SHARED_LIBRARY_FILES = 0x00000400;
+
+    public static final int PERMISSION_GRANTED = 0;
+
     public abstract List<ResolveInfo> queryIntentActivities(Intent intent, int flags);
 
-    /** SDK, API 20. */
-    public abstract Drawable getActivityBanner(ComponentName activityName) throws NameNotFoundException;
+    /** Whether a package holds a permission: {@link #PERMISSION_GRANTED} or not. It asks for nothing. */
+    public abstract int checkPermission(String permName, String packageName);
 
-    /** SDK, API 20. */
-    public abstract Drawable getApplicationBanner(String packageName) throws NameNotFoundException;
+    public abstract ActivityInfo getActivityInfo(ComponentName component, int flags) throws NameNotFoundException;
 
-    public abstract Drawable getActivityIcon(ComponentName activityName) throws NameNotFoundException;
+    public abstract ApplicationInfo getApplicationInfo(String packageName, int flags) throws NameNotFoundException;
 
-    public abstract Drawable getApplicationIcon(String packageName) throws NameNotFoundException;
+    public abstract Resources getResourcesForApplication(ApplicationInfo app) throws NameNotFoundException;
 
     /** SDK, API 1. */
     public static class NameNotFoundException extends Exception {

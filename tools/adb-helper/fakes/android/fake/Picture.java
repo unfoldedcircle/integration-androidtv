@@ -18,6 +18,8 @@ public final class Picture extends Drawable {
     private final int width;
     private final int height;
     public final List<String> drawn = new ArrayList<String>();
+    /** An adaptive icon, as most apps have one: Android reads its mask through the process's application. */
+    public boolean adaptive;
     private int boundsWidth;
     private int boundsHeight;
 

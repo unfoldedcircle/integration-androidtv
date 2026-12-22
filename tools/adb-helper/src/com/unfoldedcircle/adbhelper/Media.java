@@ -122,20 +122,24 @@ final class Media implements MediaSessionManager.OnActiveSessionsChangedListener
     }
 
     /** Starts or stops listening. Nothing is reported before {@link #report}. */
-    synchronized void watch(boolean on) {
-        if (on) {
-            if (!listening) {
-                manager.addOnActiveSessionsChangedListener(this, null, handler);
-                listening = true;
+    void watch(boolean on) {
+        synchronized (this) {
+            if (on) {
+                if (!listening) {
+                    manager.addOnActiveSessionsChangedListener(this, null, handler);
+                    listening = true;
+                }
+                return;
             }
-            return;
+            // The listener stays, unheard: Android drops it when the process ends.
+            watching = false;
+            for (Session session : sessions) {
+                close(session);
+            }
+            sessions.clear();
         }
-        // The listener stays, unheard: Android drops it when the process ends.
-        watching = false;
-        for (Session session : sessions) {
-            close(session);
-        }
-        sessions.clear();
+        // Without the lock: this waits for a line that is being written, and a callback of Android must
+        // never wait for the client. No session is followed any more, so no callback marks one.
         events.mediaOff();
     }
 
@@ -277,8 +281,9 @@ final class Media implements MediaSessionManager.OnActiveSessionsChangedListener
                 out.album = first(metadata, MediaMetadata.METADATA_KEY_ALBUM);
                 out.subtitle = first(metadata, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
                 out.artUri = address(metadata);
-            } catch (RuntimeException | LinkageError e) {
-                // Metadata that cannot be read: the line tells what was read so far.
+            } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
+                // Metadata that cannot be read, or that is too large to unpack: the line tells what was
+                // read so far.
             }
         }
         draw(session, metadata);

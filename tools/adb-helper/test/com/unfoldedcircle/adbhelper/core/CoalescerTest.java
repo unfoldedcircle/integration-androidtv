@@ -53,6 +53,36 @@ final class CoalescerTest {
         }
     }
 
+    /** An app that sets the same state again and again: its state is read 4 times a second, not 50 times. */
+    static void testAReadThatTellsNothingNewCountsForThe250Milliseconds() {
+        Coalescer coalescer = new Coalescer();
+        coalescer.changed(7);
+        coalescer.take(0);
+        coalescer.wrote(7, true, 0);
+        int reads = 0;
+        for (long now = 1000 * MS; now < 2000 * MS; now += 20 * MS) {
+            coalescer.changed(7);
+            if (!coalescer.take(now).changed.isEmpty()) {
+                // The state is what the client has: no line.
+                Check.that(coalescer.wrote(7, false, now), "forgotten");
+                reads++;
+            }
+        }
+        Check.equal(4, reads);
+        // A session that could not be read and changes on is not read more often either.
+        coalescer = new Coalescer();
+        reads = 0;
+        for (long now = 0; now < 1000 * MS; now += 20 * MS) {
+            coalescer.changed(8);
+            if (!coalescer.take(now).changed.isEmpty()) {
+                coalescer.changed(8);
+                coalescer.wrote(8, false, now);
+                reads++;
+            }
+        }
+        Check.equal(4, reads);
+    }
+
     static void testManyChangesKeepOnePendingLinePerSession() {
         Coalescer coalescer = new Coalescer();
         for (int i = 0; i < 1000; i++) {

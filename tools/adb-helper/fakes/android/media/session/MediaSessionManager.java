@@ -62,8 +62,9 @@ public final class MediaSessionManager {
         if (Build.VERSION.SDK_INT < 33) {
             throw new NoSuchMethodError("getMediaKeyEventSession");
         }
-        // As Android: the package must be one of the caller's uid.
-        if (!"com.android.shell".equals(mContext.getPackageName())) {
+        // As Android 13 and 14 in AOSP: any package is taken from the shell user. A TV that checks the
+        // package all the same wants one of the caller's uid.
+        if (World.buttonChecksPackage && !"com.android.shell".equals(mContext.getPackageName())) {
             throw new IllegalArgumentException("packageName is not owned by the calling process");
         }
         if (World.buttonRefused) {

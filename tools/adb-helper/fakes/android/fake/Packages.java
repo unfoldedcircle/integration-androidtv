@@ -10,12 +10,14 @@ package android.fake;
 
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.graphics.drawable.Drawable;
+import android.content.res.Resources;
+
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /** The package manager: answers from {@link World}. */
 public final class Packages extends PackageManager {
@@ -27,41 +29,56 @@ public final class Packages extends PackageManager {
         }
     }
 
-    private static Drawable find(Map<String, Drawable> images, String key, String packageName)
-            throws NameNotFoundException {
+    @Override
+    public int checkPermission(String permName, String packageName) {
+        World.call("checkPermission " + permName + " " + packageName);
+        boolean held = "android.permission.REAL_GET_TASKS".equals(permName) && "com.android.shell".equals(packageName)
+                && World.seesTasks;
+        return held ? PERMISSION_GRANTED : -1;
+    }
+
+    /** An app is one with an activity in the launcher. */
+    private static void known(String packageName) throws NameNotFoundException {
+        for (ResolveInfo info : World.launcher) {
+            if (info.activityInfo.packageName.equals(packageName)) {
+                return;
+            }
+        }
+        throw new NameNotFoundException();
+    }
+
+    @Override
+    public ActivityInfo getActivityInfo(ComponentName component, int flags) throws NameNotFoundException {
         synchronized (World.class) {
-            boolean known = false;
-            for (ResolveInfo info : World.launcher) {
-                known |= info.activityInfo.packageName.equals(packageName);
-            }
-            if (!known) {
-                throw new NameNotFoundException();
-            }
-            // As Android: an activity without an image of its own has the application's.
-            Drawable image = images.get(key);
-            return image != null ? image : images.get(packageName);
+            known(component.getPackageName());
+            String key = component.getPackageName() + "/" + component.getClassName();
+            ActivityInfo info = new ActivityInfo();
+            info.packageName = component.getPackageName();
+            info.name = component.getClassName();
+            info.banner = World.resource(World.banners, key);
+            info.icon = World.resource(World.icons, key);
+            info.applicationInfo = getApplicationInfo(component.getPackageName(), flags);
+            return info;
         }
     }
 
     @Override
-    public Drawable getActivityBanner(ComponentName activityName) throws NameNotFoundException {
-        return find(World.banners, activityName.getPackageName() + "/" + activityName.getClassName(),
-                activityName.getPackageName());
+    public ApplicationInfo getApplicationInfo(String packageName, int flags) throws NameNotFoundException {
+        synchronized (World.class) {
+            known(packageName);
+            ApplicationInfo info = new ApplicationInfo();
+            info.packageName = packageName;
+            info.banner = World.resource(World.banners, packageName);
+            info.icon = World.resource(World.icons, packageName);
+            return info;
+        }
     }
 
     @Override
-    public Drawable getApplicationBanner(String packageName) throws NameNotFoundException {
-        return find(World.banners, packageName, packageName);
-    }
-
-    @Override
-    public Drawable getActivityIcon(ComponentName activityName) throws NameNotFoundException {
-        return find(World.icons, activityName.getPackageName() + "/" + activityName.getClassName(),
-                activityName.getPackageName());
-    }
-
-    @Override
-    public Drawable getApplicationIcon(String packageName) throws NameNotFoundException {
-        return find(World.icons, packageName, packageName);
+    public Resources getResourcesForApplication(ApplicationInfo app) throws NameNotFoundException {
+        synchronized (World.class) {
+            known(app.packageName);
+        }
+        return new Resources(app.packageName);
     }
 }

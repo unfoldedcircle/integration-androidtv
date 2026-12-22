@@ -5,6 +5,7 @@
 
 package com.unfoldedcircle.adbhelper;
 
+import android.app.ActivityThread;
 import android.content.Context;
 import android.fake.Picture;
 import android.fake.Session;
@@ -151,8 +152,27 @@ public final class HelperTest {
         Run run = tv();
         Check.equal("- hello v=1 helper=0.1.0 sdk=34 " + ALL, run.hello());
         Check.that(World.modules && World.looper, "the looper and the modules of Android were not prepared");
-        // From API 33 the media session manager names the shell's package.
+        // The session of the media keys is told to the manager as Android made it: nothing of it is changed.
+        Check.equal("android", World.context.media.names());
+        World.sessions.add(new Session("com.example.video"));
+        World.button = World.sessions.get(0);
+        run.ask("watch media=1 foreground=0");
+        Check.equal("[media id=1 rank=0 button=1 package=com.example.video state=0 position=-1 updated=0 "
+                + "now=1000000 speed=0]", run.events(1, 1).toString());
+        run.end();
+    }
+
+    static void testATvThatChecksThePackageIsAskedForTheSessionOfTheMediaKeysAsTheShell() throws Exception {
+        World.reset();
+        World.buttonChecksPackage = true;
+        Run run = tv();
+        Check.equal("- hello v=1 helper=0.1.0 sdk=34 " + ALL, run.hello());
         Check.equal("com.android.shell", World.context.media.names());
+        World.sessions.add(new Session("com.example.video"));
+        World.button = World.sessions.get(0);
+        run.ask("watch media=1 foreground=0");
+        Check.equal("[media id=1 rank=0 button=1 package=com.example.video state=0 position=-1 updated=0 "
+                + "now=1000000 speed=0]", run.events(1, 1).toString());
         run.end();
     }
 
@@ -178,6 +198,7 @@ public final class HelperTest {
 
     static void testAManagerThatRefusesTheSessionOfTheMediaKeysGetsItsContextBack() throws Exception {
         World.reset();
+        World.buttonChecksPackage = true;
         World.buttonRefused = true;
         Run run = tv();
         Check.equal("- hello v=1 helper=0.1.0 sdk=34 " + ALL, run.hello());
@@ -187,6 +208,42 @@ public final class HelperTest {
         run.ask("watch media=1 foreground=0");
         Check.equal("[media id=1 rank=0 package=com.example.video state=0 position=-1 updated=0 now=1000000 "
                 + "speed=0]", run.events(1, 1).toString());
+        run.end();
+    }
+
+    /**
+     * Android 11 tells a caller without the right to see tasks the home task, whatever is in front. The
+     * helper must not report it as the app in front.
+     */
+    static void testOnAndroid11TheAppInFrontIsMissingWithoutTheRightToSeeTasks() throws Exception {
+        System.setProperty("fake.sdk", "30");
+        try {
+            World.reset();
+            World.seesTasks = false;
+            World.front("com.example.home", "com.example.home.MainActivity");
+            Run run = new Run();
+            Check.equal("- hello v=1 helper=0.1.0 sdk=30 caps=apps,images,inputs,media,artwork "
+                    + "nocaps=foreground:no-permission", run.hello());
+            Check.equal("[error code=unsupported]", run.ask("foreground").toString());
+            run.end();
+
+            World.reset();
+            run = tv();
+            Check.equal("- hello v=1 helper=0.1.0 sdk=30 " + ALL, run.hello());
+            Check.that(World.calls().contains("checkPermission android.permission.REAL_GET_TASKS com.android.shell"),
+                    "asked: " + World.calls());
+            run.end();
+        } finally {
+            System.clearProperty("fake.sdk");
+        }
+        // From Android 12 no task is told without the right, and the right is not looked up.
+        World.reset();
+        World.seesTasks = false;
+        Run run = tv();
+        Check.equal("- hello v=1 helper=0.1.0 sdk=34 " + ALL, run.hello());
+        for (String call : World.calls()) {
+            Check.that(!call.startsWith("checkPermission"), "asked: " + call);
+        }
         run.end();
     }
 
@@ -266,6 +323,8 @@ public final class HelperTest {
         Check.equal(1 + 10 + 1, answer.size());
         Check.equal("ok", answer.get(11));
         Check.equal("[320x180 on 320x180]", banner.drawn.toString());
+        // Asked at the density at which a banner has these pixels, not at the one of the helper's process.
+        Check.that(World.calls().contains("getDrawableForDensity com.example.video 320"), "asked: " + World.calls());
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         for (String line : answer.subList(1, 11)) {
             bytes.write(java.util.Base64.getDecoder().decode(line.substring("data ".length())));
@@ -307,7 +366,27 @@ public final class HelperTest {
         // An icon is never enlarged; the activity has the application's.
         Check.that(run.ask("image package=com.example.video activity=com.example.video.MainActivity kind=icon")
                 .get(0).startsWith("image kind=icon format=png width=96 height=96 size=9216 hash="), "the icon");
+        Check.that(World.calls().contains("getDrawableForDensity com.example.video 640"), "asked: " + World.calls());
         Check.equal("[error code=not-found]", run.ask("image package=com.example.none kind=icon").toString());
+        // An app without an icon has none: Android's own default icon is not passed off as the app's.
+        World.app("com.example.bare", "com.example.bare.Main", "Bare", 0);
+        Check.equal("[error code=not-found]", run.ask("image package=com.example.bare kind=icon").toString());
+        Check.equal("[error code=not-found]",
+                run.ask("image package=com.example.bare activity=com.example.bare.Main kind=icon").toString());
+        run.end();
+    }
+
+    /** Android draws an adaptive icon only in a process whose current ActivityThread has an application. */
+    static void testAnAdaptiveIconIsDrawnBecauseTheProcessHasAnApplication() throws Exception {
+        World.reset();
+        World.app("com.example.video", "com.example.video.MainActivity", "Video", 0);
+        Picture icon = new Picture(288, 288);
+        icon.adaptive = true;
+        World.icons.put("com.example.video", icon);
+        Run run = tv();
+        Check.equal("com.android.shell", ActivityThread.currentActivityThread().getApplication().getPackageName());
+        Check.that(run.ask("image package=com.example.video kind=icon").get(0)
+                .startsWith("image kind=icon format=png width=192 height=192 size=36864 hash="), "the icon");
         run.end();
     }
 

@@ -19,6 +19,31 @@ final class EventsTest {
         private Front front = new Front("com.example.home", "com.example.home.Main", true);
         private boolean frontFails;
         private int frontCalls;
+        private boolean hold;
+        private boolean held;
+
+        /** Makes the next read of the TV's state wait until it is let go. */
+        synchronized void hold(boolean on) {
+            hold = on;
+            notifyAll();
+        }
+
+        /** Whether a read of the TV's state waits. */
+        synchronized boolean held() {
+            return held;
+        }
+
+        private void waitWhileHeld() {
+            while (hold) {
+                held = true;
+                try {
+                    wait();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            held = false;
+        }
 
         synchronized void position(int id, long position) {
             positions.put(id, position);
@@ -42,6 +67,7 @@ final class EventsTest {
 
         @Override
         public synchronized MediaState media(int id) {
+            waitWhileHeld();
             Long position = positions.get(id);
             if (position == null) {
                 return null;
@@ -57,6 +83,7 @@ final class EventsTest {
 
         @Override
         public synchronized Front front() {
+            waitWhileHeld();
             frontCalls++;
             if (frontFails) {
                 throw new IllegalStateException("refused");
@@ -180,6 +207,39 @@ final class EventsTest {
         Check.equal(2, run.events.pending());
         run.events.mediaOff();
         Check.equal(0, run.events.pending());
+        run.end();
+    }
+
+    /** The answer to the end of a watch is the last word: a state that was read before it is not written. */
+    static void testNoLineFollowsTheEndOfAWatch() throws Exception {
+        final Run run = new Run(new Check.RealClock());
+        Check.Condition held = new Check.Condition() {
+            @Override
+            public boolean holds() {
+                return run.tv.held();
+            }
+        };
+        run.tv.position(1, 10);
+        run.tv.hold(true);
+        run.events.mediaChanged(1);
+        Check.soon(held, "the state of the session is being read");
+        run.events.mediaOff();
+        run.tv.hold(false);
+        Thread.sleep(200);
+        Check.equal("[]", run.capture.lines().toString());
+        // The same for the app in front.
+        run.tv.hold(true);
+        run.events.watchFront(true);
+        Check.soon(held, "the app in front is being read");
+        run.events.watchFront(false);
+        run.tv.hold(false);
+        Thread.sleep(200);
+        Check.equal("[]", run.capture.lines().toString());
+        // A watch after it writes again.
+        run.events.watchFront(true);
+        run.tv.position(2, 20);
+        run.events.mediaChanged(2);
+        run.lines(2);
         run.end();
     }
 
