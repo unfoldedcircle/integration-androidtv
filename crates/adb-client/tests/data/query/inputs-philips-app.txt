@@ -1,0 +1,80 @@
+User Ids (Current user: 0):
+  0
+UserState (0):
+  inputMap: inputId -> TvInputState
+    com.mediatek.tvinput/.hdmi.HDMIInputService/HW8: info: TvInputInfo{id=com.mediatek.tvinput/.hdmi.HDMIInputService/HW8, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.hdmi.HDMIInputService}; state: 0
+    org.droidtv.fastip/.playback.FASTIPInputService: info: TvInputInfo{id=org.droidtv.fastip/.playback.FASTIPInputService, pkg=org.droidtv.fastip, service=org.droidtv.fastip.playback.FASTIPInputService}; state: 0
+    com.mediatek.tvinput/.hdmi.HDMIInputService/HW7: info: TvInputInfo{id=com.mediatek.tvinput/.hdmi.HDMIInputService/HW7, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.hdmi.HDMIInputService}; state: 1
+    com.mediatek.tvinput/.hdmi.HDMIInputService/HW6: info: TvInputInfo{id=com.mediatek.tvinput/.hdmi.HDMIInputService/HW6, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.hdmi.HDMIInputService}; state: 0
+    com.mediatek.tvinput/.hdmi.HDMIInputService/HW5: info: TvInputInfo{id=com.mediatek.tvinput/.hdmi.HDMIInputService/HW5, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.hdmi.HDMIInputService}; state: 0
+    com.mediatek.tvinput/.scart.SCARTInputService/HW3: info: TvInputInfo{id=com.mediatek.tvinput/.scart.SCARTInputService/HW3, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.scart.SCARTInputService}; state: 1
+    com.mediatek.tvinput/.composite.CompositeInputService/HW1: info: TvInputInfo{id=com.mediatek.tvinput/.composite.CompositeInputService/HW1, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.composite.CompositeInputService}; state: 1
+    com.mediatek.tvinput/.vga.VGAInputService/HW4: info: TvInputInfo{id=com.mediatek.tvinput/.vga.VGAInputService/HW4, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.vga.VGAInputService}; state: 1
+    com.mediatek.tvinput/.tuner.TunerInputService/HW9: info: TvInputInfo{id=com.mediatek.tvinput/.tuner.TunerInputService/HW9, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.tuner.TunerInputService}; state: 0
+    com.example.7/.tv.usecase.tvinput.playback.TvInputService: info: TvInputInfo{id=com.example.7/.tv.usecase.tvinput.playback.TvInputService, pkg=com.example.7, service=com.example.7.tv.usecase.tvinput.playback.TvInputService}; state: 0
+    org.droidtv.dvbi/.service.DVBIService: info: TvInputInfo{id=org.droidtv.dvbi/.service.DVBIService, pkg=org.droidtv.dvbi, service=org.droidtv.dvbi.service.DVBIService}; state: 0
+    com.example.9/com.example.9.app.feature.tif.impl.service.TifService: info: TvInputInfo{id=com.example.9/com.example.9.app.feature.tif.impl.service.TifService, pkg=com.example.9, service=com.example.9.app.feature.tif.impl.service.TifService}; state: 0
+    com.example.7/com.example.7.app.tv.usecase.tvinput.playback.VideoPreviewInputService: info: TvInputInfo{id=com.example.7/com.example.7.app.tv.usecase.tvinput.playback.VideoPreviewInputService, pkg=com.example.7, service=com.example.7.app.tv.usecase.tvinput.playback.VideoPreviewInputService}; state: 0
+    com.example.8/.launcher.utils.LiveTvInputService: info: TvInputInfo{id=com.example.8/.launcher.utils.LiveTvInputService, pkg=com.example.8, service=com.example.8.launcher.utils.LiveTvInputService}; state: 0
+    com.mediatek.tvinput/.component.ComponentInputService/HW2: info: TvInputInfo{id=com.mediatek.tvinput/.component.ComponentInputService/HW2, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.component.ComponentInputService}; state: 1
+    com.mediatek.tvinput/.tuner.TunerInputService/HW0: info: TvInputInfo{id=com.mediatek.tvinput/.tuner.TunerInputService/HW0, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.tuner.TunerInputService}; state: 0
+  packageSet:
+    com.example.7
+    com.example.8
+  clientStateMap: ITvInputClient -> ClientState
+  serviceStateMap: ComponentName -> ServiceState
+    ComponentInfo{com.mediatek.tvinput/com.mediatek.tvinput.tuner.TunerInputService}: com.android.server.tv.TvInputManagerService$ServiceState@a00001
+      sessionTokens:
+      service: android.media.tv.ITvInputService$Stub$Proxy@a00002
+      callback: com.android.server.tv.TvInputManagerService$ServiceCallback@a00003
+      bound: true
+      reconnecting: false
+  sessionStateMap: ITvInputSession -> SessionState
+  mCallbacks:
+    android.media.tv.ITvInputManagerCallback$Stub$Proxy@a00004
+    android.media.tv.ITvInputManagerCallback$Stub$Proxy@a00005
+  mainSessionToken: null
+TvInputHardwareManager Info:
+  mConnections: deviceId -> Connection
+    0: Connection{ mHardwareInfo: TvInputHardwareInfo {id=0, type=2, audio_type=-2147467264, audio_addr=, cable_connection_status=0}, mInfo: null, mCallback: null, mConfigs: [TvStreamConfig {mStreamId=0;mType=1;mGeneration=1}, TvStreamConfig {mStreamId=1;mType=1;mGeneration=1}], mCallingUid: null, mResolvedUserId: null, mResourceClientProfile: null }
+    1: Connection{ mHardwareInfo: TvInputHardwareInfo {id=1, type=3, audio_type=-2147450880, audio_addr=, cable_connection_status=0}, mInfo: null, mCallback: null, mConfigs: [], mCallingUid: null, mResolvedUserId: null, mResourceClientProfile: null }
+    2: Connection{ mHardwareInfo: TvInputHardwareInfo {id=2, type=6, audio_type=-2147450880, audio_addr=, cable_connection_status=0}, mInfo: null, mCallback: null, mConfigs: [], mCallingUid: null, mResolvedUserId: null, mResourceClientProfile: null }
+    3: Connection{ mHardwareInfo: TvInputHardwareInfo {id=3, type=5, audio_type=-2147450880, audio_addr=, cable_connection_status=0}, mInfo: null, mCallback: null, mConfigs: [], mCallingUid: null, mResolvedUserId: null, mResourceClientProfile: null }
+    4: Connection{ mHardwareInfo: TvInputHardwareInfo {id=4, type=7, audio_type=-2147450880, audio_addr=, cable_connection_status=0}, mInfo: null, mCallback: null, mConfigs: [], mCallingUid: null, mResolvedUserId: null, mResourceClientProfile: null }
+  mHardwareList:
+    TvInputHardwareInfo {id=0, type=2, audio_type=-2147467264, audio_addr=, cable_connection_status=0}
+    TvInputHardwareInfo {id=1, type=3, audio_type=-2147450880, audio_addr=, cable_connection_status=0}
+    TvInputHardwareInfo {id=2, type=6, audio_type=-2147450880, audio_addr=, cable_connection_status=0}
+    TvInputHardwareInfo {id=3, type=5, audio_type=-2147450880, audio_addr=, cable_connection_status=0}
+    TvInputHardwareInfo {id=4, type=7, audio_type=-2147450880, audio_addr=, cable_connection_status=0}
+    TvInputHardwareInfo {id=5, type=9, audio_type=-2147483616, audio_addr=, hdmi_port=1, cable_connection_status=0}
+    TvInputHardwareInfo {id=6, type=9, audio_type=-2147483616, audio_addr=, hdmi_port=2, cable_connection_status=0}
+    TvInputHardwareInfo {id=7, type=9, audio_type=-2147483616, audio_addr=, hdmi_port=3, cable_connection_status=0}
+    TvInputHardwareInfo {id=8, type=9, audio_type=-2147483616, audio_addr=, hdmi_port=4, cable_connection_status=0}
+    TvInputHardwareInfo {id=9, type=2, audio_type=-2147467264, audio_addr=, cable_connection_status=0}
+    TvInputHardwareInfo {id=10, type=2, audio_type=-2147467264, audio_addr=, cable_connection_status=0}
+    TvInputHardwareInfo {id=11, type=3, audio_type=-2147450880, audio_addr=, cable_connection_status=0}
+    TvInputHardwareInfo {id=12, type=6, audio_type=-2147450880, audio_addr=, cable_connection_status=0}
+    TvInputHardwareInfo {id=13, type=5, audio_type=-2147450880, audio_addr=, cable_connection_status=0}
+    TvInputHardwareInfo {id=14, type=7, audio_type=-2147450880, audio_addr=, cable_connection_status=0}
+    TvInputHardwareInfo {id=15, type=9, audio_type=-2147483616, audio_addr=, hdmi_port=1, cable_connection_status=0}
+    TvInputHardwareInfo {id=16, type=9, audio_type=-2147483616, audio_addr=, hdmi_port=2, cable_connection_status=0}
+    TvInputHardwareInfo {id=17, type=9, audio_type=-2147483616, audio_addr=, hdmi_port=3, cable_connection_status=0}
+    TvInputHardwareInfo {id=18, type=9, audio_type=-2147483616, audio_addr=, hdmi_port=4, cable_connection_status=0}
+    TvInputHardwareInfo {id=19, type=2, audio_type=-2147467264, audio_addr=, cable_connection_status=0}
+  mHdmiDeviceList:
+  mHardwareInputIdMap: deviceId -> inputId
+    0: com.mediatek.tvinput/.tuner.TunerInputService/HW0
+    1: com.mediatek.tvinput/.composite.CompositeInputService/HW1
+    2: com.mediatek.tvinput/.component.ComponentInputService/HW2
+    3: com.mediatek.tvinput/.scart.SCARTInputService/HW3
+    4: com.mediatek.tvinput/.vga.VGAInputService/HW4
+    5: com.mediatek.tvinput/.hdmi.HDMIInputService/HW5
+    6: com.mediatek.tvinput/.hdmi.HDMIInputService/HW6
+    7: com.mediatek.tvinput/.hdmi.HDMIInputService/HW7
+    8: com.mediatek.tvinput/.hdmi.HDMIInputService/HW8
+    9: com.mediatek.tvinput/.tuner.TunerInputService/HW9
+  mHdmiInputIdMap: id -> inputId
+  mInputMap: inputId -> inputInfo
+    com.mediatek.tvinput/.tuner.TunerInputService/HW0: TvInputInfo{id=com.mediatek.tvinput/.tuner.TunerInputService/HW0, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.tuner.TunerInputService}
+    com.mediatek.tvinput/.tuner.TunerInputService/HW9: TvInputInfo{id=com.mediatek.tvinput/.tuner.TunerInputService/HW9, pkg=com.mediatek.tvinput, service=com.mediatek.tvinput.tuner.TunerInputService}

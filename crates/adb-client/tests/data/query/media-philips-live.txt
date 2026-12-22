@@ -1,0 +1,74 @@
+uptime 47350.59 160200.13
+MEDIA SESSION SERVICE (dumpsys media_session)
+
+7 sessions listeners.
+Global priority session is null
+User Records:
+Record for full_user=0
+  Volume key long-press listener: null
+  Volume key long-press listener package: 
+  Media key listener: null
+  Media key listener package: 
+  OnMediaKeyEventDispatchedListener: added 0 listener(s)
+  OnMediaKeyEventSessionChangedListener: added 1 listener(s)
+    from com.android.bluetooth
+  Last MediaButtonReceiver: null
+  Media button session is com.example.5/ExampleTvService (userId=0)
+  Sessions Stack - have 4 sessions:
+    ExampleTvService com.example.5/ExampleTvService (userId=0)
+      ownerPid=21950, ownerUid=10137, userId=0
+      package=com.example.5
+      launchIntent=PendingIntent{a00001: PendingIntentRecord{a00002 com.example.5 startActivity (whitelist: a00003:+30ms)}}
+      mediaButtonReceiver=null
+      active=true
+      flags=0
+      rating type=0
+      controllers: 8
+      state=PlaybackState {state=3, position=1800000000000, buffered position=0, speed=1.0, updated=47345592, actions=383, custom actions=[], active item id=-1, error=null}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=1, controlType=2, max=0, current=0
+      metadata: size=5, description=Night & Day: Harbour Police Unit, 7TH AVENUE, null
+      queueTitle=null, size=0
+    org.droidtv.playtv.mediasession org.droidtv.playtv/org.droidtv.playtv.mediasession (userId=0)
+      ownerPid=1905, ownerUid=1000, userId=0
+      package=org.droidtv.playtv
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=false
+      flags=3
+      rating type=0
+      controllers: 7
+      state=PlaybackState {state=1, position=-1, buffered position=0, speed=0.0, updated=20089, actions=0, custom actions=[], active item id=-1, error=null}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=1, controlType=2, max=0, current=0
+      metadata: size=1, description=Port 4, null, null
+      queueTitle=null, size=0
+    MediaSessionControlService org.droidtv.contentexplorer/MediaSessionControlService (userId=0)
+      ownerPid=2820, ownerUid=1000, userId=0
+      package=org.droidtv.contentexplorer
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=false
+      flags=3
+      rating type=0
+      controllers: 0
+      state=null
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=1, controlType=2, max=0, current=0
+      metadata: null
+      queueTitle=null, size=0
+    Example media session com.example.4/Example media session (userId=0)
+      ownerPid=4673, ownerUid=10102, userId=0
+      package=com.example.4
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=false
+      flags=3
+      rating type=0
+      controllers: 0
+      state=null
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=1, controlType=2, max=0, current=0
+      metadata: null
+      queueTitle=null, size=0
+Audio playback (lastly played comes first)

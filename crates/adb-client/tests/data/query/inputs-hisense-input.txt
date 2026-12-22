@@ -1,0 +1,78 @@
+User Ids (Current user: 0):
+  0
+UserState (0):
+  inputMap: inputId -> TvInputState
+    com.example.10/.tv.usecase.tvinput.playback.TvInputService: info: TvInputInfo{id=com.example.10/.tv.usecase.tvinput.playback.TvInputService, pkg=com.example.10, service=com.example.10.tv.usecase.tvinput.playback.TvInputService}; state: 0
+    com.example.10/com.example.7.app.tv.usecase.tvinput.playback.VideoPreviewInputService: info: TvInputInfo{id=com.example.10/com.example.7.app.tv.usecase.tvinput.playback.VideoPreviewInputService, pkg=com.example.10, service=com.example.7.app.tv.usecase.tvinput.playback.VideoPreviewInputService}; state: 0
+    com.vt.source.external/.hdmi.HdmiTvInputService/HDMI200004: info: TvInputInfo{id=com.vt.source.external/.hdmi.HdmiTvInputService/HDMI200004, pkg=com.vt.source.external, service=com.vt.source.external.hdmi.HdmiTvInputService}; state: 0
+    com.mediatek.AirplayAPK/.AirPlayTvInputService: info: TvInputInfo{id=com.mediatek.AirplayAPK/.AirPlayTvInputService, pkg=com.mediatek.AirplayAPK, service=com.mediatek.AirplayAPK.AirPlayTvInputService}; state: 0
+    com.vt.source.external/.dp.DpTvInputService/HW7: info: TvInputInfo{id=com.vt.source.external/.dp.DpTvInputService/HW7, pkg=com.vt.source.external, service=com.vt.source.external.dp.DpTvInputService}; state: 2
+    com.vt.source.tuner/.TunerTvInputService/HW0: info: TvInputInfo{id=com.vt.source.tuner/.TunerTvInputService/HW0, pkg=com.vt.source.tuner, service=com.vt.source.tuner.TunerTvInputService}; state: 0
+    com.vt.source.external/.composite.CompositeTvInputService/HW5: info: TvInputInfo{id=com.vt.source.external/.composite.CompositeTvInputService/HW5, pkg=com.vt.source.external, service=com.vt.source.external.composite.CompositeTvInputService}; state: 2
+    com.vt.source.tuner/.TunerTvInputService/HW1: info: TvInputInfo{id=com.vt.source.tuner/.TunerTvInputService/HW1, pkg=com.vt.source.tuner, service=com.vt.source.tuner.TunerTvInputService}; state: 0
+    com.vt.source.external/.hdmi.HdmiTvInputService/HW4: info: TvInputInfo{id=com.vt.source.external/.hdmi.HdmiTvInputService/HW4, pkg=com.vt.source.external, service=com.vt.source.external.hdmi.HdmiTvInputService}; state: 1
+    com.vt.source.external/.hdmi.HdmiTvInputService/HW3: info: TvInputInfo{id=com.vt.source.external/.hdmi.HdmiTvInputService/HW3, pkg=com.vt.source.external, service=com.vt.source.external.hdmi.HdmiTvInputService}; state: 0
+    com.vt.source.external/.hdmi.HdmiTvInputService/HW2: info: TvInputInfo{id=com.vt.source.external/.hdmi.HdmiTvInputService/HW2, pkg=com.vt.source.external, service=com.vt.source.external.hdmi.HdmiTvInputService}; state: 1
+  packageSet:
+    com.example.10
+    com.vt.source.tuner
+  clientStateMap: ITvInputClient -> ClientState
+    android.os.BinderProxy@a00001: com.android.server.tv.TvInputManagerService$ClientState@a00002
+      sessionTokens:
+        android.os.Binder@a00003
+      clientTokens: android.os.BinderProxy@a00001
+      userId: 0
+  serviceStateMap: ComponentName -> ServiceState
+    ComponentInfo{com.mediatek.tv.agent/com.mediatek.tv.agent.TVRemoteServiceAgent}: com.android.server.tv.TvInputManagerService$ServiceState@a00004
+      sessionTokens:
+      service: android.media.tv.ITvInputService$Stub$Proxy@a00005
+      callback: com.android.server.tv.TvInputManagerService$ServiceCallback@a00006
+      bound: true
+      reconnecting: false
+  sessionStateMap: ITvInputSession -> SessionState
+    android.os.Binder@a00003: com.android.server.tv.TvInputManagerService$SessionState@a00007
+      inputId: com.vt.source.external/.hdmi.HdmiTvInputService/HW3
+      sessionId: 00000000-0000-4000-8000-000000000002
+      client: android.media.tv.ITvInputClient$Stub$Proxy@a00008
+      seq: 5
+      callingUid: 1000
+      callingPid: 8217
+      userId: 0
+      sessionToken: android.os.Binder@a00003
+      session: android.media.tv.ITvInputSession$Stub$Proxy@a00009
+      hardwareSessionToken: null
+  mCallbacks:
+    android.media.tv.ITvInputManagerCallback$Stub$Proxy@a0000a
+    android.media.tv.TvInputManager$2@a0000b
+  mainSessionToken: android.os.Binder@a00003
+TvInputHardwareManager Info:
+  mConnections: deviceId -> Connection
+    0: Connection{ mHardwareInfo: TvInputHardwareInfo {id=0, type=2, audio_type=0, audio_addr=null, cable_connection_status=1}, mInfo: null, mCallback: null, mHardware: null, mConfigs: [TvStreamConfig {mStreamId=0;mType=1;mGeneration=1}, TvStreamConfig {mStreamId=1;mType=1;mGeneration=1}, TvStreamConfig {mStreamId=2;mType=1;mGeneration=1}], mCallingUid: null, mResolvedUserId: null, mResourceClientProfile: null }
+    1: Connection{ mHardwareInfo: TvInputHardwareInfo {id=1, type=2, audio_type=0, audio_addr=null, cable_connection_status=1}, mInfo: null, mCallback: null, mHardware: null, mConfigs: [TvStreamConfig {mStreamId=0;mType=1;mGeneration=1}, TvStreamConfig {mStreamId=1;mType=1;mGeneration=1}, TvStreamConfig {mStreamId=2;mType=1;mGeneration=1}], mCallingUid: null, mResolvedUserId: null, mResourceClientProfile: null }
+    2: Connection{ mHardwareInfo: TvInputHardwareInfo {id=2, type=9, audio_type=0, audio_addr=null, hdmi_port=1, cable_connection_status=0}, mInfo: null, mCallback: null, mHardware: null, mConfigs: [TvStreamConfig {mStreamId=0;mType=1;mGeneration=1}, TvStreamConfig {mStreamId=1;mType=1;mGeneration=1}, TvStreamConfig {mStreamId=2;mType=1;mGeneration=1}], mCallingUid: null, mResolvedUserId: null, mResourceClientProfile: null }
+    3: Connection{ mHardwareInfo: TvInputHardwareInfo {id=3, type=9, audio_type=0, audio_addr=null, hdmi_port=2, cable_connection_status=0}, mInfo: null, mCallback: null, mHardware: null, mConfigs: [TvStreamConfig {mStreamId=0;mType=1;mGeneration=1}, TvStreamConfig {mStreamId=1;mType=1;mGeneration=1}, TvStreamConfig {mStreamId=2;mType=1;mGeneration=1}], mCallingUid: null, mResolvedUserId: null, mResourceClientProfile: null }
+    4: Connection{ mHardwareInfo: TvInputHardwareInfo {id=4, type=9, audio_type=0, audio_addr=null, hdmi_port=3, cable_connection_status=0}, mInfo: null, mCallback: null, mHardware: null, mConfigs: [TvStreamConfig {mStreamId=0;mType=1;mGeneration=1}, TvStreamConfig {mStreamId=1;mType=1;mGeneration=1}, TvStreamConfig {mStreamId=2;mType=1;mGeneration=1}], mCallingUid: null, mResolvedUserId: null, mResourceClientProfile: null }
+  mHardwareList:
+    TvInputHardwareInfo {id=0, type=2, audio_type=0, audio_addr=null, cable_connection_status=1}
+    TvInputHardwareInfo {id=1, type=2, audio_type=0, audio_addr=null, cable_connection_status=1}
+    TvInputHardwareInfo {id=2, type=9, audio_type=0, audio_addr=null, hdmi_port=1, cable_connection_status=0}
+    TvInputHardwareInfo {id=3, type=9, audio_type=0, audio_addr=null, hdmi_port=2, cable_connection_status=0}
+    TvInputHardwareInfo {id=4, type=9, audio_type=0, audio_addr=null, hdmi_port=3, cable_connection_status=0}
+    TvInputHardwareInfo {id=5, type=3, audio_type=0, audio_addr=null, cable_connection_status=2}
+    TvInputHardwareInfo {id=7, type=10, audio_type=0, audio_addr=null, cable_connection_status=2}
+  mHdmiDeviceList:
+    CEC: logical_address: 0x04 device_type: 4 cec_version: 5 vendor_id: 0 display_name: Demo TV Stick power_status: 0 physical_address: 0x2000 port_id: 2
+      Device features: record_tv_screen: ? set_osd_string: ? deck_control: ? set_audio_rate: ? arc_tx: ? arc_rx: ? set_audio_volume_level: ? 
+  mHardwareInputIdMap: deviceId -> inputId
+    0: com.vt.source.tuner/.TunerTvInputService/HW0
+    1: com.vt.source.tuner/.TunerTvInputService/HW1
+    2: com.vt.source.external/.hdmi.HdmiTvInputService/HW2
+    3: com.vt.source.external/.hdmi.HdmiTvInputService/HW3
+    4: com.vt.source.external/.hdmi.HdmiTvInputService/HW4
+    5: com.vt.source.external/.composite.CompositeTvInputService/HW5
+    7: com.vt.source.external/.dp.DpTvInputService/HW7
+  mHdmiInputIdMap: id -> inputId
+    4: com.vt.source.external/.hdmi.HdmiTvInputService/HDMI200004
+  mInputMap: inputId -> inputInfo
+    com.vt.source.external/.dp.DpTvInputService/HW7: TvInputInfo{id=com.vt.source.external/.dp.DpTvInputService/HW7, pkg=com.vt.source.external, service=com.vt.source.external.dp.DpTvInputService}
+    com.vt.source.external/.hdmi.HdmiTvInputService/HW2: TvInputInfo{id=com.vt.source.external/.hdmi.HdmiTvInputService/HW2, pkg=com.vt.source.external, service=com.vt.source.external.hdmi.HdmiTvInputService}

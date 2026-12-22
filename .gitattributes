@@ -2,3 +2,7 @@
 THIRD-PARTY-LICENSES.md text eol=lf
 # Test vectors of bytes: never converted, and not shown as text even without a zero byte.
 crates/adb-client/tests/data/*.bin binary
+# The ADB helper, built by tools/adb-helper/build.sh: never converted, never merged as text.
+crates/adb-client/assets/*.dex binary
+# Its examples of lines hold exact bytes: line feeds everywhere.
+tools/adb-helper/testdata/lines.txt text eol=lf

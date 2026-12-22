@@ -1,0 +1,4 @@
+labels
+com.sony.dtv.tvinput.external%2F.ExternalTvInputService%2FHW4,Games%20console:com.sony.dtv.tvinput.external%2F.ExternalTvInputService%2FHW2,K%C3%BCche%3A%20Radio%2C%20%E6%98%A0%E7%94%BB%20%26%20100%20%25:com.sony.dtv.tvinput.external%2F.ExternalTvInputService%2FHW3,Bob's_box-(old)!~*.
+hidden
+com.sony.dtv.tvinput.external%2F.ExternalTvInputService%2FHW6:com.sony.dtv.tvinput.tuner%2F.DvbOpv1InputService%2FHW0

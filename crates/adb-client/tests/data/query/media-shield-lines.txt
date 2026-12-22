@@ -1,0 +1,52 @@
+uptime 4041.52 14010.75
+MEDIA SESSION SERVICE (dumpsys media_session)
+
+8 sessions listeners.
+Global priority session is null
+User Records:
+Record for full_user=0
+  Volume key long-press listener: null
+  Volume key long-press listener package: 
+  Media key listener: null
+  Media key listener package: 
+  OnMediaKeyEventDispatchedListener: added 0 listener(s)
+  OnMediaKeyEventSessionChangedListener: added 1 listener(s)
+    from com.android.bluetooth
+  Last MediaButtonReceiver: null
+  Media button session is com.example.6/com.example.6 (userId=0)
+  Sessions Stack - have 2 sessions:
+    com.example.6 com.example.6/com.example.6 (userId=0)
+      ownerPid=15921, ownerUid=10001, userId=0
+      package=com.example.6
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=true
+      flags=3
+      rating type=0
+      controllers: 6
+      state=PlaybackState {state=3, position=1053, buffered position=63016, speed=1.0, updated=4031517, actions=367, custom actions=[], active item id=-1, error=null}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=1, controlType=2, max=0, current=0
+      metadata: size=7, description=An Example Winter, One village, two snowmen and three weeks of snow., It is the end of November in a village.
+
+active=false
+package=com.example.text
+A film by Nobody.
+
+First shown in 2020
+      queueTitle=null, size=0
+    androidx.media3.session.id. com.example.3/androidx.media3.session.id. (userId=0)
+      ownerPid=4772, ownerUid=10088, userId=0
+      package=com.example.3
+      launchIntent=PendingIntent{a00001: PendingIntentRecord{a00002 com.example.3 startActivity}}
+      mediaButtonReceiver=MBR {pi=PendingIntent{a00003: PendingIntentRecord{a00004 com.example.3 startForegroundService}}, type=3}
+      active=true
+      flags=3
+      rating type=0
+      controllers: 6
+      state=PlaybackState {state=0, position=-1, buffered position=-1, speed=0.0, updated=35715, actions=3124940, custom actions=[Action:mName='Shuffle (on, off), mIcon=2131232978, mExtras=Bundle[EMPTY_PARCEL], Action:mName='Repeat [all, one], mIcon=2131232974, mExtras=Bundle[EMPTY_PARCEL]], active item id=0, error=null}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x1C00 tags= bundle=null
+      volumeType=1, controlType=2, max=0, current=0
+      metadata: null
+      queueTitle=null, size=1
+Audio playback (lastly played comes first)

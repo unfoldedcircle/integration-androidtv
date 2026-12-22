@@ -1,0 +1,3 @@
+    mResumedActivity: ActivityRecord{a00001 u0 com.example.5/com.example.5.app.ApplicationMainActivity t319}
+  ResumedActivity: ActivityRecord{a00001 u0 com.example.5/com.example.5.app.ApplicationMainActivity t319}
+  mWakefulness=Awake

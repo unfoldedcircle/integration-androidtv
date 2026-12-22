@@ -5,6 +5,7 @@
 | **Status**     | Accepted                                                                            |
 | **Supersedes** | — (none)                                                                            |
 | **Date**       | 2026-12-21                                                                          |
+| **Amended**    | 2026-12-22: item 3, the helper also exits when Android's system process is gone; item 4 and the costs say what was built: for what API that is not public is used, and what Android's own code does in the helper's process (change `adb-helper`, design "Review fixes and records") |
 | **Deciders**   | integration-androidtv maintainers                                                   |
 | **Related**    | ADR 0003, ADR 0005, ADR 0011 (item 5); change `adb-helper` (design D8, D9, D14, D15, D20); issues #49, #59, #292 |
 
@@ -49,15 +50,20 @@ fallback.
    - what the user selects (an input, an app) is done by a fixed command of the shell, not by the
      helper (ADR 0011 item 5).
 3. **Nothing of it stays on the TV but one file.** The helper lives as long as its ADB stream: it
-   exits when the stream or the connection ends, and by itself when it hears nothing from its
-   client. It is no service and is not started at boot. Its file is in `/data/local/tmp`, named
+   exits when the stream or the connection ends, by itself when it hears nothing from its
+   client, and when Android's system process is gone, since what it holds of Android is dead
+   then. It is no service and is not started at boot. Its file is in `/data/local/tmp`, named
    by the hash of its content, written only when the helper is started, replaced by a newer
    version, and deleted when ADB is turned off for the TV. It is the only file the driver writes
    on a TV.
 4. **Its source is in the repository, under MPL-2.0, and holds no third-party code.** It is
    compiled against stubs of the Android classes it uses, written by hand from the public API
-   reference; the Android SDK is not needed. API that is not public is used only to get a context
-   as the shell user, by reflection, in one place, with the failure handled.
+   reference; the Android SDK is not needed. API that is not public is used only where a
+   program outside an app cannot reach the public API without it, by reflection, in one class,
+   with the failure handled: to get a context as the shell user, with the application object
+   that Android needs to draw the icons of apps, and to name the shell's package to the media
+   session manager on a TV that asks for it. The design of the change lists every member
+   (`adb-helper`, design D9).
 5. **The dex is committed and embedded; `cargo build` needs no JDK.** A script in the repository
    builds it with a pinned JDK version and a pinned `d8`, downloaded once and verified by its
    checksum. CI builds it again on every change and fails when the result differs from the
@@ -103,3 +109,8 @@ fallback.
 - A Java process on the TV while ADB is connected, with its memory.
 - Code of the project on a user's TV with the rights of the ADB shell. Item 2 is the rule a
   review of the helper checks first.
+- Item 2 is about what the helper's own code does. Android's code runs in the helper's process
+  to answer it: it opens the files of installed apps to read a name or an image, and on a TV
+  with overlays of the system's resources it starts its own program `idmap2` once, which writes
+  nothing for the shell user. A review of a new call looks at what Android does for it as well
+  (change `adb-helper`, design "Phase 3 review").

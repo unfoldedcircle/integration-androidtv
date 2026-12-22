@@ -30,6 +30,9 @@
 //!   [`command_line`](adb_client::core::file::command_line) writes it, and runs against a small
 //!   store ([`SimulatedAdb::file`]): the temporary file, the size check, the permission bits and
 //!   the move into place.
+//! - **The helper program** of the client ([`helper`]): the commands that check, start and remove
+//!   it, and a process that answers its client, for a device that was given one
+//!   ([`SimulatedAdb::set_helper`]).
 //! - **Faults**: writes cut into pieces and joined ([`WriteMode`]), a wrong `magic`, an oversized
 //!   `length`, a wrong checksum and an unknown command ([`Fault`]), no `OKAY` for the client's
 //!   data, a silent connection, and a close by the TV, at once or after some input.
@@ -45,19 +48,24 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use adb_client::core::helper::install;
 use adb_client::core::message::VERSION;
 use adb_client::{Command, Message, SystemDescription};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, watch};
 use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::Instant;
 
 mod command;
 mod connection;
+pub mod helper;
 mod key;
 #[cfg(test)]
 mod tests;
 
 pub use command::{Script, StoredFile};
+
+use helper::{HelperChange, HelperConfig, HelperFault, World};
 
 /// The largest body the simulator announces by default: 1 MiB, as `adbd` does
 /// (`MAX_PAYLOAD`). The connection takes the smaller of this and the client's.
@@ -315,9 +323,12 @@ pub struct AdbRecord {
     pub streams: Vec<StreamRecord>,
     /// Destinations refused with `CLSE(0, id)`, in order.
     pub refused: Vec<String>,
+    /// The lines the simulated helper read, of all its runs, in order and without their ends.
+    /// What one run was sent is the [`stdin`](StreamRecord::stdin) of its stream.
+    pub helper_lines: Vec<String>,
     /// What the client did that the protocol does not allow, in order: a message that does not
     /// decode (which ends the connection), a public key that is not one, data before the
-    /// acknowledgement of the data before.
+    /// acknowledgement of the data before, a line the helper's protocol does not have.
     pub violations: Vec<String>,
 }
 
@@ -337,6 +348,23 @@ impl AdbRecord {
             .iter()
             .rev()
             .find(|stream| stream.command == command)
+    }
+
+    /// The runs of the helper's command, in order: what started, was asked and ended.
+    pub fn helper_runs(&self) -> impl Iterator<Item = &StreamRecord> {
+        let start = install::start_command(install::path());
+        self.streams
+            .iter()
+            .filter(move |stream| stream.command == start)
+    }
+
+    /// The helper's processes that run on the device now: neither exited nor killed with their
+    /// stream.
+    #[must_use]
+    pub fn helpers_running(&self) -> usize {
+        self.helper_runs()
+            .filter(|run| run.exit_code.is_none() && run.closed_by.is_none())
+            .count()
     }
 
     /// The headers of the `WRTE` messages written on the stream with the simulator's number
@@ -364,6 +392,29 @@ struct State {
     next_connection: u64,
     /// Tokens made, for the next one.
     tokens: u64,
+    /// The helper the device runs, and what the TV shows it.
+    helper: Option<World>,
+}
+
+impl State {
+    fn has_helper_file(&self) -> bool {
+        let file = self.files.get(install::path());
+        file.is_some_and(|file| file.content == install::DEX)
+    }
+
+    /// Removes the files of the helper's name, but for the one at `keep` and the temporary
+    /// file of a write to it, which may be another client's that writes it right now.
+    fn remove_helper_files(&mut self, keep: Option<&str>) {
+        let start = format!("{}/{}", install::DIRECTORY, install::FILE_PREFIX);
+        let being_written = keep.map(|keep| format!("{keep}.tmp"));
+        self.files.retain(|path, _| {
+            // As the shell's `*`, which does not match a `/`.
+            let of_the_name = path
+                .strip_prefix(&start)
+                .is_some_and(|rest| !rest.contains('/'));
+            !of_the_name || keep == Some(path.as_str()) || being_written.as_ref() == Some(path)
+        });
+    }
 }
 
 /// What a connection is told while it runs.
@@ -371,6 +422,8 @@ struct State {
 enum Push {
     Fault(Fault),
     Close,
+    /// Something changed for the helper: the TV, or its fault.
+    Helper,
 }
 
 struct Shared {
@@ -503,6 +556,41 @@ impl SimulatedAdb {
     #[must_use]
     pub fn files(&self) -> BTreeMap<String, StoredFile> {
         self.shared.state().files.clone()
+    }
+
+    /// Gives the device a helper: from now on the command that starts it runs it, when the
+    /// helper's file is there. A second call replaces the TV the helper reads, for one that runs
+    /// as well; its greeting is not told again.
+    pub fn set_helper(&self, config: HelperConfig) {
+        {
+            let mut state = self.shared.state();
+            let world = World::new(config, state.helper.as_ref(), Instant::now());
+            state.helper = Some(world);
+        }
+        let _ = self.shared.pushes.send(Push::Helper);
+    }
+
+    /// Something changes on the TV the helper reads, now: a [`HelperChange`], or the session or
+    /// app in front of one. Nothing happens on a device without a helper.
+    pub fn change_helper(&self, change: impl Into<HelperChange>) {
+        if let Some(world) = self.shared.state().helper.as_mut() {
+            world.change(change.into());
+        }
+        let _ = self.shared.pushes.send(Push::Helper);
+    }
+
+    /// What the helper does wrong from now on, one that runs as well; `None` for nothing.
+    pub fn set_helper_fault(&self, fault: Option<HelperFault>) {
+        if let Some(world) = self.shared.state().helper.as_mut() {
+            world.set_fault(fault);
+        }
+        let _ = self.shared.pushes.send(Push::Helper);
+    }
+
+    /// Whether the helper's file is there and holds the dex the client embeds.
+    #[must_use]
+    pub fn has_helper_file(&self) -> bool {
+        self.shared.state().has_helper_file()
     }
 
     /// How it writes from now on.

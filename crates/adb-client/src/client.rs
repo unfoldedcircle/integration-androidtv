@@ -50,7 +50,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tracing::{debug, trace};
 
-use crate::core::command::{CommandLimits, CommandOutput};
+use crate::core::command::{CommandLimits, CommandOutput, SHELL_V2};
 use crate::core::connection::{
     AdbMachine, ConnectionInfo, Event, Input, KeyOffer, Options as MachineOptions, Output, Reply,
     Request, RequestId, Token,
@@ -186,6 +186,8 @@ pub struct Requests {
     ids: Arc<AtomicU64>,
     /// The reason the connection ended, once it has.
     end: watch::Receiver<Option<Error>>,
+    /// Whether the TV has `shell_v2`.
+    separated: bool,
 }
 
 impl std::fmt::Debug for Command {
@@ -198,6 +200,15 @@ impl std::fmt::Debug for Command {
 }
 
 impl Requests {
+    /// Whether the TV has `shell_v2`: the output and the error text of a command apart, an exit
+    /// code, and standard input that can be closed. What a caller that needs them asks before it
+    /// sends anything; the same as [`CommandOutput::separated`] and
+    /// [`CommandStream::separated`] tell afterwards.
+    #[must_use]
+    pub fn separated(&self) -> bool {
+        self.separated
+    }
+
     /// Runs a short command on the TV and returns what it wrote and how it ended, within
     /// `limits` ([`CommandLimits::default`]: 256 KiB and 10 s).
     ///
@@ -346,6 +357,12 @@ impl Requests {
         asked.cancel = None;
         // Without an answer the task is gone, and with it the connection.
         result.unwrap_or_else(|_| Err(self.ended()))
+    }
+
+    /// Waits until the connection has ended and returns the reason: for a layer of the crate
+    /// that holds a stream it does not read at the moment, and so does not see end.
+    pub(crate) async fn connection_ended(&self) -> Error {
+        end_reason(&self.end).await
     }
 
     /// The reason the connection ended for. The task tells it before it lets go of its
@@ -517,6 +534,7 @@ impl Client {
                 control,
                 ids,
                 end: end.clone(),
+                separated: info.description.has_feature(SHELL_V2),
             },
             events,
             info,

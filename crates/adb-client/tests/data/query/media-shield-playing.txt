@@ -1,0 +1,46 @@
+uptime 5135.86 18020.44
+MEDIA SESSION SERVICE (dumpsys media_session)
+
+8 sessions listeners.
+Global priority session is null
+User Records:
+Record for full_user=0
+  Volume key long-press listener: null
+  Volume key long-press listener package: 
+  Media key listener: null
+  Media key listener package: 
+  OnMediaKeyEventDispatchedListener: added 0 listener(s)
+  OnMediaKeyEventSessionChangedListener: added 1 listener(s)
+    from com.android.bluetooth
+  Last MediaButtonReceiver: null
+  Media button session is com.example.1/examplesession (userId=0)
+  Sessions Stack - have 2 sessions:
+    examplesession com.example.1/examplesession (userId=0)
+      ownerPid=18569, ownerUid=10074, userId=0
+      package=com.example.1
+      launchIntent=null
+      mediaButtonReceiver=null
+      active=true
+      flags=3
+      rating type=0
+      controllers: 7
+      state=PlaybackState {state=3, position=794, buffered position=0, speed=1.0, updated=5125864, actions=379, custom actions=[], active item id=-1, error=null}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN flags=0x800 tags= bundle=null
+      volumeType=1, controlType=2, max=0, current=0
+      metadata: size=5, description=Regen, Wind und Schnee: Wie entsteht das Wetter? | 2020 | Wissen, Beispiel Berichte & Hintergründe, null
+      queueTitle=null, size=0
+    androidx.media3.session.id. com.example.3/androidx.media3.session.id. (userId=0)
+      ownerPid=4772, ownerUid=10088, userId=0
+      package=com.example.3
+      launchIntent=PendingIntent{a00001: PendingIntentRecord{a00002 com.example.3 startActivity}}
+      mediaButtonReceiver=MBR {pi=PendingIntent{a00003: PendingIntentRecord{a00004 com.example.3 startForegroundService}}, type=3}
+      active=true
+      flags=3
+      rating type=0
+      controllers: 12
+      state=PlaybackState {state=0, position=-1, buffered position=-1, speed=0.0, updated=35715, actions=3124940, custom actions=[Action:mName='Shuffle (on, off), mIcon=2131232978, mExtras=Bundle[EMPTY_PARCEL], Action:mName='Repeat [all, one], mIcon=2131232974, mExtras=Bundle[EMPTY_PARCEL]], active item id=0, error=null}
+      audioAttrs=AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x1C00 tags= bundle=null
+      volumeType=1, controlType=2, max=0, current=0
+      metadata: null
+      queueTitle=null, size=1
+Audio playback (lastly played comes first)

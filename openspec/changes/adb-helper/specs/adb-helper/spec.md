@@ -78,9 +78,9 @@ TV, and SHALL NOT ask for or grant itself any further right.
 ### Requirement: The helper ends with its connection
 
 The helper SHALL exit when its standard input ends, when it cannot write its output, when the TV's
-ADB service ends its command, and when it has read no line from its client for 90 seconds. The
-client SHALL write a line at least every 30 seconds while the helper runs. Nothing of the helper
-SHALL stay on the TV but its file.
+ADB service ends its command, when it has read no line from its client for 90 seconds, and when
+Android's system process is gone. The client SHALL write a line at least every 30 seconds while
+the helper runs. Nothing of the helper SHALL stay on the TV but its file.
 
 #### Scenario: The client closes the helper
 
@@ -96,6 +96,12 @@ SHALL stay on the TV but its file.
 
 - **WHEN** no request is made for five minutes
 - **THEN** the client's lines keep the helper running
+
+#### Scenario: Android's system process restarts
+
+- **WHEN** a call of the helper into Android fails because Android's system process is gone
+- **THEN** the helper exits with an exit code of its own for it and one line of error text
+- **AND** its owner is told that it ended, not that it cannot run on this TV
 
 ### Requirement: The helper says what it can do, and a caller falls back
 
@@ -154,8 +160,8 @@ the announced size and the hash of what it received.
 ### Requirement: Inputs are listed with their labels
 
 The helper SHALL list the TV's inputs, each with its identifier, its kind, its connection state,
-the label the TV gives it, the label the user gave it where the TV lets the helper read it, the
-input it belongs to for the input of a connected device, and whether the user hid it.
+the label the TV gives it, the input it belongs to for the input of a connected device, and, where
+the TV lets the helper read them, the label the user gave it and whether the user hid it.
 
 #### Scenario: An input the user named
 
@@ -165,7 +171,8 @@ input it belongs to for the input of a connected device, and whether the user hi
 #### Scenario: The user's labels cannot be read
 
 - **WHEN** the TV refuses the helper the user's labels
-- **THEN** the inputs are listed with the TV's labels only
+- **THEN** the inputs are listed with the TV's labels only, and without saying whether one is
+  hidden
 
 ### Requirement: The app in front is reported and its changes are pushed
 
@@ -219,6 +226,26 @@ tells it. Changes of one session SHALL be sent at most once in 250 ms, with the 
 - **THEN** the client receives at most 4 lines a second for that session, each with the state at
   that time
 
+### Requirement: Events the caller does not take are bounded
+
+The client SHALL keep at most 32 events for its caller. While the queue is full and no answer of
+the helper is awaited, the client SHALL stop reading the helper's output, so that the TV holds the
+helper back and no event is lost. While an answer is awaited, the client SHALL read on, drop the
+events that find the queue full, and tell the caller how many it dropped before the next event it
+delivers. A caller that asks to watch again SHALL receive the current state.
+
+#### Scenario: The caller takes no events while nothing is asked
+
+- **WHEN** the helper reports 40 changes and the caller takes none of them until later
+- **THEN** the caller receives all 40 in their order
+
+#### Scenario: The caller takes no events while a request waits
+
+- **WHEN** the helper reports 40 changes while a request waits for its answer and the caller
+  takes no event
+- **THEN** the caller receives the first 32, then the count of the 8 that were dropped
+- **AND** the request is answered
+
 ### Requirement: Artwork is named by a hash and delivered on request
 
 The helper SHALL name the artwork of a session in its media line by a hash and its size, and
@@ -247,8 +274,8 @@ answered as gone.
 
 The client SHALL accept from the helper only lines of printable ASCII of at most 16 KiB, answers
 to requests that are open, lists of at most 512 apps and 64 inputs, and images of at most 128 KiB
-that match their announced size and hash. Anything else SHALL end the helper as a protocol error;
-the ADB connection stays open. At most 4 requests SHALL be open at once; a further one is refused
+that match their announced size and hash. Anything else in the form of a line SHALL end the helper
+as a protocol error; the ADB connection stays open. At most 4 requests SHALL be open at once; a further one is refused
 as busy.
 
 #### Scenario: A line that does not end
@@ -271,13 +298,37 @@ as busy.
 - **WHEN** 4 requests are open and the caller makes another
 - **THEN** it is refused as busy and nothing is sent
 
+### Requirement: Names and texts of the TV are checked and do not end the helper
+
+The client SHALL deliver a text of the TV with every control character replaced by a space. It
+SHALL leave out, and count for its caller, an app, an input and a media session whose package,
+activity or identifier is not a name: empty, over 255 bytes, or with a control character. It SHALL
+report an app in front without both names as none. None of these SHALL end the helper, and the
+helper SHALL NOT write such an entry.
+
+#### Scenario: An app with a package that is no name
+
+- **WHEN** the helper lists an app whose package holds a space, next to other apps
+- **THEN** the caller receives the other apps, and is told that one entry was left out
+- **AND** the helper keeps running
+
+#### Scenario: A title with control characters
+
+- **WHEN** a session's title holds a line end and an escape sequence
+- **THEN** the caller receives the title with a space in place of each control character
+
+#### Scenario: An app in front without an activity
+
+- **WHEN** the helper reports a package in front without an activity
+- **THEN** the caller is told that no app is in front, and the helper keeps running
+
 ### Requirement: The end of the helper says what to do next
 
 The client SHALL never start the helper again by itself. Every end of the helper SHALL carry one
 of these kinds for its owner: the connection ended; unavailable (the helper cannot run on this
-TV); ended (it ran and exited, was killed, broke the protocol or stopped answering); closed by the
-caller. A request that fails alone (busy, unsupported, not found, too large, gone) SHALL NOT end
-the helper.
+TV); ended (it exited, was killed, broke the protocol, stopped answering, or its start failed for
+a reason that passes); closed by the caller. A request that fails alone (busy, unsupported, not
+found, too large, gone) SHALL NOT end the helper.
 
 #### Scenario: The TV kills the helper
 
@@ -289,6 +340,12 @@ the helper.
 
 - **WHEN** a request gets no answer within 15 seconds
 - **THEN** the helper is ended, its command is closed, and the connection stays open
+
+#### Scenario: A start while the connection is busy
+
+- **WHEN** a step of the start is refused because the connection is busy, or the TV does not
+  answer it in time
+- **THEN** the start ends as ended, not as unavailable, and may be tried again
 
 #### Scenario: The owner closes the helper
 

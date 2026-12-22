@@ -1,6 +1,10 @@
 ### Rust
 /target
 
+### ADB helper
+# What tools/adb-helper/build.sh writes; the dex it builds is committed under crates/adb-client/assets.
+/tools/adb-helper/build/
+
 ### Driver data
 # Configuration and data directories of a locally run driver.
 config.json

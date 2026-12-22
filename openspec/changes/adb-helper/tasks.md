@@ -22,118 +22,123 @@ device, and every package that is not part of the TV's own software or of Androi
 
 ## 1. Shell queries (`crates/adb-client`: `src/core/model.rs`, `src/core/query/`, `src/query.rs`)
 
-- [ ] 1.1 The skeleton, so later phases touch only their own files: declare the modules
+- [x] 1.1 The skeleton, so later phases touch only their own files: declare the modules
   `core::model`, `core::query`, `core::launch`, `core::helper`, `query`, `launch`, `helper` (the
   ones of later phases as documented, empty files with the MPL-2.0 header), the shared types of
   design D1 in `core/model.rs` with their re-exports, and the crate doc's scope: the crate now
   reads what its own commands print (design D1); unit tests of `Wakefulness::in_use` and of the
   position worked out from position, update time, speed and clock, with the bounds of design D4
-- [ ] 1.2 `foreground`: the command text and the parser of design D3 (the three line forms in
+- [x] 1.2 `foreground`: the command text and the parser of design D3 (the three line forms in
   their order, the record, a short activity name, the wakefulness, "unrecognised" only without
   both lines); fixtures of the SHIELD and the Philips TV (Android 11), the Sony TV (12), the onn
   and a Hisense (14), each for the states reported, and invented ones for `Asleep`, `Dreaming` and
   `Dozing`; a unit test per fixture and per scenario of the requirement
-- [ ] 1.3 `media`: the command text and the parser of design D4 (the button session, the heading,
+- [x] 1.3 `media`: the command text and the parser of design D4 (the button session, the heading,
   both state forms, `state=null`, the state's fields in order up to `actions=`, the description
   cut at its last two `, `, `metadata: null`, the clock line, the position rule, at most 16
   sessions); fixtures of all five devices, among them: a session with custom actions that hold
   commas and brackets, an error text, a title with `, ` in it, the TV's input app as the button
   session, a live app whose position is the time of day, inactive sessions without a state; unit
   tests per fixture and scenario
-- [ ] 1.4 `inputs`: the command text and the parser of design D5 (every section of its table; the
+- [x] 1.4 `inputs`: the command text and the parser of design D5 (every section of its table; the
   hardware device by the map, else by `/HW<n>`; the kind by the type; the port; a doubled
   hardware list; CEC devices and their inputs; the state; the input being shown by the main
   session's token; at most 64); fixtures of the Sony TV (an input shown, an app in front), the
   Philips TV, a Hisense (home, an input shown, an app in front), the SHIELD and the onn (no
   hardware); unit tests per fixture and scenario, with the expected kind and port of every input
-- [ ] 1.5 `apps`: the command text and the parser of design D6; fixtures of the SHIELD, the
+- [x] 1.5 `apps`: the command text and the parser of design D6; fixtures of the SHIELD, the
   Philips and Sony TVs and the onn; unit tests, among them an output of `0 activities found:`
-- [ ] 1.6 What all parsers share (design D2): line ends `\n` and `\r\n`, bytes that are not UTF-8,
+- [x] 1.6 What all parsers share (design D2): line ends `\n` and `\r\n`, bytes that are not UTF-8,
   the limits of a text and of an identifier with `truncated`; property tests with `proptest`: no
   input makes a parser panic, and no result exceeds its bounds; a test that an output without a
   known line is "unrecognised" and an output with zero entries is an empty value
-- [ ] 1.7 `query.rs`: one function per query on `Requests` with the limits of design D2 and the
+- [x] 1.7 `query.rs`: one function per query on `Requests` with the limits of design D2 and the
   four results (value, unrecognised, cut, the client's error);
   `crates/adb-client/tests/simulated_queries.rs`: each query against the simulated device of
   `fake-tv` with a fixture as the scripted output, and each of the four results, one test per
   scenario of the spec delta `adb-device-info` that needs the client; `tests/data/query/README.md`
   names the device and state each fixture comes from and what was replaced
+- [x] 1.8 `input_labels`: the user's labels of the inputs and the inputs the user hid, which the
+  helper cannot read (design, Phase 3): one command that prints both secure settings, the parser
+  of the form AOSP writes them in, `input_labels` on `Requests`; at most 64 entries each; an
+  invented fixture, unit tests per scenario of the requirement, the property tests of 1.6, the
+  tests of 1.7 and of the log (5.5). The form is not checked on a TV: device check 8.9
 
 ## 2. Showing an input, opening an app (`src/core/launch.rs`, `src/launch.rs`)
 
-- [ ] 2.1 The command line of an input (design D7): the encoding of the identifier, the rule for
+- [x] 2.1 The command line of an input (design D7): the encoding of the identifier, the rule for
   an identifier, `InputMethod` open for more values; unit tests with the exact command text for
   an identifier of each vendor's form, for every refused identifier (empty, 256 bytes, a line
   end, a byte outside ASCII), and that every byte value that is allowed gives a command the build
   host's shell reads as one address (Unix only, as `tests/file_command.rs`)
-- [ ] 2.2 The command lines of an app, with and without the activity, with either category; the
+- [x] 2.2 The command lines of an app, with and without the activity, with either category; the
   rules for a package and an activity; unit tests with the exact text and every refusal
-- [ ] 2.3 Reading the answer: started, not started with the exit code, a warning line, a TV
+- [x] 2.3 Reading the answer: started, not started with the exit code, a warning line, a TV
   without `shell_v2`; `launch::show_input` and `launch::open_app` on `Requests` with 10 s;
   `crates/adb-client/tests/simulated_launch.rs`: both against the simulated device with the
   answers `am start` gives, and a refusal that sends nothing
 
 ## 3. The helper program and its build (`tools/adb-helper/`, `crates/adb-client/assets/`, CI)
 
-- [ ] 3.1 `tools/adb-helper/testdata/lines.txt`: one example of every line of design D10 in both
+- [x] 3.1 `tools/adb-helper/testdata/lines.txt`: one example of every line of design D10 in both
   directions, with the values it stands for next to it, among them texts with a space, `%`, `=`,
   a line end, accented, CJK and four-byte characters, and a text of 200 characters; the format of
   the file is documented at its top
-- [ ] 3.2 `build.sh` of design D14: the JDK check, the cache directory, the download and the
+- [x] 3.2 `build.sh` of design D14: the JDK check, the cache directory, the download and the
   SHA-256 check of `r8` 9.6.3, `javac --release 8 -Xlint:all -Werror` with sorted files, `d8
   --release --min-api 26 --classpath <stubs>`, the size budget, `--check`; `tools/adb-helper/`
   `README.md` says how to build and what the pins are; `.gitignore` for the build directory,
   `.gitattributes` marks the dex as binary; verify by running it twice and comparing the dex, and
   with a wrong checksum in a copy of the script
-- [ ] 3.3 The stubs (`tools/adb-helper/stubs/`): every class and member of the table of design
+- [x] 3.3 The stubs (`tools/adb-helper/stubs/`): every class and member of the table of design
   D9, and no more, written from the public API reference, each file with the MPL-2.0 header and a
   line that says it is a stub that is never shipped; verify that the dex holds no class of the
   package `android`
-- [ ] 3.4 The parts without Android: the line writer and reader, the encoding of values, Base64
+- [x] 3.4 The parts without Android: the line writer and reader, the encoding of values, Base64
   chunks, the cut of a text, the coalescing of design D12, the request loop with `ping`, `bye`,
   `unknown` and `bad-request`, the exit after 90 s without a line and at the end of standard
   input; tests that run on the JDK from `build.sh`, among them: every line of `lines.txt` is
   written exactly from its values, and a writer that blocks keeps one pending line per session
-- [ ] 3.5 The context as the shell user (design D8): the class `Shell` with the hidden API by
+- [x] 3.5 The context as the shell user (design D8): the class `Shell` with the hidden API by
   reflection and the wrapper that reports `com.android.shell`; exit code 71 with one line of
   error text when it fails; the greeting with `sdk` and the capabilities, each tried inside a
   guard with its reason (design D10)
-- [ ] 3.6 `apps`, `image` and `inputs` (design D10, D11): the launcher query with labels, banner
+- [x] 3.6 `apps`, `image` and `inputs` (design D10, D11): the launcher query with labels, banner
   and icon drawn into a bitmap, scaled, written as PNG, the limit of 128 KiB with the one retry at
   half the size, the hash; the inputs with type, state, label, parent, and custom label and
   hidden where the TV allows it
-- [ ] 3.7 `foreground` and `watch` (design D12, D13): the check once a second while watched; the
+- [x] 3.7 `foreground` and `watch` (design D12, D13): the check once a second while watched; the
   active sessions, a controller and a callback per session with the wrapper as its context, the
   `media` line with all its fields, `media-gone`, `rank`, `button` on API 33 and later, the
   artwork as JPEG with its steps down, the kept artwork per session, `artwork`
-- [ ] 3.8 The committed dex, `crates/adb-client/assets/adb-helper.dex`, built with `build.sh`;
+- [x] 3.8 The committed dex, `crates/adb-client/assets/adb-helper.dex`, built with `build.sh`;
   `tools/check-headers.sh` checks the Java files too; a CI job `adb-helper` in
   `.github/workflows/ci.yml`: Temurin 17 with `actions/setup-java` pinned to a commit, the cache
   of the jar, `build.sh --check`, and the built dex uploaded when it differs; verify that the job
   fails for a changed source file without the new dex
-- [ ] 3.9 A review of the helper against ADR 0012 item 2, by reading every call it makes: no
+- [x] 3.9 A review of the helper against ADR 0012 item 2, by reading every call it makes: no
   socket, no file, no setting, nothing sent to an app, nothing started, no permission asked for;
   the classes and members it names are those of the table of design D9; record the result in
   design.md
 
 ## 4. The helper's client (`src/core/helper/`, `src/helper.rs`)
 
-- [ ] 4.1 `core/helper/line.rs`: lines from bytes however they are cut, the limit of 16 KiB, the
+- [x] 4.1 `core/helper/line.rs`: lines from bytes however they are cut, the limit of 16 KiB, the
   check for printable ASCII, the fields, the decoding of values, the Base64 decoder; unit tests,
   a property test over any split, and a test that every value survives encoding and decoding
-- [ ] 4.2 `core/helper/message.rs`: the requests written and the lines of the helper read into
+- [x] 4.2 `core/helper/message.rs`: the requests written and the lines of the helper read into
   typed values (design D10), unknown keys skipped, the shared types of `core/model.rs`, the
   position rule; a test that reads every line of `tools/adb-helper/testdata/lines.txt` into the
   values next to it
-- [ ] 4.3 `core/helper/install.rs`: the path from the hash of the dex, the check, the start and
+- [x] 4.3 `core/helper/install.rs`: the path from the hash of the dex, the check, the start and
   the removal command lines (design D8, D15); unit tests with the exact text, and a test that
   tries the check and the removal with the build host's shell in a temporary directory (Unix
   only); a unit test that the embedded dex starts with the dex magic and is at most 256 KiB
-- [ ] 4.4 `core/helper/machine.rs`: the machine of design D15 with time passed in: the greeting
+- [x] 4.4 `core/helper/machine.rs`: the machine of design D15 with time passed in: the greeting
   and its limit, the version check, requests in flight and "busy", lists and their limits, images
   with size and hash, events, `ping` after 30 s, a request without an answer, the exit of the
   process, every protocol error; the error type with the kinds of design D16; unit tests for each
-- [ ] 4.5 `helper.rs`: `Helper::start` (not supported without `shell_v2`, install, start, the one
+- [x] 4.5 `helper.rs`: `Helper::start` (not supported without `shell_v2`, install, start, the one
   repair), the task that owns the stream, the requests of the API table, the events queue of 32
   and what happens when it is full, the kept error text, `closed`, `close`, `Drop`, and
   `helper::remove`; tests against the simulated device with what its scripts can do today (a
@@ -143,50 +148,50 @@ device, and every package that is not part of the TV's own software or of Androi
 
 ## 5. Simulated helper and end-to-end tests (`crates/fake-tv`, `crates/adb-client/tests`)
 
-- [ ] 5.1 `fake_tv::adb::helper` (design D18): the script that reads lines and answers them, its
+- [x] 5.1 `fake_tv::adb::helper` (design D18): the script that reads lines and answers them, its
   configuration, the timed steps, the check and the removal answered from the file store, the
   helper run only when the file holds the embedded dex; unit tests of the simulator's own
   answers
-- [ ] 5.2 The faults of design D18
-- [ ] 5.3 `crates/adb-client/tests/simulated_helper.rs`: a module per requirement of the spec
+- [x] 5.2 The faults of design D18
+- [x] 5.3 `crates/adb-client/tests/simulated_helper.rs`: a module per requirement of the spec
   delta `adb-helper`, a test per scenario, named after it; what only a TV can show (the helper's
   process ends, the image is a real PNG of the TV's banner) is asserted on the lines and left to
   the device checks, and the test says so
-- [ ] 5.4 Check the tests of 1.7 and 2.3 against the spec delta `adb-device-info`: every scenario
+- [x] 5.4 Check the tests of 1.7 and 2.3 against the spec delta `adb-device-info`: every scenario
   has a test named after it, in the parsers' unit tests or against the simulated device; add what
   is missing
-- [ ] 5.5 `crates/adb-client/tests/log.rs`: a run at trace level of every query, a switch and a
+- [x] 5.5 `crates/adb-client/tests/log.rs`: a run at trace level of every query, a switch and a
   helper session with apps, inputs, a banner, media and artwork; the log holds none of the
   invented titles, labels, names and image bytes (design D17)
 
 ## 6. `atv-probe adb` (`crates/atv-probe`)
 
-- [ ] 6.1 `foreground`, `media`, `inputs`, `apps` (design D19) with `--port`, `--dir`, `--key`;
+- [x] 6.1 `foreground`, `media`, `inputs`, `apps` (design D19) with `--port`, `--dir`, `--key`;
   the line for "unrecognised" names the command; unit tests of the argument parsing; tests
   against the simulated device with a fixture each
-- [ ] 6.2 `input` and `launch`: the command sent, the answer, and the query after 2 s; tests
+- [x] 6.2 `input` and `launch`: the command sent, the answer, and the query after 2 s; tests
   against the simulated device for started and not started
-- [ ] 6.3 `helper info|apps|banner|inputs|watch|remove`: the files of `--banners` and `--artwork`
+- [x] 6.3 `helper info|apps|banner|inputs|watch|remove`: the files of `--banners` and `--artwork`
   named by package and hash, never overwriting another file; the helper's error text printed when
   it ends before its greeting; tests against the simulated helper for each command, for a missing
   capability and for a helper that cannot start
-- [ ] 6.4 `report`: the commands `13-uptime` and `14-input-labels`; the test of `report` updated
-- [ ] 6.5 README: the commands with examples; a section on the helper (what it is, what it may
+- [x] 6.4 `report`: the commands `13-uptime` and `14-input-labels`; the test of `report` updated
+- [x] 6.5 README: the commands with examples; a section on the helper (what it is, what it may
   do, its file on the TV and `helper remove`, ADR 0012); the device checks of group 8; that titles,
   names and labels in the output are the tester's to remove before sharing; version 0.10.0 in
   `Cargo.toml` and the README
 
 ## 7. Records
 
-- [ ] 7.1 `CHANGELOG.md`: the queries, the switches, the helper and the new `atv-probe adb`
+- [x] 7.1 `CHANGELOG.md`: the queries, the switches, the helper and the new `atv-probe adb`
   commands under Unreleased
-- [ ] 7.2 The crate doc of `adb-client`: its scope and the bounds table with the rows of this
+- [x] 7.2 The crate doc of `adb-client`: its scope and the bounds table with the rows of this
   change; verify every constant the table names
-- [ ] 7.3 `docs/adr`: ADR 0012, the amendment of ADR 0011 and the index row are merged with this
+- [x] 7.3 `docs/adr`: ADR 0012, the amendment of ADR 0011 and the index row are merged with this
   change's proposal; verify the texts still fit what was built
-- [ ] 7.4 `THIRD-PARTY-LICENSES.md`: verify with the command of CI that it does not change (no
+- [x] 7.4 `THIRD-PARTY-LICENSES.md`: verify with the command of CI that it does not change (no
   crate is added); `tools/adb-helper/README.md` names the build tools and their licences
-- [ ] 7.5 Record deviations in design.md; `npx @fission-ai/openspec@2.4.1 validate --changes
+- [x] 7.5 Record deviations in design.md; `npx @fission-ai/openspec@2.4.1 validate --changes
   --strict`
 
 ## 8. Device checks (maintainers and community, `atv-probe adb` 0.10.0)
@@ -219,7 +224,9 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   language, the images open and are the right ones, their sizes, the time for the list and per
   image
 - [ ] 8.9 `helper inputs` on the TV sets: the labels against the TV's input menu, and after
-  renaming an input in the TV's settings; `report` file `14-input-labels`
+  renaming an input in the TV's settings; `report` file `14-input-labels`. `inputs` and `helper
+  inputs` show "your label" for the renamed input and mark one that was hidden, both from the
+  query of task 1.8, whose form is from AOSP alone
 - [ ] 8.10 `helper watch --artwork <dir>` during playback in YouTube, a film or series app, a
   music app and a live TV app: title, artist, album and duration against the screen; the position
   against the player; pause, resume and the next track as events with the time from the key press
@@ -238,6 +245,10 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   another ADB client: both work, and what each sees when the other ends
 - [ ] 8.15 `report` again where the first round left a gap: the Sony TV on its home screen, the
   Philips TV with an HDMI input shown, a Hisense with the launcher list left in
+- [ ] 8.16 Where a tester can make Android's system process restart while `helper watch` runs
+  (the TV shows its start animation and the ADB connection stays): the probe prints "the helper
+  ended" with exit code 69 and the helper's error text; `helper info` right after it, and again
+  once the TV is back: what it prints and after how many seconds the helper starts again
 
 ## Workflow follow-up
 

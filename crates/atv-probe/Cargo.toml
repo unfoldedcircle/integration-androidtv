@@ -1,6 +1,6 @@
 [package]
 name = "atv-probe"
-version = "0.9.0"
+version = "0.10.0"
 description = "Tests whether an Android TV works with the protocol, Google Cast and ADB clients of the driver, and a SHIELD with its own remote service"
 edition.workspace = true
 license.workspace = true
@@ -22,7 +22,7 @@ reqwest = { workspace = true, features = ["rustls-no-provider"] }
 rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
 shield-remote = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt", "macros", "io-std", "io-util", "time", "fs", "net", "sync"] }
+tokio = { workspace = true, features = ["rt", "macros", "io-std", "io-util", "time", "fs", "net", "signal", "sync"] }
 tokio-rustls = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["fmt", "ansi", "std"] }
