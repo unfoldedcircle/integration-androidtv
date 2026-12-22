@@ -8,8 +8,9 @@ Evidence for the requirements this change adds.
   the fixtures of the tests are made from them with invented titles, labels and app names.
 - "AOSP" is the Android Open Source Project (Apache-2.0), read on the tags `android-11.0.0_r1`,
   `android-12.0.0_r1` and `android-14.0.0_r1`; no code is copied.
-- The helper has not run on a TV yet. What a requirement of `adb-helper` says about a TV is
-  checked by the device checks, tasks 8.x.
+- The helper has run on a SHIELD TV (Android 11) and an onn 4K Pro (Android 14) since 2026-12-22,
+  and not on a TV set yet. What a requirement of `adb-helper` says about a TV is checked by the
+  device checks, tasks 8.x, which hold the results.
 
 ## adb-device-info
 
@@ -25,7 +26,7 @@ Evidence for the requirements this change adds.
 | Output that is not recognised is told apart from nothing | The print forms differ between Android 11, 12 and 14 in the reports; a vendor or a later version can differ again | new (design D2) |
 | Queries are fixed, read-only and bounded | ADR 0011 item 5; the largest output in the reports is 19 KiB (`dumpsys tv_input`, Philips) | new (design D2, Bounds) |
 | An input is shown by its identifier | #292: the tester switched the inputs of both Hisense TVs with `am start -a android.intent.action.VIEW -d content://android.media.tv/passthrough/…`; the Android TV Remote protocol's input keys were ignored there. AOSP: `TvContract.buildChannelUriForPassthroughInput`. #49 (input keys ignored on Philips and Sony TVs) | new; checked on Hisense only, a vendor's own way can be added (design D7); device check 8.5 |
-| An app is opened by its package | AOSP: the intent arguments of `am start` (`-n`, `-a`, `-c`), and `ActivityTaskSupervisor.resolveIntent`, which finds only activities with the category `DEFAULT` for a package alone; the onn 4K Pro: Kodi opened by its activity and not by its package; #59 (apps by package) | new; checked on the onn with the activity (design D7); device check 8.6 |
+| An app is opened by its package | AOSP: the intent arguments of `am start` (`-n`, `-a`, `-c`), and `ActivityTaskSupervisor.resolveIntent`, which finds only activities with the category `DEFAULT` for a package alone; the onn 4K Pro: Kodi opened by its activity and not by its package; #59 (apps by package) | new; checked on the onn and a SHIELD TV (design D7); device check 8.6 |
 
 ## adb-helper
 

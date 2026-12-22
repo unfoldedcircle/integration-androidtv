@@ -217,14 +217,24 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   that vendor), for a further method of design D7
 - [ ] 8.6 `launch <package>` with and without `--activity` on every device: the app opens, also
   from an input and from the screensaver. An app that Android archived (`apps` lists it with
-  `com.google.android.archive.ReactivateActivity`) is installed again when it is opened. Seen on
-  the onn 4K Pro: Kodi and an archived app
+  `com.google.android.archive.ReactivateActivity`) is installed again when it is opened
+  *(2026-12-22, onn 4K Pro, Android 14 with ADB Auto-Enable: `am start` with the package alone
+  failed and was replaced (#298, design D7). Since then: Kodi opens by its package, in 98 ms after
+  58 ms for the question; an archived app is downloaded and installed again, with the Play Store
+  in front. SHIELD TV, Android 11: Kodi by its package (34 ms and 58 ms), YouTube with
+  `--activity`. Not from the screensaver yet.)*
 - [ ] 8.7 `helper info` on every device: the helper starts under the 32-bit `app_process`, the
   time to the greeting, every capability or the reason it is missing, and the error text if it
   does not start
+  *(2026-12-22, onn 4K Pro (API level 34) and SHIELD TV (API level 30): it starts, with all six
+  capabilities. The greeting after 1149 ms and 596 ms when its file was written, and after 0.7 to
+  1.4 s and 0.3 to 0.7 s when it was there. No TV set yet.)*
 - [ ] 8.8 `helper apps --banners <dir>`: the names are those of the TV's launcher in the TV's
   language, the images open and are the right ones, their sizes, the time for the list and per
   image
+  *(2026-12-22: passed on both. onn 4K Pro: 18 apps in 79 ms, 18 banners, 50 ms on average.
+  SHIELD TV: 24 apps in 270 ms, 24 banners, 38 ms on average. Every banner is 320 x 180 pixels,
+  3 to 61 KB, and the right one.)*
 - [ ] 8.9 `helper inputs` on the TV sets: the labels against the TV's input menu, and after
   renaming an input in the TV's settings; `report` file `14-input-labels`. `inputs` and `helper
   inputs` show "your label" for the renamed input and mark one that was hidden, both from the
@@ -233,14 +243,28 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   music app and a live TV app: title, artist, album and duration against the screen; the position
   against the player; pause, resume and the next track as events with the time from the key press
   to the line; the artwork saved, its size, and no second transfer for the same image
+  *(2026-12-22. onn 4K Pro: YouTube and Play SRF with title, artist or subtitle, duration and
+  artwork; pause and resume as events; the position advanced with the clock. SHIELD TV: the same,
+  with a jump in Play SRF; Spotify, paused, with its album. Artwork of 300 x 300 and 480 x 270
+  pixels, 5 to 59 KB, each asked for once per watch. No session gets the media keys on the SHIELD:
+  that is told from API level 33 (D12). Not checked: music while it plays, live TV, the time from
+  a key press to its line.)*
 - [ ] 8.11 `helper watch` while apps are switched, an input is shown, and the TV goes to standby
   and is woken after 15 minutes: the foreground lines, the line for "not in use", whether the
   helper and the connection survive the standby, and whether the TV reaches its standby as
   without the helper (power use or network presence)
+  *(2026-12-22, SHIELD TV: every change of app was told. "Not in use" came with the standby; after
+  15.5 minutes the wake-up was told on the same connection, no event was missed, and playback
+  after it was told. `adb watch` without the helper was reset after about 11 minutes of standby on
+  the day before (`adb-protocol`, 8.8): why it stayed this time is not known, and whether the
+  SHIELD slept as deeply was not looked at. onn 4K Pro: the same with a standby of 20 seconds
+  only. The screensaver is an app in front, `com.google.android.backdrop`, with the TV in use.)*
 - [ ] 8.12 The end of the helper: after the probe is stopped with Ctrl+C, and after the network
   cable or Wi-Fi of the computer is cut, no process `uc-adb-helper` is left on the TV (`adb shell
   "ps -A | grep uc-adb-helper"`), within 90 seconds at the latest; `/data/local/tmp` holds the one
   dex and nothing ART wrote next to it; `helper remove` deletes it
+  *(2026-12-22: no process is left after the probe was interrupted, on both. Closing took 21 and
+  22 ms on the SHIELD TV. The cut network, the directory and `helper remove` are not checked.)*
 - [ ] 8.13 The helper's memory and processor use after 10 minutes of `helper watch` (`adb shell
   "ps -A -o PID,RSS,NAME | grep uc-adb-helper"`, `adb shell "top -b -n 1 | grep uc-adb-helper"`)
 - [ ] 8.14 Two probes with `helper watch` on one TV at the same time, and the probe next to

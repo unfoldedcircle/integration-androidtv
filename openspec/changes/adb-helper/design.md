@@ -38,8 +38,10 @@ See proposal.md for why. Constraints:
   `r8` 9.6.3, without the Android SDK. The dex is byte-identical with Temurin 17.0.18, 17.0.21.1
   and 26, and across runs.
 
-The helper has not run on a TV. Everything this design states about what the helper can do on a
-TV is from AOSP and is checked by the device checks of tasks group 8.
+This design was written before the helper ran on a TV: what it states about what the helper can do
+there is from AOSP. Since 2026-12-22 the helper has run on two streaming boxes, a SHIELD TV
+(Android 11) and an onn 4K Pro (Android 14), with every capability; the results are with the device
+checks of tasks group 8. It has not run on a TV set yet.
 
 ### Current State Analysis
 
@@ -328,10 +330,10 @@ Two typed functions build a command line, run it as a short command of 10 s, and
   resolves such a start with `MATCH_DEFAULT_ONLY` (`ActivityTaskSupervisor.resolveIntent`, read for
   Android 14): only an activity that also declares the category `DEFAULT` is found, and one for a
   launcher need not. On the onn 4K Pro (Android 14) it could start neither Kodi nor Disney+
-  ("unable to resolve Intent"); Kodi opened by its activity, given or asked for. A start by the activity does not
-  resolve anything.
+  ("unable to resolve Intent"); Kodi opened by its activity, given or asked for. A start by the
+  activity does not resolve anything.
 - A package without an activity for the category is `NoActivity`, and nothing is started.
-- With the activity checked on the onn only: device check 8.6.
+- Checked on the onn and on a SHIELD TV (Android 11): device check 8.6.
 
 **The answer.** `am start` prints `Starting: Intent { … }`, and a line that starts with `Error:`
 when it could not start anything. The result is "started" when the exit code is 0 and no line of
@@ -980,6 +982,17 @@ inputs (8.9), standby with the helper (8.11), its memory (8.13).
   button session; skip a session that is not active or has no state; a session of the package in
   front that belongs to the TV's input app while an input is shown is the input, not playback; a
   session without a title is not shown as media by the shell's data alone.
+- *Seen on the SHIELD TV and the onn 4K Pro (2026-12-22):*
+  - Android 11 marks no button session, and a paused session of a music app stays in the list
+    while another app plays. The order of the sessions, the state and the package in
+    front have to decide there.
+  - The screensaver is told as the app in front (`com.google.android.backdrop`), with the TV in
+    use. It is not an app to show.
+  - Around a standby, a wake-up and the end of the screensaver, an activity of the launcher is in
+    front for about a second (`DispatchActivity`, `BootHelperEmptyActivity`).
+  - An app can send a state several times a second with nothing in it that a user sees: the driver
+    compares before it updates an entity. YouTube reports "playing" with speed 0 while it loads.
+  - An app that Android archived is in the launcher's list, and opening it installs it again.
 - *How often the shell is asked* when the helper is not used is the driver's choice; each
   `foreground` query starts two programs on the TV. The helper needs no asking.
 - *Starting the helper again* after "ended" is the driver's, with a limit and a delay; after
