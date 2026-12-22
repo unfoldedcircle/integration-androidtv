@@ -4,6 +4,7 @@
     "no_answer": "Mikään Android TV ei vastannut osoitteessa {address}. Tarkista osoite ja varmista, että televisio on päällä."
   },
   "attention": {
+    "adb_not_authorised": "määritä ADB uudelleen: televisio ei enää tunne avainta",
     "not_paired": "ei pariliitetty",
     "pair_again": "muodosta pariliitos uudelleen: televisio hylkäsi pariliitoksen",
     "shield_pair_again": "muodosta SHIELDin sovellusten pariliitos uudelleen: SHIELD ei enää tunne pariliitosta"

@@ -4,6 +4,7 @@
     "no_answer": "Intet Android TV svarede på {address}. Kontrollér adressen, og sørg for, at tv'et er tændt."
   },
   "attention": {
+    "adb_not_authorised": "konfigurer ADB igen: tv'et kender ikke længere nøglen",
     "not_paired": "ikke parret",
     "pair_again": "par igen: tv'et afviste parringen",
     "shield_pair_again": "par SHIELD'ens apps igen: SHIELD kender ikke længere parringen"

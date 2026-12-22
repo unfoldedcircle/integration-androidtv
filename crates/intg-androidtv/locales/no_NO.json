@@ -4,6 +4,7 @@
     "no_answer": "Ingen Android TV svarte på {address}. Kontroller adressen, og sørg for at TV-en er slått på."
   },
   "attention": {
+    "adb_not_authorised": "sett opp ADB på nytt: TV-en kjenner ikke lenger nøkkelen",
     "not_paired": "ikke paret",
     "pair_again": "par på nytt: TV-en avviste paringen",
     "shield_pair_again": "par appene på SHIELD på nytt: SHIELD kjenner ikke lenger paringen"

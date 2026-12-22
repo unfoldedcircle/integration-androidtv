@@ -4,6 +4,7 @@
     "no_answer": "Pod adresem {address} nie odpowiedział żaden Android TV. Sprawdź adres i upewnij się, że telewizor jest włączony."
   },
   "attention": {
+    "adb_not_authorised": "skonfiguruj ponownie ADB: telewizor nie rozpoznaje już klucza",
     "not_paired": "niesparowany",
     "pair_again": "sparuj ponownie: telewizor odrzucił parowanie",
     "shield_pair_again": "sparuj ponownie aplikacje SHIELD: SHIELD nie rozpoznaje już parowania"

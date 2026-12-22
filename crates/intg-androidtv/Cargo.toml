@@ -11,6 +11,7 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+adb-client = { workspace = true }
 androidtv-remote = { workspace = true }
 google-cast = { workspace = true }
 reqwest = { workspace = true, features = ["rustls-no-provider"] }

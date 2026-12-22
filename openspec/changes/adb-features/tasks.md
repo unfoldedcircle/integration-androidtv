@@ -27,29 +27,29 @@ Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --lock
 
 Suggested agent: Opus, high effort (a move without a change in behaviour).
 
-- [ ] 1.1 `ShieldApps` moves to `installed/list.rs` as `InstalledApps`, with an optional activity per
+- [x] 1.1 `ShieldApps` moves to `installed/list.rs` as `InstalledApps`, with an optional activity per
   app; the source of the entries (the SHIELD's `enabled` and `tv_app`) and the quiet time of reports
   stay in `shield/` (design D1); the existing unit tests move with it and pass unchanged
-- [ ] 1.2 The file (`render`, `parse`, `load`, `store`, `remove`, `remove_others`) moves to
+- [x] 1.2 The file (`render`, `parse`, `load`, `store`, `remove`, `remove_others`) moves to
   `installed/file.rs`, with the directory name given by the caller; a file of the last version is read
   and written unchanged, an app with an activity round-trips; `tests/shield_apps.rs` passes unchanged
-- [ ] 1.3 `tests/machine_has_no_io.rs` names `installed/list.rs`
+- [x] 1.3 `tests/machine_has_no_io.rs` names `installed/list.rs`
 
 ## 2. The stored member (`src/store/`)
 
 Suggested agent: Opus, high effort.
 
-- [ ] 2.1 `Adb { key (PEM), port, needs_authorisation }` and `Tv::adb` with getters and setters, stored
+- [x] 2.1 `Adb { key (PEM), port, needs_authorisation }` and `Tv::adb` with getters and setters, stored
   as the member `adb` (design D13); `Debug` without the key; unit tests: read and write, a record
   without the member, without a port, with a port of 0, with a key that is no text (read as absent with
   a `warn` that names only the TV)
-- [ ] 2.2 `changed()` and `merge` for the member (design D13); unit tests for each case of `merge` with
+- [x] 2.2 `changed()` and `merge` for the member (design D13); unit tests for each case of `merge` with
   and without a member, among them a mark set by the driver while the setup is open, and a TV paired
   again that keeps its member
-- [ ] 2.3 `Tv::attention` with `AdbNotAuthorised` after the existing reasons, and `check_backup` that
+- [x] 2.3 `Tv::attention` with `AdbNotAuthorised` after the existing reasons, and `check_backup` that
   loads the key; unit tests, among them a backup whose key does not load is refused without a value of
   it in the message
-- [ ] 2.4 A fixture `devices.json` with a member `adb`; it and the older fixtures round-trip unchanged
+- [x] 2.4 A fixture `devices.json` with a member `adb`; it and the older fixtures round-trip unchanged
   through `tests/store.rs`
 
 ## 3. The connection and the removal (`src/device/`)
@@ -57,30 +57,30 @@ Suggested agent: Opus, high effort.
 Needs phases 1 and 2. Suggested agent: Opus, extra high effort. **Review by a fresh agent**: the machine
 (when ADB is wanted, asleep and stopped) and the removal.
 
-- [ ] 3.1 The dependency `adb-client` in the driver; `THIRD-PARTY-LICENSES.md` regenerated; the target
+- [x] 3.1 The dependency `adb-client` in the driver; `THIRD-PARTY-LICENSES.md` regenerated; the target
   `adb_client` in `DRIVER_TARGETS` (design D1)
-- [ ] 3.2 The ADB part of the machine: states, events, effects, generations, retries with the TV's
+- [x] 3.2 The ADB part of the machine: states, events, effects, generations, retries with the TV's
   reconnection settings, `Asleep`, `Stopped`, the mark for the key of the attempt (design D2); unit
   tests for each row of the state table and each kind of error; property tests: never connected
   without the remote connection, at most one attempt, no `Link` from ADB events, late events dropped,
   no further attempt after a failure while the TV is off, out of `Stopped` after "not authorised"
   only with a new member
-- [ ] 3.3 The ADB connector on the network seam; the task opens and stops the client and reports its
+- [x] 3.3 The ADB connector on the network seam; the task opens and stops the client and reports its
   end (design D2); tests with the scripted network and with the simulated ADB device: a TV that answers
   after 6 minutes of paused time, a connection reset in standby, one kept in standby, a TV that does not
   know the key (its record shows no offer), a TV that asks for TLS
-- [ ] 3.4 `Command::Adb` with the kinds open app and show input, `Route::Adb` and `Route::AdbOrRemote`
+- [x] 3.4 `Command::Adb` with the kinds open app and show input, `Route::Adb` and `Route::AdbOrRemote`
   with the fallback decided when the command is sent, the limit of 5 s, the rejection "ADB is not
   connected" (design D6); unit tests for each state of both parts; tests of the task: started, not
   started, no answer, connection lost meanwhile (no fallback)
-- [ ] 3.5 The registry: when the member disappears, a job connects with the old key, removes the
+- [x] 3.5 The registry: when the member disappears, a job connects with the old key, removes the
   helper's file within 5 s and deletes `<data dir>/adb/<tv id>/`; the queue of 4 is shared with the
   SHIELD's jobs; directories without a TV are deleted at the start (design D12); tests with the
   simulated ADB device and with one that does not answer
-- [ ] 3.6 Info and debug lines (design D14), and a log test at trace level with a connection and a
+- [x] 3.6 Info and debug lines (design D14), and a log test at trace level with a connection and a
   refused key: neither the key nor the public form in the log
-- [ ] 3.7 The size of the release executable before and after, noted in the pull request
-- [ ] 3.8 `CHANGELOG.md`: nothing yet; the entry comes with 5.7
+- [x] 3.7 The size of the release executable before and after, noted in the pull request
+- [x] 3.8 `CHANGELOG.md`: nothing yet; the entry comes with 5.7
 
 ## 4. The lists, the sources and the switching (`src/adb/`, `src/entities/`)
 

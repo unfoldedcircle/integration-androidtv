@@ -14,8 +14,8 @@ use super::resolve::{Power, Resolved, Volume};
 use super::state::PlayerState;
 use crate::apps::{Apps, Target};
 use crate::device::commands::{Command, Run, Step, VolumeChange};
+use crate::installed::list::{self, InstalledApps};
 use crate::profiles::{Action, Mapping};
-use crate::shield::list::{self, ShieldApps};
 
 /// The default long-press duration of a TV, the 0.8 s of the Python driver; each TV has its own
 /// (design D15 of the change remote-entity).
@@ -106,7 +106,7 @@ pub fn select_source(target: Target) -> Run {
 pub fn select_source_in(
     source: &str,
     apps: &Apps,
-    shield: &ShieldApps,
+    shield: &InstalledApps,
     store_fallback: bool,
 ) -> Run {
     match shield.find(source) {
@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn a_source_of_a_shields_list_is_a_launch_through_the_shield() {
         let apps = Apps::built_in();
-        let shield = ShieldApps::of_names([
+        let shield = InstalledApps::of_names([
             ("com.netflix.ninja".to_owned(), "Netflix".to_owned()),
             ("org.xbmc.kodi".to_owned(), "Kodi".to_owned()),
             ("com.example.app".to_owned(), "Example".to_owned()),
@@ -352,7 +352,7 @@ mod tests {
             assert_eq!(run.steps(), expected, "{source} {store}");
         }
         // An empty list: the built-in apps, also for a package.
-        let empty = ShieldApps::default();
+        let empty = InstalledApps::default();
         for source in ["Kodi", "Netflix", "org.xbmc.kodi"] {
             assert_eq!(
                 select_source_in(source, &apps, &empty, true),

@@ -5,16 +5,19 @@
 //! uses it ([`device`]), offers a media-player entity per TV ([`entities`]) with the device
 //! profiles ([`profiles`]) and the app tables ([`apps`]), looks app names and icons up on the
 //! internet for TVs with that option ([`metadata`](mod@metadata)), keeps the installed apps of a
-//! SHIELD paired for them ([`shield`]), and sets TVs up on the SDK's standard setup flow
+//! TV ([`installed`]), which a SHIELD paired for them tells ([`shield`]), connects to the ADB
+//! service of a TV that has it ([`adb`]), and sets TVs up on the SDK's standard setup flow
 //! ([`setup`]).
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+pub mod adb;
 pub mod apps;
 pub mod device;
 pub mod driver_json;
 pub mod entities;
+pub mod installed;
 pub mod metadata;
 pub mod profiles;
 pub mod setup;

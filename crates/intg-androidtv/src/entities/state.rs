@@ -19,7 +19,7 @@ use ucr_integration::entity::{MediaPlayerState, MediaPlayerUpdate};
 use super::cast::{CastView, Front, Moment, Playback};
 use crate::apps::{Apps, Kind};
 use crate::device::machine::Report;
-use crate::shield::list::ShieldApps;
+use crate::installed::list::InstalledApps;
 
 /// The state of the media-player entity (`media-player-entity` "The state follows the TV").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,7 +129,7 @@ pub struct PlayerState {
     pub source_list: Arc<[String]>,
     /// The installed apps of a SHIELD paired for them; empty for any other TV and until the
     /// SHIELD's list was read (design D3 and D4 of the change shield-apps).
-    shield: Arc<ShieldApps>,
+    shield: Arc<InstalledApps>,
 }
 
 impl PlayerState {
@@ -166,7 +166,7 @@ impl PlayerState {
     /// The installed apps of the SHIELD; empty for any other TV and until the SHIELD's list was
     /// read.
     #[must_use]
-    pub fn shield_apps(&self) -> &Arc<ShieldApps> {
+    pub fn shield_apps(&self) -> &Arc<InstalledApps> {
         &self.shield
     }
 
@@ -174,7 +174,7 @@ impl PlayerState {
     /// source list is its apps, or the built-in apps of `apps` while it is empty
     /// (`shield-apps` "A SHIELD's source list holds its installed TV apps"). Whether the source
     /// list changed.
-    pub fn set_shield_apps(&mut self, shield: Arc<ShieldApps>, apps: &Apps) -> bool {
+    pub fn set_shield_apps(&mut self, shield: Arc<InstalledApps>, apps: &Apps) -> bool {
         let source_list: Arc<[String]> = if shield.is_empty() {
             apps.source_list().into()
         } else {
@@ -553,7 +553,7 @@ mod tests {
     fn the_source_list_is_the_shields_while_it_has_apps() {
         let (mut state, apps) = player();
         let built_in: Arc<[String]> = apps.source_list().into();
-        let listed = ShieldApps::of_names([
+        let listed = InstalledApps::of_names([
             ("org.xbmc.kodi".to_owned(), "Kodi".to_owned()),
             (NETFLIX.to_owned(), "Netflix".to_owned()),
         ]);

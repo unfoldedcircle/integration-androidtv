@@ -382,6 +382,7 @@ pub fn request(command: &Command, state: &CastState) -> Option<CastRequest> {
         Command::Key { .. }
         | Command::LaunchApp(_)
         | Command::LaunchShield { .. }
+        | Command::Adb(_)
         | Command::Run(_)
         | Command::Hold(_)
         | Command::Release(_)

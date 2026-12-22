@@ -629,3 +629,70 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **Where may the text of a user's command appear in the log?** *Decided: it is logged* (decision 6, D10).
   ADR 0011 item 5 is amended.
 - **Do the user's own commands need a switch of their own?** *Decided: no* (decision 7).
+
+## Deviations found while implementing
+
+### Phase 1
+
+- **What stays with the SHIELD is `shield/reports.rs`**, not `shield/list.rs` (D1): the source of
+  the entries (`InstalledApps::from(&AppList)`) and the quiet time with `InstalledApps::apply`. It is
+  pure, and `tests/machine_has_no_io.rs` names it next to `installed/list.rs`.
+- **The fallback of a launch moved with the list** (`installed::list::fallback`), since D6 uses the
+  same one for ADB's apps.
+- **The list has a bound of its own**, `installed::list::MAX_APPS`, 1000 as `shield-remote` has it, so
+  that the module does not depend on the SHIELD's crate. The helper's 512 apps are below it.
+- **`shield::keeper` keeps `DIR_NAME`, `dir_of(data_dir, tv)` and `FILE_NAME`**, thin names over
+  `installed::file`: the directory `shield` is named in one place, and `tests/shield_apps.rs` passes
+  without an edit.
+- **The unit tests of the list and the file make their lists of plain entries**, no longer of a
+  SHIELD's answer; what they assert is unchanged. The test of 1000 apps is split in two, one for the
+  list and one for the reports.
+- **For phase 4:** `InstalledApps` makes names unique among the apps only. `adb/sources.rs`, which
+  makes them unique over inputs and apps (D5), starts from `names()`, the TV's cleaned names.
+
+### Phase 2
+
+- **The dependency `adb-client` comes with phase 2, not with 3.1** (D1): `check_backup` loads the key.
+  `THIRD-PARTY-LICENSES.md`, generated again, is unchanged: it already lists the crates of
+  `adb-client`, which the tests used. The log target of 3.1 stays in phase 3.
+- **The text `attention.adb_not_authorised` comes with phase 2, not with 5.4** (D12, D15): the code has
+  a text for every reason. It is in all 15 catalogs. Nothing sets the member before phase 5, so no user
+  sees it earlier.
+- **`TvStore::mark_adb_needs_authorisation(id, used)` sets the mark** (D2): only while the stored key is
+  the one of `used`, whatever its port. The effect of the machine in 3.2 calls it.
+- **The fixture has keys of its own** (2.4): the README of `crates/adb-client/tests/data` keeps its keys
+  for the tests of that crate.
+- **For phase 5: a mark set by the driver while the action "Set up ADB" runs** (D11, D13). The action
+  keeps the stored key, so `merge` cannot tell "the setup has just had the key allowed" from "the setup
+  did not touch ADB", and keeps the driver's mark in both cases. It happens when the TV forgot the key
+  and the driver notices it only after the action has started: ADB would be marked although the TV
+  allowed the key. The SHIELD does not have this, since each pairing issues a new identity. The action
+  has to remove the stored mark itself after a success, before it returns the TV.
+
+### Phase 3
+
+- **The commands** (D6): `Route::AdbOrRemote` has no field `fallback`: a command without a fallback has
+  the route `Adb`. "Not started" is an error of its own, `CommandError::AdbNotStarted`, answered "not
+  found": the error of the SHIELD makes the device task read the SHIELD's list again. Phase 4 reads
+  ADB's list again there. When the client has already ended as the command is to be sent, the fallback
+  is used, since nothing was sent.
+- **The TV's standby is one flag of the machine**, shared by Google Cast and ADB (D2).
+- **A lost connection waits the delay, too** (D2), 0.5 s by default after one that was up for long. The
+  SHIELD and Google Cast are opened again at once then.
+- **What a changed member is** (D2): another key, another port, a member that comes or goes, or a mark
+  that is taken away with the same key. A record written before the mark was stored changes nothing, so
+  it does not lead out of `Stopped`. **For phase 5:** if the mark could not be written to the disk, a
+  setup with the same key gives the same member, and ADB stays stopped until the driver starts again.
+- **The images of ADB's apps** (D12) are removed by the packages of the kept list, since they share the
+  artwork scope with the pictures of the media player. With a SHIELD pairing they stay. Nothing keeps
+  such an image before phase 6.
+- **A TV that has ADB again** when its removal has its turn, or while it runs, keeps what is kept: it
+  belongs to the new member.
+- **One command at a time per TV** (ADR 0009) holds for ADB as for the SHIELD: a selection the TV does
+  not answer keeps the next command of this TV waiting for up to 5 s. The delta `connection-lifecycle` says so.
+- **A TV that takes the connection and ends it soon, again and again** (D2, D14): the first three such
+  losses in a row are logged at info, the third with a note that further ones are at debug. It starts
+  over with a connection that stays or with the next remote connection.
+- **For phase 4:** `device/task.rs` takes the client where an ADB attempt connects (`Input::AdbAttempt`),
+  and drops it at its end (`Input::AdbEnded`) or at the machine's `Stop`. The keeper gets
+  `client.requests()` at the first, and is told at the other two.

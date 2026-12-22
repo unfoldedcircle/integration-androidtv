@@ -4,6 +4,7 @@
     "no_answer": "Nenhuma Android TV respondeu em {address}. Verifica o endereço e confirma que o televisor está ligado."
   },
   "attention": {
+    "adb_not_authorised": "configurar novamente o ADB: o televisor já não reconhece a chave",
     "not_paired": "não emparelhado",
     "pair_again": "emparelhar novamente: o televisor recusou o emparelhamento",
     "shield_pair_again": "emparelhar novamente as apps do SHIELD: o SHIELD já não reconhece o emparelhamento"

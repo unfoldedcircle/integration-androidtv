@@ -425,6 +425,7 @@ impl Sequencer {
                 Some(Step::Send(
                     command @ (Command::LaunchApp(_)
                     | Command::LaunchShield { .. }
+                    | Command::Adb(_)
                     | Command::Seek(_)
                     | Command::SetVolume(_)
                     | Command::Volume { .. }

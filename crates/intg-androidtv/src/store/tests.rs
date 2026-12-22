@@ -290,6 +290,45 @@ fn shield_pairing(client_id: &str) -> ShieldPairing {
     )
 }
 
+/// The mark of ADB is set only on the key that was used (design D2 of the change adb-features),
+/// and once.
+#[tokio::test]
+async fn the_adb_mark_follows_only_the_key_that_was_used() {
+    const TV: &str = "AABBCCDDEEFF";
+    let dir = TestDir::new();
+    let store = store_with_a_tv(&dir).await;
+    let (a, b) = (Adb::new("key a", 5555), Adb::new("key b", 5555));
+    let marked = |store: &TvStore| {
+        let tv = store.get(TV).expect("a TV");
+        tv.adb().map(Adb::needs_authorisation)
+    };
+    let mark = async |id: &str, used: &Adb| {
+        store
+            .mark_adb_needs_authorisation(id, used)
+            .await
+            .expect("ok")
+    };
+    // A TV without ADB is not changed.
+    assert!(!mark(TV, &a).await);
+    assert_eq!(marked(&store), None);
+
+    store
+        .devices()
+        .update(TV, |tv| tv.set_adb(Some(b.clone())))
+        .await
+        .expect("stored");
+    // The attempt used another key than the one stored meanwhile.
+    assert!(!mark(TV, &a).await);
+    assert_eq!(marked(&store), Some(false));
+    assert!(mark(TV, &b).await);
+    assert_eq!(marked(&store), Some(true));
+    // Twice is no change; an unknown TV neither.
+    assert!(!mark(TV, &b).await);
+    assert!(!mark("0A1B2C3D4E5F", &b).await);
+    // The TV's own mark is not touched.
+    assert!(!store.get(TV).expect("a TV").needs_pairing());
+}
+
 /// The mark of a SHIELD pairing is set only on the pairing that was used (design D2 of the
 /// change shield-apps), and once.
 #[tokio::test]

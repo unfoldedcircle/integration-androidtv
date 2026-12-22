@@ -27,11 +27,12 @@ use ucr_integration::config::{ConfigError, ConfigStore, DeviceChanges, DeviceSto
 pub use checks::{Attention, BackupProblem, BackupRefused, check_backup};
 pub(crate) use record::tenths;
 pub use record::{
-    CONNECT_WAIT_MS, Changed, DEFAULT_CONNECT_WAIT_MS, DEFAULT_LONG_PRESS_MS,
-    DEFAULT_RECONNECT_FACTOR_TENTHS, DEFAULT_RECONNECT_INITIAL_MS, DEFAULT_RECONNECT_MAX_MS,
-    DEFAULT_VOLUME_STEP, IdentityError, LONG_PRESS_MS, MAX_SHIELD_CLIENT_ID, MAX_VERSION_CHARS,
-    Options, RECONNECT_FACTOR_TENTHS, RECONNECT_INITIAL_MS, RECONNECT_MAX_MS, ShieldIdentityError,
-    ShieldPairing, StoredIdentity, Tv, VOLUME_STEPS,
+    Adb, AdbKeyError, CONNECT_WAIT_MS, Changed, DEFAULT_ADB_PORT, DEFAULT_CONNECT_WAIT_MS,
+    DEFAULT_LONG_PRESS_MS, DEFAULT_RECONNECT_FACTOR_TENTHS, DEFAULT_RECONNECT_INITIAL_MS,
+    DEFAULT_RECONNECT_MAX_MS, DEFAULT_VOLUME_STEP, IdentityError, LONG_PRESS_MS,
+    MAX_SHIELD_CLIENT_ID, MAX_VERSION_CHARS, Options, RECONNECT_FACTOR_TENTHS,
+    RECONNECT_INITIAL_MS, RECONNECT_MAX_MS, ShieldIdentityError, ShieldPairing, StoredIdentity, Tv,
+    VOLUME_STEPS,
 };
 
 /// The driver's own file in the configuration directory.
@@ -341,6 +342,28 @@ impl TvStore {
         self.update(id, |tv| match tv.shield_mut() {
             Some(shield) if shield.same_pairing(used) && !shield.needs_pairing() => {
                 shield.set_needs_pairing(true);
+                true
+            }
+            _ => false,
+        })
+        .await
+    }
+
+    /// Sets the mark that the TV does not know its ADB key, but only if the stored key is still
+    /// that of `used`, the one the attempt was made with (design D2 of the change adb-features).
+    /// A key stored meanwhile stays unmarked. Returns whether the mark was set now.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] when the file cannot be written; the TV is then as it was.
+    pub async fn mark_adb_needs_authorisation(
+        &self,
+        id: &str,
+        used: &Adb,
+    ) -> Result<bool, ConfigError> {
+        self.update(id, |tv| match tv.adb_mut() {
+            Some(adb) if adb.same_key(used) && !adb.needs_authorisation() => {
+                adb.set_needs_authorisation(true);
                 true
             }
             _ => false,

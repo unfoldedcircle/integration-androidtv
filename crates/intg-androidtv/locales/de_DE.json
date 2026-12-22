@@ -4,6 +4,7 @@
     "no_answer": "Unter {address} hat kein Android TV geantwortet. Die Adresse prüfen und sicherstellen, dass der Fernseher eingeschaltet ist."
   },
   "attention": {
+    "adb_not_authorised": "ADB erneut einrichten: Der Fernseher kennt den Schlüssel nicht mehr",
     "not_paired": "nicht gekoppelt",
     "pair_again": "erneut koppeln: Der Fernseher hat die Kopplung abgelehnt",
     "shield_pair_again": "Apps des SHIELD erneut koppeln: Der SHIELD kennt die Kopplung nicht mehr"

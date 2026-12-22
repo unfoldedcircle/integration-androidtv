@@ -7,6 +7,7 @@
 // Each test file uses a part of the helpers.
 #![allow(dead_code)]
 
+pub mod adb;
 pub mod devices;
 pub mod http;
 pub mod setup;

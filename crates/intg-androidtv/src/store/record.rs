@@ -8,6 +8,7 @@
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+use std::hash::BuildHasher;
 use std::ops::RangeInclusive;
 
 use androidtv_remote::Identity;
@@ -264,6 +265,109 @@ impl Serialize for ShieldPairing {
     }
 }
 
+/// The port of a TV's ADB service when the record names none: the port `adb tcpip` and the
+/// setting "ADB over network" use.
+pub const DEFAULT_ADB_PORT: u16 = adb_client::PORT;
+
+/// Why a stored ADB key cannot be used: the error of the crate `adb-client`, which names what is
+/// wrong and never quotes the PEM text.
+pub type AdbKeyError = adb_client::Error;
+
+/// ADB of a TV (design D13 of the change adb-features): the private key the driver has for this
+/// TV, the port of the TV's ADB service, and the mark that the TV does not know the key.
+///
+/// The key is a secret: its `Debug` prints only the port and the mark. The PEM text is checked
+/// only when it is [loaded](Self::load).
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct Adb {
+    key: String,
+    port: u16,
+    needs_authorisation: bool,
+}
+
+impl std::fmt::Debug for Adb {
+    /// Never prints the key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Adb")
+            .field("port", &self.port)
+            .field("needs_authorisation", &self.needs_authorisation)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Adb {
+    /// ADB with the PEM text of the private key and the port, without the mark. A port of 0
+    /// becomes [`DEFAULT_ADB_PORT`].
+    #[must_use]
+    pub fn new(key_pem: impl Into<String>, port: u16) -> Self {
+        Self {
+            key: key_pem.into(),
+            port: if port == 0 { DEFAULT_ADB_PORT } else { port },
+            needs_authorisation: false,
+        }
+    }
+
+    /// The port of the TV's ADB service, never 0.
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Whether the TV does not know the key: ADB has to be set up again.
+    #[must_use]
+    pub fn needs_authorisation(&self) -> bool {
+        self.needs_authorisation
+    }
+
+    /// Sets or removes the mark that the TV does not know the key.
+    pub fn set_needs_authorisation(&mut self, needs_authorisation: bool) {
+        self.needs_authorisation = needs_authorisation;
+    }
+
+    /// Whether `other` has the same key, whatever the port and the mark.
+    #[must_use]
+    pub fn same_key(&self, other: &Adb) -> bool {
+        self.key == other.key
+    }
+
+    /// A hash of the key alone, whatever the port and the mark, to tell two keys apart without
+    /// holding one.
+    #[must_use]
+    pub(crate) fn hash_key(&self, keys: &impl BuildHasher) -> u64 {
+        keys.hash_one(&self.key)
+    }
+
+    /// The key for a connection to the TV's ADB service.
+    ///
+    /// # Errors
+    ///
+    /// When the text is not a private key the client can use: RSA of 2048 bits as PEM.
+    pub fn load(&self) -> Result<adb_client::Key, AdbKeyError> {
+        adb_client::Key::from_pem(&self.key)
+    }
+
+    /// ADB of a member `adb`; `None` for a value out of range: a key that is empty or not a
+    /// text, a port that is not a whole number from 1 to 65535, or a mark that is not a boolean.
+    /// A port that is missing is [`DEFAULT_ADB_PORT`], a missing mark not set.
+    fn from_value(value: &Value) -> Option<Self> {
+        let object = value.as_object()?;
+        let key = object.get("key")?.as_str().filter(|key| !key.is_empty())?;
+        let port = match object.get("port") {
+            None | Some(Value::Null) => DEFAULT_ADB_PORT,
+            Some(port) => u16::try_from(port.as_u64()?)
+                .ok()
+                .filter(|port| *port != 0)?,
+        };
+        let needs_authorisation = match object.get("needs_authorisation") {
+            None | Some(Value::Null) => false,
+            Some(value) => value.as_bool()?,
+        };
+        let mut adb = Self::new(key, port);
+        adb.needs_authorisation = needs_authorisation;
+        Some(adb)
+    }
+}
+
 /// The options of a TV, which the user chooses in the setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
@@ -399,17 +503,19 @@ impl Options {
 /// What changed between two versions of a TV, for the followers of the store (design D11).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Changed {
-    /// The address, the identity, the voice support or the SHIELD pairing: what a connection
-    /// uses or asks the TV for (design D9 of the change voice-assistant, design D9 of the change
-    /// shield-apps, design D2 of the change voice-by-support).
+    /// The address, the identity, the voice support, the SHIELD pairing or ADB: what a
+    /// connection uses or asks the TV for (design D9 of the change voice-assistant, design D9 of
+    /// the change shield-apps, design D2 of the change voice-by-support, design D13 of the change
+    /// adb-features).
     pub connection: bool,
     /// The mark "needs pairing".
     pub mark: bool,
     /// Manufacturer or model.
     pub device_info: bool,
-    /// The name, an option, the voice support or whether the TV offers push-to-talk: what the
-    /// entities show (design D17 of the change voice-assistant, design D5 of the change
-    /// voice-by-support). A version of the TV is none of these.
+    /// The name, an option, the voice support, whether the TV offers push-to-talk or whether it
+    /// has ADB: what the entities show (design D17 of the change voice-assistant, design D5 of
+    /// the change voice-by-support, design D13 of the change adb-features). A version of the TV
+    /// is none of these, nor is another key, port or mark of ADB.
     pub entities: bool,
 }
 
@@ -450,6 +556,8 @@ pub struct Tv {
     identity: Option<StoredIdentity>,
     /// The pairing of the SHIELD's app service; `None` for every TV without the SHIELD's apps.
     shield: Option<ShieldPairing>,
+    /// ADB; `None` for every TV it is not set up for.
+    adb: Option<Adb>,
     python_files: Vec<String>,
     /// The members this version does not know, written back unchanged.
     unknown: Map<String, Value>,
@@ -471,6 +579,7 @@ impl std::fmt::Debug for Tv {
             .field("options", &self.options)
             .field("identity", &self.identity)
             .field("shield", &self.shield)
+            .field("adb", &self.adb)
             .field("python_files", &self.python_files)
             .field("unknown", &self.unknown.keys().collect::<Vec<_>>())
             .finish()
@@ -497,6 +606,7 @@ impl Tv {
             options: Options::default(),
             identity: None,
             shield: None,
+            adb: None,
             python_files: Vec::new(),
             unknown: Map::new(),
         }
@@ -594,6 +704,22 @@ impl Tv {
         self.shield = shield;
     }
 
+    /// ADB of the TV, if it is set up.
+    #[must_use]
+    pub fn adb(&self) -> Option<&Adb> {
+        self.adb.as_ref()
+    }
+
+    /// ADB of the TV, to set or remove its mark.
+    pub fn adb_mut(&mut self) -> Option<&mut Adb> {
+        self.adb.as_mut()
+    }
+
+    /// Sets up ADB for the TV or turns it off.
+    pub fn set_adb(&mut self, adb: Option<Adb>) {
+        self.adb = adb;
+    }
+
     /// The names of the Python driver's files the identity was imported from, which are
     /// deleted when the TV is removed (design D14). Empty for a TV paired by this driver.
     #[must_use]
@@ -678,13 +804,15 @@ impl Tv {
             connection: self.address != old.address
                 || self.identity != old.identity
                 || self.supports_voice != old.supports_voice
-                || self.shield != old.shield,
+                || self.shield != old.shield
+                || self.adb != old.adb,
             mark: self.needs_pairing != old.needs_pairing,
             device_info: self.manufacturer != old.manufacturer || self.model != old.model,
             entities: self.name != old.name
                 || self.options != old.options
                 || self.supports_voice != old.supports_voice
-                || self.supports_push_to_talk != old.supports_push_to_talk,
+                || self.supports_push_to_talk != old.supports_push_to_talk
+                || self.adb.is_some() != old.adb.is_some(),
         }
     }
 
@@ -702,6 +830,9 @@ impl Tv {
     ///   Its mark is the stored one while the setup's pairing is the stored one and the setup did
     ///   not change the mark against `before`, as the mark of the TV: the driver may have set it
     ///   meanwhile.
+    /// - ADB: the setup's (design D13 of the change adb-features). Its mark is the stored one
+    ///   while the setup's key is the stored one and the setup did not change the mark against
+    ///   `before`, as the mark of the SHIELD pairing.
     /// - The names of the Python files: the stored ones while the setup's identity is the
     ///   stored one, else the setup's; a new pairing does not use them (design D14).
     /// - Unknown members: the stored ones, with those of the setup over them.
@@ -747,6 +878,11 @@ impl Tv {
             stored.shield.as_ref(),
             edited.shield,
         );
+        let adb = merge_adb(
+            before.and_then(|before| before.adb.as_ref()),
+            stored.adb.as_ref(),
+            edited.adb,
+        );
         let mut unknown = stored.unknown.clone();
         unknown.extend(edited.unknown);
         Tv {
@@ -763,6 +899,7 @@ impl Tv {
             options: edited.options,
             identity: edited.identity,
             shield,
+            adb,
             python_files,
             unknown,
         }
@@ -785,6 +922,22 @@ fn merge_shield(
         && !mark_by_setup
     {
         edited.needs_pairing = stored.needs_pairing;
+    }
+    Some(edited)
+}
+
+/// ADB of [`Tv::merge`]: the setup's, with the stored mark while the key is the stored one and
+/// the setup did not change the mark.
+fn merge_adb(before: Option<&Adb>, stored: Option<&Adb>, edited: Option<Adb>) -> Option<Adb> {
+    let mut edited = edited?;
+    let mark_by_setup = before.is_some_and(|before| {
+        before.same_key(&edited) && before.needs_authorisation != edited.needs_authorisation
+    });
+    if let Some(stored) = stored
+        && stored.same_key(&edited)
+        && !mark_by_setup
+    {
+        edited.needs_authorisation = stored.needs_authorisation;
     }
     Some(edited)
 }
@@ -963,6 +1116,7 @@ mod member {
     pub const STORE_FALLBACK: &str = "store_fallback";
     pub const IDENTITY: &str = "identity";
     pub const SHIELD: &str = "shield";
+    pub const ADB: &str = "adb";
     pub const PYTHON_FILES: &str = "python_files";
 }
 
@@ -997,6 +1151,8 @@ struct StoredForm<'a> {
     identity: Option<&'a StoredIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     shield: Option<&'a ShieldPairing>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adb: Option<&'a Adb>,
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     python_files: &'a [String],
     #[serde(flatten)]
@@ -1033,6 +1189,7 @@ impl Serialize for Tv {
             store_fallback: self.options.store_fallback,
             identity: self.identity.as_ref(),
             shield: self.shield.as_ref(),
+            adb: self.adb.as_ref(),
             python_files: &self.python_files,
             unknown: &self.unknown,
         }
@@ -1111,6 +1268,18 @@ impl Tv {
                 warn!(
                     tv = %tv.id,
                     "the stored SHIELD pairing of the TV is not valid: the TV is read without it"
+                );
+                None
+            }
+        };
+        tv.adb = match take(object, member::ADB, Adb::from_value) {
+            Member::Valid(adb) => Some(adb),
+            Member::Absent => None,
+            Member::Invalid => {
+                // The value holds a secret: only the TV is named.
+                warn!(
+                    tv = %tv.id,
+                    "the stored ADB entry of the TV is not valid: the TV is read without ADB"
                 );
                 None
             }
@@ -2030,6 +2199,293 @@ mod tests {
             let tv = read(json!({ "id": "A", "store_fallback": value }));
             assert!(tv.options().store_fallback, "{value}");
         }
+    }
+
+    // --- ADB (change adb-features) ----------------------------------------------------------
+
+    /// An ADB key as the driver stores it, generated once for these tests.
+    fn adb_pem() -> &'static str {
+        static PEM: OnceLock<String> = OnceLock::new();
+        PEM.get_or_init(|| {
+            adb_client::Key::generate()
+                .expect("an ADB key")
+                .to_pkcs8_pem()
+        })
+    }
+
+    fn adb_member() -> Value {
+        json!({ "key": adb_pem(), "port": 5557, "needs_authorisation": false })
+    }
+
+    /// Asserts that `text` holds no part of the ADB key.
+    fn assert_without_the_adb_key(text: &str) {
+        assert!(!text.contains("BEGIN"), "{text}");
+        for line in adb_pem().lines().filter(|line| !line.starts_with("-----")) {
+            assert!(!text.contains(line), "a line of the key in {text}");
+        }
+    }
+
+    #[test]
+    fn adb_is_read_and_written_as_the_member_adb() {
+        let mut value = full();
+        value["adb"] = adb_member();
+        let tv = read(value.clone());
+        let adb = tv.adb().expect("ADB");
+        assert_eq!(adb.port(), 5557);
+        assert!(!adb.needs_authorisation());
+        let key = adb.load().expect("the key loads");
+        assert_eq!(key.to_pkcs8_pem(), adb_pem());
+        assert_eq!(serde_json::to_value(&tv).expect("JSON"), value);
+
+        // The mark is written and read.
+        let mut marked = tv.clone();
+        marked.adb_mut().expect("ADB").set_needs_authorisation(true);
+        let written = serde_json::to_value(&marked).expect("JSON");
+        assert_eq!(written["adb"]["needs_authorisation"], true);
+        assert!(read(written).adb().expect("kept").needs_authorisation());
+    }
+
+    #[test]
+    fn a_record_without_the_member_has_no_adb_and_writes_none() {
+        let mut tv = read(full());
+        assert_eq!(tv.adb(), None);
+        assert_eq!(serde_json::to_value(&tv).expect("JSON").get("adb"), None);
+        tv.set_adb(Some(Adb::new(adb_pem(), 5555)));
+        tv.set_adb(None);
+        assert_eq!(serde_json::to_value(&tv).expect("JSON").get("adb"), None);
+        // `null` is no ADB either, and nothing to warn about.
+        let (tv, log) =
+            crate::store::testing::capture_log(|| read(json!({ "id": "A1", "adb": null })));
+        assert_eq!(tv.adb(), None);
+        assert!(!log.contains("WARN"), "{log}");
+    }
+
+    #[test]
+    fn adb_without_a_port_or_a_mark_reads_5555_and_not_marked() {
+        for missing in [
+            json!({ "key": adb_pem() }),
+            json!({ "key": adb_pem(), "port": null, "needs_authorisation": null }),
+        ] {
+            let tv = read(json!({ "id": "A1", "adb": missing }));
+            let adb = tv.adb().expect("ADB");
+            assert_eq!(adb.port(), 5555);
+            assert!(!adb.needs_authorisation());
+            assert_eq!(
+                serde_json::to_value(&tv).expect("JSON")["adb"],
+                json!({ "key": adb_pem(), "port": 5555, "needs_authorisation": false })
+            );
+        }
+        // Each end of the range is a port; 0 is none.
+        for port in [1, 65535] {
+            let tv = read(json!({ "id": "A1", "adb": { "key": adb_pem(), "port": port } }));
+            assert_eq!(tv.adb().map(Adb::port), Some(port));
+        }
+        assert_eq!(Adb::new(adb_pem(), 0).port(), DEFAULT_ADB_PORT);
+    }
+
+    #[test]
+    fn an_adb_member_with_a_value_out_of_range_is_read_as_absent_with_a_warning() {
+        let cases: [(&str, Value); 12] = [
+            ("key", json!("")),
+            ("key", json!(null)),
+            ("key", json!(7)),
+            ("key", json!([adb_pem()])),
+            ("port", json!(0)),
+            ("port", json!(-1)),
+            ("port", json!(65536)),
+            ("port", json!(4_294_972_851_u64)),
+            ("port", json!(5555.5)),
+            ("port", json!("5557")),
+            ("needs_authorisation", json!("yes")),
+            ("needs_authorisation", json!(1)),
+        ];
+        let whole = [json!(adb_pem()), json!([1]), json!({}), json!(true)];
+        let members = cases
+            .into_iter()
+            .map(|(member, bad)| {
+                let mut value = adb_member();
+                value[member] = bad;
+                value
+            })
+            .chain(whole);
+        for member in members {
+            let (tv, log) = crate::store::testing::capture_log(|| {
+                read(json!({ "id": "A1", "name": "Bedroom", "adb": member }))
+            });
+            assert_eq!(tv.adb(), None, "{log}");
+            // The TV is otherwise read as it is, and the member not kept as an unknown one.
+            assert_eq!(tv.name(), "Bedroom");
+            assert_eq!(serde_json::to_value(&tv).expect("JSON").get("adb"), None);
+            // The warning names the TV and no value.
+            assert_eq!(log.matches("WARN").count(), 1, "{log}");
+            assert!(log.contains("A1"), "{log}");
+            assert_without_the_adb_key(&log);
+            for value in ["5557", "65536", "4294972851", "5555.5", "yes"] {
+                assert!(!log.contains(value), "{log}");
+            }
+        }
+    }
+
+    /// A text that is no key is kept by the record: the connection and the check of a backup
+    /// load it and say so.
+    #[test]
+    fn a_key_text_that_does_not_load_is_read_and_refused_when_loaded() {
+        let tv = read(json!({ "id": "A1", "adb": { "key": "no key" } }));
+        assert!(tv.adb().expect("ADB").load().is_err());
+    }
+
+    #[test]
+    fn debug_shows_the_port_and_the_mark_of_adb_and_not_the_key() {
+        let mut adb = Adb::new(adb_pem(), 5557);
+        adb.set_needs_authorisation(true);
+        assert_eq!(
+            format!("{adb:?}"),
+            "Adb { port: 5557, needs_authorisation: true, .. }"
+        );
+        let mut tv = Tv::new("A1");
+        tv.set_adb(Some(adb));
+        assert_without_the_adb_key(&format!("{tv:?}"));
+        assert_without_the_adb_key(&format!("{tv:#?}"));
+    }
+
+    #[test]
+    fn another_adb_member_is_a_change_of_the_connection_and_its_coming_of_the_entities() {
+        let without = tv(Some(&pkcs1()));
+        let with = |adb: Adb| {
+            let mut tv = without.clone();
+            tv.set_adb(Some(adb));
+            tv
+        };
+        let set_up = with(Adb::new("one", 5555));
+        let connection = Changed {
+            connection: true,
+            ..Changed::default()
+        };
+        let comes_or_goes = Changed {
+            entities: true,
+            ..connection
+        };
+        assert_eq!(set_up.changed(&without), comes_or_goes);
+        assert_eq!(without.changed(&set_up), comes_or_goes);
+
+        let mut marked = Adb::new("one", 5555);
+        marked.set_needs_authorisation(true);
+        for other in [Adb::new("two", 5555), Adb::new("one", 5557), marked] {
+            assert_eq!(
+                with(other.clone()).changed(&set_up),
+                connection,
+                "{other:?}"
+            );
+        }
+        assert!(!set_up.changed(&set_up).any());
+    }
+
+    #[test]
+    fn merge_takes_the_setups_adb_with_the_stored_mark() {
+        let base = tv(Some(&pkcs1()));
+        let with = |adb: Option<&Adb>| {
+            let mut tv = base.clone();
+            tv.set_adb(adb.cloned());
+            tv
+        };
+        let mark = |adb: &Adb| {
+            let mut adb = adb.clone();
+            adb.set_needs_authorisation(true);
+            adb
+        };
+        let fine = Adb::new("one", 5555);
+        let marked = mark(&fine);
+        let moved = Adb::new("one", 5557);
+        let moved_marked = mark(&moved);
+        let other = Adb::new("two", 5555);
+        type Case<'a> = (&'a str, [Option<&'a Adb>; 4]);
+        let cases: [Case<'_>; 13] = [
+            // (case, [before, stored, edited, merged])
+            ("none anywhere", [None, None, None, None]),
+            ("set up", [None, None, Some(&fine), Some(&fine)]),
+            ("turned off", [Some(&fine), Some(&fine), None, None]),
+            (
+                "turned off while the driver marked it",
+                [Some(&fine), Some(&marked), None, None],
+            ),
+            (
+                "untouched",
+                [Some(&fine), Some(&fine), Some(&fine), Some(&fine)],
+            ),
+            (
+                "untouched and marked",
+                [Some(&marked), Some(&marked), Some(&marked), Some(&marked)],
+            ),
+            (
+                "marked by the driver while the setup is open",
+                [Some(&fine), Some(&marked), Some(&fine), Some(&marked)],
+            ),
+            (
+                "set up again: the mark removed by the setup",
+                [Some(&marked), Some(&marked), Some(&fine), Some(&fine)],
+            ),
+            (
+                "set up again at another port",
+                [Some(&marked), Some(&marked), Some(&moved), Some(&moved)],
+            ),
+            (
+                "another port, marked by the driver meanwhile",
+                [
+                    Some(&fine),
+                    Some(&marked),
+                    Some(&moved),
+                    Some(&moved_marked),
+                ],
+            ),
+            (
+                "another key, marked by the driver meanwhile",
+                [Some(&fine), Some(&marked), Some(&other), Some(&other)],
+            ),
+            (
+                "another key for a marked one",
+                [Some(&marked), Some(&marked), Some(&other), Some(&other)],
+            ),
+            (
+                "set up while the store had the key marked",
+                [None, Some(&marked), Some(&fine), Some(&marked)],
+            ),
+        ];
+        for (case, [before, stored, edited, merged]) in cases {
+            let result = Tv::merge(Some(&with(before)), &with(stored), with(edited));
+            assert_eq!(result.adb(), merged, "{case}");
+        }
+        // Without `before`, the stored mark stays on the same key.
+        let result = Tv::merge(None, &with(Some(&marked)), with(Some(&fine)));
+        assert_eq!(result.adb(), Some(&marked));
+    }
+
+    /// Spec `device-pairing` "Paired again": another Android TV identity changes neither the key
+    /// nor the port, and a mark set meanwhile stays; ADB set up changes nothing of the pairing.
+    #[test]
+    fn a_tv_paired_again_keeps_its_adb() {
+        let mut before = tv(Some(&pkcs1()));
+        before.set_needs_pairing(true);
+        before.set_adb(Some(Adb::new(adb_pem(), 5557)));
+        let mut paired = before.clone();
+        paired.set_identity(Some(pkcs8().clone()));
+        paired.set_needs_pairing(false);
+        let merged = Tv::merge(Some(&before), &before, paired.clone());
+        assert_eq!(merged.identity(), Some(pkcs8()));
+        assert!(!merged.needs_pairing());
+        assert_eq!(merged.adb(), before.adb());
+
+        let mut stored = before.clone();
+        stored.adb_mut().expect("ADB").set_needs_authorisation(true);
+        let merged = Tv::merge(Some(&before), &stored, paired);
+        assert_eq!(merged.identity(), Some(pkcs8()));
+        assert_eq!(merged.adb(), stored.adb());
+
+        // The other way round.
+        let mut edited = before.clone();
+        edited.set_adb(Some(Adb::new("another", 5555)));
+        let merged = Tv::merge(Some(&before), &before, edited);
+        assert_eq!(merged.identity(), before.identity());
+        assert!(merged.needs_pairing());
     }
 
     /// A TV for the tables of `merge` and `changed`.

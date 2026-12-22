@@ -20,11 +20,11 @@ use google_cast::api::{CastConnector, CastSession, CastState};
 use intg_androidtv::device::commands::{Command, DeviceCommands};
 use intg_androidtv::device::machine::{Report, TvInfo};
 use intg_androidtv::device::network::{
-    Connection, Network, ShieldConnector, TvNetwork, TvRequests, TvSession,
+    AdbConnector, AdbTcp, Connection, Network, ShieldConnector, TvNetwork, TvRequests, TvSession,
 };
 use intg_androidtv::device::view::{DeviceHooks, TvView};
+use intg_androidtv::installed::list::InstalledApps;
 use intg_androidtv::metadata;
-use intg_androidtv::shield::list::ShieldApps;
 use intg_androidtv::store::{ShieldPairing, StoredIdentity, Tv};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot, watch};
@@ -122,6 +122,113 @@ impl ShieldConnector for ScriptedShield {
             };
             let options = shield_remote::Options::new("test").with_identity((*identity).clone());
             shield_remote::Client::connect("127.0.0.1", port, options).await
+        }
+    }
+}
+
+/// What the ADB port of the TVs of the scripted network does with an attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AdbAnswer {
+    /// Nobody listens: the attempt fails at once.
+    #[default]
+    Refuse,
+    /// Takes the attempt and never answers.
+    Hang,
+    /// Is the simulated ADB device at this port of the loopback address.
+    Device(u16),
+}
+
+/// An attempt to reach the ADB service of a scripted TV.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdbTry {
+    pub at: Instant,
+    pub address: String,
+    pub port: u16,
+    /// How it ended: `None` while it runs, or when the driver dropped it.
+    pub result: Option<Result<(), adb_client::ErrorKind>>,
+}
+
+/// The ADB service of the TVs of the scripted network. It connects as the driver does, without
+/// offering the key.
+#[derive(Clone, Default)]
+pub struct ScriptedAdb {
+    answer: Arc<Mutex<AdbAnswer>>,
+    tries: Arc<watch::Sender<Vec<AdbTry>>>,
+}
+
+impl ScriptedAdb {
+    pub fn answer(&self, answer: AdbAnswer) {
+        *self.answer.lock().unwrap_or_else(PoisonError::into_inner) = answer;
+    }
+
+    /// The attempts so far.
+    pub fn tries(&self) -> Vec<AdbTry> {
+        self.tries.borrow().clone()
+    }
+
+    /// Waits until the attempts satisfy `condition`, at most `limit`: of paused time when the
+    /// clock is paused.
+    pub async fn wait_within(
+        &self,
+        limit: Duration,
+        condition: impl FnMut(&Vec<AdbTry>) -> bool,
+    ) -> Vec<AdbTry> {
+        let mut tries = self.tries.subscribe();
+        let reached = tokio::time::timeout(limit, tries.wait_for(condition)).await;
+        let tries = reached.unwrap_or_else(|_| panic!("in time: {:?}", self.tries()));
+        tries.expect("the attempts live").clone()
+    }
+
+    /// Waits until `count` attempts connected. The driver knows it then, too: it takes the client
+    /// in the same step.
+    pub async fn connected(&self, count: usize) -> Vec<AdbTry> {
+        let connected = |tries: &Vec<AdbTry>| {
+            let ok = tries.iter().filter(|one| one.result == Some(Ok(())));
+            ok.count() >= count
+        };
+        self.wait_within(SOON, connected).await
+    }
+
+    /// Waits until the last attempt failed with `kind`.
+    pub async fn failed(&self, kind: adb_client::ErrorKind) -> Vec<AdbTry> {
+        let failed = |tries: &Vec<AdbTry>| {
+            let last = tries.last().and_then(|one| one.result);
+            last == Some(Err(kind))
+        };
+        self.wait_within(SOON, failed).await
+    }
+}
+
+impl AdbConnector for ScriptedAdb {
+    fn connect(
+        &self,
+        address: String,
+        port: u16,
+        key: Arc<adb_client::Key>,
+    ) -> impl Future<Output = Result<adb_client::Client, adb_client::Error>> + Send + 'static {
+        let answer = *self.answer.lock().unwrap_or_else(PoisonError::into_inner);
+        let tries = self.tries.clone();
+        async move {
+            let mut number = 0;
+            tries.send_modify(|tries| {
+                number = tries.len();
+                tries.push(AdbTry {
+                    at: Instant::now(),
+                    address,
+                    port,
+                    result: None,
+                });
+            });
+            let result = match answer {
+                AdbAnswer::Refuse => {
+                    Err(adb_client::Error::Io(std::io::ErrorKind::ConnectionRefused))
+                }
+                AdbAnswer::Hang => std::future::pending().await,
+                AdbAnswer::Device(port) => AdbTcp.connect("127.0.0.1".to_owned(), port, key).await,
+            };
+            let ended = result.as_ref().map(|_| ()).map_err(|error| error.kind());
+            tries.send_modify(|tries| tries[number].result = Some(ended));
+            result
         }
     }
 }
@@ -261,6 +368,7 @@ pub struct ScriptedNetwork {
     record: Arc<watch::Sender<Record>>,
     cast: FakeCast,
     shield: ScriptedShield,
+    adb: ScriptedAdb,
     gate: VoiceGate,
 }
 
@@ -268,6 +376,11 @@ impl ScriptedNetwork {
     /// Its SHIELD connector.
     pub fn scripted_shield(&self) -> &ScriptedShield {
         &self.shield
+    }
+
+    /// The ADB service of every TV of the network.
+    pub fn scripted_adb(&self) -> &ScriptedAdb {
+        &self.adb
     }
 
     /// The SHIELD's app service is the simulated SHIELD at this port from now on.
@@ -513,6 +626,11 @@ impl Network for ScriptedNetwork {
     type Session = HeldSession;
     type Cast = FakeCast;
     type Shield = ScriptedShield;
+    type Adb = ScriptedAdb;
+
+    fn adb(&self) -> &ScriptedAdb {
+        &self.adb
+    }
 
     fn cast(&self) -> &FakeCast {
         &self.cast
@@ -1021,7 +1139,7 @@ impl TvView for TestView {
     }
 
     /// `<id> shield apps <names, by commas>`.
-    fn shield_apps(&mut self, apps: &Arc<ShieldApps>) {
+    fn shield_apps(&mut self, apps: &Arc<InstalledApps>) {
         self.viewed.push(format!(
             "{} shield apps {}",
             self.id,
@@ -1152,6 +1270,7 @@ impl Network for Slow {
     type Session = <TvNetwork as Network>::Session;
     type Cast = <TvNetwork as Network>::Cast;
     type Shield = <TvNetwork as Network>::Shield;
+    type Adb = <TvNetwork as Network>::Adb;
 
     fn connect(
         &self,
@@ -1185,6 +1304,10 @@ impl Network for Slow {
 
     fn shield(&self) -> &Self::Shield {
         self.0.shield()
+    }
+
+    fn adb(&self) -> &Self::Adb {
+        self.0.adb()
     }
 }
 
