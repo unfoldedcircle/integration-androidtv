@@ -311,6 +311,7 @@ mod tests {
             profile: Arc::new(profile),
             options: Options::default(),
             long_press: LONG_PRESS_DEFAULT,
+            adb: false,
         }
     }
 

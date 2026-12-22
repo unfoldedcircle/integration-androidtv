@@ -24,6 +24,7 @@ use super::present::{ANDROID_TV, Picture, Presented, present};
 use super::resolve::resolve;
 use super::state::PlayerState;
 use super::voice::Granted;
+use crate::adb::front::Now;
 use crate::adb::sources::Lists;
 use crate::apps::{Apps, Kind};
 use crate::device::commands::{Command, DeviceCommands, Run, Step};
@@ -47,6 +48,15 @@ pub const CAST_FEATURES: [MediaPlayerFeature; 7] = [
     MediaPlayerFeature::Seek,
 ];
 
+/// The features a TV with ADB has in addition (`adb-mode` "ADB adds media features"): what its
+/// helper tells of what plays. Neither `media_type`, which it does not tell, nor `seek`.
+pub const ADB_FEATURES: [MediaPlayerFeature; 4] = [
+    MediaPlayerFeature::MediaArtist,
+    MediaPlayerFeature::MediaAlbum,
+    MediaPlayerFeature::MediaPosition,
+    MediaPlayerFeature::MediaDuration,
+];
+
 /// What the entities of a TV are made of, from its record and its profile. The handler reads the
 /// current one at each command.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +69,8 @@ pub struct EntityConfig {
     pub options: Options,
     /// How long a `LONG` action holds its key: the TV's long-press duration.
     pub long_press: Duration,
+    /// Whether ADB is set up for the TV.
+    pub adb: bool,
 }
 
 /// The features of the entity: the profile's, `media_image_url` always (the driver always
@@ -86,13 +98,28 @@ pub fn features(profile: &Profile, options: &Options) -> Vec<MediaPlayerFeature>
     features
 }
 
+/// The features of the entity of a TV with these settings: [`features`], and with ADB those of
+/// [`ADB_FEATURES`] it does not have yet (design D8 of the change adb-features).
+#[must_use]
+pub fn features_of(config: &EntityConfig) -> Vec<MediaPlayerFeature> {
+    let mut features = features(&config.profile, &config.options);
+    if config.adb {
+        for feature in ADB_FEATURES {
+            if !features.contains(&feature) {
+                features.push(feature);
+            }
+        }
+    }
+    features
+}
+
 /// The definition of the media-player entity of the TV `id`: identifier without a prefix, the
 /// TV's name, device class `tv`, the features, and the profile's simple commands if it has any.
 #[must_use]
 pub fn definition(id: &str, config: &EntityConfig) -> Entity<MediaPlayer> {
     let entity = MediaPlayer::entity(id, config.name.clone())
         .with_device_class(MediaPlayerDeviceClass::Tv)
-        .with_features(features(&config.profile, &config.options));
+        .with_features(features_of(config));
     let simple = config.profile.simple_commands();
     if simple.is_empty() {
         entity
@@ -232,11 +259,12 @@ impl TvView for MediaPlayerView {
     fn cast(&mut self, state: &CastState) {
         self.follow_options();
         self.state.cast(state, &self.apps, Self::now());
-        // The image is not logged: its address can carry a token.
+        // The image is not logged: its address can carry a token. Nor is a title that ADB tells
+        // (design D14 of the change adb-features).
         debug!(
             tv = %self.id,
             state = ?self.state.state,
-            title = ?self.state.title,
+            title = ?self.state.cast_title(),
             "a Google Cast snapshot is applied"
         );
         self.published.send_replace(self.state.clone());
@@ -285,6 +313,23 @@ impl TvView for MediaPlayerView {
         }
         self.published.send_replace(self.state.clone());
     }
+
+    // The app in front, the input the TV shows and what plays, as the helper program on the TV
+    // tells them (design D7, D8 of the change adb-features). Neither a title nor a name is logged
+    // (design D14).
+    fn adb_now(&mut self, now: &Arc<Now>) {
+        self.follow_options();
+        self.state
+            .set_adb_now(now.clone(), &self.apps, Some(Self::now()));
+        debug!(
+            tv = %self.id,
+            state = ?self.state.state,
+            input = self.state.input().is_some(),
+            media = now.media.is_some(),
+            "what ADB tells of the TV now is applied"
+        );
+        self.published.send_replace(self.state.clone());
+    }
 }
 
 /// What the updater of a TV needs for the picture and the found names of its media player (design
@@ -299,10 +344,12 @@ pub struct Pictures {
 }
 
 /// The source of the artwork of a picture, with the pictures after it in the order as its
-/// fallbacks: the media image, the kept banner of a SHIELD app (design D6 of the change
-/// shield-apps), the app icon, the Android TV image. Neither headers nor invalid certificates for
-/// an address of Google Cast (design D11 of the change cast-media-info). The banner is the image
-/// kept under its package in the TV's artwork scope, which the media player shows through.
+/// fallbacks: the media image, the kept image of an app of a SHIELD's or ADB's list (design D6 of
+/// the change shield-apps, D9 of the change adb-features), the app icon, the Android TV image.
+/// Neither headers nor invalid certificates for an address of Google Cast (design D11 of the change
+/// cast-media-info). The artwork a TV with ADB gave is its bytes, named by their hash (design D8 of
+/// the change adb-features). The kept image is the one under its package in the TV's artwork
+/// scope, which the media player shows through.
 #[must_use]
 pub fn artwork_source(presented: &Presented) -> ArtworkSource {
     // Built from the last picture of the order to the first one.
@@ -313,8 +360,15 @@ pub fn artwork_source(presented: &Presented) -> ArtworkSource {
     if let Some(banner) = &presented.banner {
         source = banners::kept(banner).or(source);
     }
-    if let Picture::Media(url) = &presented.picture {
-        source = ArtworkSource::from(ImageRequest::new(url.as_str())).or(source);
+    match &presented.picture {
+        Picture::Media(url) => {
+            source = ArtworkSource::from(ImageRequest::new(url.as_str())).or(source);
+        }
+        Picture::Artwork(art) => {
+            let bytes = ArtworkSource::from(art.image().bytes.clone());
+            source = bytes.with_key(art.hash().to_string()).or(source);
+        }
+        Picture::Banner(_) | Picture::Icon(_) | Picture::AndroidTv => {}
     }
     source
 }
@@ -323,6 +377,7 @@ pub fn artwork_source(presented: &Presented) -> ArtworkSource {
 fn picture_kind(picture: &Picture) -> &'static str {
     match picture {
         Picture::Media(_) => "media",
+        Picture::Artwork(_) => "artwork",
         Picture::Banner(_) => "banner",
         Picture::Icon(_) => "icon",
         Picture::AndroidTv => "Android TV",
@@ -496,6 +551,7 @@ mod tests {
             profile: Arc::new(profile),
             options,
             long_press: LONG_PRESS_DEFAULT,
+            adb: false,
         }
     }
 
@@ -587,6 +643,25 @@ mod tests {
         // Two TVs with one profile, the option for one only (D-MP-1).
         assert!(!plain.contains(&MediaPlayerFeature::Seek));
         assert!(!chromecast.features().contains(&MediaPlayerFeature::Seek));
+    }
+
+    /// Spec "ADB adds media features": the four of what plays, each once, and no `seek`.
+    #[test]
+    fn adb_adds_four_features_and_no_seek() {
+        let with_adb = |options| EntityConfig {
+            adb: true,
+            ..config(Profile::built_in_default(), options)
+        };
+        let plain = features_of(&config(Profile::built_in_default(), Options::default()));
+        let adb = features_of(&with_adb(Options::default()));
+        assert_eq!(adb[..plain.len()], plain[..]);
+        assert_eq!(adb[plain.len()..], ADB_FEATURES);
+        assert!(!adb.contains(&MediaPlayerFeature::Seek));
+        assert!(!adb.contains(&MediaPlayerFeature::MediaType));
+        // With Google Cast, which has them already: nothing twice, and its `seek`.
+        let cast = features_of(&config(Profile::built_in_default(), options(true, false)));
+        assert_eq!(features_of(&with_adb(options(true, false))), cast);
+        assert!(cast.contains(&MediaPlayerFeature::Seek));
     }
 
     #[test]

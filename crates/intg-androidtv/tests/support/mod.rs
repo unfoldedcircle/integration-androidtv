@@ -9,6 +9,7 @@
 
 pub mod adb;
 pub mod adb_keeper;
+pub mod adb_media;
 pub mod devices;
 pub mod http;
 pub mod setup;
@@ -23,6 +24,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// A PNG image of 1 × 1 pixel in this colour: images that differ, and that the SDK's artwork takes
 /// as they are.
 pub fn png(colour: [u8; 3]) -> Vec<u8> {
+    png_of(colour, 0)
+}
+
+/// The same image with a comment of `comment` bytes, which makes its file that much larger.
+pub fn png_of(colour: [u8; 3], comment: usize) -> Vec<u8> {
     fn crc(bytes: &[u8]) -> u32 {
         let mut crc = u32::MAX;
         for byte in bytes {
@@ -58,6 +64,11 @@ pub fn png(colour: [u8; 3]) -> Vec<u8> {
     let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     // 1 × 1, 8 bits, RGB.
     png.extend(chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
+    if comment > 0 {
+        let mut text = b"Comment\0".to_vec();
+        text.resize(text.len() + comment, b'x');
+        png.extend(chunk(b"tEXt", &text));
+    }
     png.extend(chunk(b"IDAT", &data));
     png.extend(chunk(b"IEND", &[]));
     png

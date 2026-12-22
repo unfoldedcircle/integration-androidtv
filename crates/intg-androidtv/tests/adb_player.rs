@@ -23,7 +23,8 @@ use intg_androidtv::profiles::Profiles;
 use intg_androidtv::store::{Tv, TvStore};
 use serde_json::{Value, json};
 use support::adb::{
-    A, TV, adb_tv, allowing, has_inputs, helper, input_id, keep, readings, user_set,
+    A, TV, adb_tv, allowing, front_of, has_inputs, helper, input_id, keep, readings, shows_input,
+    user_set,
 };
 use support::devices::{AdbAnswer, Answer, Driver, ScriptedNetwork, pass, shield_pairing, tv};
 use support::{TestDir, eventually};
@@ -130,6 +131,8 @@ impl Player {
     ) -> Self {
         let adb = SimulatedAdb::start(allowing()).await;
         has_inputs(&adb);
+        // An app is in front in these tests.
+        shows_input(&adb, None);
         for hardware in 2..=6 {
             adb.set_command(&show(hardware), Script::output(STARTING));
         }
@@ -237,10 +240,12 @@ impl Player {
             .await;
     }
 
-    /// The TV reports the app in front, on the session of this test.
+    /// The TV reports the app in front, on the session of this test, and tells its helper program
+    /// the same.
     fn show_app(&self, package: &str) {
         let app = package.to_owned();
         self.net.session(0).report(|state| state.current_app = app);
+        self.adb.change_helper(front_of(package));
     }
 
     /// Selects `source`; the status of the response.
@@ -297,7 +302,11 @@ async fn the_source_list_and_the_name_of_the_app_follow_what_adb_tells() {
     player.source_list(&built_in).await;
 
     // It arrives while the app is in front.
-    player.adb.set_helper(three_apps());
+    let in_front = |helper| HelperConfig {
+        foreground: front_of(EXAMPLE),
+        ..helper
+    };
+    player.adb.set_helper(in_front(three_apps()));
     let device = AdbAnswer::Device(player.adb.port());
     player.net.scripted_adb().answer(device);
     player.source_list(&LIST).await;
@@ -305,7 +314,7 @@ async fn the_source_list_and_the_name_of_the_app_follow_what_adb_tells() {
 
     // It changes: the app is named otherwise on the TV, one is gone, one is new.
     let changed = with_apps(&[(EXAMPLE, "Renamed"), (NETFLIX, "Netflix"), ("a.b", "Arte")]);
-    player.adb.set_helper(changed);
+    player.adb.set_helper(in_front(changed));
     user_set(&player.adb, &[(2, "Player")], &[]);
     player.net.session(0).end();
     player.adb.close_connections();
