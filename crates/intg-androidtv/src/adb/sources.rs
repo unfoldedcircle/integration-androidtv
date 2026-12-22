@@ -717,6 +717,7 @@ mod tests {
         match select(sources, source)? {
             AdbCommand::ShowInput { id, .. } => Some(id),
             AdbCommand::OpenApp { package, .. } => Some(package),
+            AdbCommand::Shell(_) => None,
         }
     }
 

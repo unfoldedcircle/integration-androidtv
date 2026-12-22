@@ -28,6 +28,7 @@ use super::media_player::EntityConfig;
 use super::plan::plan as plan_command;
 use super::resolve::resolve;
 use super::state::{PlayerState, State};
+use crate::adb::shell;
 use crate::device::commands::{Command, DeviceCommands, EntityId, Step};
 
 /// The identifier of the remote entity of the TV `tv` (design D1).
@@ -48,7 +49,7 @@ pub fn definition(tv: &str, name: Text, config: &EntityConfig) -> Entity<Remote>
             RemoteFeature::Toggle,
         ])
         .with_press_and_hold()
-        .with_simple_commands(ui::simple_commands(&config.profile))
+        .with_simple_commands(ui::simple_commands(&config.profile, config.adb))
         .with_button_mapping(ui::button_mapping())
         .with_user_interface(ui::user_interface())
 }
@@ -136,9 +137,12 @@ impl RemoteHandler {
                 .options
                 .cast_volume
                 .then(|| config.options.volume_step()),
+            adb: config.adb,
         };
-        let refused = |refused: Refused| {
+        let refused = |names: &[String], refused: Refused| {
             info!(tv = %self.id, %refused, "a remote command is refused");
+            let texts = shell_commands(&config, names);
+            shell::log_not_run(&self.id, texts, &refused);
             CommandError::BadRequest(refused.to_string())
         };
         match command {
@@ -164,7 +168,8 @@ impl RemoteHandler {
                     delay,
                     hold,
                 };
-                let run = plan_send(&request, tv, &self.entity).map_err(refused)?;
+                let run = plan_send(&request, tv, &self.entity)
+                    .map_err(|reason| refused(&names, reason))?;
                 log_planned(&self.id, &names, repeat, delay, hold, run.steps());
                 Ok(Command::Run(run))
             }
@@ -182,12 +187,15 @@ impl RemoteHandler {
                     delay,
                     hold,
                 };
-                let run = plan_send(&request, tv, &self.entity).map_err(refused)?;
+                let run = plan_send(&request, tv, &self.entity)
+                    .map_err(|reason| refused(&sequence, reason))?;
                 log_planned(&self.id, &sequence, repeat, delay, hold, run.steps());
                 Ok(Command::Run(run))
             }
             RemoteCommand::Hold { command, .. } => {
-                match plan_hold(&command, tv, &self.entity).map_err(refused)? {
+                let held = plan_hold(&command, tv, &self.entity)
+                    .map_err(|reason| refused(std::slice::from_ref(&command), reason))?;
+                match held {
                     Held::Key(run) => {
                         debug!(tv = %self.id, command = ?command, "a held button");
                         Ok(Command::Hold(run))
@@ -211,6 +219,15 @@ impl RemoteHandler {
             other => Err(CommandError::NotImplemented(other.name().to_owned())),
         }
     }
+}
+
+/// The shell commands of the user among the names of a command.
+fn shell_commands<'a>(
+    config: &'a EntityConfig,
+    names: &'a [String],
+) -> impl Iterator<Item = &'a str> {
+    let text = |name: &'a String| shell::of_name(&config.profile, name);
+    names.iter().filter_map(text)
 }
 
 /// The name of a release reason for the log.
@@ -250,9 +267,7 @@ impl CommandHandler<Remote> for RemoteHandler {
     ) -> Result<(), CommandError> {
         let name = command.name();
         let result = match self.planned(command) {
-            Ok(command) => self
-                .commands
-                .send(command)
+            Ok(command) => shell::send(&self.id, &self.commands, command)
                 .await
                 .map_err(CommandError::from),
             Err(refused) => Err(refused),
@@ -434,7 +449,25 @@ mod tests {
     }
 
     fn simple_commands_of(profile: &Profile) -> Vec<String> {
-        ui::simple_commands(profile)
+        ui::simple_commands(profile, false)
+    }
+
+    /// Requirement "An ADB command of a profile needs ADB" of `command-mapping`.
+    #[test]
+    fn a_command_over_adb_is_offered_only_with_adb() {
+        let json = br#"{"manufacturer": "Acme", "simple_commands": ["APPS", "AUDIO_TV"],
+            "command_map": {"AUDIO_TV": {"adb": "settings put global example 0"},
+                "MENU": {"adb": "input keyevent 82"}}}"#;
+        let profile = parse("acme.json", json).expect("a profile").profile;
+        let with = ui::simple_commands(&profile, true);
+        let without = ui::simple_commands(&profile, false);
+        for name in ["APPS", "AUDIO_TV", "MENU"] {
+            assert!(with.contains(&name.to_owned()), "{name}");
+        }
+        assert!(without.contains(&"APPS".to_owned()));
+        for name in ["AUDIO_TV", "MENU"] {
+            assert!(!without.contains(&name.to_owned()), "{name}");
+        }
     }
 
     #[test]

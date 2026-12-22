@@ -45,8 +45,8 @@ use ucr_integration::artwork::ArtworkStore;
 use ucr_integration::{DeviceConnection, DeviceHandle, Wanted};
 
 use super::commands::{
-    AdbCommand, Command, CommandError, CommandReceiver, LinkEnds, Queued, Run, Ticket, VoiceAudio,
-    VoiceEnd, VoiceLink,
+    AdbCommand, Command, CommandError, CommandReceiver, LinkEnds, Queued, Run, Step, Ticket,
+    VoiceAudio, VoiceEnd, VoiceLink,
 };
 use super::machine::{
     ADB_SHORT_LOGGED, AdbTarget, CommandId, Effect, Event, Fingerprint, Generation, Link, Machine,
@@ -58,7 +58,7 @@ use super::sequencer::{self, Payload, ReplyId, Sequencer, StepId};
 use super::view::TvView;
 use crate::adb::front::Now;
 use crate::adb::sources::Lists;
-use crate::adb::{self, keeper::Keeper as AdbKeeper};
+use crate::adb::{self, keeper::Keeper as AdbKeeper, shell};
 use crate::apps::Apps;
 use crate::entities::cast::{self, CastRequest};
 use crate::installed::list::InstalledApps;
@@ -1418,6 +1418,13 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 self.replies.insert(id, reply);
                 let now = Instant::now().into_std();
                 let effects = match command {
+                    Command::Run(run) if self.sequencer.has_run(&run, now) => {
+                        debug!(tv = %self.id, "the shell command of the held button ran already");
+                        vec![sequencer::Effect::Answer {
+                            reply: id,
+                            result: Ok(()),
+                        }]
+                    }
                     Command::Hold(run) => self.sequencer.hold(id, run, now),
                     Command::Release(entity) => self.sequencer.release_entity(id, &entity, now),
                     command => self.sequencer.submit(id, Run::from(command), now),
@@ -1444,7 +1451,10 @@ impl<N: Network, V: TvView> Runner<N, V> {
             Input::Abandoned(reply) => {
                 // Nobody listens: the reply is dropped, a waiting run is not sent.
                 self.replies.remove(&reply);
-                self.sequencer.abandoned(reply);
+                if let Some(run) = self.sequencer.abandoned(reply) {
+                    let texts = run.steps.iter().filter_map(Step::shell);
+                    shell::log_not_run(&self.id, texts, &"the Remote no longer waits for it");
+                }
                 None
             }
             Input::Waited => {
@@ -1684,6 +1694,11 @@ impl<N: Network, V: TvView> Runner<N, V> {
         {
             // The Remote has its answer already (design D14 of the change remote-entity).
             warn!(tv = %self.id, error = %failed, left, "a command answered at its start failed");
+        }
+        if let Err(failed) = &result
+            && let Some(text) = self.sequencer.unsent_shell(step)
+        {
+            shell::log_not_run(&self.id, [text], failed);
         }
         self.follow.extend(self.sequencer.sent(step, result, now));
     }
@@ -2038,14 +2053,19 @@ impl<N: Network, V: TvView> Runner<N, V> {
         let tv = self.id.clone();
         let done = match &command {
             AdbCommand::ShowInput { .. } => Done::Input,
-            AdbCommand::OpenApp { .. } => Done::Handed,
+            // An input a user's command switched is seen by the app in front, or within 10 s.
+            AdbCommand::OpenApp { .. } | AdbCommand::Shell(_) => Done::Handed,
         };
         let abort = self.io.sending.spawn(async move {
             let started = Instant::now();
             let result = send_adb(&tv, &requests, &product, &command).await;
-            debug!(tv, ?command, ?result, time = ?started.elapsed(), "ADB command");
+            // A command of the user has its own lines in the log.
+            if !matches!(command, AdbCommand::Shell(_)) {
+                debug!(tv, ?command, ?result, time = ?started.elapsed(), "ADB command");
+            }
             (step, result.map(|()| done))
         });
+        self.follow.extend(self.sequencer.handed(step));
         self.io.sent.insert(
             abort.id(),
             Spawned {
@@ -2549,29 +2569,43 @@ fn product(tv: &Tv, adb: &adb_client::ConnectionInfo) -> Product {
 /// found" when the TV did not start the app or the input, "timeout" without an answer, and
 /// "service unavailable" when the connection ended meanwhile, without a fallback: the TV may have
 /// done it. An input is shown in the ways that `product` has, and the next one is tried only when
-/// the TV said that it started nothing.
+/// the TV said that it started nothing. A shell command of the user is run once (its design D10).
 async fn send_adb(
     tv: &str,
     requests: &adb_client::Requests,
     product: &Product,
     command: &AdbCommand,
 ) -> Result<(), CommandError> {
-    let launched = async {
-        match command {
-            AdbCommand::OpenApp {
-                package, activity, ..
-            } => {
-                let category = Category::LeanbackLauncher;
-                launch::open_app(requests, package, activity.as_deref(), category).await
-            }
-            AdbCommand::ShowInput { id, port, .. } => {
+    match command {
+        AdbCommand::OpenApp {
+            package, activity, ..
+        } => {
+            let category = Category::LeanbackLauncher;
+            launched(launch::open_app(
+                requests,
+                package,
+                activity.as_deref(),
+                category,
+            ))
+            .await
+        }
+        AdbCommand::ShowInput { id, port, .. } => {
+            launched(async {
                 let methods = launch::input_methods(product, *port);
                 let shown = launch::show_input_by(requests, id, &methods).await?;
                 debug!(tv, method = ?shown.method, "asked the TV for the input");
                 Ok(shown.launched)
-            }
+            })
+            .await
         }
-    };
+        AdbCommand::Shell(text) => shell::run(tv, requests, text).await,
+    }
+}
+
+/// The result of asking the TV to start something, at most [`ADB_COMMAND_LIMIT`].
+async fn launched(
+    launched: impl Future<Output = Result<Launched, QueryError>>,
+) -> Result<(), CommandError> {
     match tokio::time::timeout(ADB_COMMAND_LIMIT, launched).await {
         Ok(Ok(Launched::Started)) => Ok(()),
         Ok(Ok(_)) => Err(CommandError::AdbNotStarted),

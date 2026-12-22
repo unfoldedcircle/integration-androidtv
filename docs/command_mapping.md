@@ -54,7 +54,8 @@ they do on the media-player entity; its state is `ON` while the TV is on, whatev
 
 ### Command names
 
-A command name of `send_cmd` and `send_cmd_sequence` is resolved in this order:
+A command name of `send_cmd` and `send_cmd_sequence` that starts with `ADB:` is a
+[shell command of your own](#shell-commands-of-your-own). Any other name is resolved in this order:
 
 1. An entry of the device profile with exactly that name, for example `APPS` on the NVIDIA SHIELD.
 2. A media-player command of the table above in any case, carried out as that command with the device profile:
@@ -85,6 +86,55 @@ the Remote offers are the upper-case media-player commands without `ON`, `OFF` a
 - The commands of both entities of a TV are sent in the order they arrive: a command waits until a running repetition
   or sequence is done, and ends a held button first.
 
+### Shell commands of your own
+
+For a TV with [ADB](settings.md#inputs-and-installed-apps-with-adb), a command name that starts with `ADB:` is run by the
+shell of the TV: the text after the colon, exactly as you wrote it. Enter it as the command of a button, of a macro or of
+an activity, wherever the Remote takes a command of the remote entity. `ADB:` can be written in any case.
+
+‼️ A shell command can change or damage the TV, and the driver does not check what it does. Everybody who can use the
+Remote, its activities or its API can run the commands you put there. Try a new command with care.
+
+Commands that change nothing for good:
+
+| Command | What it does |
+|---|---|
+| `ADB:settings get global device_name` | Reads the name of the TV. A good first try: the answer "ok" says that commands work |
+| `ADB:input keyevent KEYCODE_WAKEUP` | Wakes the TV up, and does nothing on a TV that is on |
+| `ADB:am start -a android.settings.SETTINGS` | Opens the settings of the TV |
+
+A user of a Philips TV reported these two, which work on that TV. Other TVs may differ:
+
+| Command | What it does |
+|---|---|
+| `ADB:settings put global hdmi_system_audio_control_enabled 1` | Turns ARC on |
+| `ADB:settings put global hdmi_system_audio_control_enabled 0` | Turns ARC off |
+
+These two change a setting of the TV, which stays as it is until you change it back.
+
+**The answer:**
+
+| | |
+|---|---|
+| The command ended with the exit code 0 | ok. What the command wrote is thrown away: the Remote does not show it |
+| It ended with another exit code, or wrote more than 256 KiB | an error that names the reason |
+| It did not end within 5 seconds | "timeout". The driver closes it and does not run it again; what the TV did is not known |
+| ADB is not connected, or the connection ended meanwhile | "service unavailable". A command that ends the connection itself, such as `ADB:reboot`, is answered like this although it worked |
+| The TV has no ADB; the command has no text, more than 1000 characters or a NUL character | "bad request", and nothing is sent |
+
+**Bounds:** each shell command counts as 5 seconds of the 8 seconds a command of the Remote may take (see
+[above](#repeat-delay-and-hold)). So one fits into a sequence with some keys; two, or one with a `repeat`, are answered
+"bad request". Put more commands into one with `;` or `&&`, such as `ADB:input keyevent 3; sleep 1; input keyevent 20`,
+or use a macro of the Remote. The other commands of the TV wait until a shell command has ended.
+
+**A held button** runs its command once. The answer comes when the command is sent, so a later failure is only in the
+log. A button that is held again within a second after its command ended counts as the same press.
+
+**The log** holds the text of your commands, because we cannot help without it: do not put a password into a command.
+With the log level *debug* it holds each command with its time and exit code. A command that failed or was not run is
+there also with the level *info*, with the reason and the first 200 characters of what the TV wrote. What a command that
+worked wrote is never in the log.
+
 ### Proposed button mapping and pages
 
 When the remote entity is added on the Remote, it proposes a mapping of the physical buttons (`HOME` long:
@@ -104,6 +154,7 @@ Device profiles allow better support of the available features and different key
   - Android remote keycode name, starting with `KEYCODE_`, for example: `"KEYCODE_F12"`.
   - Android remote keycode as string, for example: `"142"`. This is intended for testing, see below.
   - Uppercase name which maps to a keycode and optional key action (`SHORT`, `LONG`, `DOUBLE_CLICK`).
+  - Uppercase name which maps to a [shell command](#shell-commands-in-a-profile) (preview of the Rust rewrite only).
 
 Available profiles:
 
@@ -131,6 +182,32 @@ For example, profile `manufacturer = "foo"`, `model = "bar"` will match the foll
 - foo / bar
 - FOO / Bart
 - Foot / Barista
+
+### Shell commands in a profile
+
+An entry of the `command_map` can have `adb` in place of `keycode` and `action`: the text of a
+[shell command](#shell-commands-of-your-own), without `ADB:`. The Remote offers it as a simple command of the
+media-player and the remote entity, only for a TV with ADB. For example, for the Philips TV above:
+
+```json
+{
+  "manufacturer": "Acme",
+  "model": "TV",
+  "features": ["on_off", "dpad", "home"],
+  "simple_commands": ["AUDIO_ARC", "AUDIO_TV"],
+  "command_map": {
+    "AUDIO_ARC": { "adb": "settings put global hdmi_system_audio_control_enabled 1" },
+    "AUDIO_TV": { "adb": "settings put global hdmi_system_audio_control_enabled 0" }
+  }
+}
+```
+
+- The name has the characters the Remote accepts for a simple command: upper-case letters, digits and some signs, no
+  space.
+- The same bounds, answers and log lines apply as for a shell command of your own.
+- An entry with both a key and `adb`, or with a command over the bounds, is ignored with a warning in the log; the rest
+  of the profile is used.
+- None of the shipped profiles has such an entry.
 
 ### Settle time after connecting
 

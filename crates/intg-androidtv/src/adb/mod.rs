@@ -2,7 +2,8 @@
 //! adb-features): where what is kept for it is, the task that reads the TV's inputs and apps
 //! ([`keeper`]) with the helper program it runs on the TV (`program`), the source list made of
 //! them ([`sources`], pure), the app in front ([`front`], pure) and what it plays ([`media`],
-//! pure), and the conversation of the setup that turns ADB on ([`setup`]).
+//! pure), the user's own commands ([`shell`]), and the conversation of the setup that turns ADB on
+//! ([`setup`]).
 //!
 //! The connection is the device task's ([`device::machine`](crate::device::machine)), and what
 //! belongs to ADB is removed by the registry ([`device::registry`](crate::device::registry)).
@@ -19,6 +20,7 @@ pub mod keeper;
 pub mod media;
 mod program;
 pub mod setup;
+pub mod shell;
 pub mod sources;
 
 /// The directory of what is kept of ADB in the data directory: one directory per TV in it.
