@@ -177,8 +177,11 @@ pub enum RemoveError {
 }
 
 /// Deletes every file of the helper on the TV: the one of this version, those of other versions,
-/// and what a write that was given up left. For a caller that turns ADB off for a TV. A helper
-/// that runs is closed first: Android keeps a deleted file for the process that has it open.
+/// and what a write that was given up left. For a caller that turns ADB off for a TV.
+///
+/// It runs one `rm -f` and ends no helper. A caller with a helper that runs closes it first
+/// ([`Helper::close`]) and then calls this: Android keeps a deleted file for the process that
+/// has it open, so a helper that is not closed goes on running from the file that is gone.
 ///
 /// On a TV without `shell_v2` nothing is sent: the helper's file was never written there.
 ///
@@ -270,11 +273,15 @@ impl Helper {
     ///
     /// # Errors
     ///
-    /// - [`HelperErrorKind::Unavailable`]: the TV has no `shell_v2` (nothing was sent), the file
-    ///   could not be written, the command was not started, the process ended before its
-    ///   greeting also after the file was written again, no greeting came within 20 s, or the
-    ///   helper speaks another version of the protocol. Use the queries of the TV's shell.
-    /// - [`HelperErrorKind::Ended`]: the first line of the command was not a greeting.
+    /// - [`HelperErrorKind::Unavailable`]: the TV has no `shell_v2` (nothing was sent), the TV
+    ///   did not take the file or refused the command, the process ended before its greeting
+    ///   also after the file was written again, no greeting came within 20 s, or the helper
+    ///   speaks another version of the protocol. Use the queries of the TV's shell, and do not
+    ///   start the helper again on this connection.
+    /// - [`HelperErrorKind::Ended`]: the first line of the command was not a greeting, or a
+    ///   step of the start ended with an error of the client that passes
+    ///   ([`Ended::NotStarted`]: the connection was busy, or the TV did not answer in time).
+    ///   The start may be tried again, with a limit and a delay.
     /// - [`HelperErrorKind::Connection`]: the connection ended meanwhile.
     pub async fn start(
         requests: &Requests,
@@ -491,13 +498,26 @@ fn mismatch() -> HelperError {
     HelperError::Request(RequestError::Rejected)
 }
 
+/// The error of a step of the start that the client ended: `step` is what it is when the TV
+/// refused the step. An error that passes is none that says the TV cannot run the helper
+/// (review finding I3: one busy moment turned the helper off for the whole connection).
+fn start_error(error: Error, step: fn(Error) -> Unavailable) -> HelperError {
+    if error.kind().ends_connection() {
+        return HelperError::Connection(error);
+    }
+    match error {
+        // No room in the connection now, or a TV that is slow now.
+        Error::Busy(_) | Error::NotReady | Error::NoAnswer(..) => {
+            HelperError::Ended(Ended::NotStarted(error))
+        }
+        // The TV refused, or the client cannot ask this TV at all.
+        _ => HelperError::Unavailable(step(error)),
+    }
+}
+
 /// The error of a step that checks or writes the helper's file.
 fn not_installed(error: Error) -> HelperError {
-    if error.kind().ends_connection() {
-        HelperError::Connection(error)
-    } else {
-        HelperError::Unavailable(Unavailable::Install(error))
-    }
+    start_error(error, Unavailable::Install)
 }
 
 /// Writes the helper's file and removes the other files of its name.
@@ -581,13 +601,7 @@ impl Starting {
         let stream = requests
             .start(&start_command(path))
             .await
-            .map_err(|error| {
-                if error.kind().ends_connection() {
-                    HelperError::Connection(error)
-                } else {
-                    HelperError::Unavailable(Unavailable::Start(error))
-                }
-            })?;
+            .map_err(|error| start_error(error, Unavailable::Start))?;
         let started = Instant::now();
         let (asks, asks_rx) = mpsc::channel(REQUEST_QUEUE);
         let (events, events_rx) = mpsc::channel(EVENT_QUEUE);

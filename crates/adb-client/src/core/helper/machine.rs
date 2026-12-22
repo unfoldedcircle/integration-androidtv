@@ -153,12 +153,14 @@ pub enum HelperError {
     /// reason, with its own kind ([`Error::kind`]).
     #[error("the ADB connection ended: {0}")]
     Connection(Error),
-    /// The helper cannot run on this TV, or not now. The queries of the TV's shell are the
-    /// fallback; try the helper again at the next connection at the earliest.
+    /// The helper cannot run on this TV: the TV refused or failed a step of its start, or the
+    /// process did not greet. The queries of the TV's shell are the fallback; try the helper
+    /// again at the next connection at the earliest. **Not to be retried on this connection.**
     #[error("the helper cannot run on this TV: {0}")]
     Unavailable(Unavailable),
-    /// The helper ran and ended. The connection stays open. The owner may start it again, with
-    /// a limit and a delay of its own.
+    /// The helper ran and ended, or its start was given up for a reason that passes
+    /// ([`Ended::NotStarted`]). The connection stays open. **May be retried:** the owner may
+    /// start the helper again, with a limit and a delay of its own.
     #[error("the helper ended: {0}")]
     Ended(Ended),
     /// This request failed, and nothing else: the helper stays.
@@ -175,9 +177,11 @@ pub enum HelperError {
 pub enum HelperErrorKind {
     /// The ADB connection ended: as the crate documents for the error inside.
     Connection,
-    /// The helper cannot run on this TV: use the shell's queries.
+    /// The helper cannot run on this TV: use the shell's queries, and do not start it again on
+    /// this connection.
     Unavailable,
-    /// The helper ended while the connection stays: start it again if wanted.
+    /// The helper ended while the connection stays, or its start was given up for a reason that
+    /// passes: start it again if wanted, with a limit and a delay.
     Ended,
     /// One request failed: the helper stays.
     Request,
@@ -230,7 +234,9 @@ impl HelperError {
     }
 }
 
-/// Why the helper cannot run on a TV.
+/// Why the helper cannot run on a TV. None of these is retried on the same connection: each is
+/// an answer of the TV, or the lack of one from the helper's own process, that a second try
+/// would get again.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Unavailable {
@@ -238,10 +244,15 @@ pub enum Unavailable {
     /// and a standard input without a terminal. Nothing was sent to the TV.
     #[error("the TV has no separated command output (shell_v2)")]
     NotSupported,
-    /// The helper's file could not be checked or written; the client's error says why.
+    /// The TV did not take the helper's file: it refused the stream of the write or did not
+    /// confirm the file (no room, no right to write), or the client cannot write a file to it.
+    /// The client's error says which. An error of the client that passes (busy, no answer in
+    /// time) is not this but [`Ended::NotStarted`].
     #[error("its file was not written: {0}")]
     Install(Error),
-    /// The TV did not start the helper's command; the client's error says why.
+    /// The TV refused the stream of the helper's command; the client's error says why. An error
+    /// of the client that passes (busy, no answer in time) is not this but
+    /// [`Ended::NotStarted`].
     #[error("its command was not started: {0}")]
     Start(Error),
     /// The process ended before its greeting, also after the file was written again.
@@ -263,10 +274,20 @@ pub enum Unavailable {
     },
 }
 
-/// Why a helper that ran has ended.
+/// Why a helper that ran has ended, or why its start was given up without an answer of the TV
+/// that says the helper cannot run there. Each of these may be followed by another start, with a
+/// limit and a delay of the owner's own.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Ended {
+    /// A step of the start (the check for the file, its write, the start of the command) ended
+    /// with an error of the client that passes: the connection had no room for it or was not
+    /// open yet ([`Error::Busy`], [`Error::NotReady`]), or the TV did not answer in time
+    /// ([`Error::NoAnswer`]), as a TV does that is busy with its own start. Nothing of the
+    /// helper runs; a file that was written stays. It says nothing about whether the helper can
+    /// run on this TV, so it is not [`Unavailable`].
+    #[error("its start was given up: {0}")]
+    NotStarted(Error),
     /// The process exited or was killed.
     #[error("its process ended (exit code {exit_code:?})")]
     Exited {

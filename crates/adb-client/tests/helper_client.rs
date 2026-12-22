@@ -336,6 +336,87 @@ mod starting {
     }
 }
 
+/// Review finding I3: an error of the client that passes, during the start, was "the helper
+/// cannot run on this TV", which turns the helper off until the next connection.
+mod a_start_that_fails_for_a_reason_that_passes {
+    use adb_client::core::command::DEFAULT_COMMAND_TIME;
+    use adb_client::core::stream::MAX_STREAMS;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_connection_that_has_no_room_is_not_a_tv_that_cannot_run_the_helper() {
+        let tv = Tv::with(staying(GREETING)).await;
+        tv.adb.set_command("sleep 1000", Script::Endless);
+        let mut others = Vec::new();
+        for _ in 0..MAX_STREAMS {
+            others.push(within(tv.requests.start("sleep 1000")).await.expect("runs"));
+        }
+        let error = tv.start().await.expect_err("busy");
+        assert!(
+            matches!(error, HelperError::Ended(Ended::NotStarted(Error::Busy(_)))),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), HelperErrorKind::Ended);
+        // With room it starts.
+        drop(others);
+        let (helper, _events) = loop {
+            match tv.start().await {
+                Ok(started) => break started,
+                // The streams of the other commands are closed a moment after their drop.
+                Err(error) => assert_eq!(error.kind(), HelperErrorKind::Ended, "{error:?}"),
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        assert!(helper.info().has(Capability::Apps));
+    }
+
+    #[tokio::test]
+    async fn a_tv_that_does_not_answer_the_check_in_time_is_not_one_that_cannot_run_the_helper() {
+        let tv = Tv::with(staying(GREETING)).await;
+        tv.adb.set_command(&check_command(path()), Script::Endless);
+        let requests = tv.requests.clone();
+        let start =
+            tokio::spawn(async move { Helper::start(&requests, HelperOptions::default()).await });
+        within(tv.adb.wait_for(|record| !record.streams.is_empty())).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        skip(DEFAULT_COMMAND_TIME).await;
+        let error = within(start).await.expect("runs").expect_err("no answer");
+        assert!(
+            matches!(
+                error,
+                HelperError::Ended(Ended::NotStarted(Error::NoAnswer(..)))
+            ),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), HelperErrorKind::Ended);
+        assert_eq!((error.exit_code(), error.error_text()), (None, None));
+        // The TV answers again: the next start works.
+        tv.adb
+            .set_command(&check_command(path()), Script::output(""));
+        let (helper, _events) = tv.started().await;
+        assert!(!helper.started().written);
+    }
+
+    /// What the TV refuses stays "cannot run": a second try would get the same answer.
+    #[tokio::test]
+    async fn a_file_the_tv_does_not_take_is_unavailable() {
+        let tv = Tv::new(AdbConfig::default(), false, staying(GREETING)).await;
+        let no_room = Script::answer("", "write error: No space left on device\n", 1);
+        tv.adb.set_command(&write_command(), no_room);
+        let error = tv.start().await.expect_err("not written");
+        assert!(
+            matches!(
+                error,
+                HelperError::Unavailable(Unavailable::Install(Error::FileNotWritten { .. }))
+            ),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), HelperErrorKind::Unavailable);
+        tv.assert_open().await;
+    }
+}
+
 /// A process that ends before its greeting.
 mod the_one_repair {
     use super::*;

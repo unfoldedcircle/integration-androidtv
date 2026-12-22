@@ -713,8 +713,8 @@ the shell: without their capability a caller goes without them.
 | Kind | When | The owner |
 |---|---|---|
 | connection | the ADB connection ended; its own kind is inside | as `adb-protocol` D10 |
-| unavailable | no `shell_v2`; the file could not be written; the process ended before its greeting, also after the file was written again; no greeting in 20 s; another protocol version | uses the shell queries; tries the helper again at the next connection at the earliest |
-| ended | the process exited or was killed; a line broke the protocol; a request or `ping` got no answer in 15 s | may start it again, with its own limit and delay |
+| unavailable | no `shell_v2`; the TV did not take the file (`Install`) or refused the stream of the command (`Start`); the process ended before its greeting, also after the file was written again; no greeting in 20 s; another protocol version | uses the shell queries; tries the helper again at the next connection at the earliest |
+| ended | the process exited or was killed; a line broke the protocol; a request or `ping` got no answer in 15 s; a step of the start ended with an error of the client that passes (`NotStarted`: the connection was busy or not open yet, or the TV did not answer the check, the write or the start in time) | may start it again, with its own limit and delay |
 | request | busy; a missing capability; `not-found`, `too-large`, `gone`, `failed`; an argument that is not allowed | the helper stays; the caller handles the one request |
 | closed by the caller | the owner closed or dropped it | nothing |
 
@@ -722,6 +722,13 @@ the shell: without their capability a caller goes without them.
   it stays on the TV.
 - The exit code and the kept error text are part of the error value. Its text for a log names
   the kind and the exit code only.
+- An error of the client during the start is "unavailable" only when it is an answer of the TV
+  that a second try would get again: a stream that is refused, a file that is not confirmed, a
+  feature the TV lacks. Busy, not open yet and no answer in time pass, and say nothing about the
+  TV: they are "ended", whose rule (again, with a limit and a delay) fits them, and carry the
+  client's error. They are not "request": that kind says that the helper stays, and after a
+  start that failed there is none. (Review of 2026-12-22; before it each of them was
+  "unavailable", so one busy moment turned the helper off until the next connection.)
 
 ### D17 Nothing private in the log
 
