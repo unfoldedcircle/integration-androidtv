@@ -351,7 +351,8 @@ impl TvStore {
 
     /// Sets the mark that the TV does not know its ADB key, but only if the stored key is still
     /// that of `used`, the one the attempt was made with (design D2 of the change adb-features).
-    /// A key stored meanwhile stays unmarked. Returns whether the mark was set now.
+    /// A key stored meanwhile stays unmarked, and so does the same key that was set up again
+    /// meanwhile: the TV took it after the attempt. Returns whether the mark was set now.
     ///
     /// # Errors
     ///
@@ -362,7 +363,7 @@ impl TvStore {
         used: &Adb,
     ) -> Result<bool, ConfigError> {
         self.update(id, |tv| match tv.adb_mut() {
-            Some(adb) if adb.same_key(used) && !adb.needs_authorisation() => {
+            Some(adb) if adb.same_set_up(used) && !adb.needs_authorisation() => {
                 adb.set_needs_authorisation(true);
                 true
             }

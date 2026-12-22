@@ -274,15 +274,28 @@ pub const DEFAULT_ADB_PORT: u16 = adb_client::PORT;
 pub type AdbKeyError = adb_client::Error;
 
 /// ADB of a TV (design D13 of the change adb-features): the private key the driver has for this
-/// TV, the port of the TV's ADB service, and the mark that the TV does not know the key.
+/// TV, the port of the TV's ADB service, the mark that the TV does not know the key, and how often
+/// ADB was set up again with this key.
 ///
-/// The key is a secret: its `Debug` prints only the port and the mark. The PEM text is checked
-/// only when it is [loaded](Self::load).
+/// The count makes each setup a change of the record, also one that keeps the key and the port: the
+/// connection starts over with it, and a mark of an attempt from before it does not count.
+///
+/// The key is a secret: its `Debug` prints everything but the key. The PEM text is checked only
+/// when it is [loaded](Self::load).
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Adb {
     key: String,
     port: u16,
     needs_authorisation: bool,
+    /// Written once ADB was set up again.
+    #[serde(skip_serializing_if = "is_zero")]
+    set_ups: u32,
+}
+
+/// Whether the count of [`Adb::set_ups`] is left out of the record.
+#[allow(clippy::trivially_copy_pass_by_ref)] // The signature serde asks for.
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 impl std::fmt::Debug for Adb {
@@ -291,6 +304,7 @@ impl std::fmt::Debug for Adb {
         f.debug_struct("Adb")
             .field("port", &self.port)
             .field("needs_authorisation", &self.needs_authorisation)
+            .field("set_ups", &self.set_ups)
             .finish_non_exhaustive()
     }
 }
@@ -304,7 +318,24 @@ impl Adb {
             key: key_pem.into(),
             port: if port == 0 { DEFAULT_ADB_PORT } else { port },
             needs_authorisation: false,
+            set_ups: 0,
         }
+    }
+
+    /// The same key set up again at `port`, after the TV took it: without the mark, and never equal
+    /// to this one (design D11).
+    #[must_use]
+    pub fn set_up_again(&self, port: u16) -> Self {
+        Self {
+            set_ups: self.set_ups.wrapping_add(1),
+            ..Self::new(self.key.clone(), port)
+        }
+    }
+
+    /// How often ADB was set up again with this key.
+    #[must_use]
+    pub fn set_ups(&self) -> u32 {
+        self.set_ups
     }
 
     /// The port of the TV's ADB service, never 0.
@@ -330,6 +361,12 @@ impl Adb {
         self.key == other.key
     }
 
+    /// Whether `other` has the same key from the same setup, whatever the port and the mark.
+    #[must_use]
+    pub fn same_set_up(&self, other: &Adb) -> bool {
+        self.same_key(other) && self.set_ups == other.set_ups
+    }
+
     /// A hash of the key alone, whatever the port and the mark, to tell two keys apart without
     /// holding one.
     #[must_use]
@@ -348,7 +385,8 @@ impl Adb {
 
     /// ADB of a member `adb`; `None` for a value out of range: a key that is empty or not a
     /// text, a port that is not a whole number from 1 to 65535, or a mark that is not a boolean.
-    /// A port that is missing is [`DEFAULT_ADB_PORT`], a missing mark not set.
+    /// A port that is missing is [`DEFAULT_ADB_PORT`], a missing mark not set. A count that is
+    /// missing or no count is 0: it is worth no key.
     fn from_value(value: &Value) -> Option<Self> {
         let object = value.as_object()?;
         let key = object.get("key")?.as_str().filter(|key| !key.is_empty())?;
@@ -362,9 +400,12 @@ impl Adb {
             None | Some(Value::Null) => false,
             Some(value) => value.as_bool()?,
         };
-        let mut adb = Self::new(key, port);
-        adb.needs_authorisation = needs_authorisation;
-        Some(adb)
+        let set_ups = object.get("set_ups").and_then(Value::as_u64);
+        Some(Self {
+            needs_authorisation,
+            set_ups: set_ups.and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
+            ..Self::new(key, port)
+        })
     }
 }
 
@@ -832,7 +873,8 @@ impl Tv {
     ///   meanwhile.
     /// - ADB: the setup's (design D13 of the change adb-features). Its mark is the stored one
     ///   while the setup's key is the stored one and the setup did not change the mark against
-    ///   `before`, as the mark of the SHIELD pairing.
+    ///   `before`, as the mark of the SHIELD pairing. ADB that was set up again with the stored key
+    ///   has the setup's mark, whatever the driver stored meanwhile.
     /// - The names of the Python files: the stored ones while the setup's identity is the
     ///   stored one, else the setup's; a new pairing does not use them (design D14).
     /// - Unknown members: the stored ones, with those of the setup over them.
@@ -926,15 +968,15 @@ fn merge_shield(
     Some(edited)
 }
 
-/// ADB of [`Tv::merge`]: the setup's, with the stored mark while the key is the stored one and
-/// the setup did not change the mark.
+/// ADB of [`Tv::merge`]: the setup's, with the stored mark while the key is the stored one, was not
+/// set up again, and the setup did not change the mark.
 fn merge_adb(before: Option<&Adb>, stored: Option<&Adb>, edited: Option<Adb>) -> Option<Adb> {
     let mut edited = edited?;
     let mark_by_setup = before.is_some_and(|before| {
         before.same_key(&edited) && before.needs_authorisation != edited.needs_authorisation
     });
     if let Some(stored) = stored
-        && stored.same_key(&edited)
+        && stored.same_set_up(&edited)
         && !mark_by_setup
     {
         edited.needs_authorisation = stored.needs_authorisation;
@@ -2283,6 +2325,37 @@ mod tests {
         assert_eq!(Adb::new(adb_pem(), 0).port(), DEFAULT_ADB_PORT);
     }
 
+    /// Design D11, D13: each setup is another member, also with the same key and port and without a
+    /// mark that went. A count nobody can read costs no key.
+    #[test]
+    fn adb_that_is_set_up_again_is_another_member_with_the_same_key() {
+        let mut first = Adb::new(adb_pem(), 5555);
+        first.set_needs_authorisation(true);
+        let again = first.set_up_again(5557);
+        assert_eq!((again.port(), again.set_ups()), (5557, 1));
+        assert!(!again.needs_authorisation());
+        assert!(again.same_key(&first) && !again.same_set_up(&first));
+        assert_ne!(again.set_up_again(5557), again);
+
+        let mut tv = Tv::new("A1");
+        tv.set_adb(Some(again.clone()));
+        let written = serde_json::to_value(&tv).expect("JSON");
+        assert_eq!(written["adb"]["set_ups"], 1);
+        assert_eq!(read(written).adb(), Some(&again));
+        for count in [
+            json!("2"),
+            json!(-1),
+            json!(1.5),
+            json!(u64::MAX),
+            json!([]),
+        ] {
+            let mut member = adb_member();
+            member["set_ups"] = count;
+            let tv = read(json!({ "id": "A1", "adb": member }));
+            assert_eq!(tv.adb().map(Adb::set_ups), Some(0));
+        }
+    }
+
     #[test]
     fn an_adb_member_with_a_value_out_of_range_is_read_as_absent_with_a_warning() {
         let cases: [(&str, Value); 12] = [
@@ -2340,7 +2413,7 @@ mod tests {
         adb.set_needs_authorisation(true);
         assert_eq!(
             format!("{adb:?}"),
-            "Adb { port: 5557, needs_authorisation: true, .. }"
+            "Adb { port: 5557, needs_authorisation: true, set_ups: 0, .. }"
         );
         let mut tv = Tv::new("A1");
         tv.set_adb(Some(adb));
@@ -2398,8 +2471,10 @@ mod tests {
         let moved = Adb::new("one", 5557);
         let moved_marked = mark(&moved);
         let other = Adb::new("two", 5555);
+        let again = fine.set_up_again(5555);
+        let again_moved = marked.set_up_again(5557);
         type Case<'a> = (&'a str, [Option<&'a Adb>; 4]);
-        let cases: [Case<'_>; 13] = [
+        let cases: [Case<'_>; 16] = [
             // (case, [before, stored, edited, merged])
             ("none anywhere", [None, None, None, None]),
             ("set up", [None, None, Some(&fine), Some(&fine)]),
@@ -2444,6 +2519,23 @@ mod tests {
             (
                 "another key for a marked one",
                 [Some(&marked), Some(&marked), Some(&other), Some(&other)],
+            ),
+            (
+                "set up again, marked by the driver meanwhile",
+                [Some(&fine), Some(&marked), Some(&again), Some(&again)],
+            ),
+            (
+                "set up again at another port, marked by the driver meanwhile",
+                [
+                    Some(&fine),
+                    Some(&marked),
+                    Some(&again_moved),
+                    Some(&again_moved),
+                ],
+            ),
+            (
+                "set up again with the mark",
+                [Some(&marked), Some(&marked), Some(&again), Some(&again)],
             ),
             (
                 "set up while the store had the key marked",

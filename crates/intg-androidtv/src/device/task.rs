@@ -675,13 +675,14 @@ impl Identities {
                 }
             }
         }
-        // The port and the mark are the record's; the key is the same.
+        // The port, the mark and the count of setups are the record's; the key is the same.
         self.adb = tv.adb().cloned();
         let adb = self.adb.as_ref().filter(|_| self.adb_loaded.is_some())?;
         Some(AdbTarget {
             key: adb_fingerprint(adb),
             port: adb.port(),
             needs_authorisation: adb.needs_authorisation(),
+            set_ups: adb.set_ups(),
         })
     }
 
