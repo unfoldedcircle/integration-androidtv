@@ -25,7 +25,7 @@
 //! more than one line.
 
 use std::collections::HashSet;
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
 /// The most bytes of a line with its line feed: 16 KiB. A helper that writes more without a line
 /// end has broken the protocol.
@@ -122,8 +122,9 @@ pub enum Origin {
     Request(u32),
 }
 
-/// A line in its words.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A line in its words. Its `Debug` output shows the sizes of the kind and of what follows it,
+/// and nothing of the line (design D17).
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Words<'a> {
     /// The first word.
     pub origin: Origin,
@@ -197,10 +198,34 @@ pub fn signed(word: &str) -> Option<i64> {
     }
 }
 
-/// The `key=value` words of a line, as they are written.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+impl fmt::Debug for Words<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Words {{ origin: {:?}, kind: {} bytes, rest: {} bytes }}",
+            self.origin,
+            self.kind.len(),
+            self.rest.len()
+        )
+    }
+}
+
+/// The `key=value` words of a line, as they are written. Its `Debug` output shows how many
+/// there are and their size, and no key and no value (design D17).
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Fields<'a> {
     fields: Vec<(&'a str, &'a str)>,
+}
+
+impl fmt::Debug for Fields<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let bytes: usize = self
+            .fields
+            .iter()
+            .map(|(key, value)| key.len() + value.len())
+            .sum();
+        write!(f, "Fields({} of {bytes} bytes)", self.fields.len())
+    }
 }
 
 impl<'a> Fields<'a> {
@@ -366,6 +391,19 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    /// Review finding M1.
+    #[test]
+    fn the_debug_output_of_a_line_in_its_words_shows_no_text() {
+        let words = words("7 app package=com.example.qx7secret label=qx7secret").expect("words");
+        let fields = Fields::parse(words.rest).expect("fields");
+        let text = format!("{words:?} {fields:?}");
+        assert!(!text.contains("qx7") && !text.contains("label"), "{text}");
+        assert_eq!(
+            text,
+            "Words { origin: Request(7), kind: 3 bytes, rest: 45 bytes } Fields(2 of 42 bytes)"
+        );
+    }
 
     /// Every line of `input`, and how the reading ended.
     fn lines_of(reader: &mut LineReader, mut input: &[u8]) -> (Vec<String>, Option<LineError>) {

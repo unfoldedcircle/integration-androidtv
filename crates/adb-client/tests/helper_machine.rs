@@ -1788,6 +1788,27 @@ fn the_debug_output_of_the_machine_shows_no_line() {
     );
 }
 
+/// Review finding M1: what the machine is given and what it asks to write showed the helper's
+/// error text and the line; a caller that prints them at a fault would log them.
+#[test]
+fn the_debug_output_of_an_input_and_an_output_shows_no_text() {
+    let input = format!("{:?}", Input::ErrorText(b"qx7secret"));
+    assert_eq!(input, "ErrorText(9 bytes)");
+    let mut helper = Helper::greeted();
+    let out = helper.handle(Input::Request(
+        7,
+        Request::Image {
+            package: "com.example.qx7secret".to_owned(),
+            activity: None,
+            kind: AppImage::Banner,
+        },
+    ));
+    let text = format!("{out:?}");
+    assert_eq!(text, "[Write(image, 50 bytes)]");
+    assert_eq!(format!("{:?}", Input::Tick), "Tick");
+    assert_eq!(format!("{:?}", Input::Exit(70)), "Exit(70)");
+}
+
 /// What a helper does in a property test.
 #[derive(Debug, Clone)]
 enum Step {

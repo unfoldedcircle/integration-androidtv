@@ -427,14 +427,15 @@ pub enum Event {
     /// A media session is no longer active.
     MediaGone(SessionId),
     /// This many events were dropped before this one, because the caller did not take them
-    /// while an answer was awaited. What the caller knows of the TV may be out of date: it
-    /// forgets the sessions it knows and asks to watch again, which makes the helper tell the
-    /// current state. Never from the machine: the layer that queues the events puts it in.
+    /// while an answer was awaited, or because the helper ended while they waited for room.
+    /// What the caller knows of the TV may be out of date: it forgets the sessions it knows and
+    /// asks to watch again, which makes the helper tell the current state. Never from the
+    /// machine: the layer that queues the events puts it in.
     Missed(u32),
 }
 
-/// What the machine is given, next to the bytes of the helper's output.
-#[derive(Debug)]
+/// What the machine is given, next to the bytes of the helper's output. Its `Debug` output shows
+/// the size of the helper's error text and not the text (design D17).
 pub enum Input<'a> {
     /// The helper wrote to its standard error.
     ErrorText(&'a [u8]),
@@ -453,8 +454,25 @@ pub enum Input<'a> {
     Tick,
 }
 
-/// What the machine asks its layer to do.
-#[derive(Debug, Clone, PartialEq)]
+impl fmt::Debug for Input<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ErrorText(text) => write!(f, "ErrorText({} bytes)", text.len()),
+            Self::Exit(code) => write!(f, "Exit({code})"),
+            Self::StreamEnded(error) => f.debug_tuple("StreamEnded").field(error).finish(),
+            Self::Request(id, request) => {
+                f.debug_tuple("Request").field(id).field(request).finish()
+            }
+            Self::Close => f.write_str("Close"),
+            Self::Shutdown => f.write_str("Shutdown"),
+            Self::Tick => f.write_str("Tick"),
+        }
+    }
+}
+
+/// What the machine asks its layer to do. Its `Debug` output shows the kind and the size of a
+/// line to write and not the line (design D17).
+#[derive(Clone, PartialEq)]
 pub enum Output {
     /// Write this line, with its line end, to the helper's standard input. Lines are written in
     /// the order they come out.
@@ -468,6 +486,22 @@ pub enum Output {
     /// The helper ended, for this reason; the last output. The layer closes the command's
     /// stream, which makes the TV end the process if it still runs.
     End(HelperError),
+}
+
+impl fmt::Debug for Output {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Write(line) => {
+                // `<number> <kind>…`: the kind is a word of the crate.
+                let kind = line.split([' ', '\n']).nth(1).unwrap_or_default();
+                write!(f, "Write({kind}, {} bytes)", line.len())
+            }
+            Self::Ready(info) => f.debug_tuple("Ready").field(info).finish(),
+            Self::Answer(id, answer) => f.debug_tuple("Answer").field(id).field(answer).finish(),
+            Self::Event(event) => f.debug_tuple("Event").field(event).finish(),
+            Self::End(reason) => f.debug_tuple("End").field(reason).finish(),
+        }
+    }
 }
 
 /// A request that waits for its answer.
