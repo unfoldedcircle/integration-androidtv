@@ -38,8 +38,8 @@ implementation without adb server".
    that protocol lacks: the foreground app, installed apps, media information of local playback,
    inputs and settings. Keys, text, volume, power and voice stay with the Android TV Remote
    protocol, with one exception: the keys of HDMI 1 to 4 may be sent over ADB to show an input the
-   user selected, because a TV can take them there and nowhere else. There is no command for any
-   other key.
+   user selected, because TVs ignore them from the Android TV Remote protocol and a Sony TV takes
+   them over ADB. There is no command for any other key.
 2. **It is optional and off by default.** It is offered in the setup's expert mode only, with a
    text that says what turning on debugging means. A TV without it, or whose ADB connection
    fails, works as it does today.

@@ -228,9 +228,10 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   (Android 14): the address works from the home screen, an app and another input; with a CEC device
   on the port the probe said "NOT the input you asked for", which was wrong. Philips 48OLED806
   (Android 11): the address does not switch, the address with `org.droidtv.playtv/.PlayTvActivity`
-  does, the keys do nothing. Sony XR-77A80J (Android 12): the keys of HDMI 1 to 3 work over ADB; the
-  address was tried with `HW1` and `HDMI 1` for an identifier only, so it is untested. To do with
-  0.10.1: `input "HDMI <port>"` on the Philips and the Sony TV, and on the Sony TV `--method
+  does; the keys of the Android TV Remote protocol do nothing, those over ADB were not tried. Sony
+  XR-77A80J (Android 12): the keys of HDMI 1 to 3 work over ADB; the address was tried with `HW1`
+  and `HDMI 1` for an identifier only, so it is untested. To do with 0.10.1: `input "HDMI <port>"`
+  on the Philips and the Sony TV, on the Philips TV `--method key`, and on the Sony TV `--method
   address` and `--method tv-app`.)*
 - [ ] 8.6 `launch <package>` with and without `--activity` on every device: the app opens, also
   from an input and from the screensaver. An app that Android archived (`apps` lists it with
