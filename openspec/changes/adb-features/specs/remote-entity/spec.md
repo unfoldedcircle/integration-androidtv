@@ -47,7 +47,9 @@ seconds, and with "service unavailable" when ADB is not connected. It SHALL thro
 
 The driver SHALL answer "bad request" and send nothing for a shell command without a text, with more
 than 1000 characters or with a NUL character. In the limit of 8 seconds for a remote command, each
-shell command SHALL count as 5 seconds. A held button SHALL run its shell command once.
+shell command SHALL count as 5 seconds. A held button SHALL run its shell command once, also when the
+Remote sends a tap before it reports the held button, and SHALL be answered when the command was sent,
+or at once when it waits behind another command.
 
 #### Scenario: Two in one sequence
 
@@ -62,6 +64,11 @@ shell command SHALL count as 5 seconds. A held button SHALL run its shell comman
 #### Scenario: Held
 
 - **WHEN** the user holds a button with a shell command for 3 seconds
+- **THEN** the command is run once
+
+#### Scenario: Held, with a tap before
+
+- **WHEN** the Remote sends `send_cmd` with a shell command and reports the same button as held 0.6 seconds later
 - **THEN** the command is run once
 
 ### Requirement: Shell commands are in the log

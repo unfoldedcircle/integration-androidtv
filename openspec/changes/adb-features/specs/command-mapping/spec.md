@@ -41,7 +41,8 @@ number of milliseconds). A `description` member and unknown members SHALL be ign
 
 A command that a profile maps to an ADB command SHALL be offered as a simple command only for a TV
 with ADB, and SHALL be run and answered as a user's own shell command (`remote-entity`). For a TV
-without ADB it SHALL be answered "bad request".
+without ADB it SHALL be answered "bad request". A mapping to an ADB command whose name is no simple
+command name, or whose text is out of the bounds of a shell command, SHALL be ignored and reported.
 
 #### Scenario: Offered with ADB
 
@@ -54,3 +55,8 @@ without ADB it SHALL be answered "bad request".
 - **GIVEN** a profile with the simple command `AUDIO_TV` mapped to an ADB command
 - **WHEN** a TV with this profile has no ADB
 - **THEN** its entities do not offer `AUDIO_TV`
+
+#### Scenario: A media-player command stays a key
+
+- **WHEN** a profile maps `settings` to `{"adb": "input keyevent 176"}`
+- **THEN** that entry is ignored and reported in the log, and `settings` presses its key

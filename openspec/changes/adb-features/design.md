@@ -835,8 +835,6 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **The port on the page that shows again** (D11): the SDK shows the form of the last question unchanged and
   relies on the Remote to keep what the user entered. The messages name the port that was tried, so that a
   Remote that does not keep it is noticed. Device check 8.1 covers it.
-- **The first page does not say yet** that commands of the Remote can run on the TV, which `driver-setup`
-  asks for: no version before task 7.4 can do it, and 7.4 adds the sentence.
 - **The texts** (D15) are 21: the state of the device page is `settings.device.adb*`, as the others of that
   page. "Always allow from this computer" and "Allow USB debugging?" are given as Android has them in each
   language, from memory: they need a check on a TV.
@@ -947,3 +945,39 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   being asked for when the helper ended is asked of the next one, after all the others, and not again when
   a helper ends at it a second time (found by the second review): an image that ends the helper would else
   cost the others, since the helper is off for the connection after its fourth end.
+
+### Phase 7
+
+- **Where a user's command is** (D1): `adb/shell.rs` has the prefix, the bounds, the run and its log lines.
+  In a profile the shell commands are a map next to the key mappings (D10), so the resolution of keys, which
+  both entities share, is unchanged. The media player runs a command of the profile, too, since it offers the
+  same simple commands. `ADB:` itself is a name of the remote entity only.
+- **A held button is answered when its command is on its way** (D10), not when the command ended: a Remote
+  that sends its next message only after the answer would send no sign of the held button for up to 5 s. The
+  SDK ends the hold after 300 ms, and the next message starts another one: the command would run twice. So a
+  later failure is in the log only. While ADB is not connected, the answer is still "service unavailable". A
+  held button whose command has to wait behind another one is answered "ok" at once, for the same reason.
+- **One press of a button is one run** (D10): the Remote still sends a tap when a physical button is pressed,
+  and the hold about 600 ms later (remote-ui#127), which would run the command twice. A held button whose
+  command waits, runs, or ended less than 1 s ago therefore does not run it again. The price: a tap and a
+  quick hold of the same button after it are one run. Two taps are two runs.
+- **On the activity screen** a held button sends `send_cmd` with `repeat: 4` again and again (`remote-entity`
+  D9). By the rule of D10 each of them is refused, because four commands are more than 8 s. So the command
+  runs once if the Remote sends a tap without a `repeat` first, and not at all if it does not. Which one it
+  is needs a look at the log in device check 8.10. Reading `repeat: 4` as a held button was rejected in
+  `remote-entity`.
+- **No command replaces another one** (D10): the same `send_cmd` again replaces what is left of a repeated
+  key. For a shell command this would answer "ok" for one that never ran.
+- **A TV without `shell_v2`** tells no exit code and mixes the error text with the output. Its command is
+  answered "ok" when it ended. No supported TV is known to lack it. A TV that has it and closes the stream
+  without an exit code: "failed".
+- **What a command wrote before it was given up** after 5 s is not in the log (D10): the client keeps no
+  output of a command without an end.
+- **A command that ends the connection**, such as `reboot`, is answered "service unavailable" although the TV
+  did it. The guide says so.
+- **Not run, told in the log at info with its text** (D14): also when the queue of the TV is full, when ADB is
+  not connected, and when the Remote stopped waiting before the command had its turn. The debug log quotes
+  the text as Rust does: a `"` in it shows as `\"`, and a line break cannot make a line of its own.
+- **The name of an `adb` entry** (D10) must be one the Remote accepts as a simple command. A lower-case name
+  is one of the media player's own commands, which stay keys. A name that starts with `ADB:` is refused, too:
+  it would never be looked up.
