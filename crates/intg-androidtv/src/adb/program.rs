@@ -77,8 +77,8 @@ enum State {
 pub enum News {
     /// It runs. Nothing is watched yet.
     Started(Arc<Helper>),
-    /// It told something.
-    Event(Event),
+    /// It told something, in a line that arrived at this time.
+    Event(Event, Instant),
     /// It ended or did not start. [`Program::is_expected`] says whether another one comes at once.
     Ended,
     /// The ADB connection ended, and the helper with it.
@@ -145,8 +145,8 @@ impl Program {
                     events,
                     since,
                 } => {
-                    let error = match events.recv().await {
-                        Ok(event) => return News::Event(event),
+                    let error = match events.recv_with_time().await {
+                        Ok((event, arrived)) => return News::Event(event, arrived),
                         Err(error) => error,
                     };
                     let run = Run {

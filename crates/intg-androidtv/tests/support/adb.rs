@@ -120,6 +120,25 @@ pub fn has_inputs(adb: &SimulatedAdb) {
     user_set(adb, &[(2, "Console")], &[4]);
 }
 
+/// The TV set shows the input `id` from now on, or none: what its shell tells then. The inputs it
+/// tells stay the same.
+pub fn shows_input(adb: &SimulatedAdb, id: Option<&str>) {
+    let shown = format!("inputId: {}\n", input_id(4));
+    assert!(INPUTS.contains(&shown), "the session of the input shown");
+    let output = match id {
+        Some(id) => INPUTS.replace(&shown, &format!("inputId: {id}\n")),
+        None => {
+            let line = |line: &str| match line.trim_start().starts_with("mainSessionToken:") {
+                true => "  mainSessionToken: null".to_owned(),
+                false => line.to_owned(),
+            };
+            let lines: Vec<String> = INPUTS.lines().map(line).collect();
+            lines.join("\n") + "\n"
+        }
+    };
+    adb.set_command(inputs::QUERY.command, Script::output(output));
+}
+
 /// What the user set for the inputs of the TV set, by the number of their hardware.
 pub fn user_set(adb: &SimulatedAdb, labels: &[(u8, &str)], hidden: &[u8]) {
     let id = |hardware: u8| input_id(hardware).replace('/', "%2F");
@@ -154,20 +173,48 @@ pub fn helper(apps: &[&str]) -> HelperConfig {
             })
             .collect(),
         inputs,
+        foreground: front_of(HOME),
         ..HelperConfig::default()
     }
 }
 
+/// The home screen of the TV set, which is in front unless a test says otherwise: the driver knows
+/// it as one, so that the TV set is not asked which input it shows.
+pub const HOME: &str = "com.google.android.tvlauncher";
+
+/// The app `package` in front of the TV set in use.
+pub fn front_of(package: &str) -> HelperForeground {
+    HelperForeground::app(package, &format!("{package}.Main"))
+}
+
 /// The TV goes to standby, or is used again.
 pub fn use_tv_set(adb: &SimulatedAdb, used: bool) {
-    let front = HelperForeground::app("com.example.launcher", "com.example.launcher.Main");
+    let front = front_of(HOME);
     adb.change_helper(if used { front } else { front.in_standby() });
 }
 
-/// How often the shell was asked for the inputs: once per reading.
+/// How often the lists were read: the shell is asked once per reading what the user set for the
+/// inputs. The inputs themselves are also asked for to learn which one the TV shows.
 pub fn readings(record: &AdbRecord) -> usize {
-    let asked = |stream: &&fake_tv::adb::StreamRecord| stream.command == inputs::QUERY.command;
+    let asked =
+        |stream: &&fake_tv::adb::StreamRecord| stream.command == input_labels::QUERY.command;
     record.streams.iter().filter(asked).count()
+}
+
+/// How often the shell was asked for the inputs beside the readings: for the input the TV shows.
+pub fn looks_at_the_input(record: &AdbRecord) -> usize {
+    let asked = |stream: &&fake_tv::adb::StreamRecord| stream.command == inputs::QUERY.command;
+    record.streams.iter().filter(asked).count() - readings(record)
+}
+
+/// How often a helper was asked for something whose line starts with `request`, as `image` or
+/// `artwork`.
+pub fn requests(record: &AdbRecord, request: &str) -> usize {
+    let is = |line: &&String| {
+        let asked = line.split_once(' ').map(|(_, asked)| asked);
+        asked.is_some_and(|asked| asked.split(' ').next() == Some(request))
+    };
+    record.helper_lines.iter().filter(is).count()
 }
 
 /// How often a helper was asked for `what`: a line of its protocol without its number.

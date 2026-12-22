@@ -20,6 +20,49 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+/// A PNG image of 1 × 1 pixel in this colour: images that differ, and that the SDK's artwork takes
+/// as they are.
+pub fn png(colour: [u8; 3]) -> Vec<u8> {
+    fn crc(bytes: &[u8]) -> u32 {
+        let mut crc = u32::MAX;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1));
+            }
+        }
+        !crc
+    }
+    fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut named = kind.to_vec();
+        named.extend_from_slice(data);
+        let mut chunk = u32::try_from(data.len())
+            .expect("short")
+            .to_be_bytes()
+            .to_vec();
+        chunk.extend_from_slice(&named);
+        chunk.extend_from_slice(&crc(&named).to_be_bytes());
+        chunk
+    }
+    // One row: no filter, and the pixel.
+    let row = [0, colour[0], colour[1], colour[2]];
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in row {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    // A zlib stream with one stored block.
+    let mut data = vec![0x78, 0x01, 0x01, 0x04, 0x00, 0xFB, 0xFF];
+    data.extend_from_slice(&row);
+    data.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    // 1 × 1, 8 bits, RGB.
+    png.extend(chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
+    png.extend(chunk(b"IDAT", &data));
+    png.extend(chunk(b"IEND", &[]));
+    png
+}
+
 /// A directory of its own for a test under the system's temporary directory, removed at the
 /// end.
 pub struct TestDir(PathBuf);

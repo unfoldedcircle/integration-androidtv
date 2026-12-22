@@ -11,8 +11,11 @@ use std::time::Duration;
 use adb_client::{Client, Key, Options};
 use fake_tv::adb::helper::{HelperConfig, HelperFault};
 use fake_tv::adb::{AdbConfig, AdbRecord, SimulatedAdb};
+use intg_androidtv::adb::front::Now;
 use intg_androidtv::adb::keeper::Keeper;
+use intg_androidtv::apps::Apps;
 use intg_androidtv::store::TvStore;
+use ucr_integration::artwork::ArtworkStore;
 
 use super::adb::{A, ALL_ANSWERS, TV, adb_tv, has_inputs, kept, key, text};
 use super::{TestDir, eventually};
@@ -34,17 +37,29 @@ pub struct Tv {
     pub client: Option<Client>,
     pub data: TestDir,
     pub store: TvStore,
+    /// Where the keeper keeps the images of the apps; `None` for a keeper that keeps none.
+    pub artwork: Option<ArtworkStore>,
     _dir: TestDir,
 }
 
 impl Tv {
     /// A keeper with the data directory `data`, not connected yet.
     pub async fn start(config: AdbConfig, data: TestDir, shield: bool) -> Self {
+        Self::start_keeping(config, data, shield, None).await
+    }
+
+    /// The same, with the artwork store `artwork` for the images of the apps.
+    pub async fn start_keeping(
+        config: AdbConfig,
+        data: TestDir,
+        shield: bool,
+        artwork: Option<ArtworkStore>,
+    ) -> Self {
         let dir = TestDir::new();
         let (store, _) = TvStore::open(dir.path()).await.expect("a store");
         let stored = store.devices().replace(vec![adb_tv(TV, A)]).await;
         stored.expect("stored");
-        let (keeper, published) = keeper(&data, &store, shield);
+        let (keeper, published) = keeper(&data, &store, shield, artwork.clone());
         Self {
             adb: SimulatedAdb::start(config).await,
             keeper,
@@ -52,6 +67,7 @@ impl Tv {
             client: None,
             data,
             store,
+            artwork,
             _dir: dir,
         }
     }
@@ -97,7 +113,7 @@ impl Tv {
     pub async fn restart(self) -> Self {
         let Self { keeper: old, .. } = self;
         old.stop().await;
-        let (keeper, published) = keeper(&self.data, &self.store, false);
+        let (keeper, published) = keeper(&self.data, &self.store, false, self.artwork.clone());
         Self {
             keeper,
             published,
@@ -112,6 +128,17 @@ impl Tv {
 
     pub async fn wait(&self, lists: &str) {
         eventually(lists, || self.lists() == lists).await;
+    }
+
+    /// What the keeper tells of the TV now.
+    pub fn now(&self) -> Arc<Now> {
+        self.keeper.now().borrow().clone()
+    }
+
+    /// Waits until what the keeper tells of the TV now satisfies `condition`; `what` names it.
+    pub async fn wait_now(&self, what: &str, condition: impl Fn(&Now) -> bool) -> Arc<Now> {
+        eventually(what, || condition(&self.now())).await;
+        self.now()
     }
 
     pub fn published(&self) -> Vec<String> {
@@ -164,9 +191,15 @@ impl Tv {
 }
 
 /// A keeper on the data directory, and what it publishes.
-fn keeper(data: &TestDir, store: &TvStore, shield: bool) -> (Keeper, Arc<Mutex<Vec<String>>>) {
+fn keeper(
+    data: &TestDir,
+    store: &TvStore,
+    shield: bool,
+    artwork: Option<ArtworkStore>,
+) -> (Keeper, Arc<Mutex<Vec<String>>>) {
     let dir = intg_androidtv::adb::dir_of(data.path(), TV);
-    let keeper = Keeper::start(TV.to_owned(), dir, store.clone(), shield);
+    let apps = Arc::new(Apps::built_in());
+    let keeper = Keeper::start(TV.to_owned(), dir, store.clone(), shield, apps, artwork);
     let mut lists = keeper.lists();
     let published = Arc::new(Mutex::new(Vec::new()));
     let seen = published.clone();

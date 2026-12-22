@@ -472,6 +472,10 @@ impl<H: DeviceHooks, N: Network + Clone> Registry<H, N> {
         .with_profiles(self.hooks.profiles())
         .with_data_dir(self.data_dir.clone())
         .with_artwork(Some(self.integration.artwork()));
+        let task = match self.hooks.apps() {
+            Some(apps) => task.with_apps(apps),
+            None => task,
+        };
         let handle = self.tasks.spawn(task.run());
         entry.task = Some(handle.id());
         self.owners

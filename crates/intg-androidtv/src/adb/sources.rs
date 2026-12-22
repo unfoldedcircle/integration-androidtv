@@ -273,6 +273,15 @@ pub struct Lists {
 }
 
 impl Lists {
+    /// Whether both hold the same inputs and apps, whatever the apps whose image is kept: what is
+    /// written, and what a user sees in the source list.
+    #[must_use]
+    pub fn same_kept(&self, other: &Self) -> bool {
+        self.inputs == other.inputs
+            && self.inputs_told_by == other.inputs_told_by
+            && self.apps.same_apps(&other.apps)
+    }
+
     /// The lists after the TV was asked again. `inputs` and `apps` are what it answered; an answer
     /// that is missing never takes away what an earlier one told (design D3):
     /// - **The apps** are replaced by the helper's answer. Without one they stay, and so with one

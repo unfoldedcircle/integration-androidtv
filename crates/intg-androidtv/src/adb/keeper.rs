@@ -1,7 +1,11 @@
 //! The keeper of what ADB tells of one TV (design D3 of the change adb-features): a Tokio task per
 //! TV with ADB, started and stopped by the TV's device task. It runs the helper program on the TV
-//! (`program`), reads the TV's inputs and apps, publishes them as a `watch<Arc<Lists>>` and keeps
-//! them in `<data dir>/adb/<tv id>/apps.json` ([`crate::installed::file`]).
+//! (`program`) and publishes two snapshots:
+//! - the **lists**, a `watch<Arc<Lists>>`: the TV's inputs and apps, kept in
+//!   `<data dir>/adb/<tv id>/apps.json` ([`crate::installed::file`]), with the apps whose image is
+//!   kept;
+//! - **now**, a `watch<Arc<Now>>`: the app in front, the input the TV shows and what the app plays,
+//!   as the helper tells them; empty while no helper runs.
 //!
 //! The lists are read once per connection, again when the TV is used after a standby on the same
 //! connection, and when it is asked for ([`Keeper::read_again`]); never on a timer. The helper tells
@@ -9,30 +13,51 @@
 //! published and written once, when every question has an answer or failed. What a helper that ended
 //! left open is asked of the next one. [`Lists::after`] says what stays when an answer is missing.
 //!
+//! **Now** follows the events of the helper, which are taken all the time ([`front`](super::front),
+//! [`media`](super::media)). The one thing asked on a timer is the input the TV shows, every
+//! [`INPUT_INTERVAL`](super::front::INPUT_INTERVAL) while it shows one, and never beside a reading:
+//! the connection then has the helper, one question of the shell and one command of the user.
+//!
+//! **Images** (design D8, D9) are asked of the helper one at a time: the artwork of the session that
+//! is shown, of which the last one is held, and after each reading the image of every app that has
+//! none kept in the TV's artwork scope. An app that left the list loses its image, and
+//! [`Keeper::forget`] removes them all.
+//!
 //! The device task never waits for the TV here: what it tells the keeper is the newest value of a
 //! `watch`. What is asked of the TV runs in the keeper's task and is dropped with the connection or
-//! the keeper. The names of the inputs and apps are not for the log; [`Lists`] prints them.
+//! the keeper. The names of the inputs and apps are not for the log, [`Lists`] prints them; nor are
+//! the titles of what plays.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use adb_client::Requests;
-use adb_client::helper::{self, Capability, Event, Helper, HelperError, HelperErrorKind};
+use adb_client::helper::{
+    self, AppImage, Capability, Event, Helper, HelperError, HelperErrorKind, ImageHash,
+    RequestError, SessionId,
+};
 use adb_client::query::{self, QueryError};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use tracing::{debug, info, warn};
+use ucr_integration::artwork::{ArtworkError, ArtworkSource, ArtworkStore};
 
+use super::front::{Now, Told};
+use super::media::{Arrived, Art, Media, Sessions};
 use super::program::{News, Program};
 use super::sources::{InputAnswers, Lists};
+use crate::apps::Apps;
 use crate::installed::file;
 use crate::installed::list::InstalledApps;
 use crate::store::TvStore;
@@ -61,6 +86,8 @@ struct Wish {
     again: u64,
     /// How often the TV came out of standby.
     uses: u64,
+    /// How often the driver asked the TV to show an input.
+    switches: u64,
 }
 
 /// The keeper of one TV's lists. Dropping it ends the task; [`Keeper::stop`] also waits for a write
@@ -69,6 +96,9 @@ struct Wish {
 pub struct Keeper {
     wish: watch::Sender<Wish>,
     lists: watch::Receiver<Arc<Lists>>,
+    now: watch::Receiver<Arc<Now>>,
+    /// Set by [`Keeper::forget`]: the kept images are removed at the end.
+    forget: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
 
@@ -84,9 +114,18 @@ impl fmt::Debug for Wish {
 impl Keeper {
     /// Starts the keeper of the TV `tv` of `store`. With `dir`, the kept lists in it are read first
     /// and each change is written there; without, nothing is kept. `shield`: whether the TV is a
-    /// SHIELD paired for its apps.
+    /// SHIELD paired for its apps. `apps` says which app is a home screen or a screensaver. With
+    /// `artwork`, the driver's artwork store, the images of the apps are kept in the TV's scope of
+    /// it; without, none is loaded.
     #[must_use]
-    pub fn start(tv: String, dir: Option<PathBuf>, store: TvStore, shield: bool) -> Self {
+    pub fn start(
+        tv: String,
+        dir: Option<PathBuf>,
+        store: TvStore,
+        shield: bool,
+        apps: Arc<Apps>,
+        artwork: Option<ArtworkStore>,
+    ) -> Self {
         let (wish, wishes) = watch::channel(Wish {
             connection: None,
             connections: 0,
@@ -95,8 +134,17 @@ impl Keeper {
             shield,
             again: 0,
             uses: 0,
+            switches: 0,
         });
         let (published, lists) = watch::channel(Arc::new(Lists::default()));
+        let (told, now) = watch::channel(Arc::new(Now::default()));
+        let forget = Arc::new(AtomicBool::new(false));
+        let images = artwork.map(|artwork| Images {
+            store: artwork.scoped(tv.as_str()),
+            kept: BTreeSet::new(),
+            failed: BTreeSet::new(),
+            changed: false,
+        });
         let keeping = Keeping {
             tv,
             dir,
@@ -108,15 +156,32 @@ impl Keeper {
             set_ups: 0,
             kept: Some(Arc::default()),
             writing: None,
+            apps,
+            now: told,
+            images,
+            shield,
+            forget: forget.clone(),
         };
         let task = tokio::spawn(keeping.run(wishes));
-        Self { wish, lists, task }
+        Self {
+            wish,
+            lists,
+            now,
+            forget,
+            task,
+        }
     }
 
     /// The published lists: empty until they were kept or read.
     #[must_use]
     pub fn lists(&self) -> watch::Receiver<Arc<Lists>> {
         self.lists.clone()
+    }
+
+    /// What the helper tells of the TV at this moment: empty while none runs.
+    #[must_use]
+    pub fn now(&self) -> watch::Receiver<Arc<Now>> {
+        self.now.clone()
     }
 
     /// ADB is connected: the helper is started on this connection and the lists are read. What ran
@@ -176,6 +241,12 @@ impl Keeper {
         self.wish.send_modify(|wish| wish.uses += 1);
     }
 
+    /// The driver asked the TV to show an input: the TV is asked in a moment which one it shows.
+    /// Nothing else tells it while the TV's input app stays in front.
+    pub fn input_switched(&self) {
+        self.wish.send_modify(|wish| wish.switches += 1);
+    }
+
     /// Ends the keeper and waits at most [`STOP_LIMIT`] for a write that runs. What was asked of
     /// the TV is dropped at once.
     pub async fn stop(self) {
@@ -186,6 +257,27 @@ impl Keeper {
             abort.abort();
         }
     }
+
+    /// Ends the keeper as [`stop`](Self::stop) does, and removes the kept images of the TV's apps:
+    /// ADB was turned off (design D12). Not those of a SHIELD paired for its apps, which are the
+    /// SHIELD's banners. The registry removes the images by the kept file as well, which may be
+    /// gone by then.
+    pub async fn forget(self) {
+        self.forget.store(true, Ordering::SeqCst);
+        self.stop().await;
+    }
+}
+
+/// The images of the TV's apps, in its artwork scope (design D9).
+struct Images {
+    store: ArtworkStore,
+    /// The packages whose image is kept.
+    kept: BTreeSet<String>,
+    /// The packages of the list whose image the TV does not give, or one that cannot be kept: not
+    /// asked for again until the driver starts again or ADB is set up anew.
+    failed: BTreeSet<String>,
+    /// Whether `kept` changed since the lists were published.
+    changed: bool,
 }
 
 /// The task of one keeper.
@@ -206,6 +298,15 @@ struct Keeping {
     kept: Option<Arc<Lists>>,
     /// The write that runs.
     writing: Option<Writing>,
+    /// The tables that say which app is a home screen or a screensaver.
+    apps: Arc<Apps>,
+    /// What the helper tells now, as it is published.
+    now: watch::Sender<Arc<Now>>,
+    /// The images of the apps; `None` without the driver's artwork store.
+    images: Option<Images>,
+    /// Whether the TV is a SHIELD paired for its apps, as the device task told last.
+    shield: bool,
+    forget: Arc<AtomicBool>,
 }
 
 /// A write of the kept file.
@@ -218,6 +319,7 @@ impl Keeping {
     async fn run(mut self, mut wishes: watch::Receiver<Wish>) {
         let shield = wishes.borrow().shield;
         self.read_kept(shield).await;
+        self.find_images().await;
         // What the device task told meanwhile, and at the start.
         wishes.mark_changed();
         let mut session = None;
@@ -234,6 +336,7 @@ impl Keeping {
                 written = written(&mut self.writing) => self.written(written),
                 step = next(&mut session) => self.step(&mut session, step),
             }
+            self.settle(&mut session);
         }
         // Nothing is asked of the TV any more; a write is finished.
         drop(session);
@@ -241,6 +344,146 @@ impl Keeping {
             let result = written(&mut self.writing).await;
             self.written(result);
         }
+        if self.forget.load(Ordering::SeqCst) {
+            self.forget_images().await;
+        }
+    }
+
+    /// Finds the kept images of the apps of the kept list, so that they are shown before ADB is
+    /// connected. Nothing is loaded here.
+    async fn find_images(&mut self) {
+        let Some(images) = &mut self.images else {
+            return;
+        };
+        let lists = self.published.borrow().clone();
+        for app in lists.apps.apps() {
+            if images.store.cached(&app.package).await.is_some() {
+                images.kept.insert(app.package.clone());
+            }
+        }
+        debug!(
+            tv = self.tv,
+            images = images.kept.len(),
+            "the kept images of the TV's apps are found"
+        );
+        images.changed = !images.kept.is_empty();
+        self.mark(None);
+    }
+
+    /// Removes the kept images of the TV's apps: ADB was turned off.
+    async fn forget_images(&mut self) {
+        let Some(images) = self.images.take() else {
+            return;
+        };
+        if self.shield {
+            // They are the banners the SHIELD's keeper keeps under the same keys.
+            return;
+        }
+        let mut packages = images.kept;
+        let lists = self.published.borrow().clone();
+        packages.extend(lists.apps.apps().iter().map(|app| app.package.clone()));
+        for package in &packages {
+            if let Err(error) = images.store.remove(package).await {
+                debug!(tv = self.tv, package, %error, "the image of the app cannot be removed");
+            }
+        }
+        debug!(
+            tv = self.tv,
+            images = packages.len(),
+            "the images of the TV's apps are removed"
+        );
+    }
+
+    /// After anything happened: asks the TV what can be asked now, and publishes what changed.
+    fn settle(&mut self, session: &mut Option<Session>) {
+        if let Some(running) = session {
+            running.refresh();
+            running.go(self.images.as_ref().map(|images| &images.store));
+        }
+        self.mark(session.as_ref());
+        let now = session.as_ref().map(Session::now).unwrap_or_default();
+        self.now.send_if_modified(|current| {
+            let changed = **current != now;
+            if changed {
+                *current = Arc::new(now);
+            }
+            changed
+        });
+    }
+
+    /// Publishes the lists with the apps whose image is kept, once nothing more is done about the
+    /// images on the connection: one change for the entity, not one per image.
+    fn mark(&mut self, session: Option<&Session>) {
+        let changed = self.images.as_ref().is_some_and(|images| images.changed);
+        if !changed || session.is_some_and(Session::has_images_to_do) {
+            return;
+        }
+        let lists = (**self.published.borrow()).clone();
+        self.publish(lists);
+    }
+
+    /// What the helper answered about an image of an app.
+    fn took(&mut self, session: &mut Session, taken: Taken) {
+        let Some(images) = &mut self.images else {
+            return;
+        };
+        let tv = &self.tv;
+        match taken {
+            Taken::Nothing => {}
+            Taken::Removed(package) => images.changed |= images.kept.remove(&package),
+            Taken::App(package, AppLoaded::Kept) => images.changed |= images.kept.insert(package),
+            Taken::App(package, AppLoaded::None) => {
+                images.failed.insert(package);
+            }
+            Taken::App(_, AppLoaded::Later) => {}
+            Taken::App(_, AppLoaded::Full) => {
+                debug!(
+                    tv,
+                    left = session.jobs.len(),
+                    "the kept images are at their limit: no further one is loaded on this connection"
+                );
+                session.jobs.retain(|job| matches!(job, Job::Remove(_)));
+                session.full = true;
+            }
+        }
+    }
+
+    /// Says what is done about the images after a reading told the apps `apps`: those of apps that
+    /// left the list are removed, and those that are not kept are loaded, one after the other.
+    fn plan_images(&mut self, session: &mut Session, apps: &[helper::App]) {
+        let Some(images) = &mut self.images else {
+            return;
+        };
+        let listed = InstalledApps::from(apps);
+        let is_listed = |package: &String| listed.by_package(package).is_some();
+        images.failed.retain(is_listed);
+        session.jobs.clear();
+        let gone = images.kept.iter().filter(|package| !is_listed(package));
+        session.jobs.extend(gone.cloned().map(Job::Remove));
+        if session.full {
+            return;
+        }
+        let mut seen = BTreeSet::new();
+        for app in apps {
+            let package = app.component.package();
+            // Of an app with several activities the first, as in the list.
+            if !seen.insert(package)
+                || images.kept.contains(package)
+                || images.failed.contains(package)
+            {
+                continue;
+            }
+            session.jobs.push_back(Job::Load {
+                package: package.to_owned(),
+                activity: app.component.activity().to_owned(),
+                banner: app.banner,
+            });
+        }
+        debug!(
+            tv = self.tv,
+            jobs = session.jobs.len(),
+            "the images of the TV's apps that are loaded or removed"
+        );
     }
 
     /// Reads the kept lists and publishes them, without the apps on a SHIELD paired for its apps.
@@ -275,6 +518,14 @@ impl Keeping {
 
     /// Does what the device task told.
     fn follow(&mut self, session: &mut Option<Session>, wish: Wish) {
+        if std::mem::replace(&mut self.shield, wish.shield) != wish.shield
+            && let Some(images) = &mut self.images
+        {
+            // The images under these keys are the SHIELD's banners now, or were: when they are
+            // ADB's again, each is looked for anew.
+            images.kept.clear();
+            images.failed.clear();
+        }
         if wish.shield {
             // The apps are the SHIELD's from now on.
             let lists = without_apps(&self.published.borrow());
@@ -289,6 +540,9 @@ impl Keeping {
         if wish.set_ups != self.set_ups {
             self.set_ups = wish.set_ups;
             self.lost_starts = 0;
+            if let Some(images) = &mut self.images {
+                images.failed.clear();
+            }
         }
         match &wish.connection {
             Some((number, requests)) if *number != self.connection => {
@@ -300,7 +554,11 @@ impl Keeping {
                 } else {
                     Program::left_out(tv.clone(), requests.clone())
                 };
-                *session = Some(Session::new(tv, requests, program, &wish));
+                let has_inputs = !self.published.borrow().inputs.is_empty();
+                let apps = self.apps.clone();
+                let mut new = Session::new(tv, requests, program, &wish, apps);
+                new.told.set_inputs(has_inputs);
+                *session = Some(new);
             }
             Some(_) => {}
             None => *session = None,
@@ -338,10 +596,11 @@ impl Keeping {
         let Some(running) = session else {
             return;
         };
-        if running.take(step).is_ok() {
+        if let Ok(taken) = running.take(step) {
             if running.has_helper && !running.is_unproved() {
                 self.lost_starts = 0;
             }
+            self.took(running, taken);
             self.finish_reading(running);
         } else {
             self.unproved = running.is_unproved();
@@ -362,30 +621,36 @@ impl Keeping {
             return;
         };
         let lists = reading.after(&self.published.borrow());
+        // No app counts as no answer, as for the list.
+        let apps = reading.apps.told().filter(|apps| !apps.is_empty()).cloned();
         self.publish(lists);
         // Also what an earlier write could not keep, and over a damaged file.
         self.write();
+        let has_inputs = !self.published.borrow().inputs.is_empty();
+        session.told.set_inputs(has_inputs);
+        if let Some(apps) = apps {
+            self.plan_images(session, &apps);
+        }
         session.go_on();
     }
 
-    /// Publishes the lists and writes them, if they changed.
-    fn publish(&mut self, lists: Lists) {
-        let changed = self.published.send_if_modified(|current| {
-            let changed = **current != lists;
-            if changed {
-                *current = Arc::new(lists);
-            }
-            changed
-        });
-        if changed {
-            let lists = self.published.borrow().clone();
+    /// Publishes the lists, with the apps whose image is kept, and writes them if more than that
+    /// changed.
+    fn publish(&mut self, mut lists: Lists) {
+        if let Some(images) = &mut self.images {
+            lists.apps = lists.apps.with_banners(&images.kept);
+            images.changed = false;
+        }
+        let before = self.published.borrow().clone();
+        if *before == lists {
+            return;
+        }
+        let same = before.same_kept(&lists);
+        let (apps, inputs) = (lists.apps.len(), lists.inputs.len());
+        self.published.send_replace(Arc::new(lists));
+        if !same {
             // How many, and never their names (design D14).
-            info!(
-                tv = self.tv,
-                apps = lists.apps.len(),
-                inputs = lists.inputs.len(),
-                "the lists of the TV changed"
-            );
+            info!(tv = self.tv, apps, inputs, "the lists of the TV changed");
             self.write();
         }
     }
@@ -397,7 +662,8 @@ impl Keeping {
             return;
         };
         let lists = self.published.borrow().clone();
-        if self.writing.is_some() || self.kept.as_ref() == Some(&lists) {
+        let is_kept = |kept: &Arc<Lists>| kept.same_kept(&lists);
+        if self.writing.is_some() || self.kept.as_ref().is_some_and(is_kept) {
             return;
         }
         let (dir, tv, store) = (dir.clone(), self.tv.clone(), self.store.clone());
@@ -417,7 +683,7 @@ impl Keeping {
                 warn!(tv = self.tv, %error, "the lists of the TV cannot be kept");
             }
         }
-        let changed = *self.published.borrow() != lists;
+        let changed = !self.published.borrow().same_kept(&lists);
         if changed {
             self.write();
         }
@@ -489,6 +755,28 @@ struct Session {
     unpublished: bool,
     /// Whether another reading follows this one.
     another: bool,
+    /// The tables that say which app is a home screen or a screensaver.
+    apps: Arc<Apps>,
+    /// The app in front as the helper tells it, and what is asked about the input.
+    told: Told,
+    /// The question which input the TV shows, while it is asked.
+    input: Option<Question<query::Inputs>>,
+    /// The requests to look at the input after a switch that were taken.
+    switches: u64,
+    /// The media sessions the helper tells.
+    sessions: Sessions,
+    /// What is shown of them now.
+    shown: Option<Media>,
+    /// The artwork that is held: the last one that was loaded, with its session.
+    art: Option<(SessionId, Art)>,
+    /// The artwork the TV did not give: not asked for again.
+    no_art: Option<ImageHash>,
+    /// The image that is asked of the helper: one at a time.
+    image: Option<Loading>,
+    /// What is still to do about the images of the apps after the last reading, in order.
+    jobs: VecDeque<Job>,
+    /// Whether the kept images are at their limit: no further one is loaded on this connection.
+    full: bool,
 }
 
 /// What happened on the connection.
@@ -499,6 +787,12 @@ enum Step {
     Watching,
     /// The helper started, told something or ended.
     Program(News),
+    /// The TV told which input it shows, or did not.
+    Input(Result<query::Inputs, Unanswered>),
+    /// The image that was asked for is there, or is not.
+    Image(Loaded),
+    /// The time of [`Told::deadline`] has come.
+    Tick,
     /// A question failed because the connection ended.
     ConnectionLost,
 }
@@ -506,8 +800,61 @@ enum Step {
 /// The connection ended.
 struct ConnectionLost;
 
+/// Something to do about the image of an app (design D9).
+enum Job {
+    /// The app left the list: its image is removed.
+    Remove(String),
+    /// The image is loaded and kept, unless one is kept already: the banner, or the icon of an
+    /// app without one.
+    Load {
+        package: String,
+        activity: String,
+        banner: bool,
+    },
+}
+
+/// An image that is being loaded.
+type Loading = Pin<Box<dyn Future<Output = Loaded> + Send>>;
+
+/// What became of the image that was asked for.
+enum Loaded {
+    /// The artwork with the hash `hash` of a session.
+    Art {
+        session: SessionId,
+        hash: ImageHash,
+        image: Result<helper::Image, Unanswered>,
+    },
+    /// The image of an app.
+    App(String, AppLoaded),
+    /// The image of an app that left the list is removed.
+    Removed(String),
+    /// The connection ended.
+    ConnectionLost,
+}
+
+/// What became of the image of an app.
+enum AppLoaded {
+    /// It is kept.
+    Kept,
+    /// The TV has none, or one that cannot be kept.
+    None,
+    /// Not now: the helper is busy or ended.
+    Later,
+    /// The kept images are at their limit.
+    Full,
+}
+
+/// What a step of the session leaves to the keeper.
+enum Taken {
+    Nothing,
+    /// The image of an app.
+    App(String, AppLoaded),
+    /// The image of an app that left the list is removed.
+    Removed(String),
+}
+
 impl Session {
-    fn new(tv: String, requests: Requests, program: Program, wish: &Wish) -> Self {
+    fn new(tv: String, requests: Requests, program: Program, wish: &Wish, apps: Arc<Apps>) -> Self {
         let mut session = Self {
             tv,
             requests,
@@ -521,6 +868,17 @@ impl Session {
             reading: Reading::default(),
             unpublished: false,
             another: false,
+            apps,
+            told: Told::default(),
+            input: None,
+            switches: wish.switches,
+            sessions: Sessions::default(),
+            shown: None,
+            art: None,
+            no_art: None,
+            image: None,
+            jobs: VecDeque::new(),
+            full: false,
         };
         session.read();
         session
@@ -533,6 +891,9 @@ impl Session {
             program,
             watching,
             reading,
+            told,
+            input,
+            image,
             ..
         } = self;
         let Reading {
@@ -541,6 +902,7 @@ impl Session {
             shell,
             labels,
         } = reading;
+        let deadline = told.deadline().map(Instant::from_std);
         tokio::select! {
             biased;
             step = apps.next() => step,
@@ -548,11 +910,15 @@ impl Session {
             step = shell.next() => step,
             step = labels.next() => step,
             () = watched(watching) => Step::Watching,
+            answer = answered(input) => Step::Input(answer),
+            loaded = loaded(image) => Step::Image(loaded),
             news = program.next() => Step::Program(news),
+            () = sleep_until(deadline) => Step::Tick,
         }
     }
 
-    fn take(&mut self, step: Step) -> Result<(), ConnectionLost> {
+    fn take(&mut self, step: Step) -> Result<Taken, ConnectionLost> {
+        let now = Instant::now().into_std();
         match step {
             Step::Answered => self.unpublished = true,
             // Without it only the next connection has the lists read again. A helper that ended
@@ -562,23 +928,71 @@ impl Session {
                 self.watch(&helper);
                 self.ask(&helper);
             }
-            Step::Program(News::Event(event)) => self.event(&event),
+            Step::Program(News::Event(event, arrived)) => self.event(event, arrived),
             Step::Program(News::Ended) => {
                 self.watching = None;
                 self.reading.ask_later();
                 // Without the helper the reading may be done.
                 self.unpublished = true;
+                // And nothing is told of the TV as it is now. An image that is being asked for
+                // ends by itself; the images that are left are planned again with the next
+                // reading.
+                self.told.ended();
+                self.sessions.clear();
+                (self.input, self.art, self.no_art) = (None, None, None);
+                self.jobs.clear();
+            }
+            Step::Input(Ok(inputs)) => {
+                self.input = None;
+                // A TV names the input of a device connected by HDMI-CEC, which is not in the
+                // source list: the input of its port is.
+                let shown = inputs.shown.as_deref().map(|shown| {
+                    let port = inputs.port_input(shown);
+                    port.map_or(shown, |port| port.id.as_str()).to_owned()
+                });
+                debug!(
+                    tv = self.tv,
+                    shows_one = shown.is_some(),
+                    "the TV told which input it shows"
+                );
+                self.told.answered(shown, now);
+            }
+            Step::Input(Err(Unanswered::ConnectionLost)) => return Err(ConnectionLost),
+            Step::Input(Err(_)) => {
+                self.input = None;
+                self.told.unanswered(now);
+            }
+            Step::Image(loaded) => {
+                self.image = None;
+                match loaded {
+                    Loaded::Art {
+                        session,
+                        image: Ok(image),
+                        ..
+                    } => self.art = Some((session, Art::new(image))),
+                    // A helper that ended tells it itself.
+                    Loaded::Art {
+                        image: Err(Unanswered::HelperEnded),
+                        ..
+                    } => {}
+                    Loaded::Art { hash, .. } => self.no_art = Some(hash),
+                    Loaded::App(package, loaded) => return Ok(Taken::App(package, loaded)),
+                    Loaded::Removed(package) => return Ok(Taken::Removed(package)),
+                    Loaded::ConnectionLost => return Err(ConnectionLost),
+                }
+            }
+            Step::Tick => {
+                self.told.tick(now);
             }
             Step::Program(News::ConnectionLost) | Step::ConnectionLost => {
                 return Err(ConnectionLost);
             }
         }
-        Ok(())
+        Ok(Taken::Nothing)
     }
 
-    /// The helper told something. The app in front and the media are for a later phase of the
-    /// change: only whether the TV is used is asked for and taken here.
-    fn event(&mut self, event: &Event) {
+    /// The helper told something, in a line that arrived at `arrived`.
+    fn event(&mut self, event: Event, arrived: Instant) {
         match event {
             Event::Foreground(foreground) => {
                 let was_in_standby = std::mem::replace(&mut self.standby, !foreground.in_use);
@@ -589,9 +1003,48 @@ impl Session {
                     );
                     self.read_after_this();
                 }
+                let package = foreground.activity.as_ref().map(|front| front.package());
+                let app = package.map(|package| (package, self.apps.kind(package)));
+                let now = Instant::now().into_std();
+                let published = self.told.foreground(app, foreground.in_use, now);
+                debug!(
+                    tv = self.tv,
+                    package,
+                    in_use = foreground.in_use,
+                    published,
+                    "the helper program told the app in front"
+                );
             }
+            Event::Media(session) => {
+                let late = arrived.elapsed();
+                let wall = SystemTime::now();
+                let arrived = Arrived {
+                    instant: arrived.into_std(),
+                    wall: wall.checked_sub(late).unwrap_or(wall),
+                };
+                // The state of a session, and never its texts (design D14).
+                let (id, state) = (session.id, session.state);
+                let has_title = session.title.is_some();
+                let package = session.package.clone();
+                if self.sessions.told(*session, arrived) {
+                    debug!(
+                        tv = self.tv,
+                        package,
+                        session = %id,
+                        ?state,
+                        has_title,
+                        "the helper program told a media session in another state"
+                    );
+                }
+            }
+            Event::MediaGone(session) => self.sessions.gone(session),
             // What the TV is doing now may be another thing than the helper told last.
-            Event::Missed(_) => {
+            Event::Missed(missed) => {
+                debug!(
+                    tv = self.tv,
+                    missed, "events of the helper program were missed: it is asked to tell anew"
+                );
+                self.sessions.clear();
                 if let Some(helper) = self.program.helper().cloned() {
                     self.watch(&helper);
                 }
@@ -600,20 +1053,132 @@ impl Session {
         }
     }
 
-    /// Asks the helper to tell whether the TV is used.
+    /// Asks the helper to tell the app in front, with the use of the TV, and the media sessions,
+    /// as far as it can on this TV.
     fn watch(&mut self, helper: &Arc<Helper>) {
+        let info = helper.info();
+        let media = info.has(Capability::Media);
+        let foreground = info.has(Capability::Foreground);
+        if !media && !foreground {
+            self.watching = None;
+            return;
+        }
         let asked = helper.clone();
         self.watching = Some(of_helper(
             self.tv.clone(),
-            "whether the TV is used",
-            async move { asked.watch(false, true).await },
+            "what the TV shows and plays",
+            async move { asked.watch(media, foreground).await },
         ));
+    }
+
+    /// Works out what is shown of the media sessions, after anything changed.
+    fn refresh(&mut self) {
+        self.shown = self.sessions.shown(self.told.playing());
+    }
+
+    /// The artwork the shown session names and that is not held: its session and its hash. `None`
+    /// also for one the TV did not give before, and on a TV whose helper cannot tell it.
+    fn missing_art(&self) -> Option<(SessionId, ImageHash)> {
+        let media = self.shown.as_ref()?;
+        let hash = media.artwork?.hash;
+        let is_held = matches!(&self.art, Some((_, art)) if art.hash() == hash);
+        let helper = self.program.helper()?;
+        let can_be_asked = helper.info().has(Capability::Artwork) && self.no_art != Some(hash);
+        (!is_held && can_be_asked).then_some((media.session, hash))
+    }
+
+    /// Asks the TV what can be asked now: which input it shows, and the next image. With `store`,
+    /// the TV's artwork scope, the images of the apps are kept in it.
+    fn go(&mut self, store: Option<&ArtworkStore>) {
+        // Never beside a reading: the connection has room for one question of the shell then.
+        if self.input.is_none() && self.told.asks() && !self.reading.asks_the_shell() {
+            self.told.asked();
+            let requests = self.requests.clone();
+            let shown = async move { query::inputs(&requests).await };
+            self.input = Some(of_shell(self.tv.clone(), "which input it shows", shown));
+        }
+        if self.image.is_some() {
+            return;
+        }
+        let Some(helper) = self.program.helper().cloned() else {
+            return;
+        };
+        let tv = self.tv.clone();
+        // What plays comes before the list of apps.
+        if let Some((session, hash)) = self.missing_art() {
+            self.image = Some(Box::pin(async move {
+                let image = of_helper(tv, "the artwork", async move {
+                    helper.artwork(session, hash).await
+                });
+                match image.await {
+                    Err(Unanswered::ConnectionLost) => Loaded::ConnectionLost,
+                    image => Loaded::Art {
+                        session,
+                        hash,
+                        image,
+                    },
+                }
+            }));
+            return;
+        }
+        let Some(store) = store else {
+            self.jobs.clear();
+            return;
+        };
+        if !helper.info().has(Capability::Images) {
+            // Images that are kept are removed with their app all the same.
+            self.jobs.retain(|job| matches!(job, Job::Remove(_)));
+        }
+        let store = store.clone();
+        self.image = match self.jobs.pop_front() {
+            Some(Job::Remove(package)) => Some(Box::pin(async move {
+                if let Err(error) = store.remove(&package).await {
+                    debug!(tv, package, %error, "the image of the app cannot be removed");
+                }
+                Loaded::Removed(package)
+            })),
+            Some(Job::Load {
+                package,
+                activity,
+                banner,
+            }) => Some(Box::pin(load(tv, helper, store, package, activity, banner))),
+            None => None,
+        };
+    }
+
+    /// Whether something is still done about the images of the apps on this connection.
+    fn has_images_to_do(&self) -> bool {
+        // An image that is being asked for may be artwork: it is done in a moment, too.
+        !self.jobs.is_empty() || self.image.is_some()
+    }
+
+    /// What the helper tells of the TV at this moment.
+    fn now(&self) -> Now {
+        let art = self.shown.as_ref().and_then(|media| {
+            let wanted = media.artwork?.hash;
+            let (session, art) = self.art.as_ref()?;
+            // The one before stays while the next one of the same session is loaded, so that the
+            // image of the app does not show between two songs.
+            let is_coming = *session == media.session && self.missing_art().is_some();
+            (art.hash() == wanted || is_coming).then(|| art.clone())
+        });
+        Now {
+            front: self.told.front().clone(),
+            input: self.told.input().map(str::to_owned),
+            media: self.shown.clone(),
+            art,
+        }
     }
 
     /// What the device task told: the SHIELD's apps, and a reason for another reading.
     fn follow(&mut self, wish: &Wish) {
+        if std::mem::replace(&mut self.switches, wish.switches) != wish.switches {
+            self.told.switched(Instant::now().into_std());
+        }
         if self.shield != wish.shield {
             self.shield = wish.shield;
+            // The images are planned anew with the apps.
+            self.jobs.clear();
             // Read at once when they are no longer the SHIELD's, else not at all.
             self.reading.apps = Answer::open(!wish.shield);
             self.unpublished = true;
@@ -664,6 +1229,11 @@ impl Session {
     fn read(&mut self) {
         self.another = false;
         self.unpublished = true;
+        // The reading takes the room of the question for the shown input, which is asked again
+        // after it.
+        if self.input.take().is_some() {
+            self.told.unasked();
+        }
         let requests = self.requests.clone();
         let shell = async move { query::inputs(&requests).await };
         let requests = self.requests.clone();
@@ -750,6 +1320,11 @@ impl Reading {
             || matches!(self.inputs, Answer::Asked(_))
             || matches!(self.shell, Answer::Asked(_))
             || matches!(self.labels, Answer::Asked(_))
+    }
+
+    /// Whether the shell is asked something.
+    fn asks_the_shell(&self) -> bool {
+        matches!(self.shell, Answer::Asked(_)) || matches!(self.labels, Answer::Asked(_))
     }
 
     /// Whether a question waits for the helper.
@@ -848,6 +1423,86 @@ async fn watched(watching: &mut Option<Question<()>>) {
     };
     let _ = question.await;
     *watching = None;
+}
+
+/// Waits for the answer about the shown input; forever while it is not asked.
+async fn answered(
+    input: &mut Option<Question<query::Inputs>>,
+) -> Result<query::Inputs, Unanswered> {
+    match input {
+        Some(question) => question.await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Waits for the image that is asked for; forever without one.
+async fn loaded(image: &mut Option<Loading>) -> Loaded {
+    match image {
+        Some(loading) => loading.await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Sleeps until the deadline; forever without one.
+async fn sleep_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Loads the image of the app `package` from the helper and keeps it in `store` under the package:
+/// its banner, or its icon if it has none (design D9). An image that is kept already is not asked
+/// for: one image per app is written once.
+async fn load(
+    tv: String,
+    helper: Arc<Helper>,
+    store: ArtworkStore,
+    package: String,
+    activity: String,
+    banner: bool,
+) -> Loaded {
+    if store.cached(&package).await.is_some() {
+        return Loaded::App(package, AppLoaded::Kept);
+    }
+    let kind = if banner {
+        AppImage::Banner
+    } else {
+        AppImage::Icon
+    };
+    let image = match helper.image(&package, Some(&activity), kind).await {
+        Ok(image) => image,
+        Err(error) => {
+            let loaded = match (error.kind(), &error) {
+                (HelperErrorKind::Connection, _) => return Loaded::ConnectionLost,
+                (HelperErrorKind::Request, HelperError::Request(RequestError::Busy)) => {
+                    AppLoaded::Later
+                }
+                // Too large, or the app has none.
+                (HelperErrorKind::Request, _) => {
+                    debug!(tv, package, banner, %error, "the TV gave no image of the app");
+                    AppLoaded::None
+                }
+                // The program tells its end itself.
+                _ => AppLoaded::Later,
+            };
+            return Loaded::App(package, loaded);
+        }
+    };
+    let size = image.bytes.len();
+    let source = ArtworkSource::from(image.bytes).with_key(package.as_str());
+    let loaded = match store.keep(source).await {
+        Ok(_) => {
+            debug!(tv, package, banner, size, "the image of the app is kept");
+            AppLoaded::Kept
+        }
+        Err(ArtworkError::Storage(_)) => AppLoaded::Full,
+        Err(error) => {
+            debug!(tv, package, %error, "the image of the app cannot be kept");
+            AppLoaded::None
+        }
+    };
+    Loaded::App(package, loaded)
 }
 
 /// A question to the helper: `what` names it in the log. The crate gives it 15 s.

@@ -56,8 +56,10 @@ use super::network::{AdbConnector, Connection, Network, ShieldConnector, TvReque
 use super::retry;
 use super::sequencer::{self, Payload, ReplyId, Sequencer, StepId};
 use super::view::TvView;
+use crate::adb::front::Now;
 use crate::adb::sources::Lists;
 use crate::adb::{self, keeper::Keeper as AdbKeeper};
+use crate::apps::Apps;
 use crate::entities::cast::{self, CastRequest};
 use crate::installed::list::InstalledApps;
 use crate::profiles::Profiles;
@@ -105,6 +107,7 @@ pub struct DeviceTask<N: Network, V: TvView> {
     commands: CommandReceiver,
     jitter: Box<dyn FnMut() -> f64 + Send>,
     profiles: Arc<Profiles>,
+    apps: Option<Arc<Apps>>,
     data_dir: Option<PathBuf>,
     artwork: Option<ArtworkStore>,
 }
@@ -141,6 +144,7 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             commands,
             jitter: Box::new(retry::jitter),
             profiles: Arc::new(Profiles::built_in()),
+            apps: None,
             data_dir: None,
             artwork: None,
         }
@@ -156,11 +160,21 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
     }
 
     /// The same task with the driver's artwork store, where the keeper of a SHIELD's list keeps
-    /// the banners of its apps (design D6 of the change shield-apps); without one, no banner is
-    /// loaded.
+    /// the banners of its apps (design D6 of the change shield-apps), and the keeper of ADB the
+    /// images of the TV's apps (design D9 of the change adb-features); without one, no banner and
+    /// no image is loaded.
     #[must_use]
     pub fn with_artwork(mut self, artwork: Option<ArtworkStore>) -> Self {
         self.artwork = artwork;
+        self
+    }
+
+    /// The same task with the app tables, by which the keeper of ADB tells a home screen and a
+    /// screensaver from an app (design D7 of the change adb-features); the built-in ones by
+    /// default.
+    #[must_use]
+    pub fn with_apps(mut self, apps: Arc<Apps>) -> Self {
+        self.apps = Some(apps);
         self
     }
 
@@ -197,6 +211,7 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             commands,
             jitter,
             profiles,
+            apps,
             data_dir,
             artwork,
         } = self;
@@ -237,6 +252,7 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             artwork,
             keeper: None,
             adb_dir,
+            apps,
             adb_keeping: None,
             is_off: false,
             other_shield_noticed: false,
@@ -287,6 +303,10 @@ enum Input<R, S, C> {
     AdbEnded(Generation, adb_client::Error),
     /// The keeper of ADB's lists published others.
     AdbLists,
+    /// The keeper of ADB published what the helper tells of the TV now.
+    AdbNow,
+    /// The keeper of ADB ended by itself.
+    AdbKeeperEnded,
     /// An identification or the search returned.
     Found(Found),
     /// A command of an entity.
@@ -395,6 +415,8 @@ struct Spawned {
 enum Done {
     /// A key or a link.
     Handed,
+    /// The TV was asked over ADB to show an input.
+    Input,
     /// A voice start: the TV's session began.
     Voice {
         /// The link's place.
@@ -788,6 +810,8 @@ struct Runner<N: Network, V: TvView> {
     keeper: Option<(Keeper, watch::Receiver<Arc<InstalledApps>>)>,
     /// Where the keeper of ADB's lists keeps them; `None` without a data directory.
     adb_dir: Option<PathBuf>,
+    /// The app tables for the keeper of ADB; `None` for the built-in ones.
+    apps: Option<Arc<Apps>>,
     /// The keeper of ADB's lists, while the TV has ADB.
     adb_keeping: Option<AdbKeeping>,
     /// Whether the TV was off when it last told, also on an earlier session.
@@ -801,6 +825,8 @@ struct AdbKeeping {
     keeper: AdbKeeper,
     /// What it publishes.
     lists: watch::Receiver<Arc<Lists>>,
+    /// What the helper tells of the TV now.
+    now: watch::Receiver<Arc<Now>>,
     /// The connection it was told last.
     connection: Option<Generation>,
 }
@@ -860,23 +886,29 @@ impl<N: Network, V: TvView> Runner<N, V> {
     async fn follow_adb_keeper(&mut self, has_adb: bool, has_shield: bool) {
         match (&self.adb_keeping, has_adb) {
             (None, true) => {
+                let apps = self.apps.get_or_insert_with(|| Arc::new(Apps::built_in()));
                 let keeper = AdbKeeper::start(
                     self.id.clone(),
                     self.adb_dir.clone(),
                     self.store.clone(),
                     has_shield,
+                    apps.clone(),
+                    self.artwork.clone(),
                 );
                 self.adb_keeping = Some(AdbKeeping {
                     lists: keeper.lists(),
+                    now: keeper.now(),
                     keeper,
                     connection: None,
                 });
             }
             (Some(_), false) => {
+                // ADB is turned off: the images of the apps go with it.
                 if let Some(AdbKeeping { keeper, .. }) = self.adb_keeping.take() {
-                    keeper.stop().await;
+                    keeper.forget().await;
                 }
                 self.view.adb_lists(&Arc::default());
+                self.view.adb_now(&Arc::default());
             }
             (Some(adb), true) => adb.keeper.follow_shield(has_shield),
             (None, false) => {}
@@ -1075,11 +1107,12 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 }
             },
             published = published_by_adb(adb_keeping) => match published {
-                Ok(()) => Input::AdbLists,
-                // As the SHIELD's.
+                Ok(Published::Lists) => Input::AdbLists,
+                Ok(Published::Now) => Input::AdbNow,
+                // The lists stay, as the SHIELD's; what it told of this moment does not.
                 Err(_) => {
                     *adb_keeping = None;
-                    Input::Nothing
+                    Input::AdbKeeperEnded
                 }
             },
             Some(joined) = io.lookups.join_next_with_id(), if !io.lookups.is_empty() => {
@@ -1341,6 +1374,17 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     let lists = adb.lists.borrow_and_update().clone();
                     self.view.adb_lists(&lists);
                 }
+                None
+            }
+            Input::AdbNow => {
+                if let Some(adb) = &mut self.adb_keeping {
+                    let now = adb.now.borrow_and_update().clone();
+                    self.view.adb_now(&now);
+                }
+                None
+            }
+            Input::AdbKeeperEnded => {
+                self.view.adb_now(&Arc::default());
                 None
             }
             Input::Found(Found::Identified {
@@ -1649,6 +1693,13 @@ impl<N: Network, V: TvView> Runner<N, V> {
     fn step_sent(&mut self, step: StepId, result: Result<Done, CommandError>) {
         let result = match result {
             Ok(Done::Handed) => Ok(()),
+            Ok(Done::Input) => {
+                // Nothing else tells which input the TV shows while its input app stays in front.
+                if let Some(adb) = &self.adb_keeping {
+                    adb.keeper.input_switched();
+                }
+                Ok(())
+            }
             Ok(Done::Voice { ticket, session }) => self.voice_began(ticket, session),
             Err(failed) => {
                 // The links of starts that failed are not needed anymore.
@@ -1985,11 +2036,15 @@ impl<N: Network, V: TvView> Runner<N, V> {
         let requests = live.client.requests();
         let product = product(&self.target.borrow(), live.client.info());
         let tv = self.id.clone();
+        let done = match &command {
+            AdbCommand::ShowInput { .. } => Done::Input,
+            AdbCommand::OpenApp { .. } => Done::Handed,
+        };
         let abort = self.io.sending.spawn(async move {
             let started = Instant::now();
             let result = send_adb(&tv, &requests, &product, &command).await;
             debug!(tv, ?command, ?result, time = ?started.elapsed(), "ADB command");
-            (step, result.map(|()| Done::Handed))
+            (step, result.map(|()| done))
         });
         self.io.sent.insert(
             abort.id(),
@@ -2725,11 +2780,24 @@ async fn published(
     }
 }
 
-/// Waits until the keeper of ADB's lists publishes others; forever without a keeper.
-async fn published_by_adb(keeping: &mut Option<AdbKeeping>) -> Result<(), watch::error::RecvError> {
-    match keeping {
-        Some(adb) => adb.lists.changed().await,
-        None => std::future::pending().await,
+/// What the keeper of ADB published.
+enum Published {
+    Lists,
+    Now,
+}
+
+/// Waits until the keeper of ADB publishes other lists, or something else about this moment, the
+/// lists first; forever without a keeper.
+async fn published_by_adb(
+    keeping: &mut Option<AdbKeeping>,
+) -> Result<Published, watch::error::RecvError> {
+    let Some(adb) = keeping else {
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        biased;
+        changed = adb.lists.changed() => changed.map(|()| Published::Lists),
+        changed = adb.now.changed() => changed.map(|()| Published::Now),
     }
 }
 
