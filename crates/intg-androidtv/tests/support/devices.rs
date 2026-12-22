@@ -17,6 +17,7 @@ use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::session::{Event, Options, State, VoiceEvent, VoiceStart, VoiceTrigger};
 use androidtv_remote::{Error, Identity};
 use google_cast::api::{CastConnector, CastSession, CastState};
+use intg_androidtv::adb::sources::Lists;
 use intg_androidtv::device::commands::{Command, DeviceCommands};
 use intg_androidtv::device::machine::{Report, TvInfo};
 use intg_androidtv::device::network::{
@@ -347,6 +348,8 @@ struct Script {
     push_to_talk: bool,
     voice: bool,
     versions: (String, String),
+    /// `None`: `Acme` and `Scripted`.
+    product: Option<(String, String)>,
 }
 
 /// Whether the TVs ask for a voice session after the key; they do at once while `true`.
@@ -425,6 +428,12 @@ impl ScriptedNetwork {
     /// default.
     pub fn report_versions(&self, remote_service: &str, os: &str) {
         self.script().versions = (remote_service.to_owned(), os.to_owned());
+    }
+
+    /// The manufacturer and the model the TVs report from now on, `Acme` and `Scripted` by default.
+    /// Empty for a TV that reports none.
+    pub fn report_product(&self, manufacturer: &str, model: &str) {
+        self.script().product = Some((manufacturer.to_owned(), model.to_owned()));
     }
 
     /// Whether the TVs ask for the voice session after the key: at once while `true` (the
@@ -656,7 +665,7 @@ impl Network for ScriptedNetwork {
                 r.options.push(options);
             });
             let mut dropped = Dropped(Some(record.clone()));
-            let (answer, identifier, offers_push_to_talk, offers_voice, versions) = {
+            let (answer, identifier, offers_push_to_talk, offers_voice, versions, product) = {
                 let script = script.lock().unwrap_or_else(PoisonError::into_inner);
                 let answer = script.answers.get(&address).copied();
                 let identifier = script.certificates.get(&address).cloned();
@@ -666,6 +675,7 @@ impl Network for ScriptedNetwork {
                     script.push_to_talk,
                     script.voice,
                     script.versions.clone(),
+                    script.product.clone(),
                 )
             };
             let result = match answer.unwrap_or(Answer::Refuse) {
@@ -712,10 +722,12 @@ impl Network for ScriptedNetwork {
                         open: open.clone(),
                         record: record.clone(),
                     };
+                    let (manufacturer, model) =
+                        product.unwrap_or_else(|| ("Acme".to_owned(), "Scripted".to_owned()));
                     Ok(Connection {
                         info: TvInfo {
-                            manufacturer: "Acme".to_owned(),
-                            model: "Scripted".to_owned(),
+                            manufacturer,
+                            model,
                             identifier,
                             voice: granted.voice,
                             push_to_talk: granted.ptt,
@@ -1145,6 +1157,12 @@ impl TvView for TestView {
             self.id,
             apps.source_list().join(",")
         ));
+    }
+
+    /// `<id> adb lists <names of the inputs>|<names of the apps>`.
+    fn adb_lists(&mut self, lists: &Arc<Lists>) {
+        let lists = super::adb::text(lists);
+        self.viewed.push(format!("{} adb lists {lists}", self.id));
     }
 }
 

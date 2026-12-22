@@ -19,6 +19,7 @@ use ucr_integration::DeviceHandle;
 
 use super::commands::DeviceCommands;
 use super::machine::{Report, TvInfo};
+use crate::adb::sources::Lists;
 use crate::installed::list::InstalledApps;
 use crate::profiles::Profiles;
 use crate::store::Tv;
@@ -65,6 +66,14 @@ pub trait TvView: Send + 'static {
     /// built-in apps apply then. Nothing by default.
     fn shield_apps(&mut self, apps: &Arc<InstalledApps>) {
         let _ = apps;
+    }
+
+    /// What ADB told of the TV's inputs and apps changed (design D3 of the change adb-features):
+    /// what the keeper published, also the kept lists at the task's start. Empty when nothing was
+    /// read yet, and when the TV no longer has ADB; without apps on a SHIELD paired for its apps.
+    /// Nothing by default. [`Lists`] prints names, which are not for the log.
+    fn adb_lists(&mut self, lists: &Arc<Lists>) {
+        let _ = lists;
     }
 }
 

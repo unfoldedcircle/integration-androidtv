@@ -19,11 +19,12 @@ use ucr_integration::entity::{
 };
 
 use super::cast::Moment;
-use super::plan::{plan_for, select_source_in};
+use super::plan::{plan_for, select_source_with_adb};
 use super::present::{ANDROID_TV, Picture, Presented, present};
 use super::resolve::resolve;
 use super::state::PlayerState;
 use super::voice::Granted;
+use crate::adb::sources::Lists;
 use crate::apps::{Apps, Kind};
 use crate::device::commands::{Command, DeviceCommands, Run, Step};
 use crate::device::machine::{Report, TvInfo};
@@ -115,14 +116,19 @@ impl MediaPlayerHandler {
     /// The run of a command, or why there is none. `volume` and `seek` go through Google Cast
     /// and follow their option: without it they are answered "service unavailable" at once
     /// (design D5 of the change cast-media-info; the SDK checked their values). A source is
-    /// looked up in the SHIELD's list first (design D5 of the change shield-apps).
+    /// looked up in the SHIELD's list first (design D5 of the change shield-apps), then in ADB's
+    /// (design D6 of the change adb-features).
     fn run(&self, command: MediaPlayerCommand) -> Result<Command, CommandError> {
         let name = command.name();
         let options = self.config.borrow().options;
         let run = match command {
             MediaPlayerCommand::SelectSource(source) => {
-                let shield = self.state.borrow().shield_apps().clone();
-                select_source_in(&source, &self.apps, &shield, options.store_fallback)
+                let (shield, adb) = {
+                    let state = self.state.borrow();
+                    (state.shield_apps().clone(), state.adb_sources().clone())
+                };
+                let store_fallback = options.store_fallback;
+                select_source_with_adb(&source, &self.apps, &shield, store_fallback, &adb)
             }
             MediaPlayerCommand::Volume(volume) if options.cast_volume => {
                 Run::new(vec![Step::Send(Command::SetVolume(volume))])
@@ -260,6 +266,20 @@ impl TvView for MediaPlayerView {
                 tv = %self.id,
                 apps = apps.len(),
                 shield = !apps.is_empty(),
+                "the source list changes"
+            );
+        }
+        self.published.send_replace(self.state.clone());
+    }
+
+    // The same with what ADB told (design D5 to D7 of the change adb-features). Only numbers are
+    // logged: the names are the user's (design D14).
+    fn adb_lists(&mut self, lists: &Arc<Lists>) {
+        if self.state.set_adb_lists(lists.clone(), &self.apps) {
+            debug!(
+                tv = %self.id,
+                adb_inputs = lists.inputs.len(),
+                adb_apps = lists.apps.len(),
                 "the source list changes"
             );
         }

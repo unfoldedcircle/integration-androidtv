@@ -12,6 +12,7 @@ use androidtv_remote::keycode::Direction;
 
 use super::resolve::{Power, Resolved, Volume};
 use super::state::PlayerState;
+use crate::adb::sources::Sources;
 use crate::apps::{Apps, Target};
 use crate::device::commands::{Command, Run, Step, VolumeChange};
 use crate::installed::list::{self, InstalledApps};
@@ -118,12 +119,35 @@ pub fn select_source_in(
     }
 }
 
+/// The run of `select_source` on a TV whose source list with ADB is `adb` (`app-launching` "A
+/// selected source is resolved in a fixed order", design D6 of the change adb-features): after the
+/// SHIELD's list, an input or an app of ADB's lists is asked for over ADB, with the way while ADB
+/// is not connected. Any other source, and every source of a TV without ADB, whose `adb` has no
+/// entry, is [`select_source_in`].
+#[must_use]
+pub fn select_source_with_adb(
+    source: &str,
+    apps: &Apps,
+    shield: &InstalledApps,
+    store_fallback: bool,
+    adb: &Sources,
+) -> Run {
+    if shield.find(source).is_none()
+        && let Some(command) = adb.select(source, apps)
+    {
+        return Run::new(vec![Step::Send(Command::Adb(command))]);
+    }
+    select_source_in(source, apps, shield, store_fallback)
+}
+
 #[cfg(test)]
 mod tests {
     use androidtv_remote::keycode::KeyCode;
 
     use super::*;
+    use crate::adb::sources::{Input, Lists};
     use crate::apps::Apps;
+    use crate::device::commands::AdbCommand;
     use crate::device::machine::Report;
     use crate::entities::resolve::{Volume, resolve};
     use crate::profiles::{Profile, key_name};
@@ -359,6 +383,68 @@ mod tests {
                 select_source(apps.select(source)),
                 "{source}"
             );
+        }
+    }
+
+    /// Task 4.5 of the change adb-features: the SHIELD's list, then ADB's, then as on any TV; and
+    /// without lists of ADB, every source as without ADB.
+    #[test]
+    fn a_source_is_looked_up_in_the_lists_of_adb_after_the_shields() {
+        let apps = Apps::built_in();
+        let none = InstalledApps::default();
+        let input = |id: &str, name: &str, port| Input::new(id, name, Some(port)).expect("one");
+        let lists = Lists {
+            inputs: vec![input("a/.S/HW1", "Console", 1), input("a/.S/HW2", "AV", 2)],
+            apps: InstalledApps::of_names([("org.xbmc.kodi".to_owned(), "Kodi".to_owned())]),
+            ..Lists::default()
+        };
+        let show = |port: u8| {
+            Command::Adb(AdbCommand::ShowInput {
+                id: format!("a/.S/HW{port}"),
+                port: Some(port),
+                fallback: Some(key(&format!("TV_INPUT_HDMI_{port}"))),
+            })
+        };
+        let open = Command::Adb(AdbCommand::OpenApp {
+            package: "org.xbmc.kodi".to_owned(),
+            activity: None,
+            fallback: "org.xbmc.kodi".to_owned(),
+        });
+        let adb = Sources::new(&lists, None, &apps);
+        // The option for the Play Store is the SHIELD's: it changes nothing here.
+        for store in [true, false] {
+            for (source, expected) in [
+                ("console", show(1)),
+                ("HDMI 2", show(2)),
+                ("Kodi", open.clone()),
+                ("org.xbmc.kodi", open.clone()),
+            ] {
+                let run = select_source_with_adb(source, &apps, &none, store, &adb);
+                assert_eq!(run.steps(), [Step::Send(expected)], "{source}");
+            }
+        }
+        // On a SHIELD: its own app first, and the inputs of ADB.
+        let kodi = ("org.xbmc.kodi".to_owned(), "Kodi".to_owned());
+        let shield = InstalledApps::of_names([kodi]);
+        let both = Sources::new(&lists, Some(&shield), &apps);
+        for source in ["Kodi", "org.xbmc.kodi", "Netflix", "HDMI 3"] {
+            assert_eq!(
+                select_source_with_adb(source, &apps, &shield, false, &both),
+                select_source_in(source, &apps, &shield, false),
+                "{source}"
+            );
+        }
+        let run = select_source_with_adb("Console", &apps, &shield, false, &both);
+        assert_eq!(run.steps(), [Step::Send(show(1))]);
+        // Without ADB.
+        for source in ["Console", "HDMI 1", "Kodi", "org.xbmc.kodi", "Netflix", ""] {
+            for shield in [&none, &shield] {
+                assert_eq!(
+                    select_source_with_adb(source, &apps, shield, true, &Sources::default()),
+                    select_source_in(source, &apps, shield, true),
+                    "{source}"
+                );
+            }
         }
     }
 }

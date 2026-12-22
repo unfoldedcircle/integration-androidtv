@@ -22,8 +22,8 @@ See proposal.md for why. Constraints:
 | # | Decision | Where |
 |---|---|---|
 | 1 | Classic ADB with RSA authorisation only; Android 11 and newer; no Fire TV. A TV reached through the app ADB Auto-Enable is supported. | D2, D11 |
-| 2 | The helper only reads in this version; no keys over ADB. | D6, D10 |
-| 3 | This change does not wait for the results of the Sony and Philips TVs: best effort, adapted when feedback comes. The input switch is verified on Hisense only; `InputMethod` stays open. | D5, D6, Risks |
+| 2 | The helper only reads in this version; no keys over ADB, except the key of an HDMI port to show an input (ADR 0011 item 1, 2026-12-22). | D6, D10 |
+| 3 | This change does not wait for the results of the Sony and Philips TVs: best effort, adapted when feedback comes. The input switch is verified on Hisense only; the ways for Sony and Philips TVs come from reports (`adb-helper` D7), and `InputMethod` stays open. | D5, D6, Risks |
 | 4 | Commands: inputs as sources; an ADB command kind in device profiles; a raw shell command through the remote entity, `ADB:<command>`. | D5, D6, D10 |
 | 5 | Texts for the user in all 15 languages. | D15 |
 | 6 | The text of a user's own command is logged: without it, support is almost impossible (2026-12-22). | D10, D14 |
@@ -174,7 +174,8 @@ At each connection:
 
 Steps 2 and 3 run again when the helper tells that the TV is in use after a standby on the same
 connection. Without that, the lists of a Remote that stays awake for days would be as old as the
-connection, since it is kept in standby (D2).
+connection, since it is kept in standby (D2). While no helper runs that tells it, the device task tells
+the keeper when the Android TV Remote connection reports that the TV is on again.
 
 Events are taken all the time, also while 2 and 3 run. After `Event::Missed` the keeper forgets the
 sessions and asks to watch again, as the crate says.
@@ -187,6 +188,7 @@ sessions and asks to watch again, as the crate says.
 | the fourth end in a row | leaves it off until the next connection; a helper that ran for 10 minutes starts a new count |
 | unavailable (also exit code 71) | leaves it off until the next connection (D4) |
 | connection | nothing: the machine decides |
+| connection, the third time in a row while it was being started | leaves it out and reads by the shell, until ADB is set up again or the driver starts again |
 
 30 s after code 69 is assumed: no device showed how long Android takes (`adb-helper` 8.16). While no
 helper runs, "now" is empty and the lists stay.
@@ -252,24 +254,40 @@ per app and the inputs; the version stays 1, since the new members are optional.
 
 ### D6 Selecting a source
 
-The order of the lookup: the inputs and apps of the source list by name, in any case, or the package
-of an app; on a TV with an input at that HDMI port, `HDMI <n>` as that input, whatever its name is
-now; then as today the built-in apps, the input names as keys, the text as a link. So the buttons
-made before ADB keep working.
+The order of the lookup, with names in any case:
+
+1. a name of the source list;
+2. the package of an app;
+3. `HDMI <n>` as the first input at that port, whatever its name is now;
+4. the TV's name of an entry that has an addition now (D5): an input before an app, but the app first
+   if it is the name of a built-in app;
+5. the name with the addition of an entry that has none now;
+6. as today the built-in apps, the input names as keys, the text as a link.
+
+So the buttons made before ADB keep working (3, and 4 with `Kodi`), and those whose entry changed its
+name because another one got or lost the same (4 and 5).
 
 | Selected | ADB connected | ADB not connected |
 |---|---|---|
-| an input | `show_input(id, Passthrough)` | the key of HDMI 1 to 4 by its port; else "service unavailable" |
+| an input | `show_input_by(id, input_methods(product, port))` | the key of HDMI 1 to 4 by its port, or without a port the key its name has without ADB (`Composite 1`); else "service unavailable" |
 | an app of ADB's list | `open_app(package, activity)` | the link of the built-in app, else the package through the remote connection, as `shield-apps` D5 |
 | an app of the SHIELD's list | as today | as today |
 
 - The activity is known from the list, so the TV gets one command, not two (`adb-helper` D7).
-- **Answer** within 5 s: started → "ok"; not started → "not found", and the list is read again; no
-  answer → "timeout"; the connection ended meanwhile → "service unavailable". After a command was
-  sent there is no fallback: the TV may have done it.
+- **The ways to show an input** are those of `adb-client` (`adb-helper` D7): a Philips TV by its TV app
+  and then the address of the input; a Sony TV by the key of the HDMI port, or for another input by its
+  TV app and then the address; every other TV by the address alone. The next way is tried only when the TV
+  said that it started nothing.
+- **What the TV is** comes from the stored record: the manufacturer and the model that the Android TV
+  Remote connection told (`Tv::manufacturer`, `Tv::model`), stored by the setup, or at the next connection
+  while there is no manufacturer. Without a model it is the one that the ADB connection told when it was
+  opened. So the TV is never asked for it.
+- **Answer** within 5 s, for all ways together: started → "ok"; not started → "not found", and the list
+  is read again; no answer → "timeout"; the connection ended meanwhile → "service unavailable". After a
+  command was sent there is no fallback: the TV may have done it.
 - "ok" for an input means that the TV took the command. Whether it shows the input is told by the
-  source a moment later (D7). On a TV where the passthrough address does nothing, "ok" is wrong; only
-  a device can show that (device check 9.2).
+  source a moment later (D7). On a TV that takes the address and does nothing, or that ignores the key,
+  "ok" is wrong; only a device can show that (device check 9.2).
 - **A TV in standby.** ADB can be connected then (D2), and the selection is sent over it. Whether
   `am start` switches the screen on is not known: a start by the SHIELD's own service does, for ADB no
   device was tried. If it does not, "ok" is answered and the TV stays off, with the app or the input in
@@ -502,9 +520,10 @@ user stands at the TV they chose a moment ago.
 Info: ADB connected, the first failure in a row with its kind, stopped with the reason, set up and
 turned off, the helper given up, the number of apps and inputs of a list that changed. Debug: every
 attempt, each start and end of the helper with its exit code, entries the crate left out
-(`Helper::unread`), the package of the app in front, the state of a session. **Never**: the key, a
-title, an artist, an album, the name of an app or an input, an image. A test captures a setup and a
-connection with a session at trace level. A user's own command is logged with its text (D10).
+(`Helper::unread`), the way an input was asked for, the package of the app in front, the state of a
+session. **Never**: the key, a title, an artist, an album, the name of an app or an input, an image. A
+test captures a setup and a connection with a session at trace level. A user's own command is logged
+with its text (D10).
 
 ### D15 Texts
 
@@ -521,6 +540,7 @@ languages are first translations, listed in the pull request for review.
 | ADB attempt | 10 s | failed; the delay of the TV's reconnection settings |
 | Retry delay | the TV's reconnection settings (0.5 s to 5 s by default), without an end | — |
 | Starts of the helper in a row | 1 and 3 again, after 5 s, or 30 s after exit code 69 | off until the next connection |
+| Connections in a row that end while the helper is being started | 3 | left out until ADB is set up again |
 | Apps, inputs, sessions, texts | the crate's: 512, 64, 8, 200 characters | the crate's |
 | A name in the source list | 100 characters | cut |
 | `apps.json` | 1 MiB | ignored with a warning, read again from the TV |
@@ -578,8 +598,9 @@ text would overwrite this one.
 - [Names change when ADB is set up, buttons hold the old ones] → The old names still resolve (D6).
 
 **Sources and commands**
-- [The passthrough address does nothing on a vendor's TV, and the answer is "ok"] → Known only from a
-  report. `InputMethod` takes another way; a small change per vendor.
+- [The way an input is asked for does nothing on a vendor's TV, and the answer is "ok"] → Known only
+  from a report. `InputMethod` takes another way; a small change per vendor, as for Philips and Sony
+  (D6). The debug log names the way that was used.
 - [A source selected while the TV is in standby may leave the TV off, and the answer is "ok"] → D6,
   device check 8.3.
 - [Opening an archived app installs it] → As in the TV's launcher; the guide says so (D5).
@@ -696,3 +717,88 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **For phase 4:** `device/task.rs` takes the client where an ADB attempt connects (`Input::AdbAttempt`),
   and drops it at its end (`Input::AdbEnded`) or at the machine's `Stop`. The keeper gets
   `client.requests()` at the first, and is told at the other two.
+
+### Phase 4
+
+- **Which name gets an addition** (D5): all apps and inputs of ADB with one name, not all but the first
+  as in the SHIELD's list. Some keep theirs: a name of the SHIELD's or the built-in list, by which that
+  app is found; an input named as its own port (`HDMI 2` at port 2); an input without a known port, which
+  has nothing to add. What is still not unique, or has no room for its package within 100 characters,
+  gets a number: `AV (2)`. The delta `adb-mode` says so.
+- **A name of the list comes before the port** (D6): an input at port 1 that the user named `HDMI 2` is
+  what the source `HDMI 2` selects, because the user sees it under that name. Of two inputs at one port,
+  `HDMI <n>` is the first of the list.
+- **The order of the inputs without a port** (D5): HDMI, DisplayPort, DVI, VGA, component, composite,
+  S-Video, SCART, others. Within one port or kind the identifier decides, since the TV's order can change.
+- **The answers contradict each other** (D5): an input only one of them has is offered. The helper's kind
+  counts, unless the shell tells the input of a device behind a connector, or more than "another one".
+  Hidden is what either tells as hidden. Another hardware input without a name is `Input`.
+- **The port without the shell's answer** (D5) is the number in the TV's own label, if the label is only
+  that (`HDMI 1`), so the key of the input stays the way while ADB is not connected. The user's label is
+  not used for it.
+- **No answer about the inputs is told apart from no inputs** (D3): `InputAnswers::offered` gives nothing
+  if neither the helper nor the shell answered, and the kept inputs stay. The same holds for an answer
+  that names no connector (review): a TV that has just started can answer before it knows its inputs, or
+  know only its tuner. So such an answer of the helper or the shell counts as missing. The inputs the user
+  hid are named all the same, so hiding all of them empties the list. That a TV answers so was not seen.
+- **When an answer is missing** (D3, D5): the inputs are joined again only if every answer that the
+  current ones came from (helper, shell, labels) is there again; one more is fine. Otherwise all inputs
+  stay as they are. Joining the rest would lose the TV's names without the helper, the ports without the
+  shell, and the user's names without the labels, and would show an input the user hid. The apps are
+  replaced only by a list of the helper with at least one app: a TV without an app to open is not known, so
+  an empty list counts as no answer. `Lists::after` is this rule. The price: a TV that loses an answer for
+  good, for example the helper after an update of Android, keeps its last inputs until ADB is turned off
+  and on again.
+- **The file** (D5): `inputs` holds the identifier, the name without an addition, and the port. A list
+  without inputs has no such member. A damaged input is left out, and the rest of the file is used.
+  `inputs_from` names the answers the inputs came from, so that the rule above also holds after a restart.
+  If an input was left out, or `inputs` is no list, `inputs_from` does not count (review): what is left
+  must not wait for every answer there was. The reason why a file is ignored has the category, the line
+  and the column of the error; the parser's own message can quote a name (review). The file of a SHIELD
+  has the same.
+- **A reading is published once** (D3), when each of its questions was answered or failed, so that the
+  source list does not change twice with each connection. It waits for a helper that is being started, and
+  not for one that waits for its restart: then the inputs of the shell are published if there are no
+  better ones. What the helper left open because it ended is asked of the next one; the shell is not asked
+  again. A request for another reading while one runs is one more reading after it.
+- **The end of a standby without the helper** (D3, review): `Keeper::used_again`, called by the device
+  task when a report says "on" after one that said "off", also on another remote connection. The keeper
+  ignores it while a helper runs that can tell the use of the TV. A helper that starts after it does not
+  lead to a second reading.
+- **A start of the helper that ends the connection** (D3, review): each connection would end before the
+  lists are read. The device task tells a connection that ended by itself (`Keeper::connection_lost`) apart
+  from one it closes, so a Remote that sleeps soon after it woke up does not count. After the third one the
+  helper is left out; a helper that greets, or ends while the connection stays, starts a new count. If a
+  connection without the helper ends before the inputs are read as well, the helper is not the reason, for
+  example while a TV starts: the next connection has it again. "Set up again" is another key, another
+  port, a mark that changes, or ADB turned off and on; a setup that stores the same member is not seen. No
+  TV is known that does this.
+- **The keeper watches for standby only** (D3), until phase 6 needs the app in front and the media:
+  `Session::watch` and `Session::event` in `adb/keeper.rs` are the places. The start of the helper and the
+  table of restarts are in a module of their own, `adb/program.rs`.
+- **"Not found"** (D6): the device task asks the keeper for another reading itself, when a command ends as
+  `AdbNotStarted`. The media player needs nothing for it.
+- **The keeper's write and the removal of ADB** (D12): the registry's job deletes the directory without
+  waiting for the device task. The keeper therefore looks at the stored TV before each write, and again
+  after it: if the TV has no ADB any more, it deletes the directory itself. For phase 6: that job may then
+  find no list that names the images to remove, so what removes them must not depend on the file alone.
+- **Streams** (Bounds): a reading asks the shell its two questions at the same time. With the helper and a
+  command these are the four streams; the query for the input shown (D7) must not run beside a reading.
+- **Where the media player keeps it** (D5, D6): `PlayerState` holds the `Lists` and the `Sources` made of
+  them, next to the SHIELD's list, and makes the source list again when either changes. `Sources` is made
+  only while ADB told something; without an entry in it, the list, the lookup and the names go the way
+  they went before. `plan::select_source_with_adb` stands before `select_source_in`, which is unchanged.
+- **A SHIELD that is paired and has no list yet** (D5) looks to the media player like a TV that is not
+  paired. It needs no case: the keeper gives no apps of ADB for it, so the built-in apps follow the inputs.
+- **A name that has an addition now, or had one** (D6, review): a source is looked up by the names of the
+  list, the package and the port first, and then by what the entry was named before. The input comes
+  first, because an app is installed later than an input gets its name. The name of a built-in app is the
+  exception: `Kodi` is on buttons from before ADB, which opened the app, so with an input and an app both
+  named `Kodi` it opens the app, now over ADB. A SHIELD's own names are looked up before, unchanged. Of two
+  apps with one name the first of the list opens. A number (`AV (2)`) is not looked for: it does not say
+  which entry had it.
+- **The ways to show an input** (D6) came with `adb-client` after phase 4 was built. `AdbCommand::ShowInput`
+  has the port for them, and `send_adb` in `device/task.rs` chooses them when the command is sent.
+- **A task that is started again** (D3) gets a view without the lists of ADB. Its keeper gives the kept ones
+  at once. Otherwise a TV whose ADB was turned off after its task had failed too often would keep them,
+  since nobody tells the view then that they are gone.

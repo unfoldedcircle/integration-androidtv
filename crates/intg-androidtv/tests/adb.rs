@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use adb_client::ErrorKind;
 use adb_client::core::helper::install;
-use adb_client::core::launch::{Category, InputMethod, app_command, input_command};
+use adb_client::core::launch::{Category, app_command, input_command};
+use adb_client::launch::{InputKey, InputMethod, TvApp};
 use androidtv_remote::keycode::Direction;
 use fake_tv::adb::{AdbConfig, ClosedBy, Script};
 use fake_tv::banners::Banner;
@@ -32,6 +33,7 @@ use support::{TestDir, eventually};
 use tokio::time::Instant;
 use ucr_integration::artwork::{ArtworkSource, Image};
 use ucr_integration::entity;
+use ucr_integration_testing::TestRemote;
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -263,8 +265,186 @@ fn netflix() -> String {
 fn show_input(fallback: Option<&str>) -> Command {
     Command::Adb(AdbCommand::ShowInput {
         id: INPUT.to_owned(),
+        port: None,
         fallback: fallback.map(|key| key.parse().expect("a key")),
     })
+}
+
+/// The selection of the input at the HDMI port `port`, or of one without a port.
+fn select_input(port: Option<u8>) -> Command {
+    Command::Adb(AdbCommand::ShowInput {
+        id: INPUT.to_owned(),
+        port,
+        fallback: None,
+    })
+}
+
+/// The text of the command that shows the input by `method`.
+fn by(method: InputMethod) -> String {
+    input_command(INPUT, method).expect("a command")
+}
+
+const PHILIPS: (&str, &str) = ("TPV", "2021/22 Philips UHD Android TV");
+const SONY: (&str, &str) = ("Sony", "BRAVIA 4K VH2");
+const NO_ACTIVITY: &str = "Error: Activity class {org.droidtv.playtv/x} does not exist.\n";
+
+/// The commands of an input the TV was asked for, in their order.
+fn asked_for_inputs(running: &Running) -> Vec<String> {
+    let record = running.adb.record();
+    let commands = record.streams.iter().map(|stream| stream.command.clone());
+    commands
+        .filter(|command| command.starts_with("am ") || command.starts_with("input "))
+        .collect()
+}
+
+/// A TV whose remote connection reports this manufacturer and model, connected. Every way to show the
+/// input works on it.
+async fn tv_of((manufacturer, model): (&str, &str)) -> (Running, TestRemote) {
+    let running = Running::with(allowing()).await;
+    running.net.report_product(manufacturer, model);
+    let key = |port| InputMethod::Key(InputKey::hdmi(port).expect("a key"));
+    let app = InputMethod::TvApp;
+    for method in [
+        InputMethod::Passthrough,
+        app(TvApp::Philips),
+        app(TvApp::Sony),
+        key(1),
+        key(2),
+    ] {
+        running
+            .adb
+            .set_command(&by(method), Script::output(STARTING));
+    }
+    let remote = running.connected().await;
+    (running, remote)
+}
+
+/// Spec "A Philips TV": its TV app is asked first, and the address alone if that is not there.
+#[tokio::test]
+async fn a_philips_tv_is_asked_by_its_tv_app_then_by_the_address() {
+    let (running, _remote) = tv_of(PHILIPS).await;
+    let app = by(InputMethod::TvApp(TvApp::Philips));
+    let address = by(InputMethod::Passthrough);
+    assert_eq!(running.send(select_input(Some(2))).await, Ok(()));
+    let asked = asked_for_inputs(&running);
+    assert_eq!(asked, std::slice::from_ref(&app), "it did it");
+
+    let missing = Script::answer(STARTING, NO_ACTIVITY, 1);
+    running.adb.set_command(&app, missing.clone());
+    assert_eq!(running.send(select_input(None)).await, Ok(()));
+    let asked = asked_for_inputs(&running);
+    assert_eq!(asked[1..], [app.clone(), address.clone()]);
+
+    // Neither: "not found", and nothing else is tried.
+    running.adb.set_command(&address, missing);
+    let result = running.send(select_input(Some(2))).await;
+    assert_eq!(result, Err(CommandError::AdbNotStarted));
+    let asked = asked_for_inputs(&running);
+    assert_eq!(asked[3..], [app, address]);
+    assert_eq!(running.net.record().lines(), [] as [&str; 0], "no fallback");
+    running.stop().await;
+}
+
+/// Spec "A Sony TV": the key of the HDMI port, and its TV app for an input without one.
+#[tokio::test]
+async fn a_sony_tv_is_asked_by_the_key_of_the_port_or_by_its_tv_app() {
+    let (running, _remote) = tv_of(SONY).await;
+    assert_eq!(running.send(select_input(Some(2))).await, Ok(()));
+    assert_eq!(running.send(select_input(None)).await, Ok(()));
+    let app = by(InputMethod::TvApp(TvApp::Sony));
+    assert_eq!(
+        asked_for_inputs(&running),
+        ["input keyevent KEYCODE_TV_INPUT_HDMI_2", &app]
+    );
+    assert_eq!(running.net.record().lines(), [] as [&str; 0], "no fallback");
+    running.stop().await;
+}
+
+/// Every other TV gets the one command it got before.
+#[tokio::test]
+async fn another_tv_is_asked_by_the_address_alone() {
+    for product in [("Hisense", "Smart TV"), ("Acme", "Scripted"), ("", "")] {
+        let (running, _remote) = tv_of(product).await;
+        assert_eq!(running.send(select_input(Some(2))).await, Ok(()));
+        let address = by(InputMethod::Passthrough);
+        let asked = asked_for_inputs(&running);
+        assert_eq!(asked, std::slice::from_ref(&address), "{product:?}");
+        let missing = Script::answer("", NO_ACTIVITY, 1);
+        running.adb.set_command(&address, missing);
+        let result = running.send(select_input(Some(2))).await;
+        assert_eq!(result, Err(CommandError::AdbNotStarted));
+        assert_eq!(asked_for_inputs(&running).len(), 2, "{product:?}");
+        running.stop().await;
+    }
+}
+
+/// The manufacturer and the model are the stored ones, also when the remote connection reports others;
+/// without a stored or reported model, the one the ADB connection tells.
+#[tokio::test]
+async fn the_kind_of_the_tv_is_the_stored_one_or_what_adb_tells() {
+    let app = by(InputMethod::TvApp(TvApp::Philips));
+    let mut stored = adb_tv(TV, A);
+    stored.set_manufacturer("TPV".to_owned());
+    stored.set_model("QM16XE".to_owned());
+    let running = Running::with_tvs(allowing(), vec![stored]).await;
+    running.adb.set_command(&app, Script::output(STARTING));
+    let _remote = running.connected().await;
+    assert_eq!(running.send(select_input(Some(2))).await, Ok(()));
+    assert_eq!(asked_for_inputs(&running), [app]);
+    running.stop().await;
+
+    let key = "input keyevent KEYCODE_TV_INPUT_HDMI_1";
+    let mut config = allowing();
+    config.description.model = Some(SONY.1.to_owned());
+    let running = Running::with(config).await;
+    running.net.report_product("", "");
+    running.adb.set_command(key, Script::output(""));
+    let _remote = running.connected().await;
+    assert_eq!(running.send(select_input(Some(1))).await, Ok(()));
+    assert_eq!(asked_for_inputs(&running), [key]);
+    running.stop().await;
+}
+
+/// Spec "No answer" with two ways: 5 s for both together, and nothing after a way without an answer.
+#[tokio::test]
+async fn two_ways_to_show_an_input_have_one_limit() {
+    let app = by(InputMethod::TvApp(TvApp::Philips));
+    let address = by(InputMethod::Passthrough);
+    // The first way is refused after 3 s and the second has no answer; the first has no answer.
+    for refused in [true, false] {
+        let (running, _remote) = tv_of(PHILIPS).await;
+        let first = if refused {
+            Script::Answer {
+                stdout: Vec::new(),
+                stderr: NO_ACTIVITY.into(),
+                exit_code: 1,
+                delay: 3 * SECOND,
+            }
+        } else {
+            Script::Endless
+        };
+        running.adb.set_command(&app, first);
+        running.adb.set_command(&address, Script::Endless);
+        let commands = running.hooks.commands(TV);
+        let sent = tokio::spawn(async move { commands.send(select_input(Some(2))).await });
+        eventually("the first way", || asked_for_inputs(&running).len() == 1).await;
+        let start = Instant::now();
+        pass(3 * SECOND).await;
+        if refused {
+            eventually("the second way", || asked_for_inputs(&running).len() == 2).await;
+        }
+        pass(SECOND).await;
+        settle().await;
+        assert!(!sent.is_finished(), "before the limit");
+        pass(SECOND).await;
+        let result = sent.await.expect("runs");
+        assert_eq!(result, Err(CommandError::Adb(ErrorKind::NoAnswer)));
+        assert!(start.elapsed() < ADB_COMMAND_LIMIT + SECOND, "{refused}");
+        let asked = asked_for_inputs(&running);
+        assert_eq!(asked.len(), if refused { 2 } else { 1 });
+        assert_eq!(running.net.record().lines(), [] as [&str; 0], "no fallback");
+        running.stop().await;
+    }
 }
 
 /// Specs "An app is started through ADB", "An input is shown through ADB": once over ADB, and
@@ -283,7 +463,9 @@ async fn an_app_and_an_input_are_started_over_adb() {
         Ok(())
     );
     let record = running.adb.record();
-    let sent: Vec<&str> = record.streams.iter().map(|s| s.command.as_str()).collect();
+    // The keeper of the lists asks the TV as well; it starts nothing.
+    let sent = record.streams.iter().map(|s| s.command.as_str());
+    let sent: Vec<&str> = sent.filter(|command| command.starts_with("am ")).collect();
     assert_eq!(sent, [netflix(), input]);
     assert_eq!(running.net.record().lines(), [] as [&str; 0], "no fallback");
     running.stop().await;

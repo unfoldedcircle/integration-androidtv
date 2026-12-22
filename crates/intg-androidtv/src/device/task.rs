@@ -9,8 +9,8 @@
 //!
 //! Its inputs: the stored TV, `wanted` and `woken`, the remote session, Google Cast (design D2 of
 //! the change cast-media-info) and the SHIELD's app service with what the [`Keeper`] of its list
-//! publishes (design D2, D4 of the change shield-apps), ADB (design D2 of the change
-//! adb-features), the lookups, the commands and their
+//! publishes (design D2, D4 of the change shield-apps), ADB with what the keeper of its lists
+//! publishes (design D2, D3 of the change adb-features), the lookups, the commands and their
 //! results, abandoned replies, the guard of the open voice session, and the deadlines. It ends
 //! when the registry closes the stored TV's channel or the SDK stops. It keeps the open voice
 //! session (design D5 of the change voice-assistant) and ends it when its [`VoiceLink`] is
@@ -31,8 +31,8 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use adb_client::launch::{self, Category, InputMethod, Launched};
-use adb_client::query::QueryError;
+use adb_client::launch::{self, Category, Launched};
+use adb_client::query::{Product, QueryError};
 use androidtv_remote::keycode::Direction;
 use androidtv_remote::session::{Event as TvEvent, Options, State, VoiceEvent};
 use androidtv_remote::{Error, ErrorKind, Identity};
@@ -56,6 +56,8 @@ use super::network::{AdbConnector, Connection, Network, ShieldConnector, TvReque
 use super::retry;
 use super::sequencer::{self, Payload, ReplyId, Sequencer, StepId};
 use super::view::TvView;
+use crate::adb::sources::Lists;
+use crate::adb::{self, keeper::Keeper as AdbKeeper};
 use crate::entities::cast::{self, CastRequest};
 use crate::installed::list::InstalledApps;
 use crate::profiles::Profiles;
@@ -145,8 +147,8 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
     }
 
     /// The same task with the driver's data directory, where the keeper of a SHIELD's list keeps
-    /// it (design D4 of the change shield-apps); without one, the list is not kept across
-    /// restarts.
+    /// it (design D4 of the change shield-apps), and the keeper of ADB's lists those (design D5 of
+    /// the change adb-features); without one, no list is kept across restarts.
     #[must_use]
     pub fn with_data_dir(mut self, data_dir: Option<PathBuf>) -> Self {
         self.data_dir = data_dir;
@@ -203,6 +205,7 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
         let first = identities.target(&tv);
         log_reconnect(&id, first.reconnect);
         let shield_dir = data_dir.as_deref().and_then(|dir| keeper::dir_of(dir, &id));
+        let adb_dir = data_dir.as_deref().and_then(|dir| adb::dir_of(dir, &id));
         let changed = device.wanted();
         let woken = device.wanted();
         Runner {
@@ -233,6 +236,9 @@ impl<N: Network, V: TvView> DeviceTask<N, V> {
             shield_dir,
             artwork,
             keeper: None,
+            adb_dir,
+            adb_keeping: None,
+            is_off: false,
             other_shield_noticed: false,
         }
     }
@@ -279,6 +285,8 @@ enum Input<R, S, C> {
     AdbAttempt(Generation, Result<adb_client::Client, adb_client::Error>),
     /// The ADB connection of this generation ended.
     AdbEnded(Generation, adb_client::Error),
+    /// The keeper of ADB's lists published others.
+    AdbLists,
     /// An identification or the search returned.
     Found(Found),
     /// A command of an entity.
@@ -777,8 +785,23 @@ struct Runner<N: Network, V: TvView> {
     artwork: Option<ArtworkStore>,
     /// The keeper of the SHIELD's list and what it publishes, while the TV has a SHIELD pairing.
     keeper: Option<(Keeper, watch::Receiver<Arc<InstalledApps>>)>,
+    /// Where the keeper of ADB's lists keeps them; `None` without a data directory.
+    adb_dir: Option<PathBuf>,
+    /// The keeper of ADB's lists, while the TV has ADB.
+    adb_keeping: Option<AdbKeeping>,
+    /// Whether the TV was off when it last told, also on an earlier session.
+    is_off: bool,
     /// Whether another certificate of the SHIELD than the paired one was logged in this run.
     other_shield_noticed: bool,
+}
+
+/// The keeper of ADB's lists (design D3 of the change adb-features), as the task sees it.
+struct AdbKeeping {
+    keeper: AdbKeeper,
+    /// What it publishes.
+    lists: watch::Receiver<Arc<Lists>>,
+    /// The connection it was told last.
+    connection: Option<Generation>,
 }
 
 /// The SDK cannot be told the connection anymore: the driver stops.
@@ -786,13 +809,28 @@ struct SdkStopped;
 
 impl<N: Network, V: TvView> Runner<N, V> {
     async fn run(&mut self) {
-        let has_shield = self.target.borrow().shield().is_some();
+        let (has_shield, has_adb) = {
+            let tv = self.target.borrow();
+            (tv.shield().is_some(), tv.adb().is_some())
+        };
         self.follow_keeper(has_shield).await;
+        self.follow_adb_keeper(has_adb, has_shield).await;
         self.run_machine().await;
-        // A write of the keeper ends before the registry may delete its directory.
-        if let Some((keeper, _)) = self.keeper.take() {
-            keeper.stop().await;
-        }
+        // A write of a keeper ends before the registry may delete its directory.
+        let shield = self.keeper.take();
+        let adb = self.adb_keeping.take();
+        tokio::join!(
+            async {
+                if let Some((keeper, _)) = shield {
+                    keeper.stop().await;
+                }
+            },
+            async {
+                if let Some(adb) = adb {
+                    adb.keeper.stop().await;
+                }
+            },
+        );
     }
 
     async fn run_machine(&mut self) {
@@ -811,6 +849,54 @@ impl<N: Network, V: TvView> Runner<N, V> {
             if self.on_events(event).await.is_err() {
                 return;
             }
+            self.tell_adb_keeper();
+        }
+    }
+
+    /// Starts the keeper of ADB's lists when the TV has ADB, and stops it when it has none anymore:
+    /// the view then shows nothing of ADB. The keeper of a SHIELD paired for its apps reads no apps
+    /// (design D5 of the change adb-features).
+    async fn follow_adb_keeper(&mut self, has_adb: bool, has_shield: bool) {
+        match (&self.adb_keeping, has_adb) {
+            (None, true) => {
+                let keeper = AdbKeeper::start(
+                    self.id.clone(),
+                    self.adb_dir.clone(),
+                    self.store.clone(),
+                    has_shield,
+                );
+                self.adb_keeping = Some(AdbKeeping {
+                    lists: keeper.lists(),
+                    keeper,
+                    connection: None,
+                });
+            }
+            (Some(_), false) => {
+                if let Some(AdbKeeping { keeper, .. }) = self.adb_keeping.take() {
+                    keeper.stop().await;
+                }
+                self.view.adb_lists(&Arc::default());
+            }
+            (Some(adb), true) => adb.keeper.follow_shield(has_shield),
+            (None, false) => {}
+        }
+    }
+
+    /// Tells the keeper of ADB's lists the connection there is, if it is another one than it was
+    /// told last. Called after everything that can open or end one.
+    fn tell_adb_keeper(&mut self) {
+        let Some(adb) = &mut self.adb_keeping else {
+            return;
+        };
+        let live = self.io.adb.as_ref();
+        let connection = live.map(|live| live.generation);
+        if connection == adb.connection {
+            return;
+        }
+        adb.connection = connection;
+        match live {
+            Some(live) => adb.keeper.connected(live.client.requests()),
+            None => adb.keeper.disconnected(),
         }
     }
 
@@ -903,6 +989,7 @@ impl<N: Network, V: TvView> Runner<N, V> {
             io,
             voice,
             keeper,
+            adb_keeping,
             ..
         } = self;
         let deadline = machine.deadline().map(Instant::from_std);
@@ -986,6 +1073,14 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     Input::Nothing
                 }
             },
+            published = published_by_adb(adb_keeping) => match published {
+                Ok(()) => Input::AdbLists,
+                // As the SHIELD's.
+                Err(_) => {
+                    *adb_keeping = None;
+                    Input::Nothing
+                }
+            },
             Some(joined) = io.lookups.join_next_with_id(), if !io.lookups.is_empty() => {
                 match joined {
                     Ok((task, found)) => {
@@ -1036,9 +1131,16 @@ impl<N: Network, V: TvView> Runner<N, V> {
             Input::Target => {
                 let tv = self.target.borrow_and_update().clone();
                 self.follow_keeper(tv.shield().is_some()).await;
+                self.follow_adb_keeper(tv.adb().is_some(), tv.shield().is_some())
+                    .await;
                 let target = self.identities.target(&tv);
                 if target == self.last_target {
                     return None;
+                }
+                if target.adb != self.last_target.adb
+                    && let Some(adb) = &self.adb_keeping
+                {
+                    adb.keeper.set_up_again();
                 }
                 if target.reconnect != self.last_target.reconnect {
                     log_reconnect(&self.id, target.reconnect);
@@ -1079,7 +1181,14 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 let live = self.io.session.as_mut()?;
                 let now = live.state.borrow_and_update().clone();
                 let report = changes(live.last.as_ref(), &now);
+                let is_off = !now.is_on;
                 live.last = Some(now);
+                if std::mem::replace(&mut self.is_off, is_off)
+                    && !is_off
+                    && let Some(adb) = &self.adb_keeping
+                {
+                    adb.keeper.used_again();
+                }
                 report.map(|report| Event::Report { generation, report })
             }
             Input::Voice(generation, event) => {
@@ -1216,10 +1325,22 @@ impl<N: Network, V: TvView> Runner<N, V> {
             Input::AdbEnded(generation, reason) => {
                 debug!(tv = %self.id, %generation, reason = %reason, "the ADB connection ended");
                 self.io.adb_end = Some(reason.to_string());
+                if let Some(adb) = &mut self.adb_keeping
+                    && adb.connection.take_if(|told| *told == generation).is_some()
+                {
+                    adb.keeper.connection_lost();
+                }
                 Some(Event::AdbEnded {
                     generation,
                     kind: reason.kind(),
                 })
+            }
+            Input::AdbLists => {
+                if let Some(adb) = &mut self.adb_keeping {
+                    let lists = adb.lists.borrow_and_update().clone();
+                    self.view.adb_lists(&lists);
+                }
+                None
             }
             Input::Found(Found::Identified {
                 generation,
@@ -1265,6 +1386,12 @@ impl<N: Network, V: TvView> Runner<N, V> {
                 {
                     // The list is out of date (design D4 of the change shield-apps).
                     self.read_shield_apps(generation);
+                }
+                if result == Err(CommandError::AdbNotStarted)
+                    && let Some(adb) = &self.adb_keeping
+                {
+                    // ADB's list is out of date (`adb-mode` "An app is started through ADB").
+                    adb.keeper.read_again();
                 }
                 self.step_sent(step, result);
                 None
@@ -1855,10 +1982,11 @@ impl<N: Network, V: TvView> Runner<N, V> {
             return;
         }
         let requests = live.client.requests();
+        let product = product(&self.target.borrow(), live.client.info());
         let tv = self.id.clone();
         let abort = self.io.sending.spawn(async move {
             let started = Instant::now();
-            let result = send_adb(&requests, &command).await;
+            let result = send_adb(&tv, &requests, &product, &command).await;
             debug!(tv, ?command, ?result, time = ?started.elapsed(), "ADB command");
             (step, result.map(|()| Done::Handed))
         });
@@ -2350,12 +2478,26 @@ async fn launch_shield(
     }
 }
 
+/// What the TV is, by which the ways to show an input are chosen: the stored manufacturer and
+/// model, which the Android TV Remote connection told. Without a model, the one the ADB connection
+/// told when it was opened, so that the TV is not asked for it.
+fn product(tv: &Tv, adb: &adb_client::ConnectionInfo) -> Product {
+    let model = match tv.model() {
+        "" => adb.description.model.as_deref().unwrap_or_default(),
+        model => model,
+    };
+    Product::new(tv.manufacturer(), model)
+}
+
 /// Does an ADB command, at most [`ADB_COMMAND_LIMIT`] (design D6 of the change adb-features): "not
 /// found" when the TV did not start the app or the input, "timeout" without an answer, and
 /// "service unavailable" when the connection ended meanwhile, without a fallback: the TV may have
-/// done it.
+/// done it. An input is shown in the ways that `product` has, and the next one is tried only when
+/// the TV said that it started nothing.
 async fn send_adb(
+    tv: &str,
     requests: &adb_client::Requests,
+    product: &Product,
     command: &AdbCommand,
 ) -> Result<(), CommandError> {
     let launched = async {
@@ -2366,9 +2508,11 @@ async fn send_adb(
                 let category = Category::LeanbackLauncher;
                 launch::open_app(requests, package, activity.as_deref(), category).await
             }
-            AdbCommand::ShowInput { id, .. } => {
-                let shown = launch::show_input(requests, id, InputMethod::Passthrough).await;
-                shown.map_err(QueryError::from)
+            AdbCommand::ShowInput { id, port, .. } => {
+                let methods = launch::input_methods(product, *port);
+                let shown = launch::show_input_by(requests, id, &methods).await?;
+                debug!(tv, method = ?shown.method, "asked the TV for the input");
+                Ok(shown.launched)
             }
         }
     };
@@ -2576,6 +2720,14 @@ async fn published(
 ) -> Result<(), watch::error::RecvError> {
     match keeper {
         Some((_, apps)) => apps.changed().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Waits until the keeper of ADB's lists publishes others; forever without a keeper.
+async fn published_by_adb(keeping: &mut Option<AdbKeeping>) -> Result<(), watch::error::RecvError> {
+    match keeping {
+        Some(adb) => adb.lists.changed().await,
         None => std::future::pending().await,
     }
 }

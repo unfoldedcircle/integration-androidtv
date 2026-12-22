@@ -1,7 +1,8 @@
 # Outputs of the queries
 
 What the queries of `src/core/query/` print on TVs, for the tests of the parsers and of the client
-(change `adb-helper`, tasks 1.2 to 1.7).
+(change `adb-helper`, tasks 1.2 to 1.7). The driver's tests of its source list
+(`crates/intg-androidtv/src/adb/sources.rs`) read some of them, too.
 
 The files were made from the `atv-probe adb report` folders of five devices, which are not
 committed: they hold what people watch and which apps they have. A file keeps the structure, the

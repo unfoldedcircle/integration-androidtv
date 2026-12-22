@@ -17,6 +17,7 @@ use google_cast::api::CastState;
 use ucr_integration::entity::{MediaPlayerState, MediaPlayerUpdate};
 
 use super::cast::{CastView, Front, Moment, Playback};
+use crate::adb::sources::{Lists, Sources};
 use crate::apps::{Apps, Kind};
 use crate::device::machine::Report;
 use crate::installed::list::InstalledApps;
@@ -125,11 +126,17 @@ pub struct PlayerState {
     /// Whether the TV is muted.
     pub muted: Option<bool>,
     /// The names of the sources: the built-in apps, or the installed apps of a SHIELD paired
-    /// for them once its list was read (`shield-apps`).
+    /// for them once its list was read (`shield-apps`), or the inputs and apps of a TV with ADB
+    /// once they were read (`adb-mode`).
     pub source_list: Arc<[String]>,
     /// The installed apps of a SHIELD paired for them; empty for any other TV and until the
     /// SHIELD's list was read (design D3 and D4 of the change shield-apps).
     shield: Arc<InstalledApps>,
+    /// What ADB told of the TV's inputs and apps; empty without ADB and until it was read.
+    adb: Arc<Lists>,
+    /// The source list made of `adb`; without an entry while `adb` is empty. Its names, as those
+    /// of `adb`, are not for the log (design D14 of the change adb-features).
+    sources: Arc<Sources>,
 }
 
 impl PlayerState {
@@ -160,6 +167,8 @@ impl PlayerState {
             muted: None,
             source_list: source_list.into(),
             shield: Arc::default(),
+            adb: Arc::default(),
+            sources: Arc::default(),
         }
     }
 
@@ -172,17 +181,47 @@ impl PlayerState {
 
     /// The keeper published the SHIELD's list `shield` (design D4 of the change shield-apps): the
     /// source list is its apps, or the built-in apps of `apps` while it is empty
-    /// (`shield-apps` "A SHIELD's source list holds its installed TV apps"). Whether the source
-    /// list changed.
+    /// (`shield-apps` "A SHIELD's source list holds its installed TV apps"); with ADB, the inputs
+    /// of the TV come before them. Whether the source list changed.
     pub fn set_shield_apps(&mut self, shield: Arc<InstalledApps>, apps: &Apps) -> bool {
-        let source_list: Arc<[String]> = if shield.is_empty() {
-            apps.source_list().into()
+        self.shield = shield;
+        self.follow_lists(apps)
+    }
+
+    /// The source list of a TV with ADB, by which a selected source and the app in front are
+    /// looked up; without an entry for any other TV and until ADB told something.
+    #[must_use]
+    pub fn adb_sources(&self) -> &Arc<Sources> {
+        &self.sources
+    }
+
+    /// The keeper published what ADB told of the TV (design D5 of the change adb-features): the
+    /// source list is the TV's inputs and apps. While `lists` is empty, it is that of a TV
+    /// without ADB. Whether the source list changed.
+    pub fn set_adb_lists(&mut self, lists: Arc<Lists>, apps: &Apps) -> bool {
+        self.adb = lists;
+        self.follow_lists(apps)
+    }
+
+    /// Makes the source list of what the SHIELD and ADB told. Whether it changed.
+    fn follow_lists(&mut self, apps: &Apps) -> bool {
+        // A paired SHIELD without a list yet needs no case of its own: the keeper of ADB gives no
+        // apps for it, and the built-in apps are shown either way.
+        let shield = Some(&*self.shield).filter(|shield| !shield.is_empty());
+        let has_adb = !self.adb.inputs.is_empty() || !self.adb.apps.is_empty();
+        self.sources = if has_adb {
+            Arc::new(Sources::new(&self.adb, shield, apps))
         } else {
-            shield.source_list().into()
+            Arc::default()
         };
+        let source_list: Arc<[String]> = match shield {
+            _ if has_adb => self.sources.source_list(),
+            Some(shield) => shield.source_list(),
+            None => apps.source_list(),
+        }
+        .into();
         let changed = source_list != self.source_list;
         self.source_list = source_list;
-        self.shield = shield;
         changed
     }
 
@@ -398,6 +437,7 @@ fn percent(volume: &Volume) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adb::sources::Input;
 
     const HOME: &str = "com.google.android.apps.tv.launcherx";
     const SCREENSAVER: &str = "com.google.android.backdrop";
@@ -575,6 +615,46 @@ mod tests {
         assert!(state.set_shield_apps(Arc::default(), &apps));
         assert_eq!(state.source_list, built_in);
         assert!(state.shield_apps().is_empty());
+    }
+
+    /// What ADB told: an input and an app.
+    fn adb_lists() -> Arc<Lists> {
+        Arc::new(Lists {
+            inputs: vec![Input::new("a/.S/HW1", "Console", Some(1)).expect("an input")],
+            apps: InstalledApps::of_names([("org.xbmc.kodi".to_owned(), "Kodi".to_owned())]),
+            ..Lists::default()
+        })
+    }
+
+    /// Task 4.5 of the change adb-features: the lists of ADB are the source list while they hold
+    /// something; with a SHIELD's list, only the inputs are ADB's, whichever came first.
+    #[test]
+    fn the_source_list_is_adbs_while_it_told_something() {
+        let (before, apps) = player();
+        let shield = Arc::new(InstalledApps::of_names([(
+            NETFLIX.to_owned(),
+            "Netflix".to_owned(),
+        )]));
+        let mut state = before.clone();
+        assert!(!state.set_adb_lists(Arc::default(), &apps), "nothing told");
+        assert_eq!(state, before);
+        assert!(state.set_adb_lists(adb_lists(), &apps));
+        assert_eq!(&*state.source_list, ["Console", "Kodi"]);
+        assert!(!state.set_adb_lists(adb_lists(), &apps), "the same lists");
+        assert!(state.set_shield_apps(shield.clone(), &apps));
+        assert_eq!(&*state.source_list, ["Console", "Netflix"]);
+        assert_eq!(state.adb_sources().app_name("org.xbmc.kodi"), None);
+
+        let mut other_order = before.clone();
+        other_order.set_shield_apps(shield, &apps);
+        other_order.set_adb_lists(adb_lists(), &apps);
+        assert_eq!(other_order, state);
+
+        // The SHIELD's apps are turned off, then ADB.
+        assert!(state.set_shield_apps(Arc::default(), &apps));
+        assert_eq!(&*state.source_list, ["Console", "Kodi"]);
+        assert!(state.set_adb_lists(Arc::default(), &apps));
+        assert_eq!(state, before);
     }
 
     #[test]

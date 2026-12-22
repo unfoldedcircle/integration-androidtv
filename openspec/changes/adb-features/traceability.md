@@ -16,9 +16,13 @@ yet.
 | The name of an input | `adb-helper` notes ("An input as a source"); the user's labels of a TV set are not seen on a device yet (`adb-helper` 8.9) | new (design D5); device check 9.1 |
 | Each name of the source list with ADB is unique | `shield-apps` "Each name of a SHIELD's source list is unique" | new, the same rule (design D5) |
 | The lists are read at every ADB connection and kept | `adb-helper` (the helper does not report an installation); `shield-apps` D4 (the kept list) | new (design D3, D5) |
+| A missing answer takes nothing from the lists | `adb-helper` D5 (three sources for one input); that a TV names no input after its start is assumed | new (design D3, D5) |
 | A SHIELD paired for its apps keeps the SHIELD's list | ADR 0010; `shield-apps` D3 to D6 | new (design D5); device check 8.2 |
 | A selected source is found in the lists of ADB | `app-launching` "A selected source is resolved in a fixed order"; buttons made before ADB | new (design D6) |
-| An input is shown through ADB | #292 (Hisense: the passthrough address works, the keys are ignored); decision 3 | new (design D6); Sony and Philips are assumed: device check 9.2 |
+| A stored name is found after its entry changed it | "Each name of the source list with ADB is unique": an installed app changes the name of an input | new (design D6) |
+| An input is shown through ADB | #292 (Hisense: the address works, the keys are ignored); decision 3 | new (design D6) |
+| An input is asked for in the way its TV needs | `adb-helper` D7 with its reports (#292, #49); ADR 0011 item 1; decision 3 | new (design D6); device check 9.2 |
+| An input is selected by its key while ADB is not connected | `app-launching` "TV inputs can be selected by name" | new, the keys of a TV without ADB (design D6) |
 | An app is started through ADB | `adb-helper` D7 and #298 (by its activity); `shield-apps` D5 (the fallback) | new (design D6); device check 8.3 |
 | A selection sent over ADB has no fallback | `shield-apps` "A sent launch has no fallback" | new, the same rule (design D6) |
 | The app in front comes from the newest report | `adb-helper` (the helper looks once a second); `adb-protocol` notes (in standby the last app is still named) | new (design D7); device check 8.6 |
@@ -32,6 +36,7 @@ yet.
 | The images of the apps come from the TV | `adb-helper` device checks (banners, 3 to 61 KB); `shield-apps` D6 (kept with the SDK) | new (design D9) |
 | A TV without the helper gets its inputs | ADR 0012; `adb-helper` D8 | new (design D4); no such TV is known: device check 9.4 |
 | The helper is started again with a limit | `adb-helper` notes (exit codes 69 and 71, the driver restarts) | new; the delays are assumed (design D3) |
+| A helper whose start ends the connection is left out | assumed: no such TV is known | new; 3 connections are a choice (design D3) |
 
 ## app-launching, app-metadata, command-mapping (delta)
 

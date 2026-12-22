@@ -120,7 +120,7 @@ capability defines.
 
 - **GIVEN** a TV with ADB connected that has an input at the HDMI port 2
 - **WHEN** the Remote selects the source `HDMI 2`
-- **THEN** the TV is asked over ADB to show that input and no key is sent
+- **THEN** the TV is asked over ADB to show that input and no key is sent through the Android TV Remote connection
 
 ### Requirement: The result of a selection tells whether it was sent
 

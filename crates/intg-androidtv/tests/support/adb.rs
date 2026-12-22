@@ -9,8 +9,11 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use fake_tv::adb::{AdbAuth, AdbConfig, KeyAuth, SimulatedAdb};
+use adb_client::core::query::{input_labels, inputs};
+use fake_tv::adb::helper::{HelperApp, HelperConfig, HelperForeground, HelperInput};
+use fake_tv::adb::{AdbAuth, AdbConfig, AdbRecord, KeyAuth, Script, SimulatedAdb};
 use intg_androidtv::adb;
+use intg_androidtv::adb::sources::Lists;
 use intg_androidtv::device::commands::{AdbCommand, Command, CommandError};
 use intg_androidtv::device::registry::Devices;
 use intg_androidtv::installed::file;
@@ -82,13 +85,101 @@ pub fn asking_for_tls() -> AdbConfig {
     }
 }
 
+/// The identifier of an input of the TV set of these tests, by the number of its hardware: 2 to 5
+/// are HDMI 1 to 4, 6 is composite.
+pub fn input_id(hardware: u8) -> String {
+    format!("com.sony.dtv.tvinput.external/.ExternalTvInputService/HW{hardware}")
+}
+
+/// What a TV set prints for its inputs.
+const INPUTS: &str = include_str!("../../../adb-client/tests/data/query/inputs-sony-input.txt");
+
+/// The names of the TV set's inputs by the answers there are: what the TV and the user call them,
+/// without the one the user hid.
+pub const ALL_ANSWERS: &str = "Console,HDMI 2 (Game),HDMI 4,AV";
+pub const WITHOUT_THE_HELPER: &str = "Console,HDMI 2,HDMI 4,Composite";
+pub const WITHOUT_THE_LABELS: &str = "HDMI 1 (ARC),HDMI 2 (Game),HDMI 3,HDMI 4,AV";
+pub const OF_THE_SHELL_ALONE: &str = "HDMI 1,HDMI 2,HDMI 3,HDMI 4,Composite";
+/// Only a label like `HDMI 3` tells a port, and the ports come first.
+pub const OF_THE_HELPER_ALONE: &str = "HDMI 3,HDMI 4,HDMI 1 (ARC),HDMI 2 (Game),AV";
+
+/// Makes the device a TV set whose shell tells its inputs, and on which the user named HDMI 1
+/// `Console` and hid HDMI 3.
+pub fn has_inputs(adb: &SimulatedAdb) {
+    adb.set_command(inputs::QUERY.command, Script::output(INPUTS));
+    user_set(adb, &[(2, "Console")], &[4]);
+}
+
+/// What the user set for the inputs of the TV set, by the number of their hardware.
+pub fn user_set(adb: &SimulatedAdb, labels: &[(u8, &str)], hidden: &[u8]) {
+    let id = |hardware: u8| input_id(hardware).replace('/', "%2F");
+    let labels = labels
+        .iter()
+        .map(|(hardware, label)| format!("{},{}", id(*hardware), label.replace(' ', "%20")));
+    let labels: Vec<String> = labels.collect();
+    let hidden: Vec<String> = hidden.iter().map(|hardware| id(*hardware)).collect();
+    let output = format!(
+        "labels\n{}\nhidden\n{}\n",
+        labels.join(":"),
+        hidden.join(":")
+    );
+    adb.set_command(input_labels::QUERY.command, Script::output(output));
+}
+
+/// The helper of the TV set, with the apps `apps` by their names.
+pub fn helper(apps: &[&str]) -> HelperConfig {
+    let labels = ["HDMI 1 (ARC)", "HDMI 2 (Game)", "HDMI 3", "HDMI 4", "AV"];
+    let mut inputs: Vec<HelperInput> = (2..)
+        .zip(labels)
+        .map(|(hardware, label)| HelperInput::hdmi(&input_id(hardware), label))
+        .collect();
+    // Composite.
+    inputs[4].type_number = 1001;
+    HelperConfig {
+        apps: apps
+            .iter()
+            .map(|name| {
+                let package = format!("com.example.{}", name.to_lowercase());
+                HelperApp::new(&package, &format!("{package}.Main"), name)
+            })
+            .collect(),
+        inputs,
+        ..HelperConfig::default()
+    }
+}
+
+/// The TV goes to standby, or is used again.
+pub fn use_tv_set(adb: &SimulatedAdb, used: bool) {
+    let front = HelperForeground::app("com.example.launcher", "com.example.launcher.Main");
+    adb.change_helper(if used { front } else { front.in_standby() });
+}
+
+/// How often the shell was asked for the inputs: once per reading.
+pub fn readings(record: &AdbRecord) -> usize {
+    let asked = |stream: &&fake_tv::adb::StreamRecord| stream.command == inputs::QUERY.command;
+    record.streams.iter().filter(asked).count()
+}
+
+/// How often a helper was asked for `what`: a line of its protocol without its number.
+pub fn asked(record: &AdbRecord, what: &str) -> usize {
+    let is = |line: &&String| line.split_once(' ').is_some_and(|(_, asked)| asked == what);
+    record.helper_lines.iter().filter(is).count()
+}
+
+/// `<names of the inputs>|<names of the apps>`, by commas.
+pub fn text(lists: &Lists) -> String {
+    let inputs: Vec<&str> = lists.inputs.iter().map(|i| i.name.as_str()).collect();
+    let apps = lists.apps.source_list();
+    format!("{}|{}", inputs.join(","), apps.join(","))
+}
+
 /// A driver with the registry of the TVs, a data directory, a scripted network with an accepting
 /// TV at [`A`], and the simulated ADB device.
 pub struct Running {
     pub driver: Driver,
     pub store: TvStore,
     pub hooks: TestHooks,
-    devices: Devices,
+    pub devices: Devices,
     pub net: ScriptedNetwork,
     pub adb: SimulatedAdb,
     pub data: TestDir,
@@ -217,6 +308,27 @@ impl Running {
             .update(TV, |tv| tv.set_adb(adb))
             .await
             .expect("stored");
+    }
+
+    /// The lists of ADB the view of the TV `tv` was given, in order, as [`text`] has them.
+    pub fn lists_of(&self, tv: &str) -> Vec<String> {
+        let lines = self.hooks.viewed.lines();
+        let start = format!("{tv} adb lists ");
+        let lists = lines.iter().filter_map(|line| line.strip_prefix(&start));
+        lists.map(str::to_owned).collect()
+    }
+
+    /// Waits until the last lists of ADB the view of [`TV`] was given are `lists`.
+    pub async fn wait_lists(&self, lists: &str) {
+        eventually(lists, || {
+            self.lists_of(TV).last().map(String::as_str) == Some(lists)
+        })
+        .await;
+    }
+
+    /// Waits until what the simulated device saw satisfies `condition`; `what` names it.
+    pub async fn wait_adb(&self, what: &str, condition: impl Fn(&AdbRecord) -> bool) {
+        eventually(what, || condition(&self.adb.record())).await;
     }
 
     pub async fn stop(self) {

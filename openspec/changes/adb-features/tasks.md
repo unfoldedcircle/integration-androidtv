@@ -87,26 +87,34 @@ Needs phases 1 and 2. Suggested agent: Opus, extra high effort. **Review by a fr
 Needs phase 3. Suggested agent: Opus, extra high effort, for 4.2 and 4.3; Opus, high effort, for the rest.
 **Review by a fresh agent**: the keeper (restarts, a slow TV, a task that ends).
 
-- [ ] 4.1 `adb/sources.rs`: the inputs joined from the helper and the two shell queries, which are
+- [x] 4.1 `adb/sources.rs`: the inputs joined from the helper and the two shell queries, which are
   offered, their names, order, unique names over inputs and apps, the lookup by name, package and
   `HDMI <n>`, the fallback of each entry (design D5, D6); unit tests with the outputs of the devices in
   `crates/adb-client/tests` (made anonymous there): a Hisense, a Philips and a Sony TV, a box without
   inputs, a hidden input, two apps with one name, an archived app
-- [ ] 4.2 `adb/keeper.rs`: per TV, given the client's requests at each connection; starts the helper,
+- [x] 4.2 `adb/keeper.rs`: per TV, given the client's requests at each connection; starts the helper,
   reads apps and inputs, publishes the lists and writes the file when they changed; the restarts of
   design D3 (design D3, D5); tests with the simulated ADB device and paused time: a list, a kept list
   after a restart, a damaged file, each row of the table of restarts, exit codes 69 and 71, an app
   installed during a standby on a connection that stays
-- [ ] 4.3 A TV whose helper cannot run: the inputs from the shell, the built-in apps (design D4); a
+- [x] 4.3 A TV whose helper cannot run: the inputs from the shell, the built-in apps (design D4); a
   test with the simulated device without a helper
-- [ ] 4.4 A SHIELD paired for its apps: ADB does not read the apps (design D5); a test with the
+- [x] 4.4 A SHIELD paired for its apps: ADB does not read the apps (design D5); a test with the
   simulated SHIELD and the simulated ADB device behind one TV: the list, the start of an app, and the
   SHIELD's apps turned off while ADB stays (the apps are read over ADB at once)
-- [ ] 4.5 The media player: `source_list`, `source` and `media_title` named by the list,
+- [x] 4.5 The media player: `source_list`, `source` and `media_title` named by the list,
   `select_source` in the order of design D6; `apps` read again after "not found"; tests with the test
   client: each row of the table of design D6, a button with an earlier name, `HDMI 2` with a named
   input
-- [ ] 4.6 `tests/machine_has_no_io.rs` names `adb/sources.rs`
+- [x] 4.6 `tests/machine_has_no_io.rs` names `adb/sources.rs`
+- [x] 4.7 The findings of the review (design "Phase 4", the points with "review"): a stored name whose
+  entry got or lost its addition; an answer that names no input; a standby without the helper; a kept
+  file with damaged inputs, and the reason it is ignored without a name; a start of the helper that ends
+  the connection; a test for each
+- [x] 4.8 The ways to show an input of `adb-helper` D7 (design D6): the manufacturer and the model from
+  the Android TV Remote connection, one limit for the selection; tests with the simulated ADB device: a
+  Philips TV with and without its TV app, a Sony TV with and without a port, another TV, the limit
+  across two ways
 
 ## 5. The setup, the texts and the guide (`src/adb/setup.rs`, `src/setup/`, `locales/`)
 
@@ -211,7 +219,8 @@ version. Report no titles and no app lists.
 - [ ] 9.1 Hisense (Android 14, ADB Auto-Enable; one TV on another port than 5555): the setup with the
   port, the inputs with the names given on the TV
 - [ ] 9.2 Hisense, Sony (Android 12), Philips (Android 11): select each HDMI input. Does the TV show it?
-  If not, what did the Remote answer? Once with the TV in standby
+  If not, what did the Remote answer, and which `method` does the debug log name? On the Sony also an
+  input without an HDMI port (its TV app is not tried yet). Once with the TV in standby
 - [ ] 9.3 The same TVs: is an input missing in the list, or one too many? Does an input hidden on the TV
   stay away?
 - [ ] 9.4 Does the helper run (the installed apps are in the source list)? If not, the debug log
