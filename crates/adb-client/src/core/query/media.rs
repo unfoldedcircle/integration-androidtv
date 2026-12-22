@@ -19,8 +19,9 @@
 //! ```
 //!
 //! What the shell cannot tell: the TV joins title, subtitle and description with `, ` without
-//! escaping them, so a subtitle or a description with a comma is read as a part of the title; a
-//! playing video was seen without a title at all.
+//! escaping them, and a description may go on over further lines, up to the line that starts
+//! with `queueTitle=`. Where the three parts are cut is a guess ([`parse`]), so a title or a
+//! subtitle with a `, ` in it can be read wrong; a playing video was seen without a title at all.
 
 use std::fmt;
 use std::time::Duration;
@@ -110,6 +111,17 @@ impl fmt::Debug for MediaSession {
 
 /// Reads the output of [`QUERY`]. `None` if it holds no list of sessions, or one that announces
 /// sessions of which none can be read.
+///
+/// **Title and subtitle** are cut out of `description=<title>, <subtitle>, <description>`:
+/// - when the text ends with its line, at its last two `, `: the description is short or `null`
+///   then, and a title with a `, ` is more likely than a description with one;
+/// - when the text goes on in the next line, at its first two `, `: a description of several
+///   lines is a long one, with separators of its own in its first line.
+///
+/// **The lines of a description** are an app's text and are not read: everything after the
+/// `metadata:` line up to the line that starts with `queueTitle=`, also a line in it that looks
+/// like a field or like the heading of a session. A description that holds a line starting with
+/// `queueTitle=` itself ends there for the parser; what follows of it is read as lines of the TV.
 #[must_use]
 pub fn parse(output: &str) -> Option<Media> {
     let mut reading = Reading::default();
@@ -134,7 +146,7 @@ pub fn parse(output: &str) -> Option<Media> {
 }
 
 #[derive(Default)]
-struct Reading {
+struct Reading<'a> {
     /// What the clock line said, once it was there.
     clock: Option<Option<Duration>>,
     /// Whether a list of sessions was announced, and whether with any session.
@@ -144,24 +156,34 @@ struct Reading {
     /// Whether a heading of a session was found.
     found: bool,
     /// The session whose fields are read; `None` before the first and in a dropped one.
-    session: Option<Session>,
-    /// Whether the lines are those of an app's text, which may have line ends.
+    session: Option<Session<'a>>,
+    /// Whether the lines are those of an app's text, which may have line ends: from the line
+    /// with a description to the line that starts with `queueTitle=`.
     in_text: bool,
     media: Media,
 }
 
 /// A session being read, and which of its lines were there: only the first of each counts.
-struct Session {
+struct Session<'a> {
     session: MediaSession,
     package: bool,
     active: bool,
     state: bool,
     metadata: bool,
+    /// The first line of its description, until the next line tells whether the text goes on.
+    description: Option<&'a str>,
 }
 
-impl Reading {
-    fn line(&mut self, line: &str) {
-        if self.clock.is_none()
+impl<'a> Reading<'a> {
+    fn line(&mut self, line: &'a str) {
+        // First of all: a line of an app's text is none of the TV's, whatever it looks like.
+        if self.in_text {
+            let goes_on = !line.starts_with("queueTitle=");
+            if let Some(session) = &mut self.session {
+                session.describe(goes_on, &mut self.media.truncated);
+            }
+            self.in_text = goes_on;
+        } else if self.clock.is_none()
             && let Some(uptime) = line.strip_prefix("uptime")
         {
             self.clock = Some(clock(uptime));
@@ -172,18 +194,19 @@ impl Reading {
             self.button = (button != "null").then(|| button.to_owned());
         } else if let Some(heading) = heading(line) {
             self.start_session(heading, line);
-        } else if self.in_text {
-            // The line after the description.
-            self.in_text = !line.starts_with("queueTitle=");
-        } else if let Some(session) = &mut self.session {
-            self.in_text = session.field(line, &mut self.media.truncated);
+        } else {
+            // Also in a session that is dropped: its text is skipped all the same.
+            let description = description(line);
+            self.in_text = description.is_some();
+            if let Some(session) = &mut self.session {
+                session.field(line, description, &mut self.media.truncated);
+            }
         }
     }
 
     fn start_session(&mut self, heading: Heading<'_>, line: &str) {
         self.end_session();
         self.found = true;
-        self.in_text = false;
         let truncated = &mut self.media.truncated;
         if self.media.sessions.len() == SESSIONS_MAX {
             *truncated = true;
@@ -218,20 +241,30 @@ impl Reading {
             active: false,
             state: false,
             metadata: false,
+            description: None,
         });
     }
 
     fn end_session(&mut self) {
-        if let Some(session) = self.session.take() {
+        if let Some(mut session) = self.session.take() {
+            // The output ended with the line of the description: nothing says that it goes on.
+            session.describe(false, &mut self.media.truncated);
             self.media.sessions.push(session.session);
         }
     }
 }
 
-impl Session {
-    /// Reads a line of the session. Returns whether it began a text of the app, whose further
-    /// lines are not the TV's.
-    fn field(&mut self, line: &str, truncated: &mut bool) -> bool {
+/// The text after `description=` of a `metadata:` line: the first line of an app's text.
+fn description(line: &str) -> Option<&str> {
+    let (_, description) = line
+        .strip_prefix("metadata: ")?
+        .split_once("description=")?;
+    Some(description)
+}
+
+impl<'a> Session<'a> {
+    /// Reads a line of the session; `description` is what [`description`] found in it.
+    fn field(&mut self, line: &str, description: Option<&'a str>, truncated: &mut bool) {
         let session = &mut self.session;
         if let Some(package) = line.strip_prefix("package=") {
             if !std::mem::replace(&mut self.package, true)
@@ -247,24 +280,35 @@ impl Session {
             if !std::mem::replace(&mut self.state, true) {
                 (session.state, session.position) = playback_state(state);
             }
-        } else if let Some(metadata) = line.strip_prefix("metadata: ")
-            && !std::mem::replace(&mut self.metadata, true)
-            && let Some((_, description)) = metadata.split_once("description=")
-        {
-            // `<title>, <subtitle>, <description>`, cut at the last two `, `.
+        } else if line.starts_with("metadata: ") && !std::mem::replace(&mut self.metadata, true) {
+            // Cut when the next line is seen.
+            self.description = description;
+        }
+    }
+
+    /// Cuts the title and the subtitle out of the description that waits, if one does, now that
+    /// it is known whether the text `goes_on` in a further line.
+    fn describe(&mut self, goes_on: bool, truncated: &mut bool) {
+        let Some(description) = self.description.take() else {
+            return;
+        };
+        // `<title>, <subtitle>, <description>`.
+        let [title, subtitle] = if goes_on {
+            // A long description, with separators of its own: the first two parts.
+            let mut parts = description.splitn(3, ", ");
+            [parts.next(), parts.next()]
+        } else {
+            // A short one or `null`: the parts before the last two `, `, so a title may hold one.
             let mut parts = description.rsplitn(3, ", ");
-            let last = [parts.next(), parts.next(), parts.next()];
-            let [title, subtitle] = match last {
+            match [parts.next(), parts.next(), parts.next()] {
                 [_, subtitle, Some(title)] => [Some(title), subtitle],
-                // Another form, or a line end in the title or the subtitle.
+                // Another form.
                 [Some(subtitle), title @ Some(_), None] => [title, Some(subtitle)],
                 [title, ..] => [title, None],
-            };
-            session.title = title.and_then(|title| text(title, truncated));
-            session.subtitle = subtitle.and_then(|subtitle| text(subtitle, truncated));
-            return true;
-        }
-        false
+            }
+        };
+        self.session.title = title.and_then(|title| text(title, truncated));
+        self.session.subtitle = subtitle.and_then(|subtitle| text(subtitle, truncated));
     }
 }
 
@@ -481,22 +525,92 @@ mod tests {
 
     #[test]
     fn a_description_of_several_lines_is_not_read_as_fields() {
-        // Its lines say `active=false` and name another package. The comma in the subtitle moves
-        // a part of it into the title, which the shell's output does not allow to tell apart.
+        // Its lines say `active=false` and name another package. The text goes on after its
+        // first line, so it is a long one with separators of its own: the title and the
+        // subtitle are its first two parts. (Review finding I2: cut at the last two `, `, the
+        // title was "An Example Winter, One village" and the subtitle a part of the text.)
         assert_sessions(
             "lines",
             &read(fixture!("media-shield-lines")),
             &[
                 session("com.example.6", true, Some(3))
                     .at(1053)
-                    .plays(
-                        "An Example Winter, One village",
-                        Some("two snowmen and three weeks of snow."),
-                    )
+                    .plays("An Example Winter", Some("One village"))
                     .button(),
                 session("com.example.3", true, Some(0)),
             ],
         );
+    }
+
+    /// Where the description is cut depends on whether its text goes on in the next line.
+    #[test]
+    fn a_description_is_cut_at_its_first_parts_when_it_goes_on_and_at_its_last_otherwise() {
+        let read = |after: &str| {
+            let session = one(&format!(
+                "      metadata: size=3, description=A, B, C, D{after}"
+            ));
+            (session.title, session.subtitle)
+        };
+        let some = |text: &str| Some(text.to_owned());
+        let last = (some("A, B"), some("C"));
+        let first = (some("A"), some("B"));
+        // The output ends, or the line of the TV that follows a description comes.
+        assert_eq!(read(""), last);
+        assert_eq!(read("\n      queueTitle=null, size=0"), last);
+        // The text goes on: with a line of its own, an empty one, or one that looks like a
+        // line of the TV.
+        assert_eq!(read("\nmore text\n      queueTitle=null, size=0"), first);
+        assert_eq!(read("\n\n      queueTitle=null, size=0"), first);
+        assert_eq!(read("\nmore text"), first);
+        assert_eq!(read("\n      active=false"), first);
+        // Fewer parts than three are read as far as they go.
+        let session = one("      metadata: size=1, description=Title\nmore, text, here");
+        assert_eq!(
+            (session.title.as_deref(), session.subtitle),
+            (Some("Title"), None)
+        );
+    }
+
+    /// Review finding M2: a line of an app's text that looks like the heading of a session, or
+    /// like the line of the media keys, started a session or moved the mark.
+    #[test]
+    fn a_line_of_a_description_is_no_line_of_the_tv_whatever_it_looks_like() {
+        let media = read(
+            "uptime 1030.00 2000.00\n  Media button session is com.example.tv/tag (userId=0)\n  \
+             Sessions Stack - have 2 sessions:\n    tag com.example.tv/tag (userId=0)\n      \
+             package=com.example.tv\n      active=true\n      metadata: size=3, \
+             description=Title, Sub, A text\nother com.example.other/other (userId=0)\n      \
+             package=com.example.other\n  Media button session is null\n  Sessions Stack - have 0 \
+             sessions:\nuptime 1.00 2.00\n      queueTitle=null, size=0\n    \
+             last com.example.last/last (userId=0)\n      package=com.example.last\n      \
+             active=false\n",
+        );
+        let packages: Vec<&str> = media
+            .sessions
+            .iter()
+            .map(|session| session.package.as_str())
+            .collect();
+        assert_eq!(packages, ["com.example.tv", "com.example.last"]);
+        assert_eq!(
+            (media.sessions[0].button, media.sessions[0].active),
+            (true, true)
+        );
+        assert_eq!(media.sessions[0].title.as_deref(), Some("Title"));
+        assert_eq!(media.clock, Some(Duration::from_millis(1_030_000)));
+    }
+
+    /// What still gets through, and is recorded in design D4: the text of an app ends for the
+    /// parser at its own line that starts with `queueTitle=`.
+    #[test]
+    fn a_description_with_a_line_that_starts_like_the_one_after_it_ends_there() {
+        let session = one(
+            "      active=true\n      metadata: size=3, description=Title, Sub, A text\n\
+             queueTitle=mine\n      active=false\n      queueTitle=null, size=0",
+        );
+        assert_eq!(session.title.as_deref(), Some("Title"));
+        // The first `active` line counts, so this one changes nothing here; a field the TV
+        // prints after the description would be taken from the text.
+        assert!(session.active);
     }
 
     #[test]

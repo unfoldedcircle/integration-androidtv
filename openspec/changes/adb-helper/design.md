@@ -215,9 +215,19 @@ Per session the parser keeps:
 - **The fields of the state are read in their order, up to `actions=`.** After it the line holds
   free text: `custom actions=[…]` with names an app chose, commas and brackets included (seen on
   the Hisense), and `error=<text>`.
-- **The description is cut at its last two `, `.** The TV joins title, subtitle and description
-  with `, ` and does not escape them, so a subtitle with a comma is read wrong. The helper gives
-  the exact fields.
+- **Where the description is cut is a guess.** The TV joins title, subtitle and description with
+  `, ` and does not escape them. A text that ends with its line is cut at its last two `, `: the
+  description is short or `null` then, and a title may hold a `, `. A text that goes on in the
+  next line is a long description with separators of its own, and is cut at its first two `, `
+  (SHIELD report, review of 2026-12-22). A title or a subtitle with a `, ` can be read wrong
+  either way. The helper gives the exact fields.
+- **The lines of a description are skipped first of all**, from the `metadata:` line to the line
+  that starts with `queueTitle=`, which Android prints after it: a line of an app's text that
+  looks like a field, like the heading of a session or like the line of the media keys is not
+  read. What still gets through: a description with a line of its own that starts with
+  `queueTitle=` ends there for the parser, and what follows of it is read as lines of the TV. An
+  app can so set a field Android prints after the description, of its own session only; the
+  shell's output does not allow to tell the two apart.
 - **A position is unknown** when it is negative (`-1` is Android's "unknown") or over 24 hours. A
   live TV app on the Philips TV reported the time of day in milliseconds since 1970 as its
   position.
@@ -963,9 +973,11 @@ design item. None changes what the spec delta says.
   the `Debug` output of a session or an input shows the length of its texts only (D17).
 - **A `ResumedActivity:` without a record (D3)** (`null`) does not hide a later form that has one.
 - **A description over several lines (D4).** On the SHIELD a video app's description holds line
-  ends and blank lines, so the text goes on in the lines after `metadata:`. The first line is cut
-  at its last two `, `; the lines after it are skipped up to `queueTitle=`, so that no text of an
-  app is read as a field. Title or subtitle can be wrong then, as with a comma.
+  ends and blank lines, so the text goes on in the lines after `metadata:`. The lines after the
+  first are skipped up to `queueTitle=`, so that no text of an app is read as a field. The first
+  line is then cut at its first two `, ` and not at its last two: with the last two, the report's
+  title was "<title>, <subtitle>" and its subtitle a part of the text (changed after the review
+  of 2026-12-22; D4 says how the cut is chosen and what can still be read wrong).
 - **Two sessions with the same heading (D4).** The onn lists a Bluetooth session twice under one
   name. The media button line cannot tell them apart; the first is marked. A tag can hold spaces
   and `/`; the heading is recognised by the tag it holds twice. The tag is kept in the result.
