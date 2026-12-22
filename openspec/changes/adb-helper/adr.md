@@ -54,5 +54,10 @@ command lines of the switches (D7), stubs instead of reflection (D9), the format
 build (D14), the error kinds (D16), the probe commands (D19).
 
 ADR 0012 item 2 keeps the helper read-only. The open question of the design, whether the helper
-may later seek or send play and pause to a session, would change that item; it is not decided
-here.
+may later seek or send play and pause to a session, would change that item. The maintainers
+decided on 2026-12-22 that the helper stays read-only in this version; item 2 is unchanged.
+
+ADR 0012 was amended in place on 2026-12-22, before its first release, to say what was built:
+item 3 (the helper also exits when Android's system process is gone), item 4 (for what API that
+is not public is used) and its costs (what Android's own code does in the helper's process).
+ADR 0011's amendment and the index rows of both were checked against the code and are unchanged.

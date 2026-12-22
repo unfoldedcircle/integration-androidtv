@@ -382,7 +382,16 @@ more. Switching an input and opening an app are commands of the shell (D7), not 
   daemon noticing;
 - a `bye` request: it exits with code 0;
 - an error it cannot handle: it writes one line to standard error and exits with code 70. When it
-  cannot get a context at all, with code 71.
+  cannot get a context at all, with code 71;
+- Android's system process is gone (it crashed and starts again): a call into Android fails with
+  a `DeadObjectException`, of which `DeadSystemException` is one, most often as the cause of a
+  `RuntimeException`. Everything the helper holds of Android is dead then, for good, while its
+  own process and the ADB connection live on. It writes one line to standard error and exits
+  with code 69, before or after its greeting, so that its owner starts a new one (D16). A helper
+  that only waits for changes makes no call that would fail, so with each `ping` of its client
+  it asks Android one small question (`PackageManager.isSafeMode`); the client pings after 30 s
+  without a line of its own. Decided by the maintainers on 2026-12-22; how a TV behaves when its
+  system process restarts was not seen on a device.
 
 **Threads.** One thread reads standard input and runs the requests, one at a time, in their
 order. The callbacks of Android arrive on a second thread with a looper. Every line is written
@@ -428,6 +437,8 @@ Every class of Android the helper calls:
 | `android.content.Intent`, `ComponentName` | the launcher intent (`Intent(String)`, `addCategory`); names of activities (`ComponentName(String, String)`, `getPackageName`, `getClassName`) | SDK, 1 | — |
 | `android.content.pm.PackageManager` | `queryIntentActivities`, `getActivityInfo`, `getApplicationInfo` (both with `GET_SHARED_LIBRARY_FILES`), `getResourcesForApplication(ApplicationInfo)`, `NameNotFoundException` | SDK, 1 | sees every package as uid 2000 |
 | `android.content.pm.PackageManager` | `checkPermission("android.permission.REAL_GET_TASKS", "com.android.shell")`, up to API 30 only | SDK, 1 | — ; it looks a right up and asks for none |
+| `android.content.pm.PackageManager` | `isSafeMode()`, with each `ping` of the client: a question to the system process whose answer is not used, only whether it can be asked (D8) | SDK, 3 | — |
+| `android.os.DeadObjectException`, `DeadSystemException` | told by the name of the class of an error and of its causes; the helper names neither class, so there is no stub of them | SDK, 1 and 24 | — |
 | `android.content.pm.ResolveInfo`, `ActivityInfo`, `ApplicationInfo` | `loadLabel`, `activityInfo`; `packageName`, `name`, `applicationInfo`, `getBannerResource` (20), `getIconResource`; `icon`, `banner` (20) | SDK, 1 | — |
 | `android.content.res.Resources` | `getDrawableForDensity(id, density, null)`: a banner at 320 dpi, an icon at 640 dpi | SDK, 21 | reads the app's APK as uid 2000 |
 | `android.graphics.Bitmap`, `Canvas`, `drawable.Drawable` | `createBitmap`, `createScaledBitmap`, `getWidth`, `getHeight`, `compress` as PNG or JPEG, `recycle`, `Config.ARGB_8888`; `Canvas(Bitmap)`; `getIntrinsicWidth`, `getIntrinsicHeight`, `setBounds`, `draw` | SDK, 1 | — |
@@ -471,7 +482,8 @@ One line is one message. The format needs no parser of a general data format on 
   `:` and `,` written as `%XX`. A key the reader does not know is skipped, so a later version can
   add one. A key is never repeated.
 - Bytes (an image) are Base64, standard alphabet with padding, in lines `<n> data <base64>` of at
-  most 9216 bytes each.
+  most 6144 bytes each, 8192 characters (the trial of the build set it: with 9216 bytes a line
+  would be 12 KiB and more).
 - The helper cuts every text to 200 characters before it encodes it, and leaves out an internet
   address that is longer than 2048 bytes once encoded. A media line with four texts of four-byte
   characters and an address stays under 13 KiB.
@@ -484,7 +496,7 @@ One line is one message. The format needs no parser of a general data format on 
 | `<n> ok [key=value …]` | a request is done; `count=<k>` after a list |
 | `<n> error code=<word>` | a request failed: `unknown`, `bad-request`, `unsupported`, `not-found`, `too-large`, `gone`, `failed` |
 | `<n> app package= activity= label= banner=<0\|1>` | one per app |
-| `<n> input id= type=<n> state=<n> label= [custom=] [parent=] passthrough=<0\|1> hidden=<0\|1>` | one per input |
+| `<n> input id= type=<n> state=<n> label= [custom=] [parent=] passthrough=<0\|1> [hidden=<0\|1>]` | one per input; `custom` and `hidden` only where the TV lets the helper read them, which most do not (the shell's query `input_labels` tells them) |
 | `<n> image kind=<banner\|icon\|artwork> format=<png\|jpeg> width= height= size=<bytes> hash=<16 hex>` | before the `data` lines of an image |
 | `<n> data <base64>` | the bytes of the image, in order |
 | `- foreground package= activity= interactive=<0\|1>` | the app in front or `interactive` changed |
@@ -497,7 +509,12 @@ One line is one message. The format needs no parser of a general data format on 
   guard.
 - `type` and `state` of an input are Android's numbers (`TvInputInfo.getType`,
   `TvInputManager.getInputState`). `hash` is the first 16 hexadecimal digits of the SHA-256 of
-  the image's bytes.
+  the image's bytes. An image of an app is `png`, artwork is `jpeg`.
+- The helper writes no `app`, `input` or `media` line with a package, an activity or an
+  identifier its client would not take, and an app in front without both names as none
+  (`package= activity=`). The rule and what the client does with a line of a helper that does
+  not keep it are in the deviations ("A name the client would not take", "The form of the
+  helper's lines is read strictly").
 
 **To the helper.**
 
@@ -714,7 +731,7 @@ the shell: without their capability a caller goes without them.
 |---|---|---|
 | connection | the ADB connection ended; its own kind is inside | as `adb-protocol` D10 |
 | unavailable | no `shell_v2`; the TV did not take the file (`Install`) or refused the stream of the command (`Start`); the process ended before its greeting, also after the file was written again; no greeting in 20 s; another protocol version | uses the shell queries; tries the helper again at the next connection at the earliest |
-| ended | the process exited or was killed; a line broke the protocol; a request or `ping` got no answer in 15 s; a step of the start ended with an error of the client that passes (`NotStarted`: the connection was busy or not open yet, or the TV did not answer the check, the write or the start in time) | may start it again, with its own limit and delay |
+| ended | the process exited or was killed, also before its greeting when it exited with 69 (Android's system process is gone, D8); a line broke the protocol; a request or `ping` got no answer in 15 s; a step of the start ended with an error of the client that passes (`NotStarted`: the connection was busy or not open yet, or the TV did not answer the check, the write or the start in time) | may start it again, with its own limit and delay |
 | request | busy; a missing capability; `not-found`, `too-large`, `gone`, `failed`; an argument that is not allowed | the helper stays; the caller handles the one request |
 | closed by the caller | the owner closed or dropped it | nothing |
 
@@ -785,8 +802,8 @@ with the fixtures as their output.
 - Every command takes `--port`, `--dir` and `--key`, as the others.
 - A query that ends "unrecognised" says so with the name of the command, so a tester attaches the
   `report` file of that command.
-- `helper` commands print the helper's error text when it ends before its greeting: it names the
-  Java exception and is what a report needs. Nothing else prints it.
+- `helper` commands print the helper's error text when its process ends, before or after its
+  greeting: it names the Java exception and is what a report needs. Nothing else prints it.
 - `report` gets two more read-only commands, for what this design could not check: `13-uptime`
   (`cat /proc/uptime`) and `14-input-labels` (`settings get secure tv_input_custom_labels`).
 - The README's section "ADB" documents the commands, the helper (what it is, what it may do, its
@@ -798,13 +815,13 @@ with the fixtures as their output.
 
 | Left out | Why |
 |---|---|
-| Any action by the helper: media keys or seeking through a controller, starting an activity, a setting | ADR 0012: the helper only reads. Keys go through the Android TV Remote protocol, switching through the shell (D7). Seeking is an open question below |
+| Any action by the helper: media keys or seeking through a controller, starting an activity, a setting | ADR 0012: the helper only reads. Keys go through the Android TV Remote protocol, switching through the shell (D7). The helper stays read-only in this version (maintainers, 2026-12-22); the protocol is prepared for more (Open Questions) |
 | Choosing the audio output (speakers, ARC), asked for in #292 | A setting of the vendor, different on every TV; not part of this mode |
 | Artwork behind a `content:` address | Reading another app's content provider as the shell user needs a grant per provider |
 | A vendor's own input switching | No evidence yet; device check 8.5 collects it, D7 has the place |
 | A task listener for the foreground | D13 |
-| Reading the custom labels of inputs in the shell query | The setting's format is not confirmed on a TV; `report` collects it (D19) |
-| Android below 11 as a promise | No report of such a TV (D8) |
+| The custom labels of inputs from the helper | Android refuses them to a process that is no app on most TVs (Phase 3). The shell's query `input_labels` reads them (Phase 6); its form is from AOSP and is confirmed on no TV yet (device check 8.9) |
+| Android below 11 as a promise | No report of such a TV (D8). Android 11 and later is the supported range (maintainers, 2026-12-22) |
 | TLS, Fire TV, keys over ADB | `adb-protocol` D5, D14; ADR 0011 |
 
 ### Bounds
@@ -818,24 +835,25 @@ with the fixtures as their output.
 | Inputs kept | 64 | the same |
 | The user's labels of inputs, and hidden inputs, kept | 64 each | the same |
 | Launcher activities kept | 512 | the same |
-| A text from the TV (title, subtitle, label, device name) | 200 characters | cut |
-| An identifier from the TV (package, activity, input, tag) | 255 bytes | the entry is dropped |
+| A text from the TV (title, subtitle, label, device name) | 200 characters | cut; a control character becomes a space |
+| An identifier from the TV (package, activity, input, tag) | 255 bytes, without a control character | the entry is dropped; from the helper it is left out and counted |
+| The address of artwork in the internet, from the helper | 2048 bytes, `http:` or `https:`, without a control character | left out of its session |
 | An input identifier or package given by the caller | 255 bytes, the characters of D7 | refused locally |
 | A position | 0 to 24 h, and not beyond a known duration | unknown |
 | The dex | 256 KiB | the build stops; a unit test fails |
 | The helper's greeting | 20 s from the start | unavailable; the stream is closed |
-| Writing the file and starting again in one `start` | once | unavailable |
+| Writing the file and starting again in one `start`, after an exit code that is not the helper's own | once | unavailable |
 | A line of the helper | 16 KiB | ended (protocol); the stream is closed |
 | Requests of the helper in flight | 4 | busy |
 | A request's answer | 15 s | ended; the stream is closed |
 | Apps in one answer | 512 | ended (protocol) |
 | Inputs in one answer | 64 | ended (protocol) |
-| An image | 128 KiB; `data` lines of 9216 bytes | the helper scales down or answers `too-large`; the client ends a helper that sends more |
+| An image | 128 KiB; `data` lines of 6144 bytes | the helper scales down or answers `too-large`; the client ends a helper that sends more |
 | Pixels: banner, icon, artwork | 320 × 180, 192 × 192, 480 × 480 | scaled down by the helper |
 | Media sessions the helper reports | 8 | the further ones are not reported |
 | Artwork the helper keeps | one per reported session | replaced |
 | `media` lines per session | one in 250 ms | the newest state is sent |
-| Events waiting for the caller | 32 | the task stops reading; the TV's flow control stops the helper |
+| Events waiting for the caller | 32 | the task stops reading, and the TV's ADB service stops sending. The helper is held back once the pipe to that service (64 KiB) and its buffer are full, and then keeps the newest state of each session only (inferred, not seen on a device). While an answer is awaited the task reads on, and events that find no room are dropped and counted |
 | The client's `ping` | after 30 s without a line written | — |
 | The helper without a line from the client | 90 s | it exits |
 | The helper's check of the app in front | every 1 s, while watched | — |
@@ -918,17 +936,23 @@ Nothing is migrated; the driver does not change. Verification:
 
 ## Open Questions
 
-For the maintainers:
+For the maintainers. **All three were decided on 2026-12-22:**
 - **May the helper act later?** Seeking in what plays, or play and pause sent to one session, is
   possible through the controllers the helper already has, and the Android TV Remote protocol
-  cannot seek. ADR 0012 and this change keep the helper read-only. If seeking is wanted for
-  `adb-features`, ADR 0012 item 2 and D20 change first.
+  cannot seek. *Decided: the helper stays read-only in this version.* Acting may come later, and
+  the protocol is prepared for it: a request of a kind the helper does not know is answered
+  `unknown` and the helper goes on, a key it does not know is skipped, and the greeting lists
+  what a helper can do, so a client can ask a helper of a later version for more and learn that
+  an earlier one cannot. ADR 0012 item 2 and D20 are unchanged; they change first if acting is
+  added.
 - **Does `adb-features` wait for the device checks on the Sony and Philips TVs?** The helper's
   rights on a vendor's build (8.7) and the input switch (8.5) are from one kind of device or from
-  AOSP alone. The driver change can be planned on the SHIELD and onn results and take the others
-  as they come, or wait for them.
+  AOSP alone. *Decided: it does not wait.* The driver change is built on what is known, best
+  effort, and is adapted when the feedback of users comes in. The checks of group 8 stay open and
+  are collected with the tester call of issue #292.
 - **Is the tester call extended to Android 8 to 10?** The helper may run there (D8); only a
-  report tells.
+  report tells. *Decided: no.* Android 11 and later is the supported range for now. A report from
+  Android 8 to 10 is welcome and is not asked for.
 
 Answered by device checks, not by a decision: the rights of the shell user for each capability
 (8.7), `/proc/uptime` (8.3), the input being shown on the Philips TV (8.4), the passthrough
@@ -946,7 +970,21 @@ inputs (8.9), standby with the helper (8.11), its memory (8.13).
 - *Starting the helper again* after "ended" is the driver's, with a limit and a delay; after
   "unavailable" not before the next connection.
 - *The position* comes with the TV's clock. The driver advances it with its own clock from the
-  moment the value arrived.
+  moment the line arrived, which `Events::recv_with_time` tells: not from the moment it took the
+  event. A line can have waited on the TV, so a driver that wants it exactly keeps the smallest
+  difference between that time and the TV's clock it has seen.
+- *Starting the helper again after exit code 69* (Android's system process is gone) needs a delay
+  of some seconds, since Android takes that long to start again; a helper started meanwhile may
+  end without a context (71), which is "unavailable" and so not tried again on that connection.
+  How long a TV takes is not known from a device.
+- *One input from three sources.* The helper's inputs, the shell's `inputs` (kind, HDMI port,
+  connected device, the input shown) and the shell's `input_labels` (the user's label, hidden)
+  are joined by the input's identifier. The crate has no function for it: which label wins and
+  whether a hidden input is offered are the driver's rules. `atv-probe adb helper inputs`
+  (`print_inputs`) shows one way: the shell's kind and port where it lists the input, the
+  helper's label, and the user's label from the helper or else from the setting.
+- *What the client left out* (`Helper::unread`) is a count for a log line of the driver: a TV
+  that names an app or an input in a way the crate does not take.
 - *`art_uri`* is an address in the internet, given by an app on the TV. Whether the driver fetches
   it belongs to its option for the internet.
 - *Images* are at most 128 KiB each and named by a hash, which fits the key of the SDK's artwork
@@ -1163,6 +1201,7 @@ Call by call:
 | `TvInputManager.getTvInputList`, `getInputState`, the getters of `TvInputInfo` | ask the TV input service | yes |
 | `TvInputInfo.loadCustomLabel`, `isHidden` | read a secure setting; nothing is written. Refused on most TVs (deviations) | yes |
 | `ActivityManager.getRunningTasks`, `PowerManager.isInteractive` | ask the task and power services | yes |
+| `PackageManager.isSafeMode` (added 2026-12-22, D8) | asks the package service whether the TV was started in safe mode. The answer is not used: the call tells whether Android's system process is there | yes |
 | `MediaSessionManager.getActiveSessions`, `getMediaKeyEventSession` | ask the media session service | yes |
 | `MediaSessionManager.addOnActiveSessionsChangedListener` | registers a listener at the media session service | yes; see below |
 | the field `mContext` of the media session manager | a field of an object in the helper's process | yes |
@@ -1349,7 +1388,9 @@ In the order of how likely and how much it costs. Each names what `atv-probe adb
     the helper then fails (`foreground` answers `failed`) and no callback arrives any more, but
     the helper does not end: a client that only watches media hears nothing and is not told.
     Whether the helper ends itself when a call tells that the system died
-    (`DeadSystemException`), so that its owner starts it again, is open.
+    (`DeadSystemException`), so that its owner starts it again, is open. *Decided on 2026-12-22:
+    it does, with exit code 69 (D8, "Review fixes and records"). That a TV behaves as described
+    here is still not seen on a device.*
 
 #### Left as it is, for the maintainers
 
@@ -1557,5 +1598,203 @@ user's labels of inputs (task 1.8).
   first one only. So a report holds what the parser reads.
 - **Control characters in texts of the helper become spaces in the output.** The helper's texts
   are not cleaned as those of the shell queries are, and a title must not steer the terminal.
+  *Since 2026-12-22 the client cleans them too; the probe keeps its own replacement.*
 - **The helper's error text is printed only when it ends before its greeting (D19)**; for a later
-  end the probe prints the exit code.
+  end the probe prints the exit code. *Changed on 2026-12-22: it is printed for every end of the
+  helper's process that has one ("Review fixes and records").*
+
+### Review fixes and records
+
+Recorded 2026-12-22, after an independent review of the change (it read the code of phases 1 to
+6) and with phase 7. Each item names the finding of the review it answers (I1 to I4 the
+important ones, M1 to M13 the minor ones) and what holds now. The texts above that no longer
+held were changed in place and say so.
+
+#### The decisions of the maintainers, 2026-12-22
+
+1. **The helper stays read-only in this version.** Acting may come later; the protocol is
+   prepared (Open Questions). ADR 0012 item 2 is unchanged.
+2. **`adb-features` does not wait for the device checks on the Sony and Philips TVs**: best
+   effort now, adapted when the feedback of users comes in.
+3. **Android 11 and later is the supported range for now.** Reports from Android 8 to 10 are
+   welcome and are not asked for.
+4. **The helper exits when Android's system process is gone** (D8; item 10 of "Phase 3 review"
+   was open).
+
+#### What changed in the line protocol
+
+The version stays 1: no kind and no key was added, and every line a helper of this change wrote
+before is still read. What changed is which lines the helper writes, and how the client reads
+some it did not take before.
+
+- **The helper writes less** (I1): no `app` whose package or activity holds white space, a `/`
+  or a control character; no `input` and no `media` whose identifier or package holds a control
+  character; a `parent` with one is left out of its line; an app in front without both names is
+  `package= activity=`; no `art` and `art_size` for artwork without a byte; no `art_uri` with a
+  control character. Before, its only rule was "1 to 255 bytes".
+- **The client reads more** (I1, I4): the lines above, from a helper that does not keep the
+  rule, are left out and counted or read as none, where they ended the helper as a protocol
+  error. A text keeps no control character.
+- **The client reads less** (M11): an `image` line whose format is not the one of its kind is a
+  protocol error. No helper wrote one.
+- **`testdata/lines.txt`**: three paragraphs under "What the examples fix" say the rules, and
+  nine examples were added, all with the mark `<~` (a line the client reads and no helper
+  writes): two `foreground` events and one `ok` of `foreground` with a package and no activity,
+  or with names that are none, read as no app in front; two `app`, two `input` and one `media`
+  line with the new special value `left_out = true`, which the client leaves out; one `media`
+  line with control characters in its title and its address, read with spaces in the title and
+  without the address. The Java tests read every example's kind and write only `<` lines, so
+  none of them is written by the helper; the Rust test reads all nine.
+- **A further exit code**, 69, with one line of error text (D8).
+
+#### Important findings
+
+- **I1, the client ended the helper for lines the helper wrote.** A package in front without an
+  activity the helper took (`- foreground package=com.example.tv activity= interactive=1`), an
+  app or an input with a space, a `/` or a control character in its name, and artwork of size 0
+  were written by the helper and were protocol errors for the client; the simulated helper
+  emptied both names and so hid it. On a TV with one such app the helper ended at every start.
+  All three sides changed: the helper filters with the client's rule (Phase 3, "A name the
+  client would not take"), the client draws the line between the form of a line and what the TV
+  says in it (Phase 4, "The form of the helper's lines is read strictly"), and the simulated
+  helper imitates the helper after its fix. What a helper that does not filter writes is played
+  to the client by a script (`tests/helper_client.rs`). A new requirement of the spec says it:
+  "Names and texts of the TV are checked and do not end the helper".
+  - *An entry that is left out still counts*: for the 512 apps or 64 inputs of an answer and
+    for the number at its end, which is the number of lines the helper wrote.
+  - *`Helper::unread`* counts what was left out since the start. The log names the kind of the
+    line and the count, nothing of the line (D17).
+  - *A `media-gone` can follow a session that was never told*, since its `media` line was left
+    out. A caller ignores the end of a session it does not know.
+  - *What stays a protocol error* in a `media` line: `art` without `art_size` or the other way
+    round, and a size outside 1 to 128 KiB. They are numbers the helper makes, not names of
+    the TV.
+- **I2, the title of a media session with a long description** (D4, Phases 1 and 2). The shell's
+  query cuts a description that goes on over further lines at its first two `, `, and one that
+  ends with its line at its last two as before. The fixture `media-shield-lines` now gives the
+  title and the subtitle of the report. The cut is still a guess; D4 says where it fails.
+- **I3, an error of the client that passes, during the start, was "unavailable"** (D16).
+  Busy, not open yet and no answer in time are `Ended::NotStarted`, of the kind "ended". The
+  review proposed "request: busy" for the first two. It was not taken: that kind says that the
+  helper stays, which is not so after a start that failed, its text would be wrong for a
+  connection that is not open yet, and one rule for all three is simpler for the owner: after
+  "ended", start again with a limit and a delay. `Unavailable::Start`, which D16 did not name,
+  is in its table now, with `Unavailable::Install`.
+- **I4, texts and identifiers of the helper kept control characters.** A text gets a space for
+  each, as in the shell's queries; an identifier with one is left out (I1). The property test of
+  the helper's messages draws its values from every character, control characters included,
+  and asserts it. In the shell's queries an identifier with a control character was kept; it
+  is dropped there too, and the result says truncated.
+
+#### Minor findings
+
+- **M1.** `Input::ErrorText`, `Output::Write`, `Words` and `Fields` have a `Debug` output
+  written by hand: sizes, and the kind of a line the crate writes.
+- **M2.** The lines of an app's description are skipped before the heading of a session and the
+  line of the media keys are looked for. What still gets through is in D4.
+- **M3.** A list of inputs without entries is "no inputs" whatever follows it. The review
+  proposed to count as unread only a line that holds `: info:`. Not taken as such: a list whose
+  entries have another form would then be "no inputs" instead of "not recognised". The list
+  ends at the first line that is not indented deeper than its heading, which Android's print
+  gives, so an unknown section after it is none of its entries, and entries of another form
+  still make the query "unrecognised".
+- **M4.** While the events are not taken and nothing is asked, the end of the connection is
+  seen at once: the task watches the connection while it does not read the stream. The end of
+  the helper's process is still seen only with the next read (the caller takes an event, asks,
+  or the `ping` after 30 s): the TV tells it behind the output that waits, and nothing else
+  tells it. The exit code can be lost when the write to a process that is gone fails before
+  the TV's end of the command arrives; the task reads the stream before it looks at a write, so
+  this needs both to arrive in the wrong order. Not changed; the module doc of
+  `adb_client::helper` says both.
+- **M5.** "Events are held back as on a TV" (Phase 5) was not how a TV is expected to behave;
+  the text, the module doc and the simulated helper's doc are corrected, and say that it is an
+  inference.
+- **M6.** `Events::recv_with_time` returns an event with the time the task took its line from
+  the connection, as `tokio::time::Instant`. It is a method next to `recv` and not a field of
+  the event or of the session: a session is a value of the protocol that the tests of both
+  sides compare, and the machine has no clock of the layer. The time is later than the line was
+  written by what the line waited, on the TV or in the connection; the doc of the method says
+  how a caller gets the position exactly all the same.
+- **M7.** The doc of `helper::remove` says that it runs one `rm` and ends no helper.
+- **M8, task 7.2.** The crate's documentation has a table of the bounds of the queries and the
+  switches, and the rows of the helper that were missing (`DATA_MAX`, `VERSION_MAX`,
+  `ADDRESS_MAX`, `SESSION_MAX`, the identifiers). Every constant a row names was looked up.
+- **M9.** `Capability`, `Missing`, `ImageKind`, `ImageFormat`, `Category` and `Launched` are
+  non-exhaustive, and so are `HelperInfo` and the results of the queries (`Apps`, `Foreground`,
+  `Inputs`, `TvInput`, `InputLabels`, `InputLabel`, `Media`, `MediaSession` of `core::query`).
+  `Capability::ALL` is a slice, so its type does not change with a further capability.
+  - *Not marked*: the values of the helper's messages (`App`, `TvInput`, `Foreground`,
+    `MediaSession`, `Artwork`, `ImageHeader`, `Image`, `Done`). The test that reads every
+    example of `lines.txt` builds them outside the crate to compare, and so does a test of the
+    probe. The crate is used only inside this workspace, where a new field is a compile error
+    in the same change.
+  - *No function that joins an input from its three sources.* Which label wins and whether a
+    hidden input is offered are rules of the driver; the notes for `adb-features` (Open
+    Questions) say what there is to join and how the probe does it.
+- **M10.** After an exit code of the helper's own before the greeting (69, 70, 71) the file is
+  not written again: it is the helper. The codes are constants of the crate.
+- **M11.** The header of an image is checked for the format of its kind.
+- **M12.** Events that were dropped, and the one that waited for room, are told as
+  `Event::Missed` before the end of the helper. `Events` tells it when its queue is empty and
+  the helper has ended, so the end does not wait for a caller that takes no events.
+- **M13.** The cleanup after a write keeps `<path>.tmp` of the version it installs: it may be
+  the file another client writes right now. One that a write left is replaced by the next
+  write of that version and removed by the removal.
+- **The time of the helper's tests.** `skip` gives a round trip of the connection 50 ms of real
+  time for each 4 s it lets pass; it was 20 ms. A condition to wait for instead was not found:
+  the round trip is the connection's own and no test sees it.
+
+#### The probe
+
+- **The helper's error text is printed for every end of its process**, before or after the
+  greeting (D19, Phase 6 said only before): the reason of exit code 69 is in it.
+- **A line says how many entries or events were left out** (`Helper::unread`), with the request
+  to report it.
+- **`adb input` and `adb launch` still run the command lines themselves** (Phase 6). The review
+  asked whether `Launched` should carry the TV's answer, for one code path. Not done: `Launched`
+  is a decision that is copied and logged, and the answer is output of a command, which the
+  crate hands out only as `CommandOutput` and never logs (D17). The probe uses the crate's
+  functions for the command line and for reading the answer, so both paths decide alike.
+
+#### When Android's system process restarts (D8, D16)
+
+- **In the helper:** `core/Gone` tells a `DeadObjectException` in an error or its causes, by the
+  name of the class, since that package is compiled without Android; so no stub of the two
+  exceptions is needed, and the pretend Android of the tests has them. Every place that takes
+  an error of Android as the failure of one call asks it first: the request loop, the check of
+  the app in front, the read of a session, the lists of apps and inputs, the calls of the media
+  session manager, the try of each capability at the start, and the handler of an error nobody
+  caught, which also covers Android's callback thread.
+- **One call was added**, `PackageManager.isSafeMode`, with each `ping`: it is in the table of
+  D9 and in the table of the review against ADR 0012. It reads, and its answer is not used.
+- **In the client:** exit code 69 is "ended" also before the greeting, and is never followed by
+  writing the file again. The probe prints the error text.
+- **Not simulated by itself:** the simulated helper has the faults "exit before the greeting"
+  and "exit after a number of lines" with any code, which the tests use with 69.
+- **Open:** how long Android takes to start again, and what a helper gets that is started
+  meanwhile (a start without a context, 71, is "unavailable" and not tried again on that
+  connection). Only a device tells; device check 8.16.
+
+#### The public API of `adb-client` since phase 4
+
+New: `Helper::unread`, `Events::recv_with_time`, `Ended::NotStarted`, `EXIT_SYSTEM_GONE`,
+`EXIT_ERROR`, `EXIT_NO_CONTEXT`, `ImageKind::format`, and in the core `Message::Unread`,
+`Machine::unread` and `is_helpers_own`. Changed: `Capability::ALL` is a slice; the enums and
+structs of M9 are non-exhaustive; `Input`, `Output`, `Words` and `Fields` print sizes;
+`Foreground::activity` is none for a package without an activity; an exit with code 69 before
+the greeting is `Ended::Exited`; `Events::recv` can return `Event::Missed` before the end; the
+cleanup command keeps one more file.
+
+#### Records of phase 7
+
+- **ADR 0012** was edited in place (it is not released yet): item 3 names the end when
+  Android's system process is gone, item 4 says for what API that is not public is used (a
+  context as the shell user with the application object Android's icons need, and the package
+  named to the media session manager on a TV that asks for it), and the costs name what
+  Android's own code does inside the helper's process. ADR 0011's amendment and the index row
+  fit what was built and are unchanged.
+- **`THIRD-PARTY-LICENSES.md`** does not change: no crate was added (task 7.4, checked with the
+  command of CI). `tools/adb-helper/README.md` names the build tools and their licences, the
+  exit codes and the rule for names.
+- **`traceability.md`** has rows for "Events the caller does not take are bounded", "The labels
+  the user gave the inputs are read" and the new requirement of I1.

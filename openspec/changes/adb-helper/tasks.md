@@ -183,15 +183,15 @@ device, and every package that is not part of the TV's own software or of Androi
 
 ## 7. Records
 
-- [ ] 7.1 `CHANGELOG.md`: the queries, the switches, the helper and the new `atv-probe adb`
+- [x] 7.1 `CHANGELOG.md`: the queries, the switches, the helper and the new `atv-probe adb`
   commands under Unreleased
-- [ ] 7.2 The crate doc of `adb-client`: its scope and the bounds table with the rows of this
+- [x] 7.2 The crate doc of `adb-client`: its scope and the bounds table with the rows of this
   change; verify every constant the table names
-- [ ] 7.3 `docs/adr`: ADR 0012, the amendment of ADR 0011 and the index row are merged with this
+- [x] 7.3 `docs/adr`: ADR 0012, the amendment of ADR 0011 and the index row are merged with this
   change's proposal; verify the texts still fit what was built
-- [ ] 7.4 `THIRD-PARTY-LICENSES.md`: verify with the command of CI that it does not change (no
+- [x] 7.4 `THIRD-PARTY-LICENSES.md`: verify with the command of CI that it does not change (no
   crate is added); `tools/adb-helper/README.md` names the build tools and their licences
-- [ ] 7.5 Record deviations in design.md; `npx @fission-ai/openspec@2.4.1 validate --changes
+- [x] 7.5 Record deviations in design.md; `npx @fission-ai/openspec@2.4.1 validate --changes
   --strict`
 
 ## 8. Device checks (maintainers and community, `atv-probe adb` 0.10.0)
@@ -245,6 +245,10 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   another ADB client: both work, and what each sees when the other ends
 - [ ] 8.15 `report` again where the first round left a gap: the Sony TV on its home screen, the
   Philips TV with an HDMI input shown, a Hisense with the launcher list left in
+- [ ] 8.16 Where a tester can make Android's system process restart while `helper watch` runs
+  (the TV shows its start animation and the ADB connection stays): the probe prints "the helper
+  ended" with exit code 69 and the helper's error text; `helper info` right after it, and again
+  once the TV is back: what it prints and after how many seconds the helper starts again
 
 ## Workflow follow-up
 
