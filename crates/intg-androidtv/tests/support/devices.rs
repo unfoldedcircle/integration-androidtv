@@ -17,6 +17,7 @@ use androidtv_remote::keycode::{Direction, KeyCode};
 use androidtv_remote::session::{Event, Options, State, VoiceEvent, VoiceStart, VoiceTrigger};
 use androidtv_remote::{Error, Identity};
 use google_cast::api::{CastConnector, CastSession, CastState};
+use intg_androidtv::adb::sources::Lists;
 use intg_androidtv::device::commands::{Command, DeviceCommands};
 use intg_androidtv::device::machine::{Report, TvInfo};
 use intg_androidtv::device::network::{
@@ -1145,6 +1146,12 @@ impl TvView for TestView {
             self.id,
             apps.source_list().join(",")
         ));
+    }
+
+    /// `<id> adb lists <names of the inputs>|<names of the apps>`.
+    fn adb_lists(&mut self, lists: &Arc<Lists>) {
+        let lists = super::adb::text(lists);
+        self.viewed.push(format!("{} adb lists {lists}", self.id));
     }
 }
 

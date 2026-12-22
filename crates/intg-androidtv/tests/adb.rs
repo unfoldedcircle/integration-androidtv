@@ -283,7 +283,9 @@ async fn an_app_and_an_input_are_started_over_adb() {
         Ok(())
     );
     let record = running.adb.record();
-    let sent: Vec<&str> = record.streams.iter().map(|s| s.command.as_str()).collect();
+    // The keeper of the lists asks the TV as well; it starts nothing.
+    let sent = record.streams.iter().map(|s| s.command.as_str());
+    let sent: Vec<&str> = sent.filter(|command| command.starts_with("am ")).collect();
     assert_eq!(sent, [netflix(), input]);
     assert_eq!(running.net.record().lines(), [] as [&str; 0], "no fallback");
     running.stop().await;
