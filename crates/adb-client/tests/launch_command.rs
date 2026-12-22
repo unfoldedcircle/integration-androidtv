@@ -13,12 +13,13 @@
 
 use std::process::Command;
 
-use adb_client::core::launch::{Category, InputMethod, app_command, input_command};
+use adb_client::core::input_method::{InputKey, InputMethod, TvApp};
+use adb_client::core::launch::{Category, app_command, input_command};
 
-/// The arguments each of the command lines gives to `am`.
+/// The arguments each of the command lines gives to `am` or `input`.
 fn arguments(commands: &[String]) -> Vec<Vec<String>> {
     // Every argument is printed on a line of its own, and a line `.` ends a call.
-    let mut script = String::from("am() { printf '%s\\n' \"$@\" .; }\n");
+    let mut script = String::from("am() { printf '%s\\n' \"$@\" .; }\ninput() { am \"$@\"; }\n");
     for command in commands {
         script += command;
         script.push('\n');
@@ -88,6 +89,28 @@ fn every_byte_an_identifier_may_hold_is_read_as_one_address() {
         assert!(!encoded.contains(['/', '?', '#', ' ']), "{encoded}");
         assert_eq!(&decoded(encoded), id);
     }
+}
+
+/// The TV app is named after the same address, whatever the identifier holds.
+#[test]
+fn a_tv_app_and_a_key_are_read_as_their_arguments() {
+    let id: String = (b' '..=b'~').map(char::from).collect();
+    let method = |app| input_command(&id, InputMethod::TvApp(app)).expect("allowed");
+    let key = InputMethod::Key(InputKey::hdmi(3).expect("a key"));
+    let calls = arguments(&[
+        input_command(&id, InputMethod::Passthrough).expect("allowed"),
+        method(TvApp::Philips),
+        method(TvApp::Sony),
+        input_command(&id, key).expect("allowed"),
+    ]);
+    let with_app = |component: &str| {
+        let mut call = calls[0].clone();
+        call.extend(["-n", component, "-f", "0x10000000"].map(str::to_owned));
+        call
+    };
+    assert_eq!(calls[1], with_app("org.droidtv.playtv/.PlayTvActivity"));
+    assert_eq!(calls[2], with_app("com.sony.dtv.tvx/.MainActivity"));
+    assert_eq!(calls[3], ["keyevent", "KEYCODE_TV_INPUT_HDMI_3"]);
 }
 
 #[test]

@@ -9,8 +9,11 @@
 use std::time::Duration;
 
 use adb_client::core::query::apps;
-use adb_client::launch::{Category, InputMethod, LAUNCH_TIME, Launched, open_app, show_input};
-use adb_client::query::QueryError;
+use adb_client::launch::{
+    Category, InputKey, InputMethod, InputShown, LAUNCH_TIME, Launched, TvApp, input_methods,
+    open_app, show_input, show_input_by,
+};
+use adb_client::query::{Product, QueryError};
 use adb_client::{Client, CommandLimits, Error, ErrorKind, Key, Options, Requests};
 use fake_tv::adb::{AdbConfig, Script, SimulatedAdb};
 
@@ -159,6 +162,164 @@ mod an_input_is_shown_by_its_identifier {
         let error = within(result).await.expect("runs").expect_err("no answer");
         assert_eq!(error.kind(), ErrorKind::NoAnswer);
         assert_open(&requests).await;
+    }
+}
+
+/// Requirements: An input is shown the way its TV needs; the next way is tried only when nothing
+/// was started; an input can be shown with the TV's own TV app or by the key of its port.
+mod an_input_is_shown_the_way_its_tv_needs {
+    use super::*;
+
+    const PHILIPS_APP: &str = " -n 'org.droidtv.playtv/.PlayTvActivity' -f 0x10000000";
+    const SONY_APP: &str = " -n 'com.sony.dtv.tvx/.MainActivity' -f 0x10000000";
+    const KEY_3: &str = "input keyevent KEYCODE_TV_INPUT_HDMI_3";
+    const NO_ACTIVITY: &str = "Error type 3\nError: Activity class {org.droidtv.playtv/\
+        org.droidtv.playtv.PlayTvActivity} does not exist.\n";
+
+    fn philips() -> Product {
+        Product::new("TPV", "2021/22 Philips UHD Android TV")
+    }
+
+    fn sony() -> Product {
+        Product::new("Sony", "BRAVIA 4K VH2")
+    }
+
+    async fn show(
+        requests: &Requests,
+        product: &Product,
+        port: Option<u8>,
+    ) -> Result<InputShown, Error> {
+        let methods = input_methods(product, port);
+        within(show_input_by(requests, INPUT, &methods)).await
+    }
+
+    /// The method that was used and what the TV did, of a result that is one.
+    fn of(shown: Result<InputShown, Error>) -> (InputMethod, Launched) {
+        let shown = shown.expect("a result");
+        (shown.method, shown.launched)
+    }
+
+    #[tokio::test]
+    async fn a_philips_tv() {
+        let command = format!("{SHOW_INPUT}{PHILIPS_APP}");
+        let script = Script::output(STARTING);
+        let (adb, _client, requests) = tv(AdbConfig::default(), &command, script).await;
+        let shown = of(show(&requests, &philips(), Some(3)).await);
+        assert_eq!(
+            shown,
+            (InputMethod::TvApp(TvApp::Philips), Launched::Started)
+        );
+        assert_eq!(commands(&adb), [command]);
+    }
+
+    /// With and without `shell_v2`, where the line alone tells it.
+    #[tokio::test]
+    async fn a_tv_without_the_activity_gets_the_address_alone() {
+        let command = format!("{SHOW_INPUT}{PHILIPS_APP}");
+        for config in [
+            AdbConfig::default(),
+            AdbConfig::default().without_shell_v2(),
+        ] {
+            let script = Script::answer(STARTING, NO_ACTIVITY, 1);
+            let (adb, _client, requests) = tv(config, &command, script).await;
+            adb.set_command(SHOW_INPUT, Script::output(STARTING));
+            let shown = of(show(&requests, &philips(), Some(3)).await);
+            assert_eq!(shown, (InputMethod::Passthrough, Launched::Started));
+            assert_eq!(commands(&adb), [command.as_str(), SHOW_INPUT]);
+        }
+    }
+
+    #[tokio::test]
+    async fn no_method_of_the_tv_starts_anything() {
+        let command = format!("{SHOW_INPUT}{SONY_APP}");
+        let script = Script::answer(STARTING, ERROR, 1);
+        let (adb, _client, requests) = tv(AdbConfig::default(), &command, script).await;
+        adb.set_command(SHOW_INPUT, Script::answer(STARTING, ERROR, 2));
+        // An input without a key.
+        let shown = of(show(&requests, &sony(), None).await);
+        let exit_code = Some(2);
+        assert_eq!(
+            shown,
+            (InputMethod::Passthrough, Launched::NotStarted { exit_code })
+        );
+        assert_eq!(commands(&adb), [command.as_str(), SHOW_INPUT]);
+        assert_open(&requests).await;
+    }
+
+    #[tokio::test]
+    async fn the_key_of_a_sony_tv() {
+        let key = InputMethod::Key(InputKey::hdmi(3).expect("a key"));
+        // Whatever the TV answers, nothing follows a key.
+        for (script, launched) in [
+            (Script::output(""), Launched::Started),
+            (
+                Script::answer("", "Error: no\n", 1),
+                Launched::NotStarted { exit_code: Some(1) },
+            ),
+        ] {
+            let (adb, _client, requests) = tv(AdbConfig::default(), KEY_3, script).await;
+            let shown = of(show(&requests, &sony(), Some(3)).await);
+            assert_eq!(shown, (key, launched));
+            assert_eq!(commands(&adb), [KEY_3]);
+        }
+    }
+
+    #[tokio::test]
+    async fn another_tv_gets_the_address_alone() {
+        let script = Script::answer(STARTING, ERROR, 1);
+        let (adb, _client, requests) = tv(AdbConfig::default(), SHOW_INPUT, script).await;
+        let other = Product::new("Hisense", "Smart TV");
+        let (method, launched) = of(show(&requests, &other, Some(3)).await);
+        assert_eq!(method, InputMethod::Passthrough);
+        assert_eq!(launched, Launched::NotStarted { exit_code: Some(1) });
+        assert_eq!(commands(&adb), [SHOW_INPUT]);
+    }
+
+    /// The TV may have shown the input.
+    #[tokio::test]
+    async fn no_answer_or_a_lost_connection_is_not_followed_by_the_next_method() {
+        let command = format!("{SHOW_INPUT}{PHILIPS_APP}");
+        for lost in [false, true] {
+            let config = AdbConfig::default();
+            let (adb, _client, requests) = tv(config, &command, Script::Endless).await;
+            adb.set_command(SHOW_INPUT, Script::output(STARTING));
+            let asked = requests.clone();
+            let result = tokio::spawn(async move { show(&asked, &philips(), Some(3)).await });
+            within(adb.wait_for(|record| record.stream_of(&command).is_some())).await;
+            if lost {
+                adb.close_connections();
+            } else {
+                tokio::time::pause();
+                tokio::time::advance(LAUNCH_TIME).await;
+                tokio::time::resume();
+            }
+            let error = within(result).await.expect("runs").expect_err("no result");
+            let kind = if lost {
+                ErrorKind::Lost
+            } else {
+                ErrorKind::NoAnswer
+            };
+            assert_eq!(error.kind(), kind);
+            assert_eq!(commands(&adb), [command.as_str()]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_identifier_or_no_method_sends_nothing() {
+        let script = Script::output("");
+        let (adb, _client, requests) = tv(AdbConfig::default(), KEY_3, script).await;
+        // The key would need no identifier, but the methods after it do.
+        let methods = input_methods(&sony(), Some(3));
+        let refused = within(show_input_by(&requests, "a\nb", &methods)).await;
+        assert!(matches!(refused, Err(Error::InvalidRequest(_))));
+        let refused = within(show_input_by(&requests, INPUT, &[])).await;
+        assert!(matches!(refused, Err(Error::InvalidRequest(_))));
+        assert_open(&requests).await;
+        assert_eq!(commands(&adb), ["echo hello"]);
+        // The key alone.
+        let key = InputMethod::Key(InputKey::hdmi(3).expect("a key"));
+        let result = within(show_input(&requests, "", key)).await;
+        assert_eq!(result, Ok(Launched::Started));
     }
 }
 

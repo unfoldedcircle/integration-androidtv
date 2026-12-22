@@ -11,7 +11,9 @@
 use std::time::Duration;
 
 use adb_client::core::query::{self, FOREGROUND_OUTPUT_LIMIT, QUERY_TIME, Query};
-use adb_client::query::{QueryError, apps, foreground, input_labels, inputs, media};
+use adb_client::query::{
+    Product, QueryError, apps, foreground, input_labels, inputs, media, product,
+};
 use adb_client::{
     Client, Error, ErrorKind, InputKind, Key, Options, PlaybackState, Requests, Wakefulness,
 };
@@ -27,6 +29,7 @@ const MEDIA: Query = query::media::QUERY;
 const INPUTS: Query = query::inputs::QUERY;
 const APPS: Query = query::apps::QUERY;
 const LABELS: Query = query::input_labels::QUERY;
+const PRODUCT: Query = query::product::QUERY;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -85,13 +88,14 @@ impl Tv {
 }
 
 /// The result of each query, without its value.
-async fn each(requests: &Requests) -> [(Query, Result<(), QueryError>); 5] {
+async fn each(requests: &Requests) -> [(Query, Result<(), QueryError>); 6] {
     [
         (FOREGROUND, within(foreground(requests)).await.map(drop)),
         (MEDIA, within(media(requests)).await.map(drop)),
         (INPUTS, within(inputs(requests)).await.map(drop)),
         (APPS, within(apps(requests)).await.map(drop)),
         (LABELS, within(input_labels(requests)).await.map(drop)),
+        (PRODUCT, within(product(requests)).await.map(drop)),
     ]
 }
 
@@ -170,6 +174,15 @@ mod the_value_of_a_query {
         assert_eq!(ids.filter(hidden).count(), 2);
     }
 
+    /// Requirement: The manufacturer and the model are read.
+    #[tokio::test]
+    async fn the_manufacturer_and_the_model() {
+        let output = "manufacturer TPV\nmodel 2021/22 Philips UHD Android TV\n";
+        let tv = Tv::answering(PRODUCT, output).await;
+        let value = within(product(&tv.requests)).await.expect("a value");
+        assert_eq!(value, Product::new("TPV", "2021/22 Philips UHD Android TV"));
+    }
+
     /// A TV without `shell_v2` prints through a terminal: line ends are `\r\n`, and there is no
     /// exit code.
     #[tokio::test]
@@ -231,7 +244,7 @@ mod output_that_is_not_recognised_is_told_apart_from_nothing {
     #[tokio::test]
     async fn another_print_form() {
         let tv = Tv::start(AdbConfig::default()).await;
-        for query in [FOREGROUND, MEDIA, INPUTS, APPS, LABELS] {
+        for query in [FOREGROUND, MEDIA, INPUTS, APPS, LABELS, PRODUCT] {
             tv.prints(query, "Something else\n  value=1\n");
         }
         for (query, result) in each(&tv.requests).await {
@@ -274,7 +287,7 @@ mod queries_are_fixed_read_only_and_bounded {
     #[tokio::test]
     async fn too_much_output() {
         let tv = Tv::start(AdbConfig::default()).await;
-        for query in [FOREGROUND, MEDIA, INPUTS, APPS, LABELS] {
+        for query in [FOREGROUND, MEDIA, INPUTS, APPS, LABELS, PRODUCT] {
             // Every line is a known one, so only the limit can fail the query.
             let line = "  mWakefulness=Awake\n";
             tv.prints(query, &line.repeat(query.output / line.len() + 1));
@@ -328,7 +341,8 @@ mod queries_are_fixed_read_only_and_bounded {
                 MEDIA.command,
                 INPUTS.command,
                 APPS.command,
-                LABELS.command
+                LABELS.command,
+                PRODUCT.command
             ]
         );
     }

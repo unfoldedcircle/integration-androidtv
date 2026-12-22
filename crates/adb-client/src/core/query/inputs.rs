@@ -54,6 +54,45 @@ pub struct Inputs {
     pub truncated: bool,
 }
 
+impl Inputs {
+    /// Whether the TV shows the input `id`; `None` while it shows none, or does not tell it.
+    ///
+    /// With a device connected by HDMI-CEC, a TV names the input of that device
+    /// (`…/HDMI200004`) as the one shown when the input of its port (`…/HW3`) was asked for
+    /// (seen on Sony and Hisense TVs). So either counts as the other. Two devices at one port,
+    /// as behind a receiver, are two inputs.
+    #[must_use]
+    pub fn shows(&self, id: &str) -> Option<bool> {
+        let shown = self.shown.as_deref()?;
+        let is_port_of = |port: &str, device: &str| {
+            self.port_input(device)
+                .is_some_and(|input| input.id == port)
+        };
+        Some(shown == id || is_port_of(id, shown) || is_port_of(shown, id))
+    }
+
+    /// The input of the HDMI port that the input `id` of a device connected by HDMI-CEC belongs
+    /// to: the one of the same input service if several have the port. `None` for an input that
+    /// is not one of such a device, and if the TV does not tell its port.
+    #[must_use]
+    pub fn port_input(&self, id: &str) -> Option<&TvInput> {
+        // An input that is shown can be missing in the list, but its identifier tells the port.
+        let port = match self.inputs.iter().find(|input| input.id == id) {
+            Some(input) if input.kind != InputKind::HdmiDevice => return None,
+            Some(input) => input.port,
+            None => hdmi_address(id).and_then(|(physical, _)| port_of(physical)),
+        }?;
+        let at_port = || {
+            self.inputs
+                .iter()
+                .filter(|input| input.kind == InputKind::Hdmi && input.port == Some(port))
+        };
+        at_port()
+            .find(|input| service(&input.id) == service(id))
+            .or_else(|| at_port().next())
+    }
+}
+
 /// One input of the TV.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -387,6 +426,11 @@ fn hdmi_device(line: &str) -> Option<HdmiDevice<'_>> {
 fn word<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let (_, value) = text.split_once(key)?;
     value.split_ascii_whitespace().next()
+}
+
+/// The input service in an identifier: all but its last part.
+fn service(id: &str) -> Option<&str> {
+    id.rsplit_once('/').map(|(service, _)| service)
 }
 
 /// The number of the hardware device at the end of an identifier, `…/HW<n>`.
@@ -951,6 +995,79 @@ mod tests {
         // Sessions, but none that the TV shows; and a token of none of them.
         assert_eq!(shown("null"), None);
         assert_eq!(shown("android.os.Binder@a3"), None);
+    }
+
+    /// The TV shows `shown`, whatever its output says.
+    fn showing(output: &str, shown: &str) -> Inputs {
+        let mut inputs = read(output);
+        inputs.shown = Some(shown.to_owned());
+        inputs
+    }
+
+    /// Reports of a Hisense and a Sony TV: the device's own input is named as the one shown.
+    #[test]
+    fn the_input_of_a_device_is_that_of_its_port() {
+        for (output, port, device, other) in [
+            (
+                fixture!("inputs-hisense-input"),
+                "com.vt.source.external/.hdmi.HdmiTvInputService/HW3",
+                "com.vt.source.external/.hdmi.HdmiTvInputService/HDMI200004",
+                "com.vt.source.external/.hdmi.HdmiTvInputService/HW2",
+            ),
+            (
+                fixture!("inputs-sony-input"),
+                "com.sony.dtv.tvinput.external/.ExternalTvInputService/HW4",
+                "com.sony.dtv.tvinput.external/.ExternalTvInputService/HDMI34000B",
+                "com.sony.dtv.tvinput.external/.ExternalTvInputService/HW3",
+            ),
+        ] {
+            for shown in [port, device] {
+                let inputs = showing(output, shown);
+                assert_eq!(inputs.shows(port), Some(true));
+                assert_eq!(inputs.shows(device), Some(true));
+                assert_eq!(inputs.shows(other), Some(false));
+            }
+            let inputs = read(output);
+            assert_eq!(inputs.port_input(device).map(|i| i.id.as_str()), Some(port));
+            assert_eq!(inputs.port_input(port), None);
+        }
+    }
+
+    #[test]
+    fn a_device_that_is_not_in_the_list_tells_its_port_by_its_identifier() {
+        let service = "com.vt.source.external/.hdmi.HdmiTvInputService";
+        let inputs = showing(
+            fixture!("inputs-hisense-app"),
+            &format!("{service}/HDMI200008"),
+        );
+        assert_eq!(inputs.shows(&format!("{service}/HW3")), Some(true));
+        assert_eq!(inputs.shows(&format!("{service}/HW2")), Some(false));
+        // The TV itself, and a port no input has.
+        for shown in ["HDMI000004", "HDMI900004"] {
+            let inputs = showing(
+                fixture!("inputs-hisense-app"),
+                &format!("{service}/{shown}"),
+            );
+            assert_eq!(inputs.shows(&format!("{service}/HW3")), Some(false));
+        }
+    }
+
+    #[test]
+    fn two_devices_at_one_port_are_two_inputs() {
+        let output = output(
+            &["HW3", "HDMI310004", "HDMI320008"],
+            &format!("  mHardwareList:\n{}", hardware_line(3, 9, 3)),
+        );
+        let id = |name| format!("com.example.tv/.Input/{name}");
+        let inputs = showing(&output, &id("HDMI310004"));
+        assert_eq!(inputs.shows(&id("HW3")), Some(true));
+        assert_eq!(inputs.shows(&id("HDMI320008")), Some(false));
+    }
+
+    #[test]
+    fn whether_an_input_is_shown_is_not_known_without_one() {
+        let inputs = read(fixture!("inputs-philips-app"));
+        assert_eq!(inputs.shows(&inputs.inputs[0].id), None);
     }
 
     #[test]

@@ -40,9 +40,10 @@ pub use crate::core::query::foreground::Foreground;
 pub use crate::core::query::input_labels::{InputLabel, InputLabels};
 pub use crate::core::query::inputs::{Inputs, TvInput};
 pub use crate::core::query::media::{Media, MediaSession};
+pub use crate::core::query::product::Product;
 
 use crate::core::launch::Category;
-use crate::core::query::{Query, apps, decode, foreground, input_labels, inputs, media};
+use crate::core::query::{Query, apps, decode, foreground, input_labels, inputs, media, product};
 use crate::{Error, Requests};
 
 /// Why a query has no value (design D2).
@@ -152,6 +153,20 @@ pub(crate) async fn activities(
 ) -> Result<Apps, QueryError> {
     run(requests, category.activities(), apps::parse, |value| {
         value.activities.len()
+    })
+    .await
+}
+
+/// Asks for the TV's manufacturer and model, which decide how an input is shown
+/// ([`launch::input_methods`](crate::launch::input_methods)). A caller that has both from another
+/// source does not need to ask ([`Product::new`]).
+///
+/// # Errors
+///
+/// As for [`foreground`](fn@foreground).
+pub async fn product(requests: &Requests) -> Result<Product, QueryError> {
+    run(requests, &product::QUERY, product::parse, |value| {
+        usize::from(value.manufacturer.is_some()) + usize::from(value.model.is_some())
     })
     .await
 }

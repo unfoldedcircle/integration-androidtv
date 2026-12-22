@@ -21,7 +21,10 @@ use std::time::Duration;
 use adb_client::core::launch::{app_command, input_command};
 use adb_client::core::message::AUTH_SIGNATURE;
 use adb_client::helper::{AppImage, Event, Helper, HelperOptions};
-use adb_client::launch::{Category, InputMethod, Launched, open_app, show_input};
+use adb_client::launch::{
+    Category, InputMethod, Launched, input_methods, open_app, show_input, show_input_by,
+};
+use adb_client::query::Product;
 use adb_client::{
     Authorisation, Channel, Client, Command, CommandEvent, CommandLimits, CommandStream, Key,
     Options, core, query,
@@ -445,6 +448,13 @@ async fn a_full_run_at_the_most_detailed_log_level() {
     let shown = within(show_input(&requests, INPUT, InputMethod::Passthrough)).await;
     tracing::debug!(?shown, "the switch as Debug");
     assert!(shown.is_ok());
+    // The methods of a Philips TV: the first is answered with an error, then the one above.
+    let methods = input_methods(&Product::new("TPV", ""), Some(1));
+    let command = input_command(INPUT, methods[0]).expect("a command");
+    adb.set_command(&command, Script::answer("", "Error: qx7error\n", 1));
+    let shown = within(show_input_by(&requests, INPUT, &methods)).await;
+    tracing::debug!(?shown, "the switch by its methods as Debug");
+    assert!(shown.is_ok_and(|shown| shown.launched == Launched::Started));
     let command = app_command(
         PACKAGE,
         &format!("{PACKAGE}.Main"),
@@ -546,7 +556,9 @@ async fn a_full_run_at_the_most_detailed_log_level() {
         "query=\"apps\"",
         "query=\"input-labels\"",
         "package=\"com.example.1\"",
-        "asked the TV to start",
+        "asked the TV to show an input method=Passthrough",
+        "asked the TV to show an input method=TvApp(Philips)",
+        "asked the TV to open an app",
         "the helper runs",
         "a line to the helper",
         "exit_code: Some(137)",
