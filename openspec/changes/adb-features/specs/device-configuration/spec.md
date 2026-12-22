@@ -4,9 +4,10 @@
 
 ### Requirement: What is stored for ADB
 
-For a TV with ADB, the driver SHALL store with the TV its private key for this TV, the port, and the
-mark that the TV does not know the key. A TV without them has no ADB. They SHALL be part of a backup,
-and the key SHALL never be logged. A backup whose key cannot be read SHALL be refused.
+For a TV with ADB, the driver SHALL store with the TV its private key for this TV, the port, the mark
+that the TV does not know the key, and how often ADB was set up again with this key. A TV without a key
+has no ADB. They SHALL be part of a backup, and the key SHALL never be logged. A backup whose key cannot
+be read SHALL be refused.
 
 #### Scenario: Upgrade
 
@@ -18,6 +19,12 @@ and the key SHALL never be logged. A backup whose key cannot be read SHALL be re
 
 - **WHEN** a backup with a TV with ADB is restored
 - **THEN** the TV has ADB again without a new dialog on the TV, as long as the TV knows the key
+
+#### Scenario: Set up again with the same key
+
+- **GIVEN** a TV with ADB whose connection has stopped
+- **WHEN** ADB is set up again with the same key and the same port
+- **THEN** the driver connects to the ADB of the TV again, without a restart
 
 #### Scenario: Damaged key in the configuration
 

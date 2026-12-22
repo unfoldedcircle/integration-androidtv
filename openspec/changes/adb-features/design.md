@@ -802,3 +802,38 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **A task that is started again** (D3) gets a view without the lists of ADB. Its keeper gives the kept ones
   at once. Otherwise a TV whose ADB was turned off after its task had failed too often would keep them,
   since nobody tells the view then that they are gone.
+
+### Phase 5
+
+- **The member counts its setups** (D11, D13): `set_ups`, how often ADB was set up again with this key,
+  written once it is not 0. So each success of the action changes the record, also with the same key and
+  port, and the registry and the device task follow the store as for everything else. This one member solves
+  the three points left "For phase 5":
+  - *The mark the driver sets while the action runs.* The action does not clear it in the store itself, as
+    the note of phase 2 says. `merge` takes the setup's member without the mark if its count is another
+    one than the stored one, in the same write that stores the TV. Clearing it before would leave a moment
+    in which the driver can set it again, and would change the record of a setup that then fails.
+    `mark_adb_needs_authorisation` ignores an attempt from before the last setup for the same reason.
+  - *A mark that could not be written.* Another count starts ADB over in the machine, also out of
+    `Stopped`. If the disk still takes no write, the setup says so and ends without success.
+  - *A helper that was left out* is started again, since the member changed (`Keeper::set_up_again`).
+  A count that cannot be read is 0: it is worth no key.
+  *Alternative: a signal from the setup to the device task.* It would be a second way next to the store.
+- **The name the TV stores** (D11) is the client name with a `-` for each space, since the name of an ADB
+  key has none, and at most 64 characters: `remote-3-(Preview)`.
+- **The check that the TV keeps the key is made twice** (D11, step 5): if the TV does not know the key it
+  was just told to keep, it is asked once more after 1 s. That Android stores the key only after it opened
+  the connection is assumed; without the second question such a TV would be told as one without the tick.
+- **A connection that the TV ends while its dialog shows** counts as "not allowed", like the wait that
+  passed (D11). What a TV does when the user denies the key was not seen (`adb-protocol` 8.3).
+- **The end after three dialogs** (D11) comes after the third one that did not lead to a stored key, with a
+  message of its own. The offers are counted for the whole action, whatever port they went to.
+- **The port on the page that shows again** (D11): the SDK shows the form of the last question unchanged and
+  relies on the Remote to keep what the user entered. The messages name the port that was tried, so that a
+  Remote that does not keep it is noticed. Device check 8.1 covers it.
+- **The first page does not say yet** that commands of the Remote can run on the TV, which `driver-setup`
+  asks for: no version before task 7.4 can do it, and 7.4 adds the sentence.
+- **The texts** (D15) are 21: the state of the device page is `settings.device.adb*`, as the others of that
+  page. "Always allow from this computer" and "Allow USB debugging?" are given as Android has them in each
+  language, from memory: they need a check on a TV.
+- **For the tests**, `SimulatedAdb::set_dialog` of `fake-tv` changes the answer to the next dialog.
