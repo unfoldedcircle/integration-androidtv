@@ -211,9 +211,15 @@ public final class Server {
         if (caps.has(Caps.MEDIA)) {
             device.mediaWatch(media);
         }
+        if (!front) {
+            // Before the answer: no line of what is no longer watched follows it.
+            events.watchFront(false);
+        }
         // The answer first: no event of this request is written before it.
         out.line(Lines.ok(request.number));
-        events.watchFront(front);
+        if (front) {
+            events.watchFront(true);
+        }
         if (media) {
             device.mediaReport();
         }

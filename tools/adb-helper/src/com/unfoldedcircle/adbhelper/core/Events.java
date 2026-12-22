@@ -30,10 +30,18 @@ public final class Events implements Runnable {
     private final Output out;
     private final Clock clock;
     private final Object lock = new Object();
+    /**
+     * Held while a line is decided and written. The end of a watch takes it too, so it waits for a line
+     * that is being written and no line follows it: the answer to that request is the last word. Taken
+     * before {@link #lock}, and never while the state of the TV is read.
+     */
+    private final Object gate = new Object();
     private final Coalescer media = new Coalescer();
     /** The last line of each session without its clock, to leave out a line that tells nothing new. */
     private final Map<Integer, String> told = new HashMap<Integer, String>();
     private Source source;
+    /** Counts the ends of a watch of media: a line of a session read before the last one is not written. */
+    private int mediaWatch;
     private boolean watchFront;
     /** A check is due without waiting for its time. */
     private boolean frontNow;
@@ -80,16 +88,35 @@ public final class Events implements Runnable {
         }
     }
 
-    /** The client stopped watching media: nothing more is written for a session. */
+    /**
+     * The client stopped watching media: nothing more is written for a session, also not a line whose
+     * state was read already. Waits for a line that is being written.
+     */
     public void mediaOff() {
-        synchronized (lock) {
-            told.clear();
-            media.clear();
+        synchronized (gate) {
+            synchronized (lock) {
+                told.clear();
+                media.clear();
+                mediaWatch++;
+            }
         }
     }
 
-    /** Starts or stops the check of the app in front. Starting writes the current one. */
+    /**
+     * Starts or stops the check of the app in front. Starting writes the current one. Stopping waits for
+     * a line that is being written; none is written after it.
+     */
     public void watchFront(boolean on) {
+        if (on) {
+            front(true);
+            return;
+        }
+        synchronized (gate) {
+            front(false);
+        }
+    }
+
+    private void front(boolean on) {
         synchronized (lock) {
             watchFront = on;
             frontNow = on;
@@ -135,6 +162,7 @@ public final class Events implements Runnable {
         Coalescer.Work work;
         boolean checkFront;
         Source from;
+        int watch;
         synchronized (lock) {
             while (true) {
                 if (stopped) {
@@ -161,15 +189,22 @@ public final class Events implements Runnable {
                 }
             }
             from = source;
+            watch = mediaWatch;
         }
         for (Integer id : work.gone) {
-            synchronized (lock) {
-                told.remove(id);
+            synchronized (gate) {
+                boolean write;
+                synchronized (lock) {
+                    write = watch == mediaWatch;
+                    told.remove(id);
+                }
+                if (write) {
+                    out.line(Lines.mediaGone(id));
+                }
             }
-            out.line(Lines.mediaGone(id));
         }
         for (Integer id : work.changed) {
-            write(from, id);
+            write(from, id, watch);
         }
         if (checkFront) {
             check(from);
@@ -177,7 +212,7 @@ public final class Events implements Runnable {
         return true;
     }
 
-    private void write(Source from, int id) {
+    private void write(Source from, int id, int watch) {
         MediaState state = null;
         try {
             state = from.media(id);
@@ -185,16 +220,18 @@ public final class Events implements Runnable {
             // A session that cannot be read has no line.
         }
         String same = state == null ? null : Lines.media(state, false);
-        boolean write;
-        synchronized (lock) {
-            write = same != null && !same.equals(told.get(id));
-        }
-        if (write) {
-            out.line(Lines.media(state, true));
-        }
-        synchronized (lock) {
-            if (media.wrote(id, write, clock.nanos()) && write) {
-                told.put(id, same);
+        synchronized (gate) {
+            boolean write;
+            synchronized (lock) {
+                write = watch == mediaWatch && same != null && !same.equals(told.get(id));
+            }
+            if (write) {
+                out.line(Lines.media(state, true));
+            }
+            synchronized (lock) {
+                if (media.wrote(id, write, clock.nanos()) && write) {
+                    told.put(id, same);
+                }
             }
         }
     }
@@ -206,17 +243,20 @@ public final class Events implements Runnable {
         } catch (Exception | LinkageError e) {
             // No line this time; the next check asks again.
         }
-        boolean write;
-        synchronized (lock) {
-            write = watchFront && now != null && (frontAgain || !now.equals(front));
-            if (write) {
-                // Decided here: a request to watch that arrives during the write asks for a line of its own.
-                front = now;
-                frontAgain = false;
+        synchronized (gate) {
+            boolean write;
+            synchronized (lock) {
+                write = watchFront && now != null && (frontAgain || !now.equals(front));
+                if (write) {
+                    // Decided here: a request to watch that arrives during the write asks for a line of
+                    // its own.
+                    front = now;
+                    frontAgain = false;
+                }
             }
-        }
-        if (write) {
-            out.line(Lines.foreground(now));
+            if (write) {
+                out.line(Lines.foreground(now));
+            }
         }
     }
 }
