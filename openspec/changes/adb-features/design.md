@@ -744,3 +744,15 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   find no list that names the images to remove, so what removes them must not depend on the file alone.
 - **Streams** (Bounds): a reading asks the shell its two questions at the same time. With the helper and a
   command these are the four streams; the query for the input shown (D7) must not run beside a reading.
+- **Where the media player keeps it** (D5, D6): `PlayerState` holds the `Lists` and the `Sources` made of
+  them, next to the SHIELD's list, and makes the source list again when either changes. `Sources` is made
+  only while ADB told something; without an entry in it, the list, the lookup and the names go the way
+  they went before. `plan::select_source_with_adb` stands before `select_source_in`, which is unchanged.
+- **A SHIELD that is paired and has no list yet** (D5) looks to the media player like a TV that is not
+  paired. It needs no case: the keeper gives no apps of ADB for it, so the built-in apps follow the inputs.
+- **A name that has an addition now** (D6): with an input and an app both named `Kodi`, a button from
+  before ADB that selects `Kodi` is neither of the two. It opens the link of the built-in app, as without
+  ADB, and "ok" does not mean then that the app started.
+- **A task that is started again** (D3) gets a view without the lists of ADB. Its keeper gives the kept ones
+  at once. Otherwise a TV whose ADB was turned off after its task had failed too often would keep them,
+  since nobody tells the view then that they are gone.

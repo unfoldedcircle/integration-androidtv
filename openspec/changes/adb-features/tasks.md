@@ -102,7 +102,7 @@ Needs phase 3. Suggested agent: Opus, extra high effort, for 4.2 and 4.3; Opus, 
 - [x] 4.4 A SHIELD paired for its apps: ADB does not read the apps (design D5); a test with the
   simulated SHIELD and the simulated ADB device behind one TV: the list, the start of an app, and the
   SHIELD's apps turned off while ADB stays (the apps are read over ADB at once)
-- [ ] 4.5 The media player: `source_list`, `source` and `media_title` named by the list,
+- [x] 4.5 The media player: `source_list`, `source` and `media_title` named by the list,
   `select_source` in the order of design D6; `apps` read again after "not found"; tests with the test
   client: each row of the table of design D6, a button with an earlier name, `HDMI 2` with a named
   input
