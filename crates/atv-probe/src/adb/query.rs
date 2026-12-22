@@ -28,6 +28,7 @@ const SOURCES: &[(&str, &str, &str)] = &[
     ("inputs", "adb inputs", "06-tv-input.txt"),
     ("apps", "adb apps", "07-launcher-apps.txt"),
     ("input-labels", "adb inputs", "14-input-labels.txt"),
+    ("product", "adb input", "01-properties.txt"),
 ];
 
 /// The error of a query, in one line: what happened and what to do, with its kind.
