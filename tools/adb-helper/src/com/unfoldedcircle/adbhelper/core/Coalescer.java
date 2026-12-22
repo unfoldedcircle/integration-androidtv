@@ -13,8 +13,10 @@ import java.util.Map;
 
 /**
  * Keeps one pending line per session: the fact that it changed, not its state, so the line that is
- * written tells the newest state. A session gets at most one line in 250 ms. A session that ended gets a
- * {@code media-gone} line when the client was told of it, and nothing otherwise.
+ * written tells the newest state. A session gets at most one line in 250 ms, and its state is read at
+ * most that often too: also a read that tells nothing new counts, so an app that sets the same state or
+ * the same artwork again and again does not keep the helper reading and encoding. A session that ended
+ * gets a {@code media-gone} line when the client was told of it, and nothing otherwise.
  *
  * <p>Not safe for threads by itself; {@link Events} holds its lock around every call.
  */
@@ -29,7 +31,9 @@ public final class Coalescer {
         boolean writing;
         /** The client was told of the session. */
         boolean told;
-        long written;
+        /** The state of the session was read for a line before, at {@link #read}. */
+        boolean wasRead;
+        long read;
 
         Entry() {
         }
@@ -105,6 +109,7 @@ public final class Coalescer {
      *
      * @param written whether a line was written; none is for a session that is gone or whose state is
      *                what the client already has
+     * @param now     the time, from which the 250 ms to the next read of this session count
      * @return whether the session is still kept
      */
     public boolean wrote(int id, boolean written, long now) {
@@ -113,9 +118,10 @@ public final class Coalescer {
             return false;
         }
         entry.writing = false;
+        entry.wasRead = true;
+        entry.read = now;
         if (written) {
             entry.told = true;
-            entry.written = now;
         } else if (!entry.told && !entry.changed && !entry.ended) {
             // Nothing could be read of it and the client never heard of it.
             entries.remove(id);
@@ -135,7 +141,7 @@ public final class Coalescer {
                 return 0;
             }
             if (entry.changed) {
-                wait = Math.min(wait, due(entry, now) ? 0 : entry.written + INTERVAL - now);
+                wait = Math.min(wait, due(entry, now) ? 0 : entry.read + INTERVAL - now);
             }
         }
         return wait;
@@ -161,6 +167,6 @@ public final class Coalescer {
     }
 
     private static boolean due(Entry entry, long now) {
-        return !entry.told || now - entry.written >= INTERVAL;
+        return !entry.wasRead || now - entry.read >= INTERVAL;
     }
 }

@@ -181,7 +181,7 @@ public final class Events implements Runnable {
         MediaState state = null;
         try {
             state = from.media(id);
-        } catch (RuntimeException | LinkageError e) {
+        } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
             // A session that cannot be read has no line.
         }
         String same = state == null ? null : Lines.media(state, false);

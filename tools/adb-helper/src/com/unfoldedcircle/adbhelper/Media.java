@@ -277,8 +277,9 @@ final class Media implements MediaSessionManager.OnActiveSessionsChangedListener
                 out.album = first(metadata, MediaMetadata.METADATA_KEY_ALBUM);
                 out.subtitle = first(metadata, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
                 out.artUri = address(metadata);
-            } catch (RuntimeException | LinkageError e) {
-                // Metadata that cannot be read: the line tells what was read so far.
+            } catch (RuntimeException | LinkageError | OutOfMemoryError e) {
+                // Metadata that cannot be read, or that is too large to unpack: the line tells what was
+                // read so far.
             }
         }
         draw(session, metadata);
