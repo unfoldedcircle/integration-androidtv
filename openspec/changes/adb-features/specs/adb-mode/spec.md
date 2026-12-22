@@ -169,7 +169,8 @@ the list has an input for. A source that is in none of them SHALL be resolved as
 
 When a selected source is an input of the list, the driver SHALL ask the TV over ADB to show that
 input, and SHALL answer "ok" when the TV took the request. While ADB is not connected, it SHALL send
-the key of the inputs HDMI 1 to HDMI 4, and answer "service unavailable" for every other input.
+the key of the inputs HDMI 1 to HDMI 4, and for an input without an HDMI port the key that the
+selected name has on a TV without ADB. It SHALL answer "service unavailable" for every other input.
 
 #### Scenario: Switch
 
@@ -182,6 +183,12 @@ the key of the inputs HDMI 1 to HDMI 4, and answer "service unavailable" for eve
 - **GIVEN** a TV with ADB, not connected, and the input `Console` at HDMI 1
 - **WHEN** the Remote selects the source `Console`
 - **THEN** one short press of `KEYCODE_TV_INPUT_HDMI_1` is sent
+
+#### Scenario: Another connector with a key
+
+- **GIVEN** a TV with ADB, not connected, and the input `Composite 1` in its list
+- **WHEN** the Remote selects it
+- **THEN** one short press of `KEYCODE_TV_INPUT_COMPOSITE_1` is sent, as without ADB
 
 #### Scenario: An input without a key
 

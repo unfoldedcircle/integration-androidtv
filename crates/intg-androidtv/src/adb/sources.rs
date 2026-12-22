@@ -196,10 +196,14 @@ fn port_in(label: &str) -> Option<u8> {
     digits.then(|| number.parse().ok()).flatten()
 }
 
-/// The key of an HDMI port: of 1 to 4 (`adb-mode` "An input is shown through ADB").
-fn port_key(port: u8) -> Option<KeyCode> {
-    let wanted = port_name(port);
-    let (_, key) = INPUTS.iter().find(|(name, _)| *name == wanted)?;
+/// The key of an input while ADB is not connected (`adb-mode` "An input is shown through ADB"): of
+/// the HDMI ports 1 to 4, and of an input without a port the key the selected source has without
+/// ADB, for example `Composite 1`. ADB must not take that away.
+fn input_key(source: &str, port: Option<u8>) -> Option<KeyCode> {
+    let wanted = port.map_or_else(|| source.to_owned(), port_name);
+    let (_, key) = INPUTS
+        .iter()
+        .find(|(name, _)| name.to_lowercase() == wanted.to_lowercase())?;
     key.parse().ok()
 }
 
@@ -341,7 +345,7 @@ impl Sources {
         match &entry.what {
             What::Input { id, port } => Some(AdbCommand::ShowInput {
                 id: id.clone(),
-                fallback: port.and_then(port_key),
+                fallback: input_key(source, *port),
             }),
             What::App { package, activity } => Some(AdbCommand::OpenApp {
                 package: package.clone(),
@@ -1145,7 +1149,8 @@ mod tests {
 
     // The selection.
 
-    /// Design D6, and the specs "A button from before ADB", "An input without a key".
+    /// Design D6, and the specs "A button from before ADB", "Another connector with a key",
+    /// "An input without a key".
     #[test]
     fn an_input_is_shown_or_its_key_is_pressed() {
         let sources = sources(
@@ -1154,6 +1159,8 @@ mod tests {
                 input("a/.S/HW4", "Receiver", Some(4)),
                 input("a/.S/HW5", "Box", Some(5)),
                 input("a/.S/HW6", "Component", None),
+                input("a/.S/HW7", "Composite 1", None),
+                input("a/.S/HW8", "VGA 1", Some(6)),
             ],
             vec![app("com.example.a", "A")],
         );
@@ -1164,6 +1171,13 @@ mod tests {
             ("hdmi 4", "a/.S/HW4", Some("KEYCODE_TV_INPUT_HDMI_4")),
             ("HDMI 5", "a/.S/HW5", None),
             ("Component", "a/.S/HW6", None),
+            // Without an HDMI port: the key the name has without ADB. At a port only that of it.
+            (
+                "composite 1",
+                "a/.S/HW7",
+                Some("KEYCODE_TV_INPUT_COMPOSITE_1"),
+            ),
+            ("VGA 1", "a/.S/HW8", None),
         ] {
             let command = select(&sources, source).expect("found");
             assert_eq!(

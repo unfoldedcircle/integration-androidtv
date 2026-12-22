@@ -259,7 +259,7 @@ made before ADB keep working.
 
 | Selected | ADB connected | ADB not connected |
 |---|---|---|
-| an input | `show_input(id, Passthrough)` | the key of HDMI 1 to 4 by its port; else "service unavailable" |
+| an input | `show_input(id, Passthrough)` | the key of HDMI 1 to 4 by its port, or without a port the key its name has without ADB (`Composite 1`); else "service unavailable" |
 | an app of ADB's list | `open_app(package, activity)` | the link of the built-in app, else the package through the remote connection, as `shield-apps` D5 |
 | an app of the SHIELD's list | as today | as today |
 
