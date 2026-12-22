@@ -4,6 +4,7 @@
     "no_answer": "Op {address} heeft geen Android TV geantwoord. Controleer het adres en zorg dat de tv aanstaat."
   },
   "attention": {
+    "adb_not_authorised": "ADB opnieuw instellen: de tv kent de sleutel niet meer",
     "not_paired": "niet gekoppeld",
     "pair_again": "opnieuw koppelen: de tv heeft de koppeling geweigerd",
     "shield_pair_again": "apps van de SHIELD opnieuw koppelen: de SHIELD kent de koppeling niet meer"

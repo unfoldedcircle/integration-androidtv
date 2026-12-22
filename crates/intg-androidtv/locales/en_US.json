@@ -4,6 +4,7 @@
     "no_answer": "No Android TV answered at {address}. Check the address and make sure the TV is on."
   },
   "attention": {
+    "adb_not_authorised": "set up ADB again: the TV no longer knows the key",
     "not_paired": "not paired",
     "pair_again": "pair again: the TV rejected the pairing",
     "shield_pair_again": "pair the apps of the SHIELD again: the SHIELD no longer knows the pairing"

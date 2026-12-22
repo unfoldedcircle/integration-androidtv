@@ -4,6 +4,7 @@
     "no_answer": "Nessun Android TV ha risposto all'indirizzo {address}. Controlla l'indirizzo e assicurati che il televisore sia acceso."
   },
   "attention": {
+    "adb_not_authorised": "configura di nuovo ADB: il televisore non riconosce più la chiave",
     "not_paired": "non associato",
     "pair_again": "da associare di nuovo: il televisore ha rifiutato l'associazione",
     "shield_pair_again": "associa di nuovo le app dello SHIELD: lo SHIELD non riconosce più l'associazione"

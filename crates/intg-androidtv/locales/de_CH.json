@@ -4,6 +4,7 @@
     "no_answer": "Under {address} het kei Android TV gantwortet. Prüef d Adrässe und lueg, dass dr Fernseh iigschaltet isch."
   },
   "attention": {
+    "adb_not_authorised": "ADB nomal iirichte: Dr Fernseh kennt dr Schlüssel nümm",
     "not_paired": "nid kopplet",
     "pair_again": "nomal kopple: Dr Fernseh het d Kopplig abglehnt",
     "shield_pair_again": "Apps vom SHIELD nomal kopple: Dr SHIELD kennt d Kopplig nümm"

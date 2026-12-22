@@ -4,6 +4,7 @@
     "no_answer": "Aucune Android TV n'a répondu à l'adresse {address}. Vérifiez l'adresse et assurez-vous que le téléviseur est allumé."
   },
   "attention": {
+    "adb_not_authorised": "ADB à configurer de nouveau : le téléviseur ne connaît plus la clé",
     "not_paired": "non appairé",
     "pair_again": "à appairer de nouveau : le téléviseur a refusé l'appairage",
     "shield_pair_again": "applications du SHIELD à appairer de nouveau : le SHIELD ne connaît plus l'appairage"

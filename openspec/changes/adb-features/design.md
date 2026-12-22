@@ -629,3 +629,24 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **Where may the text of a user's command appear in the log?** *Decided: it is logged* (decision 6, D10).
   ADR 0011 item 5 is amended.
 - **Do the user's own commands need a switch of their own?** *Decided: no* (decision 7).
+
+## Deviations found while implementing
+
+### Phase 2
+
+- **The dependency `adb-client` comes with phase 2, not with 3.1** (D1): `check_backup` loads the key.
+  `THIRD-PARTY-LICENSES.md`, generated again, is unchanged: it already lists the crates of
+  `adb-client`, which the tests used. The log target of 3.1 stays in phase 3.
+- **The text `attention.adb_not_authorised` comes with phase 2, not with 5.4** (D12, D15): the code has
+  a text for every reason. It is in all 15 catalogs. Nothing sets the member before phase 5, so no user
+  sees it earlier.
+- **`TvStore::mark_adb_needs_authorisation(id, used)` sets the mark** (D2): only while the stored key is
+  the one of `used`, whatever its port. The effect of the machine in 3.2 calls it.
+- **The fixture has keys of its own** (2.4): the README of `crates/adb-client/tests/data` keeps its keys
+  for the tests of that crate.
+- **For phase 5: a mark set by the driver while the action "Set up ADB" runs** (D11, D13). The action
+  keeps the stored key, so `merge` cannot tell "the setup has just had the key allowed" from "the setup
+  did not touch ADB", and keeps the driver's mark in both cases. It happens when the TV forgot the key
+  and the driver notices it only after the action has started: ADB would be marked although the TV
+  allowed the key. The SHIELD does not have this, since each pairing issues a new identity. The action
+  has to remove the stored mark itself after a success, before it returns the TV.

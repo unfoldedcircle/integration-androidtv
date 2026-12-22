@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use androidtv_remote::session::{Options, Session};
 use fake_tv::{SimulatedTv, TvConfig};
-use intg_androidtv::store::{FILE_NAME, Opened, Tv, TvStore};
+use intg_androidtv::store::{Attention, FILE_NAME, Opened, Tv, TvStore, check_backup};
 use serde_json::{Value, json};
 use support::{CapturedLog, TestDir, fixture_text};
 
@@ -515,9 +515,13 @@ async fn a_first_start_waits_for_a_setup() {
 /// certificate of the subject `CN=fixture` (`openssl req -x509 -newkey rsa:2048 -nodes -days
 /// 3650 -subj "/CN=fixture"`), the key as OpenSSL 3 writes it (PKCS#8).
 fn own_fixture() -> String {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/own/devices.json");
-    fs::read_to_string(path).expect("the fixture")
+    own_file("devices.json")
+}
+
+/// The file `name` of `tests/fixtures/own`.
+fn own_file(name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/own");
+    fs::read_to_string(path.join(name)).expect("the fixture")
 }
 
 /// Spec `device-configuration` "Upgrade" and "Restore": both records are read with every value,
@@ -552,6 +556,8 @@ async fn an_older_record_and_a_shield_record_round_trip_unchanged() {
 
     let older = store.get("0A1B2C3D4E01").expect("the older TV");
     assert_eq!(older.shield(), None);
+    // A TV of an earlier version has no ADB (spec "Upgrade" of the change adb-features).
+    assert!(store.all().iter().all(|tv| tv.adb().is_none()));
     // The option on: supporting voice; off: not.
     assert!(older.supports_voice());
     assert_eq!(
@@ -582,6 +588,53 @@ async fn an_older_record_and_a_shield_record_round_trip_unchanged() {
         .set_address("0A1B2C3D4E01", "192.0.2.21")
         .await
         .expect("stored");
+    let written: Value = serde_json::from_str(&dir.read(FILE_NAME)).expect("JSON");
+    assert_eq!(written, expected);
+    // And a restart reads them the same.
+    let (again, _) = TvStore::open(dir.path()).await.expect("opened");
+    assert_eq!(again.all(), store.all());
+}
+
+/// `tests/fixtures/own/devices-adb.json`: two TVs as the driver stores them with ADB (task 2.4 of
+/// the change adb-features), one at the usual port, and a SHIELD paired for its apps at another
+/// port that no longer knows the key. Every member of this version is there, so both are written
+/// back as they are. Invented as `devices.json`, each ADB key a fresh one of its own (`openssl
+/// genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`).
+#[tokio::test]
+async fn records_with_adb_round_trip_unchanged() {
+    let fixture = own_file("devices-adb.json");
+    let expected: Value = serde_json::from_str(&fixture).expect("JSON");
+    let dir = TestDir::new();
+    dir.write(FILE_NAME, &fixture);
+    let log = CapturedLog::start();
+    let (store, opened) = TvStore::open(dir.path()).await.expect("opened");
+    let log = log.text();
+    assert_eq!(opened, Opened::Own { tvs: 2 });
+    assert!(!log.contains("WARN") && !log.contains("BEGIN"), "{log}");
+
+    let tv = store.get("0A1B2C3D4E03").expect("the TV");
+    let adb = tv.adb().expect("ADB");
+    assert_eq!((adb.port(), adb.needs_authorisation()), (5555, false));
+    adb.load().expect("the ADB key loads");
+    assert_eq!(tv.attention(), None);
+    let shield = store.get("0A1B2C3D4E04").expect("the SHIELD");
+    let marked = shield.adb().expect("ADB");
+    assert_eq!((marked.port(), marked.needs_authorisation()), (5557, true));
+    marked.load().expect("the ADB key loads");
+    assert!(!marked.same_key(adb), "each TV has its own key");
+    assert_eq!(shield.attention(), Some(Attention::AdbNotAuthorised));
+    assert!(shield.shield().is_some());
+    // As a backup, it can be restored.
+    check_backup(&store.all()).expect("every key loads");
+    assert_eq!(stored(&store), expected.as_array().expect("a list").clone());
+
+    // A change of another member writes both records back as they were.
+    for address in ["192.0.2.99", "192.0.2.23"] {
+        store
+            .set_address("0A1B2C3D4E03", address)
+            .await
+            .expect("stored");
+    }
     let written: Value = serde_json::from_str(&dir.read(FILE_NAME)).expect("JSON");
     assert_eq!(written, expected);
     // And a restart reads them the same.

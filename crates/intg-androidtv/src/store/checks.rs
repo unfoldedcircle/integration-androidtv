@@ -20,12 +20,15 @@ pub enum Attention {
     /// The SHIELD no longer knows the pairing of its app service (the mark of the SHIELD
     /// pairing): its apps have to be paired again (design D8 of the change shield-apps).
     ShieldNotPaired,
+    /// The TV does not know the driver's ADB key (the mark of ADB): ADB has to be set up again
+    /// (design D12 of the change adb-features).
+    AdbNotAuthorised,
 }
 
 impl Tv {
     /// Why the TV needs the user, from what its record holds; `None` for a TV that is fine.
-    /// [`Attention::NotPaired`] takes precedence over the mark, and both over the mark of the
-    /// SHIELD pairing. Without I/O.
+    /// [`Attention::NotPaired`] takes precedence over the mark, both over the mark of the
+    /// SHIELD pairing, and all of them over the mark of ADB. Without I/O.
     #[must_use]
     pub fn attention(&self) -> Option<Attention> {
         if self.identity().is_none() {
@@ -37,6 +40,8 @@ impl Tv {
             .is_some_and(super::ShieldPairing::needs_pairing)
         {
             Some(Attention::ShieldNotPaired)
+        } else if self.adb().is_some_and(super::Adb::needs_authorisation) {
+            Some(Attention::AdbNotAuthorised)
         } else {
             None
         }
@@ -52,14 +57,16 @@ pub enum BackupProblem {
     /// The identity of its SHIELD pairing is stored but cannot be loaded (design D9 of the
     /// change shield-apps).
     ShieldIdentityDoesNotLoad,
+    /// Its ADB key is stored but cannot be loaded (design D13 of the change adb-features).
+    AdbKeyDoesNotLoad,
 }
 
 /// A backup that cannot be restored: the TV and its problem.
 ///
 /// It names the TV by its name and identifier and never quotes a value of the backup: a backup
 /// can hold private keys. [`source`](std::error::Error::source) is the error of the protocol
-/// crate the identity is for, which names the part that failed and never quotes the PEM text
-/// either.
+/// crate the identity or the key is for, which names the part that failed and never quotes the
+/// PEM text either.
 #[derive(Debug)]
 pub struct BackupRefused {
     id: String,
@@ -101,6 +108,11 @@ impl std::fmt::Display for BackupRefused {
                 "the identity of the SHIELD pairing of the TV {} ({}) in the backup cannot be loaded",
                 self.name, self.id
             ),
+            BackupProblem::AdbKeyDoesNotLoad => write!(
+                f,
+                "the ADB key of the TV {} ({}) in the backup cannot be loaded",
+                self.name, self.id
+            ),
         }
     }
 }
@@ -112,16 +124,16 @@ impl std::error::Error for BackupRefused {
 }
 
 /// Checks the TVs of a backup, as the record read them, before they replace the configured TVs:
-/// every stored identity loads, that of a SHIELD pairing too. A TV without an identity passes; it
-/// is paired after the restore.
+/// every stored identity loads, that of a SHIELD pairing too, and every ADB key. A TV without an
+/// identity passes; it is paired after the restore.
 ///
 /// Values out of range are not refused: the record reads them as their defaults, as a backup of
 /// another version of the driver requires, so the check never sees one.
 ///
 /// # Errors
 ///
-/// [`BackupRefused`] for the first TV, in the order of the backup, whose identity or SHIELD
-/// identity does not load.
+/// [`BackupRefused`] for the first TV, in the order of the backup, whose identity, SHIELD
+/// identity or ADB key does not load.
 pub fn check_backup(tvs: &[Tv]) -> Result<(), BackupRefused> {
     for tv in tvs {
         let refused = |problem, source: Box<dyn std::error::Error + Send + Sync>| BackupRefused {
@@ -141,6 +153,9 @@ pub fn check_backup(tvs: &[Tv]) -> Result<(), BackupRefused> {
                 BackupProblem::ShieldIdentityDoesNotLoad,
                 Box::new(source),
             ));
+        }
+        if let Some(Err(source)) = tv.adb().map(super::Adb::load) {
+            return Err(refused(BackupProblem::AdbKeyDoesNotLoad, Box::new(source)));
         }
     }
     Ok(())
@@ -387,6 +402,93 @@ mod tests {
         both.set_shield(Some(shield(false).0));
         let refused = check_backup(&[both]).expect_err("refused");
         assert_eq!(refused.problem(), BackupProblem::IdentityDoesNotLoad);
+    }
+
+    fn adb(key: &str, marked: bool) -> super::super::Adb {
+        let mut adb = super::super::Adb::new(key, 5555);
+        adb.set_needs_authorisation(marked);
+        adb
+    }
+
+    /// The mark of ADB comes last (design D12 of the change adb-features).
+    #[test]
+    fn a_tv_that_does_not_know_the_adb_key_needs_the_user_after_every_other_reason() {
+        // (identity, mark, mark of the SHIELD pairing, mark of ADB, reason)
+        let table = [
+            (false, false, None, true, Some(Attention::NotPaired)),
+            (true, true, None, true, Some(Attention::PairingRejected)),
+            (
+                true,
+                false,
+                Some(true),
+                true,
+                Some(Attention::ShieldNotPaired),
+            ),
+            (
+                true,
+                false,
+                Some(false),
+                true,
+                Some(Attention::AdbNotAuthorised),
+            ),
+            (true, false, None, true, Some(Attention::AdbNotAuthorised)),
+            (true, false, None, false, None),
+        ];
+        let (pairing, _) = shield(false);
+        for (paired, marked, shield_marked, adb_marked, expected) in table {
+            let mut tv = tv("A1", paired.then(pkcs1), marked);
+            tv.set_shield(shield_marked.map(|marked| {
+                let mut pairing = pairing.clone();
+                pairing.set_needs_pairing(marked);
+                pairing
+            }));
+            tv.set_adb(Some(adb("key", adb_marked)));
+            assert_eq!(
+                tv.attention(),
+                expected,
+                "mark: {marked}, SHIELD mark: {shield_marked:?}, ADB mark: {adb_marked}"
+            );
+        }
+    }
+
+    /// Spec `device-configuration` "What is stored for ADB": a backup whose ADB key does not load
+    /// is refused, and nothing of the key is in the message.
+    #[test]
+    fn a_backup_whose_adb_key_does_not_load_is_refused_without_a_value_of_it() {
+        let good = adb_client::Key::generate()
+            .expect("an ADB key")
+            .to_pkcs8_pem();
+        let mut fine = tv("A1", Some(pkcs1()), false);
+        fine.set_adb(Some(adb(&good, true)));
+        assert!(check_backup(std::slice::from_ref(&fine)).is_ok());
+
+        // Cut in the middle, without its frame, and a text that is no key at all.
+        let lines: Vec<&str> = good.lines().collect();
+        let cut = [&lines[..lines.len() / 2], &lines[lines.len() - 1..]]
+            .concat()
+            .join("\n");
+        let unframed = lines[1..lines.len() - 1].join("\n");
+        for broken in [cut.as_str(), unframed.as_str(), "secret-value"] {
+            let mut refused_tv = tv("A2", Some(pkcs1()), false);
+            refused_tv.set_adb(Some(adb(broken, false)));
+            let refused = check_backup(&[fine.clone(), refused_tv]).expect_err("refused");
+            assert_eq!((refused.id(), refused.name()), ("A2", "TV A2"));
+            assert_eq!(refused.problem(), BackupProblem::AdbKeyDoesNotLoad);
+            let texts = [
+                refused.to_string(),
+                format!("{refused:?}"),
+                std::error::Error::source(&refused)
+                    .expect("a source")
+                    .to_string(),
+            ];
+            for text in texts {
+                assert!(!text.contains("BEGIN"), "{text}");
+                assert!(!text.contains("secret-value"), "{text}");
+                for line in &lines[1..lines.len() - 1] {
+                    assert!(!text.contains(line), "a line of the key in {text}");
+                }
+            }
+        }
     }
 
     /// A value out of range is read as its default, so the check does not refuse it.

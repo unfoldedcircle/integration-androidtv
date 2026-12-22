@@ -4,6 +4,7 @@
     "no_answer": "Na adrese {address} neodpovedal žiadny Android TV. Skontrolujte adresu a uistite sa, že televízor je zapnutý."
   },
   "attention": {
+    "adb_not_authorised": "nastavte ADB znova: televízor už nepozná kľúč",
     "not_paired": "nespárované",
     "pair_again": "spárujte znova: televízor odmietol párovanie",
     "shield_pair_again": "spárujte znova aplikácie zariadenia SHIELD: SHIELD už nepozná párovanie"

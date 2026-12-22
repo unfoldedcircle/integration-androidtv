@@ -4,6 +4,7 @@
     "no_answer": "A(z) {address} címen nem válaszolt Android TV. Ellenőrizd a címet, és győződj meg róla, hogy a tévé be van kapcsolva."
   },
   "attention": {
+    "adb_not_authorised": "állítsd be újra az ADB-t: a tévé már nem ismeri a kulcsot",
     "not_paired": "nincs párosítva",
     "pair_again": "párosítsd újra: a tévé elutasította a párosítást",
     "shield_pair_again": "párosítsd újra a SHIELD alkalmazásait: a SHIELD már nem ismeri a párosítást"

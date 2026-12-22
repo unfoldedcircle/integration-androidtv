@@ -39,17 +39,17 @@ Suggested agent: Opus, high effort (a move without a change in behaviour).
 
 Suggested agent: Opus, high effort.
 
-- [ ] 2.1 `Adb { key (PEM), port, needs_authorisation }` and `Tv::adb` with getters and setters, stored
+- [x] 2.1 `Adb { key (PEM), port, needs_authorisation }` and `Tv::adb` with getters and setters, stored
   as the member `adb` (design D13); `Debug` without the key; unit tests: read and write, a record
   without the member, without a port, with a port of 0, with a key that is no text (read as absent with
   a `warn` that names only the TV)
-- [ ] 2.2 `changed()` and `merge` for the member (design D13); unit tests for each case of `merge` with
+- [x] 2.2 `changed()` and `merge` for the member (design D13); unit tests for each case of `merge` with
   and without a member, among them a mark set by the driver while the setup is open, and a TV paired
   again that keeps its member
-- [ ] 2.3 `Tv::attention` with `AdbNotAuthorised` after the existing reasons, and `check_backup` that
+- [x] 2.3 `Tv::attention` with `AdbNotAuthorised` after the existing reasons, and `check_backup` that
   loads the key; unit tests, among them a backup whose key does not load is refused without a value of
   it in the message
-- [ ] 2.4 A fixture `devices.json` with a member `adb`; it and the older fixtures round-trip unchanged
+- [x] 2.4 A fixture `devices.json` with a member `adb`; it and the older fixtures round-trip unchanged
   through `tests/store.rs`
 
 ## 3. The connection and the removal (`src/device/`)

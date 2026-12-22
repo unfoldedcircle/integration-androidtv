@@ -35,6 +35,9 @@ pub mod keys {
     pub const ADDRESS_INVALID: &str = "address.invalid";
     /// No TV answered at the entered address: `{address}`.
     pub const ADDRESS_NO_ANSWER: &str = "address.no_answer";
+    /// The reason of a TV that no longer knows the ADB key on the device page (the change
+    /// adb-features).
+    pub const ATTENTION_ADB_NOT_AUTHORISED: &str = "attention.adb_not_authorised";
     /// The reason of a TV without a pairing on the device page.
     pub const ATTENTION_NOT_PAIRED: &str = "attention.not_paired";
     /// The reason of a TV that rejected its pairing on the device page.
@@ -231,6 +234,7 @@ pub mod keys {
     pub const ALL: &[&str] = &[
         ADDRESS_INVALID,
         ADDRESS_NO_ANSWER,
+        ATTENTION_ADB_NOT_AUTHORISED,
         ATTENTION_NOT_PAIRED,
         ATTENTION_PAIR_AGAIN,
         ATTENTION_SHIELD_PAIR_AGAIN,

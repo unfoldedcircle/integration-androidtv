@@ -204,6 +204,7 @@ pub(crate) fn attention_key(attention: Attention) -> &'static str {
         Attention::NotPaired => keys::ATTENTION_NOT_PAIRED,
         Attention::PairingRejected => keys::ATTENTION_PAIR_AGAIN,
         Attention::ShieldNotPaired => keys::ATTENTION_SHIELD_PAIR_AGAIN,
+        Attention::AdbNotAuthorised => keys::ATTENTION_ADB_NOT_AUTHORISED,
     }
 }
 
@@ -300,6 +301,27 @@ mod tests {
         assert_eq!(
             reason.get("en"),
             Some("pair again: the TV rejected the pairing")
+        );
+    }
+
+    /// Design D12 of the change adb-features: the mark of a TV that does not know the ADB key.
+    #[test]
+    fn the_reason_of_a_tv_that_does_not_know_the_adb_key() {
+        let texts = texts::catalog().expect("a catalog");
+        let mut tv = paired("AABBCCDDEEFF", "Living room");
+        tv.set_adb(Some(crate::store::Adb::new("key", 5555)));
+        assert_eq!(attention(&texts, &tv), None);
+        if let Some(adb) = tv.adb_mut() {
+            adb.set_needs_authorisation(true);
+        }
+        let reason = attention(&texts, &tv).expect("a reason");
+        assert_eq!(
+            reason.get("en"),
+            Some("set up ADB again: the TV no longer knows the key")
+        );
+        assert_eq!(
+            reason.get("de_DE"),
+            Some("ADB erneut einrichten: Der Fernseher kennt den Schlüssel nicht mehr")
         );
     }
 
