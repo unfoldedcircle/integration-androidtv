@@ -632,6 +632,109 @@ mod events {
     }
 }
 
+/// The helper filters what it reads from the TV with its client's rule: a line the client would
+/// leave out is not written.
+mod what_the_client_would_not_take {
+    use super::*;
+
+    const ODD: [&str; 6] = [
+        "",
+        "com.example tv",
+        "com.example/tv",
+        "com.example.tv\n",
+        "com.example\u{1b}[2J",
+        "com.example\u{a0}tv",
+    ];
+
+    #[test]
+    fn an_app_whose_package_or_activity_is_no_name_is_left_out() {
+        let mut apps = vec![HelperApp::new("com.example.a", "com.example.a.Main", "A")];
+        for odd in ODD {
+            apps.push(HelperApp::new(odd, "com.example.Main", "odd"));
+            apps.push(HelperApp::new("com.example.odd", odd, "odd"));
+        }
+        apps.push(HelperApp::new(&"p".repeat(256), "com.example.Main", "odd"));
+        apps.push(HelperApp::new(
+            "com.example.b",
+            "com.example.b.Main$Tv",
+            "B\nB",
+        ));
+        let mut bench = Bench::greeted(HelperConfig {
+            apps,
+            ..HelperConfig::default()
+        });
+        assert_eq!(
+            bench.answer("1 apps"),
+            "1 app package=com.example.a activity=com.example.a.Main label=A banner=0\n\
+             1 app package=com.example.b activity=com.example.b.Main%24Tv label=B%0AB banner=0\n\
+             1 ok count=2\n"
+        );
+    }
+
+    #[test]
+    fn an_app_in_front_that_is_no_pair_of_names_is_told_as_none() {
+        for odd in ODD {
+            for front in [
+                HelperForeground::app("com.example.tv", odd),
+                HelperForeground::app(odd, "com.example.tv.Main"),
+            ] {
+                let mut bench = Bench::greeted(HelperConfig {
+                    foreground: front,
+                    ..HelperConfig::default()
+                });
+                let none = "package= activity= interactive=1\n";
+                assert_eq!(bench.answer("1 foreground"), format!("1 ok {none}"));
+                let (_, events) = bench.ask("2 watch media=0 foreground=1");
+                assert_eq!(events, format!("- foreground {none}"), "{odd:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_input_or_a_session_with_a_control_character_in_its_identifier_is_left_out() {
+        let odd = "com.example/.Hdmi/HW1\u{1b}[2J";
+        let mut child = HelperInput::hdmi("com.example/.Hdmi/HDMI100004", "Box");
+        child.parent = Some("com.example/.Hdmi/HW1\r".to_owned());
+        let mut bench = Bench::greeted(HelperConfig {
+            inputs: vec![
+                HelperInput::hdmi(odd, "odd"),
+                HelperInput::hdmi("com.example/.Hdmi Service/HW2", "HDMI 2"),
+                child,
+            ],
+            sessions: vec![
+                HelperSession::new("odd", "com.example\n.music"),
+                HelperSession::new("good", "com.example.music"),
+            ],
+            ..HelperConfig::default()
+        });
+        // A space and a `/` are part of an input's identifier; a parent that is none is left out.
+        assert_eq!(
+            bench.answer("1 inputs"),
+            "1 input id=com.example/.Hdmi%20Service/HW2 type=1007 state=0 label=HDMI%202 \
+             passthrough=1\n\
+             1 input id=com.example/.Hdmi/HDMI100004 type=1007 state=0 label=Box passthrough=1\n\
+             1 ok count=2\n"
+        );
+        let (_, events) = bench.ask("2 watch media=1 foreground=0");
+        assert_eq!(events.lines().count(), 1, "{events}");
+        assert!(events.contains(" package=com.example.music "), "{events}");
+    }
+
+    #[test]
+    fn artwork_without_a_byte_and_an_address_with_a_control_character_are_left_out() {
+        let mut session = HelperSession::playing("a", "com.example.music");
+        session.artwork = Some(HelperImage::jpeg(480, 480, Vec::new()));
+        session.artwork_address = Some("https://images.example.com/a\n.png".to_owned());
+        let mut bench = Bench::greeted(HelperConfig {
+            sessions: vec![session],
+            ..HelperConfig::default()
+        });
+        let (_, events) = bench.ask("1 watch media=1 foreground=0");
+        assert!(events.starts_with("- media id=1 "), "{events}");
+        assert!(!events.contains("art"), "{events}");
+    }
+}
+
 mod the_end {
     use super::*;
 

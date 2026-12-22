@@ -38,8 +38,14 @@
 //! - **Requests** are answered one at a time in their order: `ping`, `apps`, `image`, `inputs`,
 //!   `foreground`, `watch`, `artwork` and `bye`, from what [`HelperConfig`] says the TV has. An
 //!   image takes `data` lines of 6144 bytes; one over 128 KiB is `too-large`, and one without
-//!   bytes is `failed`. Texts are cut to 200 characters, an entry with an identifier over 255
-//!   bytes is left out.
+//!   bytes is `failed`. Texts are cut to 200 characters and written as the TV has them, control
+//!   characters included.
+//! - **What its client would not take is not written**, as the helper filters it with the
+//!   client's rule: an app whose package or activity is no name (empty, over 255 bytes, with a
+//!   control character, white space or a `/`), an input or a session whose identifier or
+//!   package is empty, over 255 bytes or holds a control character, artwork without a byte, and
+//!   an address with a control character are left out; such an app in front is told as none,
+//!   with both names empty.
 //! - **Events** after a `watch`: the current state behind its answer, then changes. The media
 //!   sessions are the first 8 of the TV, each read at most once in 250 ms and told only when it
 //!   says something new; the app in front is checked once a second. The helper writes an event
@@ -1122,7 +1128,7 @@ fn apps(number: u32, world: &World) -> Answer {
     need(world, HelperCapability::Apps)?;
     let apps = world.config.apps.iter();
     let lines = apps
-        .filter(|app| is_identifier(&app.package) && is_identifier(&app.activity))
+        .filter(|app| is_name(&app.package) && is_name(&app.activity))
         .take(APPS_MAX)
         .map(|app| {
             let mut line = format!("{number} app");
@@ -1174,9 +1180,9 @@ fn list(number: u32, lines: impl Iterator<Item = String>) -> String {
 
 fn image(request: &Request<'_>, world: &World) -> Answer {
     need(world, HelperCapability::Images)?;
-    let package = request.identifier("package")?;
+    let package = request.name("package")?;
     let activity = match request.optional("activity")? {
-        Some(_) => Some(request.identifier("activity")?),
+        Some(_) => Some(request.name("activity")?),
         None => None,
     };
     let kind = request.text("kind")?;
@@ -1238,8 +1244,10 @@ fn foreground(number: u32, world: &World) -> Answer {
     Ok(front_line(line, &world.config.foreground))
 }
 
+/// The app in front. A package and an activity that are not both names are none: the helper
+/// never writes the one without the other.
 fn front_line(mut line: String, front: &HelperForeground) -> String {
-    let named = is_identifier(&front.package) && is_identifier(&front.activity);
+    let named = is_name(&front.package) && is_name(&front.activity);
     let name = |name| if named { name } else { "" };
     text(&mut line, "package", name(&front.package));
     text(&mut line, "activity", name(&front.activity));
@@ -1290,7 +1298,7 @@ fn media_line(
     if let Some(address) = &session.artwork_address {
         let lower = address.to_ascii_lowercase();
         let web = lower.starts_with("http://") || lower.starts_with("https://");
-        if web && encode(address).len() <= ADDRESS_MAX {
+        if web && encode(address).len() <= ADDRESS_MAX && !address.contains(char::is_control) {
             text(&mut line, "art_uri", address);
         }
     }
@@ -1332,8 +1340,14 @@ fn cut(text: &str) -> &str {
     }
 }
 
+/// An identifier the helper writes: of an input, or the package of a session.
 fn is_identifier(text: &str) -> bool {
-    (1..=IDENTIFIER_MAX).contains(&text.len())
+    (1..=IDENTIFIER_MAX).contains(&text.len()) && !text.contains(char::is_control)
+}
+
+/// A package or the class of an activity the helper writes: the client's rule for them.
+fn is_name(text: &str) -> bool {
+    is_identifier(text) && !text.contains(|c: char| c.is_whitespace() || c == '/')
 }
 
 fn is_plain(byte: u8) -> bool {
@@ -1467,9 +1481,9 @@ impl<'a> Request<'a> {
         self.optional(key)?.ok_or(BAD_REQUEST)
     }
 
-    fn identifier(&self, key: &str) -> Result<String, &'static str> {
+    fn name(&self, key: &str) -> Result<String, &'static str> {
         let text = self.text(key)?;
-        is_identifier(&text).then_some(text).ok_or(BAD_REQUEST)
+        is_name(&text).then_some(text).ok_or(BAD_REQUEST)
     }
 
     fn flag(&self, key: &str) -> Result<bool, &'static str> {
