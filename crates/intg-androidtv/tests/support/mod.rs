@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 pub mod adb;
+pub mod adb_keeper;
 pub mod devices;
 pub mod http;
 pub mod setup;

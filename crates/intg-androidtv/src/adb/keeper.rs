@@ -1,0 +1,827 @@
+//! The keeper of what ADB tells of one TV (design D3 of the change adb-features): a Tokio task per
+//! TV with ADB, started and stopped by the TV's device task. It runs the helper program on the TV
+//! (`program`), reads the TV's inputs and apps, publishes them as a `watch<Arc<Lists>>` and keeps
+//! them in `<data dir>/adb/<tv id>/apps.json` ([`crate::installed::file`]).
+//!
+//! The lists are read once per connection, again when the TV is used after a standby on the same
+//! connection, and when it is asked for ([`Keeper::read_again`]); never on a timer. A reading is
+//! published and written once, when every question has an answer or failed. What a helper that ended
+//! left open is asked of the next one. [`Lists::after`] says what stays when an answer is missing.
+//!
+//! The device task never waits for the TV here: what it tells the keeper is the newest value of a
+//! `watch`. What is asked of the TV runs in the keeper's task and is dropped with the connection or
+//! the keeper. The names of the inputs and apps are not for the log; [`Lists`] prints them.
+//!
+//! :copyright: (c) 2026 by Unfolded Circle ApS.
+//! :license: MPL-2.0, see LICENSE for more details.
+
+use std::fmt;
+use std::future::Future;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use adb_client::Requests;
+use adb_client::helper::{self, Event, Helper, HelperError, HelperErrorKind};
+use adb_client::query::{self, QueryError};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tracing::{debug, info, warn};
+
+use super::program::{News, Program};
+use super::sources::{InputAnswers, Lists};
+use crate::installed::file;
+use crate::installed::list::InstalledApps;
+use crate::store::TvStore;
+
+/// How long [`Keeper::stop`] waits for a write that runs.
+pub const STOP_LIMIT: Duration = Duration::from_secs(2);
+
+/// What the device task tells the keeper: always the newest state, so nothing waits in a queue.
+#[derive(Clone)]
+struct Wish {
+    /// The ADB connection there is, with a number of its own.
+    connection: Option<(u64, Requests)>,
+    /// How many connections there were.
+    connections: u64,
+    /// Whether the TV is a SHIELD paired for its apps.
+    shield: bool,
+    /// How often another reading was asked for.
+    again: u64,
+}
+
+/// The keeper of one TV's lists. Dropping it ends the task; [`Keeper::stop`] also waits for a write
+/// that runs.
+#[derive(Debug)]
+pub struct Keeper {
+    wish: watch::Sender<Wish>,
+    lists: watch::Receiver<Arc<Lists>>,
+    task: JoinHandle<()>,
+}
+
+impl fmt::Debug for Wish {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Wish")
+            .field("connected", &self.connection.is_some())
+            .field("shield", &self.shield)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Keeper {
+    /// Starts the keeper of the TV `tv` of `store`. With `dir`, the kept lists in it are read first
+    /// and each change is written there; without, nothing is kept. `shield`: whether the TV is a
+    /// SHIELD paired for its apps.
+    #[must_use]
+    pub fn start(tv: String, dir: Option<PathBuf>, store: TvStore, shield: bool) -> Self {
+        let (wish, wishes) = watch::channel(Wish {
+            connection: None,
+            connections: 0,
+            shield,
+            again: 0,
+        });
+        let (published, lists) = watch::channel(Arc::new(Lists::default()));
+        let keeping = Keeping {
+            tv,
+            dir,
+            store,
+            published,
+            connection: 0,
+            kept: Some(Arc::default()),
+            writing: None,
+        };
+        let task = tokio::spawn(keeping.run(wishes));
+        Self { wish, lists, task }
+    }
+
+    /// The published lists: empty until they were kept or read.
+    #[must_use]
+    pub fn lists(&self) -> watch::Receiver<Arc<Lists>> {
+        self.lists.clone()
+    }
+
+    /// ADB is connected: the helper is started on this connection and the lists are read. What ran
+    /// on an earlier connection is dropped.
+    pub fn connected(&self, requests: Requests) {
+        self.wish.send_modify(|wish| {
+            wish.connections += 1;
+            wish.connection = Some((wish.connections, requests));
+        });
+    }
+
+    /// The connection ended: whatever ran on it is dropped, and the lists stay.
+    pub fn disconnected(&self) {
+        self.wish
+            .send_if_modified(|wish| wish.connection.take().is_some());
+    }
+
+    /// Whether the TV is a SHIELD paired for its apps. If it is, ADB has no apps; if it is no
+    /// longer, they are read at once.
+    pub fn follow_shield(&self, shield: bool) {
+        self.wish.send_if_modified(|wish| {
+            let changed = wish.shield != shield;
+            wish.shield = shield;
+            changed
+        });
+    }
+
+    /// Asks for another reading of the lists: the TV did not find what one of them names. One that
+    /// runs is finished first; any number of requests meanwhile are one. Without a connection
+    /// nothing happens: the next one reads the lists.
+    pub fn read_again(&self) {
+        self.wish.send_modify(|wish| wish.again += 1);
+    }
+
+    /// Ends the keeper and waits at most [`STOP_LIMIT`] for a write that runs. What was asked of
+    /// the TV is dropped at once.
+    pub async fn stop(self) {
+        let Self { wish, task, .. } = self;
+        drop(wish);
+        let abort = task.abort_handle();
+        if tokio::time::timeout(STOP_LIMIT, task).await.is_err() {
+            abort.abort();
+        }
+    }
+}
+
+/// The task of one keeper.
+struct Keeping {
+    tv: String,
+    dir: Option<PathBuf>,
+    store: TvStore,
+    published: watch::Sender<Arc<Lists>>,
+    /// The number of the last connection a session was started on.
+    connection: u64,
+    /// What the file holds: nothing without a file, `None` if that is not known.
+    kept: Option<Arc<Lists>>,
+    /// The write that runs.
+    writing: Option<Writing>,
+}
+
+/// A write of the kept file.
+struct Writing {
+    lists: Arc<Lists>,
+    task: JoinHandle<io::Result<()>>,
+}
+
+impl Keeping {
+    async fn run(mut self, mut wishes: watch::Receiver<Wish>) {
+        let shield = wishes.borrow().shield;
+        self.read_kept(shield).await;
+        // What the device task told meanwhile, and at the start.
+        wishes.mark_changed();
+        let mut session = None;
+        loop {
+            tokio::select! {
+                biased;
+                changed = wishes.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    let wish = wishes.borrow_and_update().clone();
+                    self.follow(&mut session, wish);
+                }
+                written = written(&mut self.writing) => self.written(written),
+                step = next(&mut session) => self.step(&mut session, step),
+            }
+        }
+        // Nothing is asked of the TV any more; a write is finished.
+        drop(session);
+        while self.writing.is_some() {
+            let result = written(&mut self.writing).await;
+            self.written(result);
+        }
+    }
+
+    /// Reads the kept lists and publishes them, without the apps on a SHIELD paired for its apps.
+    async fn read_kept(&mut self, shield: bool) {
+        let Some(dir) = self.dir.clone() else {
+            return;
+        };
+        let tv = &self.tv;
+        match tokio::task::spawn_blocking(move || file::load_lists(&dir)).await {
+            Ok((Some(lists), _)) => {
+                debug!(
+                    tv,
+                    apps = lists.apps.len(),
+                    inputs = lists.inputs.len(),
+                    "the kept lists of the TV are read"
+                );
+                let lists = Arc::new(lists);
+                self.kept = Some(lists.clone());
+                self.published.send_replace(if shield {
+                    Arc::new(without_apps(&lists))
+                } else {
+                    lists
+                });
+            }
+            Ok((None, Some(ignored))) => {
+                warn!(tv, reason = %ignored, "the kept lists of the TV are ignored");
+                self.kept = None;
+            }
+            Ok((None, None)) | Err(_) => {}
+        }
+    }
+
+    /// Does what the device task told.
+    fn follow(&mut self, session: &mut Option<Session>, wish: Wish) {
+        if wish.shield {
+            // The apps are the SHIELD's from now on.
+            let lists = without_apps(&self.published.borrow());
+            self.publish(lists);
+        }
+        match wish.connection {
+            Some((number, requests)) if number != self.connection => {
+                self.connection = number;
+                let tv = self.tv.clone();
+                *session = Some(Session::new(tv, requests, wish.shield, wish.again));
+            }
+            Some(_) => {}
+            None => *session = None,
+        }
+        if let Some(session) = session {
+            session.follow(wish.shield, wish.again);
+            self.finish_reading(session);
+        }
+    }
+
+    /// Takes a step of the session.
+    fn step(&mut self, session: &mut Option<Session>, step: Step) {
+        let Some(running) = session else {
+            return;
+        };
+        if running.take(step).is_ok() {
+            self.finish_reading(running);
+        } else {
+            // The device task tells the next connection. What this one told in a reading it did
+            // not finish is dropped: the lists stay as they are.
+            debug!(
+                tv = self.tv,
+                "the ADB connection ended: nothing more is asked on it"
+            );
+            *session = None;
+        }
+    }
+
+    /// Publishes and writes what the reading changed, once nothing is asked any more, and starts
+    /// the next one if it was asked for.
+    fn finish_reading(&mut self, session: &mut Session) {
+        let Some(reading) = session.finished() else {
+            return;
+        };
+        let lists = reading.after(&self.published.borrow());
+        self.publish(lists);
+        // Also what an earlier write could not keep, and over a damaged file.
+        self.write();
+        session.go_on();
+    }
+
+    /// Publishes the lists and writes them, if they changed.
+    fn publish(&mut self, lists: Lists) {
+        let changed = self.published.send_if_modified(|current| {
+            let changed = **current != lists;
+            if changed {
+                *current = Arc::new(lists);
+            }
+            changed
+        });
+        if changed {
+            let lists = self.published.borrow().clone();
+            // How many, and never their names (design D14).
+            info!(
+                tv = self.tv,
+                apps = lists.apps.len(),
+                inputs = lists.inputs.len(),
+                "the lists of the TV changed"
+            );
+            self.write();
+        }
+    }
+
+    /// Writes the published lists, unless the file holds them. While a write runs nothing happens:
+    /// [`written`](Self::written) writes what changed meanwhile.
+    fn write(&mut self) {
+        let Some(dir) = &self.dir else {
+            return;
+        };
+        let lists = self.published.borrow().clone();
+        if self.writing.is_some() || self.kept.as_ref() == Some(&lists) {
+            return;
+        }
+        let (dir, tv, store) = (dir.clone(), self.tv.clone(), self.store.clone());
+        let written = lists.clone();
+        let task = tokio::task::spawn_blocking(move || {
+            let has_adb = || store.get(&tv).is_some_and(|tv| tv.adb().is_some());
+            write(&dir, &written, has_adb)
+        });
+        self.writing = Some(Writing { lists, task });
+    }
+
+    /// A write ended. One that failed is tried again after the next reading.
+    fn written(&mut self, (lists, result): (Arc<Lists>, io::Result<()>)) {
+        match result {
+            Ok(()) => self.kept = Some(lists.clone()),
+            Err(error) => {
+                warn!(tv = self.tv, %error, "the lists of the TV cannot be kept");
+            }
+        }
+        let changed = *self.published.borrow() != lists;
+        if changed {
+            self.write();
+        }
+    }
+}
+
+/// The lists of a SHIELD paired for its apps: the apps are its own (design D5).
+fn without_apps(lists: &Lists) -> Lists {
+    Lists {
+        apps: InstalledApps::default(),
+        ..lists.clone()
+    }
+}
+
+/// Writes the lists of a TV into its directory `dir`, if `has_adb` says that the stored TV has ADB.
+/// Blocking.
+///
+/// When ADB is turned off or the TV is removed, the registry deletes the directory in a job of its
+/// own, which waits neither for the device task nor for a write that runs. The stored TV loses ADB
+/// before that job begins. So the write looks again when it is done: one that ends after the job
+/// deletes the directory here, and one that ends before the job leaves it to that.
+fn write(dir: &Path, lists: &Lists, has_adb: impl Fn() -> bool) -> io::Result<()> {
+    if !has_adb() {
+        return Ok(());
+    }
+    let written = file::store_lists(dir, lists, SystemTime::now());
+    if !has_adb() {
+        return file::remove(dir);
+    }
+    written
+}
+
+/// Waits for the end of the write that runs, and takes it; forever without one.
+async fn written(writing: &mut Option<Writing>) -> (Arc<Lists>, io::Result<()>) {
+    let Some(Writing { lists, task }) = writing else {
+        return std::future::pending().await;
+    };
+    let result = task.await.unwrap_or_else(|failed| Err(failed.into()));
+    let lists = lists.clone();
+    *writing = None;
+    (lists, result)
+}
+
+/// Waits for the next step of the session; forever without one.
+async fn next(session: &mut Option<Session>) -> Step {
+    match session {
+        Some(session) => session.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// What the keeper does on one connection. Dropping it ends the helper and gives up every question.
+struct Session {
+    tv: String,
+    requests: Requests,
+    program: Program,
+    /// The request to tell whether the TV is used, until it is answered.
+    watching: Option<Question<()>>,
+    /// Whether the TV was in standby when the helper told last.
+    standby: bool,
+    shield: bool,
+    /// The requests for another reading that were taken.
+    again: u64,
+    reading: Reading,
+    /// Whether the reading has something that was not published yet.
+    unpublished: bool,
+    /// Whether another reading follows this one.
+    another: bool,
+}
+
+/// What happened on the connection.
+enum Step {
+    /// A question has its answer, or will have none in this reading.
+    Answered,
+    /// The helper answered the request to watch, or will not.
+    Watching,
+    /// The helper started, told something or ended.
+    Program(News),
+    /// A question failed because the connection ended.
+    ConnectionLost,
+}
+
+/// The connection ended.
+struct ConnectionLost;
+
+impl Session {
+    fn new(tv: String, requests: Requests, shield: bool, again: u64) -> Self {
+        let program = Program::new(tv.clone(), requests.clone());
+        let mut session = Self {
+            tv,
+            requests,
+            program,
+            watching: None,
+            standby: false,
+            shield,
+            again,
+            reading: Reading::default(),
+            unpublished: false,
+            another: false,
+        };
+        session.read();
+        session
+    }
+
+    /// Waits for the next step. Cancel-safe: every question stays asked. What was answered comes
+    /// before the news of the helper, so the end of a helper takes no answer with it.
+    async fn next(&mut self) -> Step {
+        let Self {
+            program,
+            watching,
+            reading,
+            ..
+        } = self;
+        let Reading {
+            apps,
+            inputs,
+            shell,
+            labels,
+        } = reading;
+        tokio::select! {
+            biased;
+            step = apps.next() => step,
+            step = inputs.next() => step,
+            step = shell.next() => step,
+            step = labels.next() => step,
+            () = watched(watching) => Step::Watching,
+            news = program.next() => Step::Program(news),
+        }
+    }
+
+    fn take(&mut self, step: Step) -> Result<(), ConnectionLost> {
+        match step {
+            Step::Answered => self.unpublished = true,
+            // Without it the lists are read at the next connection only. A helper that ended tells
+            // it itself.
+            Step::Watching => {}
+            Step::Program(News::Started(helper)) => {
+                self.watch(&helper);
+                self.ask(&helper);
+            }
+            Step::Program(News::Event(event)) => self.event(&event),
+            Step::Program(News::Ended) => {
+                self.watching = None;
+                self.reading.ask_later();
+                // Without the helper the reading may be done.
+                self.unpublished = true;
+            }
+            Step::Program(News::ConnectionLost) | Step::ConnectionLost => {
+                return Err(ConnectionLost);
+            }
+        }
+        Ok(())
+    }
+
+    /// The helper told something. The app in front and the media are for a later phase of the
+    /// change: only whether the TV is used is asked for and taken here.
+    fn event(&mut self, event: &Event) {
+        match event {
+            Event::Foreground(foreground) => {
+                let was_in_standby = std::mem::replace(&mut self.standby, !foreground.in_use);
+                if was_in_standby && foreground.in_use {
+                    debug!(
+                        tv = self.tv,
+                        "the TV is used again: its lists are read again"
+                    );
+                    self.read_after_this();
+                }
+            }
+            // What the TV is doing now may be another thing than the helper told last.
+            Event::Missed(_) => {
+                if let Some(helper) = self.program.helper().cloned() {
+                    self.watch(&helper);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Asks the helper to tell whether the TV is used.
+    fn watch(&mut self, helper: &Arc<Helper>) {
+        let asked = helper.clone();
+        self.watching = Some(of_helper(
+            self.tv.clone(),
+            "whether the TV is used",
+            async move { asked.watch(false, true).await },
+        ));
+    }
+
+    /// What the device task told: the SHIELD's apps, and a request for another reading.
+    fn follow(&mut self, shield: bool, again: u64) {
+        if self.shield != shield {
+            self.shield = shield;
+            // Read at once when they are no longer the SHIELD's, else not at all.
+            self.reading.apps = Answer::open(!shield);
+            self.unpublished = true;
+            if let Some(helper) = self.program.helper().cloned() {
+                self.ask(&helper);
+            }
+        }
+        if self.again != again {
+            self.again = again;
+            debug!(tv = self.tv, "the lists of the TV are read again");
+            self.read_after_this();
+        }
+    }
+
+    /// Reads the lists again, once the reading that runs is done.
+    fn read_after_this(&mut self) {
+        if self.is_finished() && !self.unpublished {
+            self.read();
+        } else {
+            self.another = true;
+        }
+    }
+
+    /// Starts a reading: the shell is asked now, the helper now or once it runs.
+    fn read(&mut self) {
+        self.another = false;
+        self.unpublished = true;
+        let requests = self.requests.clone();
+        let shell = async move { query::inputs(&requests).await };
+        let requests = self.requests.clone();
+        let labels = async move { query::input_labels(&requests).await };
+        self.reading = Reading {
+            apps: Answer::open(!self.shield),
+            inputs: Answer::Open,
+            shell: Answer::Asked(of_shell(self.tv.clone(), "the inputs", shell)),
+            labels: Answer::Asked(of_shell(
+                self.tv.clone(),
+                "what the user set for the inputs",
+                labels,
+            )),
+        };
+        if let Some(helper) = self.program.helper().cloned() {
+            self.ask(&helper);
+        }
+    }
+
+    /// Asks the helper what is open. Not repeated for a question it leaves open: a helper that ended
+    /// answers none, and the next one is asked.
+    fn ask(&mut self, helper: &Arc<Helper>) {
+        if matches!(self.reading.apps, Answer::Open) {
+            let asked = helper.clone();
+            let apps = async move { asked.apps().await };
+            self.reading.apps = Answer::Asked(of_helper(self.tv.clone(), "the apps", apps));
+        }
+        if matches!(self.reading.inputs, Answer::Open) {
+            let asked = helper.clone();
+            let inputs = async move { asked.inputs().await };
+            self.reading.inputs = Answer::Asked(of_helper(self.tv.clone(), "the inputs", inputs));
+        }
+    }
+
+    /// Whether nothing is asked, and nothing will be soon: an open question waits for a helper that
+    /// is started, and not for one that is started again after a delay.
+    fn is_finished(&self) -> bool {
+        !(self.reading.is_asking() || (self.reading.is_open() && self.program.is_expected()))
+    }
+
+    /// The reading, once it is finished and has something new.
+    fn finished(&mut self) -> Option<&Reading> {
+        if !self.unpublished || !self.is_finished() {
+            return None;
+        }
+        self.unpublished = false;
+        if let Some(helper) = self.program.helper()
+            && helper.unread() > 0
+        {
+            debug!(
+                tv = self.tv,
+                left_out = helper.unread(),
+                "entries of the TV's lists have a name that is none: they are left out"
+            );
+        }
+        Some(&self.reading)
+    }
+
+    /// The reading was published: another one follows if it was asked for.
+    fn go_on(&mut self) {
+        if self.another {
+            self.read();
+        }
+    }
+}
+
+/// The answers of one reading.
+#[derive(Default)]
+struct Reading {
+    /// The helper's apps.
+    apps: Answer<Vec<helper::App>>,
+    /// The helper's inputs.
+    inputs: Answer<Vec<helper::TvInput>>,
+    /// The shell's inputs.
+    shell: Answer<query::Inputs>,
+    /// The user's labels of the inputs.
+    labels: Answer<query::InputLabels>,
+}
+
+impl Reading {
+    /// Whether the TV is asked something.
+    fn is_asking(&self) -> bool {
+        matches!(self.apps, Answer::Asked(_))
+            || matches!(self.inputs, Answer::Asked(_))
+            || matches!(self.shell, Answer::Asked(_))
+            || matches!(self.labels, Answer::Asked(_))
+    }
+
+    /// Whether a question waits for the helper.
+    fn is_open(&self) -> bool {
+        matches!(self.apps, Answer::Open) || matches!(self.inputs, Answer::Open)
+    }
+
+    /// The helper ended: what it was asked is asked of the next one.
+    fn ask_later(&mut self) {
+        self.apps.ask_later();
+        self.inputs.ask_later();
+    }
+
+    /// The lists after this reading of the ones there are.
+    fn after(&self, lists: &Lists) -> Lists {
+        let inputs = InputAnswers {
+            helper: self.inputs.told().map(Vec::as_slice),
+            shell: self.shell.told(),
+            labels: self.labels.told(),
+        };
+        lists.after(&inputs, self.apps.told().map(Vec::as_slice))
+    }
+}
+
+/// A question to the TV that runs.
+type Question<T> = Pin<Box<dyn Future<Output = Result<T, Unanswered>> + Send>>;
+
+/// Why a question has no answer.
+enum Unanswered {
+    /// The helper ended before it answered.
+    HelperEnded,
+    /// The connection ended.
+    ConnectionLost,
+    /// The TV did not answer, or not in a form that is known.
+    Failed,
+}
+
+/// A question of a reading, with its answer once there is one.
+enum Answer<T> {
+    /// Not asked: it waits for the helper.
+    Open,
+    /// Asked.
+    Asked(Question<T>),
+    /// Answered.
+    Told(T),
+    /// Not asked in this reading, or it failed.
+    Missing,
+}
+
+/// [`Answer::Missing`]: nothing is asked before a reading.
+impl<T> Default for Answer<T> {
+    fn default() -> Self {
+        Self::Missing
+    }
+}
+
+impl<T> Answer<T> {
+    /// A question for the helper, if it is `wanted`.
+    fn open(wanted: bool) -> Self {
+        if wanted { Self::Open } else { Self::Missing }
+    }
+
+    fn told(&self) -> Option<&T> {
+        match self {
+            Self::Told(answer) => Some(answer),
+            _ => None,
+        }
+    }
+
+    fn ask_later(&mut self) {
+        if matches!(self, Self::Asked(_)) {
+            *self = Self::Open;
+        }
+    }
+
+    /// Waits for the answer and keeps it; forever if nothing is asked. Cancel-safe.
+    async fn next(&mut self) -> Step {
+        let Self::Asked(question) = self else {
+            return std::future::pending().await;
+        };
+        let (answer, step) = match question.await {
+            Ok(answer) => (Self::Told(answer), Step::Answered),
+            Err(Unanswered::HelperEnded) => (Self::Open, Step::Answered),
+            Err(Unanswered::Failed) => (Self::Missing, Step::Answered),
+            Err(Unanswered::ConnectionLost) => (Self::Missing, Step::ConnectionLost),
+        };
+        *self = answer;
+        step
+    }
+}
+
+/// Waits for the answer to the request to watch, whatever it is; forever without one.
+async fn watched(watching: &mut Option<Question<()>>) {
+    let Some(question) = watching else {
+        return std::future::pending().await;
+    };
+    let _ = question.await;
+    *watching = None;
+}
+
+/// A question to the helper: `what` names it in the log. The crate gives it 15 s.
+fn of_helper<T: 'static>(
+    tv: String,
+    what: &'static str,
+    question: impl Future<Output = Result<T, HelperError>> + Send + 'static,
+) -> Question<T> {
+    Box::pin(async move {
+        question.await.map_err(|error| match error.kind() {
+            HelperErrorKind::Connection => Unanswered::ConnectionLost,
+            HelperErrorKind::Request => {
+                debug!(tv, %error, "the helper program did not tell {what}");
+                Unanswered::Failed
+            }
+            // The program tells its end itself.
+            _ => Unanswered::HelperEnded,
+        })
+    })
+}
+
+/// A question to the TV's shell, as [`of_helper`]. The crate gives it 10 s.
+fn of_shell<T: 'static>(
+    tv: String,
+    what: &'static str,
+    question: impl Future<Output = Result<T, QueryError>> + Send + 'static,
+) -> Question<T> {
+    Box::pin(async move {
+        question.await.map_err(|error| {
+            if let QueryError::Client(lost) = &error
+                && lost.kind().ends_connection()
+            {
+                return Unanswered::ConnectionLost;
+            }
+            debug!(tv, %error, "the TV's shell did not tell {what}");
+            Unanswered::Failed
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::fs;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+
+    /// The directory of a TV, not made yet, in one of its own.
+    fn dir() -> PathBuf {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let name = format!(
+            "intg-androidtv-adb-keeper-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        std::env::temp_dir().join(name)
+    }
+
+    /// The registry deletes the directory while the lists are written: whichever is last, it is gone.
+    #[test]
+    fn a_write_that_adb_was_removed_under_leaves_no_directory() {
+        let dir = dir();
+        let lists = Lists::default();
+        write(&dir, &lists, || true).expect("written");
+        assert!(dir.join(file::FILE_NAME).exists());
+
+        // ADB goes, and the job of the registry is done, after the first look: the write brings the
+        // directory back, and looks again.
+        file::remove(&dir).expect("deleted by the registry");
+        let looks = Cell::new(0);
+        let has_adb = || {
+            looks.set(looks.get() + 1);
+            assert_eq!(dir.exists(), looks.get() == 2);
+            looks.get() == 1
+        };
+        write(&dir, &lists, has_adb).expect("no failure");
+        assert_eq!(looks.get(), 2);
+        assert!(!dir.exists());
+
+        // ADB went before: nothing is written, not even for a moment.
+        let has_adb = || {
+            assert!(!dir.exists(), "it looks before the write");
+            false
+        };
+        write(&dir, &lists, has_adb).expect("no failure");
+        assert!(!dir.exists());
+
+        // A write that fails is told.
+        fs::write(&dir, "in the way").expect("written");
+        assert!(write(&dir, &lists, || true).is_err());
+        fs::remove_file(&dir).expect("deleted");
+    }
+}
