@@ -442,8 +442,8 @@ async fn without_a_connection_the_kept_lists_stay_and_the_fallback_is_used() {
     player.stop().await;
 }
 
-/// Spec "An input named as an app": both have an addition, and each name selects its own. The name
-/// without it is that of the built-in app, as on a button from before ADB.
+/// Specs "An input named as an app" and "A button of a built-in app from before ADB": both have an
+/// addition, and each name selects its own. The name without it opens the app.
 #[tokio::test]
 async fn an_input_and_an_app_with_one_name_are_told_apart() {
     let net = ScriptedNetwork::default();
@@ -463,8 +463,7 @@ async fn an_input_and_an_app_with_one_name_are_told_apart() {
     player.selects("Kodi (HDMI 1)", &[show(2)], &[]).await;
     let app = "Kodi (org.xbmc.kodi)";
     player.selects(app, &[open(KODI)], &[]).await;
-    let link = "app market://launch?id=org.xbmc.kodi";
-    player.selects("Kodi", &[], &[link]).await;
+    player.selects("Kodi", &[open(KODI)], &[]).await;
     player.stop().await;
 }
 

@@ -79,7 +79,7 @@ pub struct InputAnswers<'a> {
     pub labels: Option<&'a query::InputLabels>,
 }
 
-/// Which of the [`InputAnswers`] there are, or a list of inputs was joined from.
+/// Which of the [`InputAnswers`] tell something, or a list of inputs was joined from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ToldBy {
     /// The helper's inputs.
@@ -101,12 +101,18 @@ impl ToldBy {
 }
 
 impl InputAnswers<'_> {
-    /// Which answers there are.
+    /// Which answers tell something. One of the helper or the shell that names no connector does
+    /// not: a TV that has just started can answer before it knows its inputs. An input the user hid
+    /// is named all the same.
     #[must_use]
     pub fn told_by(&self) -> ToldBy {
+        let is_connector = |kind| connector(kind).is_some();
+        let names = |shell: &query::Inputs| shell.inputs.iter().any(|i| is_connector(i.kind));
         ToldBy {
-            helper: self.helper.is_some(),
-            shell: self.shell.is_some(),
+            helper: self
+                .helper
+                .is_some_and(|inputs| inputs.iter().any(|input| is_connector(input.kind))),
+            shell: self.shell.is_some_and(names),
             labels: self.labels.is_some(),
         }
     }
@@ -271,16 +277,18 @@ impl Lists {
     /// that is missing never takes away what an earlier one told (design D3):
     /// - **The apps** are replaced by the helper's answer. Without one they stay, and so with one
     ///   that names no app: a TV has at least its settings, and no app means "not read" here.
-    /// - **The inputs** are joined again only if every answer the current ones were joined from is
-    ///   there again. If one is missing, all of them stay as they are. So they lose neither the
-    ///   TV's names (the helper's) nor the ports (the shell's) nor the user's names (the labels'),
-    ///   and no input the user hid comes back. Inputs that never had an answer do not wait for it:
-    ///   a TV without the helper has those of its shell.
+    /// - **The inputs** are joined again only if every answer the current ones were joined from
+    ///   [tells something](InputAnswers::told_by) again, and if the helper or the shell does. Else
+    ///   all of them stay as they are. So they lose neither the TV's names (the helper's) nor the
+    ///   ports (the shell's) nor the user's names (the labels'), and no input the user hid comes
+    ///   back. Inputs that never had an answer do not wait for it: a TV without the helper has those
+    ///   of its shell. The list gets empty only when the user hid every input.
     #[must_use]
     pub fn after(&self, inputs: &InputAnswers<'_>, apps: Option<&[helper::App]>) -> Self {
         let mut lists = self.clone();
         let told_by = inputs.told_by();
         if told_by.covers(self.inputs_told_by)
+            && (told_by.helper || told_by.shell)
             && let Some(offered) = inputs.offered()
         {
             lists.inputs = offered;
@@ -307,6 +315,10 @@ pub struct Sources {
 struct Entry {
     /// The name in the source list.
     name: String,
+    /// The TV's name, which it has in the source list while no other entry has the same.
+    own: String,
+    /// The TV's name with its addition, which it has while another one does.
+    with_addition: Option<String>,
     what: What,
 }
 
@@ -360,10 +372,14 @@ impl Sources {
         let names = unique_names(&wanted, &others);
         let own = wanted.into_iter().zip(names).map(|(wanted, name)| Entry {
             name,
+            with_addition: wanted.with_addition(),
+            own: wanted.name,
             what: wanted.what,
         });
         let others = others.into_iter().map(|name| Entry {
+            own: name.clone(),
             name,
+            with_addition: None,
             what: What::Other,
         });
         Self {
@@ -385,28 +401,45 @@ impl Sources {
     /// this order:
     /// 1. a name of the source list, regardless of case;
     /// 2. the package of an app of ADB's list;
-    /// 3. `HDMI <n>`, regardless of case, as the first input at that port, whatever its name is.
+    /// 3. `HDMI <n>`, regardless of case, as the first input at that port, whatever its name is;
+    /// 4. the TV's name of an entry that has an addition now, regardless of case: the first input
+    ///    or else the first app of that name, but the app first if it is a name of the built-in
+    ///    apps;
+    /// 5. the name with the addition of an entry that has none now, regardless of case.
     ///
     /// So an input at port 1 the user named `HDMI 2` is what the source `HDMI 2` selects: it is what
     /// the user sees under that name. The input at port 2 has its own name in the list.
+    ///
+    /// The last two are for a source a button or an activity stored before another entry got or
+    /// lost the same name. `Console` was the input before an app of that name was installed.
+    /// `Kodi` is on buttons from before ADB, which opened the app. A number, as in `AV (2)`, is not
+    /// looked for: it does not say which entry had it.
     ///
     /// `None` if it is none of them, or an app of the SHIELD's or the built-in list: it is then
     /// resolved as for a TV without ADB. `tables` has the links of the built-in apps.
     #[must_use]
     pub fn select(&self, source: &str, tables: &Apps) -> Option<AdbCommand> {
         let wanted = source.to_lowercase();
-        let by_name = |entry: &&Entry| entry.name.to_lowercase() == wanted;
+        let is_wanted = |name: &str| name.to_lowercase() == wanted;
+        let by_name = |entry: &&Entry| is_wanted(&entry.name);
         let by_package =
             |entry: &&Entry| matches!(&entry.what, What::App { package, .. } if package == source);
         let by_port = |entry: &&Entry| {
             matches!(entry.what, What::Input { port: Some(port), .. }
-                if port_name(port).to_lowercase() == wanted)
+                if is_wanted(&port_name(port)))
         };
+        let by_own_name = |entry: &&Entry| is_wanted(&entry.own);
+        let app_first = tables.source_link(source).is_some();
+        let is_app = |entry: &&Entry| matches!(entry.what, What::App { .. });
+        let by_addition = |entry: &&Entry| entry.with_addition.as_deref().is_some_and(is_wanted);
         let entries = || self.entries.iter();
         let entry = entries()
             .find(by_name)
             .or_else(|| entries().find(by_package))
-            .or_else(|| entries().find(by_port))?;
+            .or_else(|| entries().find(by_port))
+            .or_else(|| entries().find(|entry| app_first && is_app(entry) && by_own_name(entry)))
+            .or_else(|| entries().find(by_own_name))
+            .or_else(|| entries().find(by_addition))?;
         match &entry.what {
             What::Input { id, port } => Some(AdbCommand::ShowInput {
                 id: id.clone(),
@@ -483,6 +516,11 @@ impl Wanted {
             },
         }
     }
+
+    /// The name with the addition; `None` without one, or if it leaves no room for the name.
+    fn with_addition(&self) -> Option<String> {
+        added(&self.name, self.addition.as_deref()?)
+    }
 }
 
 /// The unique names of `wanted`, none of them one of `others`, regardless of case
@@ -508,16 +546,16 @@ fn unique_names(wanted: &[Wanted], others: &[String]) -> Vec<String> {
             if kept {
                 entry.name.clone()
             } else {
-                with_addition(entry, &mut taken)
+                told_apart(entry, &mut taken)
             }
         })
         .collect()
 }
 
 /// The name of `entry` with its addition, else with the first number that makes it unique.
-fn with_addition(entry: &Wanted, taken: &mut HashSet<String>) -> String {
+fn told_apart(entry: &Wanted, taken: &mut HashSet<String>) -> String {
     let first = match &entry.addition {
-        Some(addition) => added(&entry.name, addition),
+        Some(_) => entry.with_addition(),
         None => Some(entry.name.clone()),
     };
     if let Some(name) = first
@@ -869,17 +907,66 @@ mod tests {
                 "HDMI 4"
             ]
         );
-        // A box: no input is an answer like any other.
-        let none = shell_of_a_box();
-        let answers = InputAnswers {
-            shell: Some(&none),
+    }
+
+    /// Spec "A TV that names no input": a TV that has just started may not know its inputs yet, or
+    /// only those of its tuner and its apps. Only the user's own choice empties the list.
+    #[test]
+    fn an_answer_that_names_no_connector_takes_no_input_away() {
+        let shell = shell(output!("inputs-sony-input"));
+        let labels = sony_labels();
+        let helper = helper_of(&shell, |_| "Of the TV".to_owned());
+        let all = InputAnswers {
+            helper: Some(&helper),
+            shell: Some(&shell),
+            labels: Some(&labels),
+        };
+        let read = Lists::default().after(&all, None);
+        assert_eq!(read.inputs.len(), 4);
+        let mut tuners = shell.clone();
+        tuners
+            .inputs
+            .retain(|input| matches!(input.kind, InputKind::Tuner | InputKind::App));
+        assert!(!tuners.inputs.is_empty(), "a tuner or an app's input");
+        for none in [&shell_of_a_box(), &tuners] {
+            let nothing = InputAnswers {
+                helper: Some(&[]),
+                shell: Some(none),
+                ..all
+            };
+            assert_eq!(read.after(&nothing, None), read);
+            // A box had none before, and has none after it.
+            assert_eq!(Lists::default().after(&nothing, None), Lists::default());
+            // The helper names them, and the shell not yet: the ports would go.
+            let of_one = InputAnswers {
+                shell: Some(none),
+                ..all
+            };
+            assert_eq!(read.after(&of_one, None), read);
+            let first = Lists::default().after(&of_one, None);
+            assert_eq!(first.inputs.len(), 4);
+            assert_eq!(first.after(&all, None), read, "once the shell names them");
+        }
+
+        // All of them hidden by the user, at the TV or by its setting.
+        let mut all_hidden = labels.clone();
+        all_hidden.hidden = shell.inputs.iter().map(|input| input.id.clone()).collect();
+        let hidden = InputAnswers {
+            labels: Some(&all_hidden),
             ..all
         };
-        let none = InputAnswers {
-            helper: Some(&[]),
-            ..answers
+        let after = read.after(&hidden, None);
+        assert_eq!(after.inputs, []);
+        assert_eq!(after.inputs_told_by, hidden.told_by());
+        let mut helper = helper.clone();
+        for input in &mut helper {
+            input.hidden = Some(true);
+        }
+        let hidden = InputAnswers {
+            helper: Some(&helper),
+            ..all
         };
-        assert_eq!(read.after(&none, None).inputs, []);
+        assert_eq!(read.after(&hidden, None).inputs, []);
     }
 
     fn shell_of_a_box() -> query::Inputs {
@@ -1166,7 +1253,87 @@ mod tests {
             sources.app_name("com.example.a"),
             Some("tv (com.example.a)")
         );
-        assert_eq!(selected(&sources, "TV"), None, "neither of them");
+        assert_eq!(
+            selected(&sources, "TV").as_deref(),
+            Some("com.example.b"),
+            "a name from before the other one was there: the first of them"
+        );
+    }
+
+    /// Spec "A stored name whose entry got an addition" and "A stored name whose entry lost its
+    /// addition": what a button or an activity stored goes on working when another entry gets or
+    /// loses the same name.
+    #[test]
+    fn a_stored_name_works_when_another_entry_gets_or_loses_it() {
+        let console = || input("a/.S/HW1", "Console", Some(1));
+        let of = |inputs, apps| {
+            let mut all = vec![app("com.example.z", "Z")];
+            all.extend(apps);
+            sources(inputs, all)
+        };
+        // An app with the name of the input is installed: the input is what the button showed.
+        let alone = of(vec![console()], Vec::new());
+        let with_app = of(vec![console()], vec![app("com.example.console", "console")]);
+        assert_eq!(alone.source_list()[0], "Console");
+        assert_eq!(with_app.source_list()[0], "Console (HDMI 1)");
+        // And back: every name of the longer list, once the other entry is gone.
+        for (sources, source, id) in [
+            (&alone, "Console", "a/.S/HW1"),
+            (&with_app, "Console", "a/.S/HW1"),
+            (&with_app, "CONSOLE", "a/.S/HW1"),
+            (&alone, "Console (HDMI 1)", "a/.S/HW1"),
+            (&alone, "console (hdmi 1)", "a/.S/HW1"),
+            (
+                &of(Vec::new(), vec![app("com.example.console", "Console")]),
+                "console (com.example.console)",
+                "com.example.console",
+            ),
+        ] {
+            assert_eq!(selected(sources, source).as_deref(), Some(id), "{source}");
+        }
+        // An addition that is not the entry's names nothing.
+        for source in ["Console (HDMI 2)", "Console (com.example.z)", "Console (2)"] {
+            assert_eq!(selected(&alone, source), None, "{source}");
+        }
+        // The name as it is in the list comes before a name without its addition.
+        let named = of(
+            vec![console(), input("a/.S/HW2", "Console (HDMI 1)", Some(2))],
+            vec![app("com.example.console", "Console")],
+        );
+        assert_eq!(
+            selected(&named, "Console (HDMI 1)").as_deref(),
+            Some("a/.S/HW2")
+        );
+        // And so does the port: an input at port 1 the user named as another port.
+        let swapped = of(
+            vec![
+                input("a/.S/HW1", "HDMI 3", Some(1)),
+                input("a/.S/HW3", "TV", Some(3)),
+            ],
+            vec![app("com.example.a", "HDMI 3")],
+        );
+        assert_eq!(selected(&swapped, "HDMI 3").as_deref(), Some("a/.S/HW3"));
+    }
+
+    /// Spec "A built-in app and an input with one name": the button from before ADB opens the app,
+    /// as it always did.
+    #[test]
+    fn the_name_of_a_built_in_app_is_the_app_before_an_input() {
+        let both = sources(
+            vec![
+                input("a/.S/HW1", "Kodi", Some(1)),
+                input("a/.S/HW2", "Netflix", Some(2)),
+                input("a/.S/HW3", "netflix", Some(3)),
+            ],
+            vec![app("org.xbmc.kodi", "Kodi")],
+        );
+        assert_eq!(selected(&both, "Kodi").as_deref(), Some("org.xbmc.kodi"));
+        assert_eq!(
+            selected(&both, "Kodi (HDMI 1)").as_deref(),
+            Some("a/.S/HW1")
+        );
+        // Without such an app on the TV, it is what the list shows under the name.
+        assert_eq!(selected(&both, "Netflix").as_deref(), Some("a/.S/HW2"));
     }
 
     #[test]
