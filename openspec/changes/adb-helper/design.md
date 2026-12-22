@@ -1490,9 +1490,15 @@ no test found an error in the client.
 - **"It stops answering" answers late when it is taken back (D18).** The fault holds the answers
   in their order while the events go on. The test of the 8 dropped events needs that.
 - **"Another version" is no fault but a value** (`HelperConfig::protocol`).
-- **Events are held back as on a TV (D12, D18).** The simulated helper writes an event only when
-  the client has acknowledged what it wrote before, and then the newest state. Answers are
-  written at once.
+- **Events are held back sooner than on a TV (D12, D18).** The simulated helper writes an event
+  only when the client has acknowledged what it wrote before, and then the newest state. Answers
+  are written at once. A TV is expected to behave otherwise, which is inferred from how Android
+  works and was not seen on a device: the helper's writes block only when the pipe to the TV's
+  ADB service (64 KiB) and the service's buffer are full, so a client that reads again first
+  gets a long run of states that are out of date, and the newest state of each session only
+  after it. The simulated helper so shows the helper's rule (one pending line per session) and
+  not the delay before it sets in; the module doc of `adb_client::helper` says what a caller
+  sees on a TV. (Corrected after the review of 2026-12-22: the text said "as on a TV".)
 - **40 changes are 8 sessions that change 5 times (task 5.3).** The helper reports at most 8
   sessions, so a burst of 40 lines at once, as the scripts of phase 4 write it, cannot come from
   a helper. The tests wait for each round to be written before they make the next change.

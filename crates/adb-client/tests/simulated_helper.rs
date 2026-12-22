@@ -772,6 +772,30 @@ mod active_media_sessions_are_pushed_with_their_metadata {
         }
     }
 
+    /// Review finding M6: a caller that counts a position on needs the moment the line
+    /// arrived, and had only the moment it took the event from the queue.
+    #[tokio::test]
+    async fn an_event_tells_when_its_line_arrived_and_not_when_the_caller_took_it() {
+        let tv = Tv::with(HelperConfig {
+            sessions: vec![film(3, 60_000, 1.0)],
+            ..HelperConfig::default()
+        })
+        .await;
+        let (helper, mut events) = tv.started().await;
+        let before = tokio::time::Instant::now();
+        within(helper.watch(true, false)).await.expect("watched");
+        // The answer to a later request is behind the session's line: the task has read it.
+        within(helper.foreground()).await.expect("answered");
+        let read = tokio::time::Instant::now();
+        // The caller comes 8 s later.
+        let late = Duration::from_secs(8);
+        skip(late).await;
+        let (event, at) = within(events.recv_with_time()).await.expect("an event");
+        assert!(matches!(event, Event::Media(_)), "{event:?}");
+        assert!(before <= at && at <= read, "the time the line was read");
+        assert!(at.elapsed() >= late);
+    }
+
     #[tokio::test]
     async fn playback_starts() {
         let tv = Tv::with(HelperConfig {

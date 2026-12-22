@@ -49,8 +49,11 @@
 //! - **Events** after a `watch`: the current state behind its answer, then changes. The media
 //!   sessions are the first 8 of the TV, each read at most once in 250 ms and told only when it
 //!   says something new; the app in front is checked once a second. The helper writes an event
-//!   only when the client has taken what it wrote before, as the helper on a TV waits in its
-//!   write: a client that does not read gets the newest state when it reads again.
+//!   only when the client has taken what it wrote before: a client that does not read gets the
+//!   newest state when it reads again. That is sooner than on a TV, where the helper is
+//!   expected to wait in its write only when the pipe to the TV's ADB service (64 KiB) and that
+//!   service's buffer are full, so a client that reads again first gets what filled them. It is
+//!   inferred from how Android works and was not seen on a device.
 //! - **Its end**: exit code 0 after `bye`, at the end of standard input and after 90 s without a
 //!   line; 70 for a line it cannot answer. When the client or the connection closes the command,
 //!   the process is killed.

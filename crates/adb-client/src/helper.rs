@@ -56,19 +56,34 @@
 //! # A caller that does not take the events
 //!
 //! The events wait in a queue of [`EVENT_QUEUE`]. When it is full:
-//! - **while nothing is asked of the helper**, the task stops reading the helper's output. The
-//!   crate's flow control then stops that output on the TV, where the helper keeps the newest
-//!   state of each session only. Nothing is lost that matters, and no memory grows.
+//! - **while nothing is asked of the helper**, the task stops reading the helper's output, and
+//!   the crate's flow control stops that output at the TV's ADB service. No memory grows in the
+//!   client. What happens on the TV then is inferred from how Android works and was not seen on
+//!   a device: the helper goes on writing into the pipe to the ADB service, and is held back
+//!   only when that pipe (64 KiB on Linux) and the service's own buffer are full. Only from
+//!   then on does it keep the newest state of each session only. So a caller that takes the
+//!   events again first gets what filled those buffers: a run of states that may be minutes
+//!   old, in their order, and the current ones after them. No change of a state is lost, but
+//!   the caller is behind until it has taken them all. A [`MediaSession`] tells the TV's clock
+//!   of its line, by which a caller sees how old a state is.
 //! - **while a request waits for its answer** (one of the caller's, or the `ping` the client
 //!   writes after 30 s without a line), the task reads on, because the answer is behind the
 //!   events. An event that finds the queue full then is dropped and counted, and the count is
-//!   delivered as [`Event::Missed`] before the next event. A caller that gets it forgets the
-//!   sessions it knows and calls [`Helper::watch`] again: the helper then tells the current
-//!   state.
+//!   delivered as [`Event::Missed`] before the next event, or before the end of the helper if
+//!   that comes first. A caller that gets it forgets the sessions it knows and calls
+//!   [`Helper::watch`] again: the helper then tells the current state.
 //!
 //! So a caller may wait for a request in the task that takes the events, and a caller that takes
 //! no events for more than 30 s may miss some and is told. Dropping [`Events`] discards the
 //! events; the requests go on.
+//!
+//! **What a caller that does not take the events learns late.** While the helper's output is
+//! not read, the end of its process is not seen either: the TV tells it behind the output that
+//! waits. It is seen when the caller takes an event, at its next request, or with the client's
+//! `ping` after at most [`PING_AFTER`]; every request and [`Helper::closed`] wait as long. The
+//! exit code is told then, unless the line that was written to a process that is gone fails
+//! before the TV's end of the command arrives: the helper then ends as [`Ended::Stream`]
+//! without a code. The end of the connection is seen at once in either case.
 //!
 //! # Giving up
 //!
@@ -102,7 +117,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use bytes::{Buf, Bytes};
@@ -232,13 +247,16 @@ pub struct Helper {
 /// for it.
 #[derive(Debug)]
 pub struct Events {
-    queue: mpsc::Receiver<Event>,
+    queue: mpsc::Receiver<(Event, Instant)>,
     end: watch::Receiver<Option<HelperError>>,
+    /// The events that were dropped and not told when the helper ended.
+    missed: Arc<AtomicU32>,
 }
 
 impl Events {
     /// The next event. When the helper has ended and the events before its end are taken, the
-    /// reason it ended for, again with every later call.
+    /// reason it ended for, again with every later call. Events that were dropped before the
+    /// end are told as [`Event::Missed`] before it.
     ///
     /// Cancel-safe: no event is lost when the future is dropped.
     ///
@@ -247,9 +265,32 @@ impl Events {
     /// The reason the helper ended for; [`HelperError::Closed`] if its owner closed or dropped
     /// it.
     pub async fn recv(&mut self) -> Result<Event, HelperError> {
+        self.recv_with_time().await.map(|(event, _)| event)
+    }
+
+    /// As [`Events::recv`], with the time the helper's task took the output with the event's
+    /// line from the connection: for a caller that counts a position on.
+    ///
+    /// [`MediaSession::position_now`] is the position at the TV's clock of the line
+    /// ([`MediaSession::clock`]). This time is the caller's clock for the same moment, later by
+    /// what the line took to arrive, and not later by what the event waited in the queue for
+    /// the caller. It is later by more for a line that waited on the TV, as lines do after the
+    /// caller did not take the events for a while (the [module](self)): a caller that needs the
+    /// position exactly keeps the smallest difference between this time and the TV's clock it
+    /// has seen, and counts from the TV's clock.
+    ///
+    /// Cancel-safe, as [`Events::recv`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Events::recv`].
+    pub async fn recv_with_time(&mut self) -> Result<(Event, Instant), HelperError> {
         match self.queue.recv().await {
             Some(event) => Ok(event),
-            None => Err(end_reason(&self.end).await),
+            None => match self.missed.swap(0, Ordering::Relaxed) {
+                0 => Err(end_reason(&self.end).await),
+                missed => Ok((Event::Missed(missed), Instant::now())),
+            },
         }
     }
 }
@@ -547,7 +588,7 @@ enum Woke {
     Ask(Option<Ask>),
     Written(Result<(), Error>),
     /// Room in the queue of the events, or its receiver is gone.
-    Room(Option<mpsc::OwnedPermit<Event>>),
+    Room(Option<mpsc::OwnedPermit<(Event, Instant)>>),
     Stream(Result<Option<CommandEvent>, Error>),
     Time,
 }
@@ -556,16 +597,22 @@ enum Woke {
 /// between them and the callers. It only executes what the machine says.
 struct Driver {
     machine: Machine,
+    /// The connection of the stream: its end is watched while the stream is not read.
+    requests: Requests,
     stream: CommandStream,
     writer: StreamWriter,
     /// Output of the helper the machine has not taken: what follows a line that gave an event.
     rest: Bytes,
+    /// When the task took `rest` from the stream: the time of the events its lines give.
+    taken: Instant,
     /// The event that waits for room in the queue. While it waits, the machine is given no more
     /// output.
-    held: Option<Event>,
+    held: Option<(Event, Instant)>,
     /// Events dropped since the last one that was delivered.
     missed: u32,
-    events: mpsc::Sender<Event>,
+    /// What is left of `missed` when the helper ends: [`Events`] tells it before the end.
+    missed_at_end: Arc<AtomicU32>,
+    events: mpsc::Sender<(Event, Instant)>,
     /// The receiver of the events is gone: they are discarded.
     discard: bool,
     asks: mpsc::Receiver<Ask>,
@@ -591,7 +638,7 @@ struct Starting {
     info: HelperInfo,
     greeting: Duration,
     asks: mpsc::Sender<Ask>,
-    events: mpsc::Receiver<Event>,
+    events: mpsc::Receiver<(Event, Instant)>,
 }
 
 impl Starting {
@@ -607,11 +654,14 @@ impl Starting {
         let (events, events_rx) = mpsc::channel(EVENT_QUEUE);
         let mut driver = Driver {
             machine: Machine::new(started.into_std()),
+            requests: requests.clone(),
             writer: stream.writer(),
             stream,
             rest: Bytes::new(),
+            taken: started,
             held: None,
             missed: 0,
+            missed_at_end: Arc::default(),
             events,
             discard: false,
             asks: asks_rx,
@@ -647,6 +697,7 @@ impl Starting {
     fn run(self, started: Started) -> (Helper, Events) {
         let (end_tx, end) = watch::channel(None);
         let unread = Arc::clone(&self.driver.unread);
+        let missed = Arc::clone(&self.driver.missed_at_end);
         tokio::spawn(self.driver.run(end_tx));
         let helper = Helper {
             info: self.info,
@@ -659,6 +710,7 @@ impl Starting {
         let events = Events {
             queue: self.events,
             end,
+            missed,
         };
         (helper, events)
     }
@@ -688,12 +740,14 @@ impl Driver {
         let read = self.held.is_none() && self.rest.is_empty();
         // In this order: a time that is due is never kept waiting by a helper that writes without
         // a pause, and the end of the command is told by the command (its exit code) before a
-        // write that failed because of it.
+        // write that failed because of it. A stream that is not read does not tell that its
+        // connection ended, so the connection is asked then.
         let woke = tokio::select! {
             biased;
             ask = self.asks.recv(), if !self.orphaned => Woke::Ask(ask),
             () = until(deadline) => Woke::Time,
             event = self.stream.recv(), if read => Woke::Stream(event),
+            error = self.requests.connection_ended(), if !read => Woke::Stream(Err(error)),
             result = written(&mut self.write) => Woke::Written(result),
             permit = self.events.clone().reserve_owned(), if deliver => Woke::Room(permit.ok()),
         };
@@ -732,7 +786,7 @@ impl Driver {
             }
             Woke::Room(Some(permit)) => {
                 if self.missed > 0 {
-                    permit.send(Event::Missed(self.missed));
+                    permit.send((Event::Missed(self.missed), Instant::now()));
                     self.missed = 0;
                 } else if let Some(event) = self.held.take() {
                     permit.send(event);
@@ -747,6 +801,7 @@ impl Driver {
                 Channel::Stdout => {
                     // The machine takes it in `pump`, up to each event.
                     self.rest = data;
+                    self.taken = Instant::now();
                     Vec::new()
                 }
                 Channel::Stderr => self.machine.handle(Input::ErrorText(&data), now),
@@ -813,7 +868,10 @@ impl Driver {
             return;
         }
         if self.missed > 0 {
-            match self.events.try_send(Event::Missed(self.missed)) {
+            match self
+                .events
+                .try_send((Event::Missed(self.missed), Instant::now()))
+            {
                 Ok(()) => self.missed = 0,
                 Err(TrySendError::Full(_)) => return,
                 Err(TrySendError::Closed(_)) => return self.discard_events(),
@@ -851,11 +909,17 @@ impl Driver {
                     }
                 }
                 // One at a time: the machine is given no more output while it waits.
-                Output::Event(event) => self.held = Some(event),
+                Output::Event(event) => self.held = Some((event, self.taken)),
                 Output::End(reason) => {
                     self.lines.clear();
                     self.write = None;
-                    self.held = None;
+                    // What the caller did not get is told before the end, by `Events`: the end
+                    // does not wait for room in the queue.
+                    self.deliver();
+                    let lost = u32::from(self.held.take().is_some());
+                    let missed = self.missed.saturating_add(lost);
+                    self.missed_at_end.store(missed, Ordering::Relaxed);
+                    self.missed = 0;
                     // The requests the task did not take yet end with the reason too.
                     self.asks.close();
                     loop {

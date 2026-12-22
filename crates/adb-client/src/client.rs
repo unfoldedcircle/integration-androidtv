@@ -359,6 +359,12 @@ impl Requests {
         result.unwrap_or_else(|_| Err(self.ended()))
     }
 
+    /// Waits until the connection has ended and returns the reason: for a layer of the crate
+    /// that holds a stream it does not read at the moment, and so does not see end.
+    pub(crate) async fn connection_ended(&self) -> Error {
+        end_reason(&self.end).await
+    }
+
     /// The reason the connection ended for. The task tells it before it lets go of its
     /// channels; without one the task broke, which counts as a lost connection.
     fn ended(&self) -> Error {

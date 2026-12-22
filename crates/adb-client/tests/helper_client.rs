@@ -803,6 +803,36 @@ mod events_that_are_not_taken {
         drop(helper);
     }
 
+    /// Review finding M4: while the events were not taken and nothing was asked, the end of
+    /// the connection was seen with the next `ping` only, up to 30 s late.
+    #[tokio::test]
+    async fn the_end_of_the_connection_is_seen_while_the_helper_is_held_back() {
+        let events: String = (1..=EVENTS)
+            .map(|id| format!("- media-gone id={id}\n"))
+            .collect();
+        let tv = Tv::with(lines(&[GREETING, &events, ""], PAUSE, 0)).await;
+        let (helper, mut events) = tv.started().await;
+        // The queue is full and an event waits: the helper's output is not read.
+        tokio::time::sleep(PAUSE * 2).await;
+        tv.adb.close_connections();
+        let soon = Duration::from_secs(5);
+        assert!(soon < PING_AFTER);
+        let reason = tokio::time::timeout(soon, helper.closed())
+            .await
+            .expect("seen without a ping");
+        assert_eq!(reason.kind(), HelperErrorKind::Connection);
+        // The events that were queued are still the caller's; then the one that waited for
+        // room and is lost with the end, and then the reason.
+        for id in 1..=u32::try_from(EVENT_QUEUE).expect("small") {
+            assert_eq!(
+                within(events.recv()).await,
+                Ok(Event::MediaGone(session(id)))
+            );
+        }
+        assert_eq!(within(events.recv()).await, Ok(Event::Missed(1)));
+        assert_eq!(within(events.recv()).await, Err(reason));
+    }
+
     /// Scenario: The caller takes no events while a request waits.
     #[tokio::test]
     async fn while_an_answer_is_awaited_events_are_dropped_and_counted() {
@@ -828,6 +858,31 @@ mod events_that_are_not_taken {
         assert_eq!(within(events.recv()).await, Ok(Event::Missed(EVENTS - 32)));
         let reason = within(events.recv()).await.expect_err("the process exited");
         assert_eq!(reason.exit_code(), Some(0));
+    }
+
+    /// Review finding M12: the count of the dropped events was lost when the helper ended
+    /// before there was room for it in the queue.
+    #[tokio::test]
+    async fn events_that_were_dropped_are_told_before_the_end_of_the_helper() {
+        let mut output: String = (1..=EVENTS)
+            .map(|id| format!("- media-gone id={id}\n"))
+            .collect();
+        output.push_str("1 ok package= activity= interactive=1\n");
+        // The process exits with its last line: the queue is still full then.
+        let tv = Tv::with(lines(&[GREETING, &output], PAUSE, 0)).await;
+        let (helper, mut events) = tv.started().await;
+        within(helper.foreground()).await.expect("answered");
+        let reason = within(helper.closed()).await;
+        assert_eq!(reason.exit_code(), Some(0));
+        for id in 1..=32 {
+            assert_eq!(
+                within(events.recv()).await,
+                Ok(Event::MediaGone(session(id)))
+            );
+        }
+        assert_eq!(within(events.recv()).await, Ok(Event::Missed(EVENTS - 32)));
+        assert_eq!(within(events.recv()).await, Err(reason.clone()));
+        assert_eq!(within(events.recv()).await, Err(reason), "told once");
     }
 
     #[tokio::test]

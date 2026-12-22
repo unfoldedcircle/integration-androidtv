@@ -439,7 +439,9 @@ pub struct MediaSession {
 impl MediaSession {
     /// The position when the helper wrote the line: advanced from when the app set it to the
     /// TV's clock of the line while the session plays ([`Position::at`]). A caller counts on
-    /// with its own clock from the moment the line arrived.
+    /// with its own clock from the moment the line arrived, which the layer that reads the
+    /// helper's output tells with the event (`Events::recv_with_time` of the crate's `helper`
+    /// module).
     ///
     /// `None` for an unknown position, and for one that advanced beyond 24 hours.
     #[must_use]
