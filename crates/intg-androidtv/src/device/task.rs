@@ -1427,6 +1427,9 @@ impl<N: Network, V: TvView> Runner<N, V> {
                     }
                     Command::Hold(run) => self.sequencer.hold(id, run, now),
                     Command::Release(entity) => self.sequencer.release_entity(id, &entity, now),
+                    Command::Interrupted(entity) => {
+                        self.sequencer.interrupt_entity(id, &entity, now)
+                    }
                     command => self.sequencer.submit(id, Run::from(command), now),
                 };
                 self.follow.extend(effects);
@@ -2518,7 +2521,7 @@ async fn send<R: TvRequests>(
         // The machine sends them on Google Cast only.
         Command::Seek(_) | Command::SetVolume(_) => return Err(CommandError::NotConnected),
         // The sequencer never sends a run, a hold or a release as a step.
-        Command::Run(_) | Command::Hold(_) | Command::Release(_) => {
+        Command::Run(_) | Command::Hold(_) | Command::Release(_) | Command::Interrupted(_) => {
             return Err(CommandError::Failed(ErrorKind::InvalidRequest));
         }
         Command::Voice { .. } => unreachable!("a voice start is sent above"),

@@ -10,9 +10,11 @@ mod support;
 use std::time::Duration;
 
 use fake_tv::adb::Script;
+use intg_androidtv::adb::shell::IN_A_ROW;
 use intg_androidtv::device::task::ADB_COMMAND_LIMIT;
+use serde_json::json;
 use support::adb::{A, TV, adb_tv, key, secrets};
-use support::adb_commands::{Commanded, held, send_cmd, sequence};
+use support::adb_commands::{Commanded, held, message, send_cmd, sequence};
 use support::devices::pass;
 use support::{CapturedLog, eventually};
 
@@ -85,6 +87,26 @@ async fn the_log_holds_the_commands_and_only_what_a_failed_one_wrote() {
         assert!(line.starts_with("INFO "), "{line}");
         assert!(line.contains("is not run"), "{line}");
     }
+
+    // A button held on the activity screen: refused again and again, and told at info once.
+    let stream = json!({ "command": "ADB:stream", "repeat": 4 });
+    let from = log.text().len();
+    for _ in 0..5 {
+        let refused = message("remote", "send_cmd", stream.clone());
+        assert_eq!(tv.code(refused).await, 400);
+    }
+    let text = log.text();
+    let told = |level: &str, what: &str| {
+        let is = |line: &&str| line.starts_with(level) && line.contains(what);
+        text[from..].lines().filter(is).count()
+    };
+    assert_eq!(told("INFO ", "command=\"stream\" "), 1, "{text}");
+    assert_eq!(told("INFO ", "status=400"), 1, "{text}");
+    assert_eq!(told("DEBUG ", "commands=[\"stream\"] "), 4, "{text}");
+    pass(IN_A_ROW).await;
+    let refused = message("remote", "send_cmd", stream);
+    assert_eq!(tv.code(refused).await, 400);
+    assert_eq!(lines(&log, "stream").len(), 2, "a new one");
 
     // A held one whose connection is closed by the driver: told although it was answered before.
     tv.adb.set_command("held", Script::Endless);

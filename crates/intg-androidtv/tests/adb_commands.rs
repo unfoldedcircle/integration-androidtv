@@ -305,3 +305,79 @@ async fn the_tap_before_a_hold_does_not_run_the_command_twice() {
         tv.stop().await;
     }
 }
+
+impl Commanded {
+    /// The button `name` is held for `time`: a sign of it every 100 ms.
+    async fn hold(&mut self, name: &str, time: Duration) {
+        for _ in 0..time.as_millis() / 100 {
+            assert_eq!(self.code(held(name)).await, 200);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// The Remote reports the release of a button.
+    async fn release(&mut self) {
+        let stop = message("remote", "stop_send", json!({}));
+        assert_eq!(self.code(stop).await, 200);
+    }
+}
+
+/// Longer than the 300 ms after which the SDK takes a held button without a sign for released.
+const GAP: Duration = Duration::from_millis(400);
+/// How long a button is held until its command ended more than a second ago.
+const LONG: Duration = Duration::from_millis(1500);
+
+/// Scenario "Held, with a gap": signs of a held button that come late do not run its command again,
+/// with and without a tap before.
+#[tokio::test]
+async fn a_gap_in_a_held_button_does_not_run_its_command_again() {
+    for tap in [false, true] {
+        let mut tv = Commanded::start(adb_tv(TV, A), true).await;
+        tv.adb.set_command(READ, Script::output(""));
+        if tap {
+            assert_eq!(tv.code(send_cmd(READ_NAME)).await, 200);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        tv.hold(READ_NAME, LONG).await;
+        for _ in 0..2 {
+            tokio::time::sleep(GAP).await;
+            tv.hold(READ_NAME, LONG).await;
+        }
+        assert_eq!(tv.runs(READ), 1, "with a tap: {tap}");
+        // Released in a gap: the next press is another one.
+        tokio::time::sleep(GAP).await;
+        tv.release().await;
+        tv.hold(READ_NAME, SECOND / 2).await;
+        tv.wait_runs(READ, 2).await;
+        tv.stop().await;
+    }
+}
+
+/// Scenario "Held, with another command": a command of the TV ends the hold for the SDK, and the button
+/// is still held after it, also after one that takes long.
+#[tokio::test]
+async fn another_command_during_a_held_button_does_not_run_its_command_again() {
+    for other in ["HOME", "ADB:slow"] {
+        let mut tv = Commanded::start(adb_tv(TV, A), true).await;
+        tv.adb.set_command(READ, Script::output(""));
+        tv.adb.set_command("slow", after(LONG));
+        tv.hold(READ_NAME, LONG).await;
+        assert_eq!(tv.code(send_cmd(other)).await, 200);
+        tv.hold(READ_NAME, LONG).await;
+        assert_eq!(tv.runs(READ), 1, "{other}");
+        tv.stop().await;
+    }
+}
+
+/// A real release: a new press runs the command again, however soon it comes.
+#[tokio::test]
+async fn a_new_press_after_a_release_runs_the_command_again() {
+    let mut tv = Commanded::start(adb_tv(TV, A), true).await;
+    tv.adb.set_command(READ, Script::output(""));
+    for presses in 1..=2 {
+        tv.hold(READ_NAME, LONG).await;
+        tv.release().await;
+        assert_eq!(tv.runs(READ), presses);
+    }
+    tv.stop().await;
+}

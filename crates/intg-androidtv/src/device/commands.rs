@@ -72,6 +72,11 @@ pub enum Command {
     /// the entity's run, such as the repetitions of a `send_cmd` answered at its start. Answered
     /// at once, also when nothing runs.
     Release(EntityId),
+    /// As [`Command::Release`], but the button may still be held: the SDK ended the hold because no
+    /// sign of the button came in time, or because of another command of the TV. The shell command
+    /// of the button is not run again when the button goes on (design D10 of the change
+    /// adb-features).
+    Interrupted(EntityId),
     /// Seek the media Google Cast reports to this position in seconds (design D4 of the change
     /// cast-media-info).
     Seek(u32),
@@ -189,6 +194,7 @@ impl Command {
             | Command::Run(_)
             | Command::Hold(_)
             | Command::Release(_)
+            | Command::Interrupted(_)
             | Command::Voice { .. } => Route::Remote,
             Command::Seek(_) => Route::Cast,
             Command::SetVolume(_) => Route::CastVolume,

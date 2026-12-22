@@ -394,6 +394,7 @@ pub fn request(command: &Command, state: &CastState) -> Option<CastRequest> {
         | Command::Run(_)
         | Command::Hold(_)
         | Command::Release(_)
+        | Command::Interrupted(_)
         | Command::Voice { .. } => None,
     }
 }

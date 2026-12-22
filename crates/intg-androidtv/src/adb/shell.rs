@@ -9,6 +9,8 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use std::fmt;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use adb_client::core::command::{CommandLimits, CommandOutput};
 use adb_client::{ErrorKind, Requests};
@@ -31,6 +33,9 @@ pub const MAX_OUTPUT: usize = 256 * 1024;
 
 /// The most characters of what the TV wrote that are logged for a command that failed.
 pub const SHOWN: usize = 200;
+
+/// The same shell command refused again within this time is told in the log at debug.
+pub const IN_A_ROW: Duration = Duration::from_secs(2);
 
 /// Why a shell command is answered "bad request"; nothing is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +119,30 @@ pub fn log_not_run<'a>(
     for text in texts {
         let command: String = text.chars().take(MAX_CHARS).collect();
         info!(tv, ?command, %reason, "a shell command of the user is not run");
+    }
+}
+
+/// The last refused shell command of an entity, to tell a stream of the same one from a new one: on
+/// the activity screen the Remote sends the command of a held button again and again, and each one is
+/// refused.
+#[derive(Debug, Default)]
+pub(crate) struct LastRefused(Mutex<Option<(Vec<String>, Instant)>>);
+
+impl LastRefused {
+    /// Whether the command `names` was the last one refused, less than [`IN_A_ROW`] ago. It is the
+    /// last one from now on.
+    pub(crate) fn again(&self, names: &[String]) -> bool {
+        let now = Instant::now();
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((refused, at)) = last.as_mut()
+            && refused == names
+        {
+            let again = now - *at < IN_A_ROW;
+            *at = now;
+            return again;
+        }
+        *last = Some((names.to_vec(), now));
+        false
     }
 }
 
