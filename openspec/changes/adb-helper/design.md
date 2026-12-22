@@ -667,7 +667,8 @@ hexadecimal digits of the SHA-256 of the embedded dex (from `aws-lc-rs`).
 1. `test -s <path>`: exit code 0 means it is there.
 2. If not, it is written with the crate's file write and the permission bits `0444`; then one
    command removes the other files of the name `uc-adb-helper-*` in that directory: older
-   versions, and the temporary file of a write that was given up.
+   versions, and the temporary files their writes left. The temporary file of this version is
+   kept: another client may be writing it right now ("Review fixes and records", M13).
 3. `remove` deletes every file of that name. A caller uses it when ADB is turned off for a TV.
 
 The dex is the one file a client writes on a TV. It is written only when a caller starts the
@@ -679,7 +680,8 @@ helper.
 - installs, starts the command of D8, and waits up to 20 s for the greeting;
 - **when the process ends before its greeting and the file was not written in this call**, it
   writes the file and tries once more. A damaged file of the same name is repaired that way.
-  There is no further attempt;
+  There is no further attempt, and none after an exit code of the helper's own (69, 70, 71): the
+  file is the helper then;
 - returns the helper with what the greeting said: the versions, the TV's API level, and the
   capabilities with the reason for each missing one.
 
@@ -695,10 +697,13 @@ its reason come out.
 
 **The layer** (`helper.rs`) owns the `CommandStream` in one task and executes: it writes the
 lines, hands the answers to the callers and the events to one bounded queue (32).
-- A caller that does not take the events stops the task from reading; the crate's flow control
-  then stops the helper's output on the TV, and the helper coalesces (D12). No memory grows.
-- The helper's error text is counted, and its first 1 KiB kept for the error when it ends before
-  its greeting. It is never logged.
+- A caller that does not take the events stops the task from reading while nothing is asked;
+  the crate's flow control then stops the helper's output at the TV's ADB service, and the
+  helper coalesces (D12) once the pipe to that service is full. No memory grows in the client.
+  While an answer is awaited the task reads on and counts the events it drops (Phase 4, "Review
+  fixes and records").
+- The helper's error text is counted, and its first 1 KiB kept for the error with which its
+  process ends, before or after its greeting. It is never logged.
 - Dropping the `Helper` closes the stream: the daemon ends the process (D8).
 - **It never starts the helper again.** When the helper ends, every waiting request and the event
   queue end with the reason, and `Helper::closed` tells it. The owner decides (ADR 0003).
@@ -718,7 +723,10 @@ lines, hands the answers to the callers and the events to one bounded queue (32)
 | `closed()`, `close()` | why it ended; ends it |
 | `helper::remove(&Requests)` | deletes the helper's files |
 
-Events: `Foreground`, `Media` (the session with the position already checked), `MediaGone`.
+Events: `Foreground`, `Media` (the session with the position already checked), `MediaGone`, and
+`Missed` with the number of events that were dropped. `Events::recv_with_time` tells with an
+event when its line arrived, and `Helper::unread` how many entries and events were left out for
+a name that is none.
 
 **Falling back.** The greeting decides per function. A caller asks `info().has(Capability::Media)`
 and uses `query::media` when it is false; the same for the apps (without names), the inputs
