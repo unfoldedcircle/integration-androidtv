@@ -1,0 +1,236 @@
+# Spec Delta
+
+## Purpose
+
+What a TV tells and does through commands of its ADB shell, without a program of the client on the
+TV: the app in front, the media sessions, the inputs and the launcher's apps are read, an input is
+shown and an app is opened.
+
+## ADDED Requirements
+
+### Requirement: The app in front is read with the TV's wakefulness
+
+The client SHALL read the activity in front, as package and activity, and the TV's wakefulness
+(awake, dreaming, dozing, asleep) with one command of the shell. It SHALL read the activity from
+the print forms of Android 11, 12 and 14. It SHALL report the activity as the TV prints it, also
+when the TV is not awake, together with the wakefulness, so that its caller shows an app only
+while the TV is awake or dreaming.
+
+#### Scenario: The form of Android 11 and 12
+
+- **WHEN** the TV prints the resumed activity as `mResumedActivity: ActivityRecord{…}` and
+  `ResumedActivity: ActivityRecord{…}`
+- **THEN** the package and the activity of that record are reported
+
+#### Scenario: The form of Android 14
+
+- **WHEN** the TV prints the resumed activity as `topResumedActivity=ActivityRecord{…}`
+- **THEN** the package and the activity of that record are reported
+
+#### Scenario: A short activity name
+
+- **WHEN** the record names the activity as `<package>/.MainActivity`
+- **THEN** the activity is reported with the package in front of it
+
+#### Scenario: The TV is in standby
+
+- **WHEN** the TV prints the wakefulness `Asleep` and still names a resumed activity
+- **THEN** that activity is reported together with the wakefulness asleep
+
+### Requirement: Media sessions are read with state, position and title
+
+The client SHALL read the TV's media sessions with one command of the shell: per session its
+package, whether it is active, its playback state, its position, and its title and subtitle where
+the TV prints them. It SHALL read the state as a number and as a name with a number. It SHALL mark
+the session the TV sends media keys to, and SHALL keep the TV's order. A session without a state
+or without metadata SHALL be reported as such.
+
+#### Scenario: A state as a number
+
+- **WHEN** a session prints `state=PlaybackState {state=3, position=1870, …}`
+- **THEN** its state is 3 (playing) and its position is 1870 ms
+
+#### Scenario: A state as a name
+
+- **WHEN** a session prints `state=PlaybackState {state=PAUSED(2), …}`
+- **THEN** its state is 2 (paused)
+
+#### Scenario: A session without state and metadata
+
+- **WHEN** a session prints `state=null` and `metadata: null`
+- **THEN** it is reported without a state, a position and a title
+
+#### Scenario: The session of the media keys is not the first
+
+- **WHEN** the TV names a session as its media button session and lists another one before it
+- **THEN** both are reported in the TV's order and the named one is marked
+
+#### Scenario: Text of an app in the state line
+
+- **WHEN** a session's state line holds names of custom actions with commas and brackets
+- **THEN** state, position, speed and update time are read as the TV printed them
+
+### Requirement: A position comes with what is needed to advance it
+
+The client SHALL report a position together with the time the app set it and the playback speed,
+and SHALL report the TV's clock at the time of the query, so that its caller can work out the
+position now. A position that is negative, or longer than 24 hours, SHALL be reported as unknown.
+
+#### Scenario: A playing session
+
+- **WHEN** a session set the position 60 000 ms at the TV's time 1 000 000 ms with speed 1.0, and
+  the TV's clock at the query is 1 030 000 ms
+- **THEN** the position now is worked out as 90 000 ms
+
+#### Scenario: A position that is the time of day
+
+- **WHEN** a live TV app reports a position of 1 800 000 000 000 ms
+- **THEN** the position is reported as unknown
+
+#### Scenario: The TV's clock cannot be read
+
+- **WHEN** the TV does not print its clock
+- **THEN** the sessions are reported without a clock, and their positions as the apps set them
+
+### Requirement: The TV's inputs are listed with kind, port and state
+
+The client SHALL list the TV's inputs with one command of the shell: per input its identifier, the
+package it belongs to, its kind (HDMI, tuner, composite, S-Video, SCART, component, VGA, DVI,
+DisplayPort, the input of an HDMI-CEC device, or an app's input), the number of its HDMI port, its
+connection state, and the name of a device connected by HDMI-CEC to that port.
+
+#### Scenario: A TV with four HDMI inputs
+
+- **WHEN** the TV lists four inputs whose hardware is of the HDMI type with the ports 1 to 4
+- **THEN** each is reported as HDMI with its port
+
+#### Scenario: Several inputs of one hardware device
+
+- **WHEN** four tuner inputs end in `/HW0` and the TV's map names one of them for device 0
+- **THEN** all four are reported as tuners
+
+#### Scenario: The hardware list holds every device twice
+
+- **WHEN** the TV lists every hardware device a second time under a further number
+- **THEN** each input is reported once, with the kind of the device it names
+
+#### Scenario: A device connected by HDMI-CEC
+
+- **WHEN** the TV lists a CEC device with a name on port 3
+- **THEN** the HDMI input of port 3 is reported with that name
+
+#### Scenario: A streaming box
+
+- **WHEN** the TV lists only inputs of apps and no hardware
+- **THEN** every input is reported as an app's input
+
+### Requirement: The input being shown is reported
+
+The client SHALL report, with the list of inputs, the identifier of the input the TV shows, and
+none while an app or the home screen is in front.
+
+#### Scenario: An HDMI input is shown
+
+- **WHEN** the TV's main session is the session of an HDMI input
+- **THEN** that input's identifier is reported as the input being shown
+
+#### Scenario: An app is in front
+
+- **WHEN** the TV has no main session
+- **THEN** no input is reported as shown
+
+### Requirement: The launcher's apps are listed
+
+The client SHALL list the activities the TV's launcher offers, each as package and activity, with
+one command of the shell. It reports no names: the TV's shell does not print them.
+
+#### Scenario: A TV with apps
+
+- **WHEN** the TV answers with 25 activities
+- **THEN** 25 pairs of package and activity are reported, each activity with its full name
+
+### Requirement: Output that is not recognised is told apart from nothing
+
+The client SHALL report a query whose output holds none of the lines it knows as not recognised,
+told apart from an empty result such as no app in front, no media session, no input shown or no
+launcher activity. It SHALL skip lines it does not know and SHALL NOT fail on any output a TV
+sends.
+
+#### Scenario: Another print form
+
+- **WHEN** the output of the media session query holds no line of the known form
+- **THEN** the query ends as not recognised
+
+#### Scenario: No session
+
+- **WHEN** the TV prints that it has 0 sessions
+- **THEN** the result is an empty list of sessions
+
+#### Scenario: Unknown lines between known ones
+
+- **WHEN** a vendor's build prints further lines within a session
+- **THEN** the known values of that session are reported
+
+### Requirement: Queries are fixed, read-only and bounded
+
+Each query SHALL be one fixed command that only reads and holds nothing of a user. Its output and
+its time SHALL be limited; output over the limit SHALL fail the query and leave the connection
+open. The number of sessions, inputs and apps kept and the length of every text SHALL be limited,
+and a result that was shortened SHALL say so.
+
+#### Scenario: Too much output
+
+- **WHEN** a query's output reaches its limit
+- **THEN** the query fails as cut and the connection stays open
+
+#### Scenario: A long title
+
+- **WHEN** a session's title has 1000 characters
+- **THEN** the title is reported cut to the limit
+
+### Requirement: An input is shown by its identifier
+
+The client SHALL show an input by starting the address
+`content://android.media.tv/passthrough/<identifier>` on the TV, with the identifier encoded so
+that `/` is `%2F`, and SHALL report whether the TV started it. An identifier that is empty, too
+long or not printable ASCII SHALL be refused without sending anything. The way an input is shown
+SHALL be a choice of the caller, so that a vendor's own way can be added.
+
+#### Scenario: An HDMI input
+
+- **WHEN** the caller shows the input `com.example.tvinput/.hdmi.HdmiInputService/HW3`
+- **THEN** the TV is asked to view
+  `content://android.media.tv/passthrough/com.example.tvinput%2F.hdmi.HdmiInputService%2FHW3`
+- **AND** the result says that the TV started it
+
+#### Scenario: The TV reports an error
+
+- **WHEN** the TV answers with a line that starts with `Error:`
+- **THEN** the result says that nothing was started, and the connection stays open
+
+#### Scenario: An identifier that is not allowed
+
+- **WHEN** the caller gives an identifier with a line end
+- **THEN** it is refused and nothing is sent to the TV
+
+### Requirement: An app is opened by its package
+
+The client SHALL open an app by its package and activity, or by its package alone, as the TV's
+launcher would, and SHALL report whether the TV started it. A package or activity with other
+characters than a name of Android may hold SHALL be refused without sending anything.
+
+#### Scenario: Package and activity
+
+- **WHEN** the caller opens `com.example.tv` with the activity `com.example.tv.MainActivity`
+- **THEN** the TV is asked to start that activity as a launcher start, and the result says
+  started
+
+#### Scenario: The package alone
+
+- **WHEN** the caller opens `com.example.tv` without an activity
+- **THEN** the TV is asked to start the launcher activity of that package
+
+#### Scenario: A package that is not a name
+
+- **WHEN** the caller gives a package with a space or a quote
+- **THEN** it is refused and nothing is sent to the TV

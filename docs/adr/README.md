@@ -41,3 +41,4 @@ what is currently in force. See [docs/workflow.md](../workflow.md) and
 | [0009](0009-the-device-task-sequences-the-key-presses-of-a-tv.md) | The device task sequences the key presses of a TV | Accepted |
 | [0010](0010-the-shield-service-is-an-optional-second-connection-in-its-own-crate.md) | The SHIELD's remote service is an optional second connection in its own crate | Accepted |
 | [0011](0011-adb-is-an-optional-further-connection-in-its-own-crate.md) | ADB is an optional further connection of a TV, in its own crate | Accepted |
+| [0012](0012-a-helper-program-on-the-tv-only-reads-and-is-a-committed-dex.md) | A helper program on the TV only reads, and is a committed dex built outside `cargo` | Accepted |
