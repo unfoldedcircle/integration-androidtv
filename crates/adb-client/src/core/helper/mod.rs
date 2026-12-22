@@ -6,3 +6,4 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 pub mod line;
+pub mod message;

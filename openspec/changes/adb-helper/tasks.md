@@ -121,7 +121,7 @@ device, and every package that is not part of the TV's own software or of Androi
 - [x] 4.1 `core/helper/line.rs`: lines from bytes however they are cut, the limit of 16 KiB, the
   check for printable ASCII, the fields, the decoding of values, the Base64 decoder; unit tests,
   a property test over any split, and a test that every value survives encoding and decoding
-- [ ] 4.2 `core/helper/message.rs`: the requests written and the lines of the helper read into
+- [x] 4.2 `core/helper/message.rs`: the requests written and the lines of the helper read into
   typed values (design D10), unknown keys skipped, the shared types of `core/model.rs`, the
   position rule; a test that reads every line of `tools/adb-helper/testdata/lines.txt` into the
   values next to it
