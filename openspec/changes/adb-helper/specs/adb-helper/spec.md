@@ -78,9 +78,9 @@ TV, and SHALL NOT ask for or grant itself any further right.
 ### Requirement: The helper ends with its connection
 
 The helper SHALL exit when its standard input ends, when it cannot write its output, when the TV's
-ADB service ends its command, and when it has read no line from its client for 90 seconds. The
-client SHALL write a line at least every 30 seconds while the helper runs. Nothing of the helper
-SHALL stay on the TV but its file.
+ADB service ends its command, when it has read no line from its client for 90 seconds, and when
+Android's system process is gone. The client SHALL write a line at least every 30 seconds while
+the helper runs. Nothing of the helper SHALL stay on the TV but its file.
 
 #### Scenario: The client closes the helper
 
@@ -96,6 +96,12 @@ SHALL stay on the TV but its file.
 
 - **WHEN** no request is made for five minutes
 - **THEN** the client's lines keep the helper running
+
+#### Scenario: Android's system process restarts
+
+- **WHEN** a call of the helper into Android fails because Android's system process is gone
+- **THEN** the helper exits with an exit code of its own for it and one line of error text
+- **AND** its owner is told that it ended, not that it cannot run on this TV
 
 ### Requirement: The helper says what it can do, and a caller falls back
 
@@ -320,9 +326,9 @@ helper SHALL NOT write such an entry.
 
 The client SHALL never start the helper again by itself. Every end of the helper SHALL carry one
 of these kinds for its owner: the connection ended; unavailable (the helper cannot run on this
-TV); ended (it ran and exited, was killed, broke the protocol or stopped answering); closed by the
-caller. A request that fails alone (busy, unsupported, not found, too large, gone) SHALL NOT end
-the helper.
+TV); ended (it exited, was killed, broke the protocol, stopped answering, or its start failed for
+a reason that passes); closed by the caller. A request that fails alone (busy, unsupported, not
+found, too large, gone) SHALL NOT end the helper.
 
 #### Scenario: The TV kills the helper
 
@@ -334,6 +340,12 @@ the helper.
 
 - **WHEN** a request gets no answer within 15 seconds
 - **THEN** the helper is ended, its command is closed, and the connection stays open
+
+#### Scenario: A start while the connection is busy
+
+- **WHEN** a step of the start is refused because the connection is busy, or the TV does not
+  answer it in time
+- **THEN** the start ends as ended, not as unavailable, and may be tried again
 
 #### Scenario: The owner closes the helper
 
