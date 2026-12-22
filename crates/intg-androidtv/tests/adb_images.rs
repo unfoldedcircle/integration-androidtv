@@ -120,6 +120,7 @@ async fn each_image_is_loaded_once_kept_and_removed_with_its_app() {
         2,
         "the list, and once the images of it"
     );
+    tv.wait_kept("inputs_from").await;
     let file = tv.kept().expect("a file");
     assert!(
         !file.contains("banner"),
