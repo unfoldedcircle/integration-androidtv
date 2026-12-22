@@ -16,8 +16,8 @@ The sizes are estimates after the pull requests of `shield-apps` (#275: 5,000 li
 Phases 1 and 2 touch different files and can run in parallel worktrees; phase 3 needs both. PR 3 and
 PR 4 can be built in parallel after PR 2: they share only `CHANGELOG.md` and the guide.
 
-**Agents.** The complex phases and every review are for Opus 5.6 with extra high effort, each a fresh
-agent; the others for Opus with high effort.
+**Agents.** The complex phases and every review that is not trivial are for Fable, each a fresh agent;
+the others for Opus with high effort. Phases 3 and 4 were done by Opus with extra high effort.
 
 Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets
 -- -D warnings`, `cargo test --locked`, `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
@@ -143,7 +143,7 @@ fresh agent**: what the pages say about security, and each way out of the conver
 
 ## 6. The app in front, what plays, the images (`src/adb/`, `src/entities/`)
 
-Needs phase 4. Suggested agent: Opus, extra high effort. **Review by a fresh agent**: the choice of the
+Needs phase 4. Suggested agent: Fable. **Review by a fresh agent**: the choice of the
 session, the two sources of the app in front, and Google Cast next to ADB.
 
 - [ ] 6.1 `adb/front.rs`: the last change of either source, the home screen after 2 s, "not in use",
