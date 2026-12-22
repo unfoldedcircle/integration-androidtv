@@ -10,8 +10,8 @@ See proposal.md for why. Constraints:
 - ADR 0009: the device task sequences the commands of a TV; an ADB command is one of them.
 - ADR 0011: ADB is used in addition to the Android TV Remote protocol, never instead of it; off by
   default, in the expert mode only; the key is a secret and is offered only while the user is in the
-  setup; the driver's own commands are fixed; a user's own command is run as written and its text is
-  never logged; classic ADB over TCP only.
+  setup; the driver's own commands are fixed; a user's own command is run as written, and is in the
+  log (item 5, amended by decision 6); classic ADB over TCP only.
 - ADR 0012: the helper only reads; it is one file on the TV, never required, deleted when ADB is
   turned off.
 - The changes `adb-protocol` and `adb-helper` (their designs, notes for this change and device
@@ -26,6 +26,8 @@ See proposal.md for why. Constraints:
 | 3 | This change does not wait for the results of the Sony and Philips TVs: best effort, adapted when feedback comes. The input switch is verified on Hisense only; `InputMethod` stays open. | D5, D6, Risks |
 | 4 | Commands: inputs as sources; an ADB command kind in device profiles; a raw shell command through the remote entity, `ADB:<command>`. | D5, D6, D10 |
 | 5 | Texts for the user in all 15 languages. | D15 |
+| 6 | The text of a user's own command is logged: without it, support is almost impossible (2026-12-22). | D10, D14 |
+| 7 | The user's own commands have no switch of their own: they are part of ADB (2026-12-22). | D10, D11 |
 
 What is called "seen" below was seen on a device by the maintainers or by a tester of #292; the rest
 is marked as from AOSP (Android's published source), as assumed, or as a device check.
@@ -222,8 +224,9 @@ with the device and break the buttons that hold the name.
 
 **Apps.** The helper's list with the TV's names, read at each connection and when the TV comes out of
 standby (D3). The TV does not report an installation, so a new app is in the list after the next time
-the Remote or the TV wakes. One name per app: names are cleaned, cut at 100 characters and made unique as in the SHIELD's
-list, over inputs and apps together (an input gets `(HDMI <port>)`, an app its package).
+the Remote or the TV wakes. One name per app: names are cleaned, cut at 100 characters and made
+unique as in the SHIELD's list, over inputs and apps together (an input gets `(HDMI <port>)`, an app
+its package).
 
 **An archived app** (Android 14 removes an unused app and keeps its place in the launcher; seen on
 the onn) is in the list like any other. Opening it installs it again, as in the TV's launcher. Hiding
@@ -390,7 +393,7 @@ Two places a user or a profile puts a command (ADR 0011 item 5):
 
 **Who can run it.** Everybody who can send a command to the entity: the Remote with its buttons,
 activities and macros, and clients of the Remote's own API. The driver cannot tell them apart. There
-is no second switch (Open Questions 2); the text of the setup says it.
+is no second switch (decision 7); the text of the setup says it.
 
 **Rules.**
 
@@ -407,13 +410,20 @@ is no second switch (Open Questions 2); the text of the setup says it.
 
 No list of forbidden commands: it would be incomplete, and the user asked for the shell.
 
-**Never in the log.** The text is a type of its own whose `Debug` shows only its length, from the
-handler to the client. The remote entity logs an own command as `ADB:…`, also in the names of a
-sequence, a held button and a refusal. `Requests::shell` of `adb-client` no longer logs the first word
-of a caller's command; the crate's own queries, which are fixed, keep their names in the log. The SDK
-does not fit yet: see "What the SDK does not provide" and Open Questions 1. Therefore this is the last
-pull request, and nothing else waits for it. The sentence about commands on the page of D11 comes with
-it.
+**In the log** (decision 6). Support has to see what was run and what the TV said:
+- debug: the text of each own command, its time and its exit code. The names of a sequence are logged
+  as today (`entities/remote/mod.rs:230`);
+- info: a command that failed, had no answer or was refused, with its text, the reason, and the first
+  200 characters of its error text, or of its output if it wrote no error text. So a failure can be
+  seen without the debug log.
+
+The output of a command that ended well is not logged. `adb-client` stays as it is: it logs the program
+of a command at debug, and the driver logs the rest. The guide says that own commands are in the log
+and that a password does not belong in one.
+
+*Alternative: hide the text*, as ADR 0011 said before. Rejected by the maintainers: a user who reports
+"my command does not work" would send a log that does not tell which one. It also needed a change in the
+SDK, which logs every message of the Remote at debug.
 
 ### D11 "Set up ADB" in the advanced setup
 
@@ -493,8 +503,8 @@ Info: ADB connected, the first failure in a row with its kind, stopped with the 
 turned off, the helper given up, the number of apps and inputs of a list that changed. Debug: every
 attempt, each start and end of the helper with its exit code, entries the crate left out
 (`Helper::unread`), the package of the app in front, the state of a session. **Never**: the key, a
-title, an artist, an album, the name of an app or an input, an image, the text of a user's command. A
-test captures a setup, a connection with a session and a command at trace level.
+title, an artist, an album, the name of an app or an input, an image. A test captures a setup and a
+connection with a session at trace level. A user's own command is logged with its text (D10).
 
 ### D15 Texts
 
@@ -528,16 +538,7 @@ languages are first translations, listed in the pull request for review.
 
 ### What the SDK does not provide
 
-- **The text of a command is written to the log.** At debug, the SDK logs each `entity_command` with
-  its parameters, and the name of a held command (Current State Analysis). ADR 0011 says that the
-  text of a user's command is never logged. The driver cannot prevent it. *Resolution:* a request to
-  the SDK that a driver can name what is hidden, for example a prefix of command names; the names of
-  `command` and `sequence` are then replaced in the message trace and in the lines of a held command.
-  To be filed by the maintainers. The pull request of the user's commands waits for it (tasks group
-  7). At trace level for all targets the WebSocket library writes raw frames; that is the transport's
-  log, as `shield-apps` recorded.
-- Nothing else: advanced menu actions, `action_applies`, kept images and images from bytes exist at
-  `4889755`.
+Nothing: advanced menu actions, `action_applies`, kept images and images from bytes exist at `4889755`.
 
 ### Order of the archives
 
@@ -624,23 +625,7 @@ Verification:
 
 ## Open Questions
 
-1. **Where may the text of a user's command appear?** ADR 0011 item 5 says "never logged". Today it
-   would be: the SDK writes it at debug, and `adb-client` writes its first word at debug (its spec
-   "Nothing secret is logged" allows the name of the program). For a command of one word, that is the
-   whole text.
-   - (a) ADR 0011 stays as it is. The SDK learns to hide the text, and the crate stops logging the first
-     word of a caller's command. Cost: a request to the SDK, for which the last pull request waits, and
-     a small change in the crate.
-   - (b) As (a), without the change in the crate: ADR 0011 allows the first word at debug. Cost: the
-     same wait, and a rule with an exception.
-   - (c) ADR 0011 allows the text in the debug log, and the guide says so. Cost: nothing to build; a user
-     who sends a debug log sends their commands with it.
-
-   *Recommendation: (a).* The plan is written for it.
-2. **Do the user's own commands need a switch of their own**, off by default, next to ADB?
-   - (a) No: they are part of ADB. Cost: whoever can send commands to the entity can run a shell
-     command as soon as ADB is on, also when the user wanted only the media information.
-   - (b) A checkbox on the options page. Cost: a stored value and two texts in 15 languages. It
-     protects little if, as assumed, whoever can put a command on the Remote can open the setup too.
-
-   *Recommendation: (a)*, with the sentence in the warning of the setup.
+None. Both questions of the first draft were decided by the maintainers on 2026-12-22:
+- **Where may the text of a user's command appear in the log?** *Decided: it is logged* (decision 6, D10).
+  ADR 0011 item 5 is amended.
+- **Do the user's own commands need a switch of their own?** *Decided: no* (decision 7).

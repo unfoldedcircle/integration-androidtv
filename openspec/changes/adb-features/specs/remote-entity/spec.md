@@ -64,15 +64,21 @@ shell command SHALL count as 5 seconds. A held button SHALL run its shell comman
 - **WHEN** the user holds a button with a shell command for 3 seconds
 - **THEN** the command is run once
 
-### Requirement: The text of a shell command is never logged
+### Requirement: Shell commands are in the log
 
-The driver SHALL NOT write the text of a user's shell command or its output to the log at any level,
-in whole or in part. It MAY log that such a command was run, its length, its duration and its exit
-code. The raw messages of the Remote, which the program writes only when everything is logged at
-trace, are not covered.
+The driver SHALL log the text of a user's shell command, its duration and its exit code at debug. A
+shell command that failed, had no answer or was refused SHALL be logged at info, with its text, the
+reason and at most 200 characters of what the TV wrote. The output of a command that ended with the
+exit code 0 SHALL NOT be logged.
 
-#### Scenario: Debug log
+#### Scenario: A command that fails
+
+- **GIVEN** the log level info
+- **WHEN** a button with `ADB:setings list global` is pressed and the TV answers that `setings` is not found
+- **THEN** the log holds the text `setings list global`, the exit code and the TV's error text
+
+#### Scenario: A command that works
 
 - **GIVEN** the log level debug
-- **WHEN** a button with `ADB:settings put global example 1` is pressed and held
-- **THEN** the log says that a shell command was run, and holds neither `settings` nor `example`
+- **WHEN** a button with `ADB:settings get global device_name` is pressed
+- **THEN** the log holds the text of the command and its duration, and not what the TV answered

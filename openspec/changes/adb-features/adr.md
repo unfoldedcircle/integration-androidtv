@@ -13,15 +13,14 @@ No ADR is superseded; all twelve are in force.
 - docs/adr/0001-adopt-openspec.md - this change follows the workflow; archived after its device
   checks and after the changes it builds on (design "Order of the archives").
 - docs/adr/0002-rewrite-in-rust-on-the-uc-sdk.md - followed: the keeper publishes `watch` snapshots,
-  no shared state behind locks. What the SDK lacks for private command texts is named, not worked
-  around, and only the last pull request waits for it (design "What the SDK does not provide").
+  no shared state behind locks. Nothing is missing in the SDK.
 - docs/adr/0003-one-sans-io-state-machine-owns-the-connections-of-a-tv.md - followed: ADB is a fourth
   part of the TV's machine, with its own states and generations (design D2). The helper is not a
   connection: its restarts are the keeper's (design D3).
 - docs/adr/0004-an-own-passive-google-cast-client.md - not affected; Google Cast keeps its media and its
   seek, and comes before ADB (design D8).
 - docs/adr/0005-the-protocol-client-is-a-workspace-crate-with-a-core-without-io.md - followed: the
-  driver uses `adb-client` as it is, but for one log line (design D10).
+  driver uses `adb-client` as it is.
 - docs/adr/0006-aws-lc-rs-is-the-only-crypto-provider.md - not affected; the exception for `rsa` is ADR
   0011 item 6.
 - docs/adr/0007-the-release-is-a-static-musl-executable-built-on-arm64.md - followed: no new native
@@ -35,16 +34,16 @@ No ADR is superseded; all twelve are in force.
 - docs/adr/0011-adb-is-an-optional-further-connection-in-its-own-crate.md - followed: in addition and never
   instead (item 1), off by default in the advanced setup with a text on debugging (item 2), the key a
   secret that is offered only in the setup (item 4), the driver's own commands fixed (item 5), classic
-  TCP only (item 7). Item 5, "its text is never logged", is not met by the SDK and by one log line of
-  `adb-client` today: design D10 and Open Questions 1.
+  TCP only (item 7). **Item 5 is amended in place** with this change: the text of a user's command is
+  logged (decision of the maintainers, 2026-12-22, design D10).
 - docs/adr/0012-a-helper-program-on-the-tv-only-reads-and-is-a-committed-dex.md - followed: the helper only reads, a TV
   without it keeps working (design D4), and its file is deleted when ADB is turned off (design D12).
 
 ## Repository-Level ADRs Created
 
 None. ADB as an optional part of a TV is ADR 0011 and ADR 0012; its place in the machine applies ADR
-0003. If the maintainers choose (b) or (c) of Open Questions 1, item 5 of ADR 0011 is amended in place
-with the last pull request, as `docs/adr/README.md` allows before the first stable release.
+0003. Item 5 of ADR 0011 is amended in place, as `docs/adr/README.md` allows before the first stable
+release.
 
 ## Notes
 

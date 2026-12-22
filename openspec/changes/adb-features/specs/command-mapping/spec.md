@@ -33,7 +33,7 @@ number of milliseconds). A `description` member and unknown members SHALL be ign
 #### Scenario: Both kinds in one mapping
 
 - **WHEN** a profile maps a name to `{"keycode": "HOME", "adb": "input"}`
-- **THEN** that entry is ignored and reported in the log without the text of the command, and the rest of the profile is used
+- **THEN** that entry is ignored and reported in the log, and the rest of the profile is used
 
 ## ADDED Requirements
 

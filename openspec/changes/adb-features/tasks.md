@@ -8,13 +8,16 @@ Five pull requests, each leaves the driver working:
 | 2 | 4 | nothing yet, since nothing sets the member: lists, sources, switching, starting apps | PR 1 | about 3,500 |
 | 3 | 5 | **ADB can be set up**: inputs and installed apps as sources | PR 2 | about 2,800, of them 700 texts and guide |
 | 4 | 6 | the app in front, the input shown, what plays, the images | PR 2; tested best after PR 3 | about 3,500 |
-| 5 | 7 | the user's own commands | PR 3; the SDK (7.1); Open Questions 1 and 2 | about 1,200 |
+| 5 | 7 | the user's own commands | PR 3 | about 1,000 |
 
 The sizes are estimates after the pull requests of `shield-apps` (#275: 5,000 lines, #276: 2,900,
 #277: 900, #280: 1,900). Preview archives go to testers after PR 3 and after PR 4.
 
 Phases 1 and 2 touch different files and can run in parallel worktrees; phase 3 needs both. PR 3 and
 PR 4 can be built in parallel after PR 2: they share only `CHANGELOG.md` and the guide.
+
+**Agents.** The complex phases and every review are for Opus 5.6 with extra high effort, each a fresh
+agent; the others for Opus with high effort.
 
 Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets
 -- -D warnings`, `cargo test --locked`, `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
@@ -51,7 +54,7 @@ Suggested agent: Opus, high effort.
 
 ## 3. The connection and the removal (`src/device/`)
 
-Needs phases 1 and 2. Suggested agent: Fable, high effort. **Review by a fresh agent**: the machine
+Needs phases 1 and 2. Suggested agent: Opus, extra high effort. **Review by a fresh agent**: the machine
 (when ADB is wanted, asleep and stopped) and the removal.
 
 - [ ] 3.1 The dependency `adb-client` in the driver; `THIRD-PARTY-LICENSES.md` regenerated; the target
@@ -81,7 +84,7 @@ Needs phases 1 and 2. Suggested agent: Fable, high effort. **Review by a fresh a
 
 ## 4. The lists, the sources and the switching (`src/adb/`, `src/entities/`)
 
-Needs phase 3. Suggested agent: Fable, high effort, for 4.2 and 4.3; Opus, high effort, for the rest.
+Needs phase 3. Suggested agent: Opus, extra high effort, for 4.2 and 4.3; Opus, high effort, for the rest.
 **Review by a fresh agent**: the keeper (restarts, a slow TV, a task that ends).
 
 - [ ] 4.1 `adb/sources.rs`: the inputs joined from the helper and the two shell queries, which are
@@ -132,7 +135,7 @@ fresh agent**: what the pages say about security, and each way out of the conver
 
 ## 6. The app in front, what plays, the images (`src/adb/`, `src/entities/`)
 
-Needs phase 4. Suggested agent: Fable, high effort. **Review by a fresh agent**: the choice of the
+Needs phase 4. Suggested agent: Opus, extra high effort. **Review by a fresh agent**: the choice of the
 session, the two sources of the app in front, and Google Cast next to ADB.
 
 - [ ] 6.1 `adb/front.rs`: the last change of either source, the home screen after 2 s, "not in use",
@@ -158,23 +161,19 @@ session, the two sources of the app in front, and Google Cast next to ADB.
 
 ## 7. The user's own commands (`src/entities/remote/`, `src/profiles.rs`, `src/device/`)
 
-Needs phase 5, 7.1 and the answers to the Open Questions. Suggested agent: Opus, high effort. **Review
-by a fresh agent**: that the text is in no log line and no message.
+Needs phase 5. Suggested agent: Opus, high effort. **Review by a fresh agent**: the bounds, and what a
+command can do to the commands that wait behind it.
 
-- [ ] 7.1 The SDK hides the texts of private commands in its log, at debug: filed by the maintainers,
-  released and pinned (design "What the SDK does not provide")
-- [ ] 7.2 `adb-client`: `Requests::shell` logs the length of a caller's command and no word of it; the
-  crate's own queries keep their names (design D10); the log tests of the crate extended
-- [ ] 7.3 The text as a type whose `Debug` shows its length; `ADB:` names in `send_cmd` and
-  `send_cmd_sequence`, checked before anything is sent, 5 of the 8 s each; held once; the answers of
-  design D10; unit tests and tests with the test client for each row of its table
-- [ ] 7.4 The entry `adb` of a profile, offered only for a TV with ADB (design D10); unit tests: valid,
+- [ ] 7.1 `ADB:` names in `send_cmd` and `send_cmd_sequence`, checked before anything is sent, 5 of the
+  8 s each; held once; the answers of design D10; unit tests and tests with the test client for each row
+  of its table
+- [ ] 7.2 The entry `adb` of a profile, offered only for a TV with ADB (design D10); unit tests: valid,
   both kinds, too long, a name that is no command name; the shipped profiles load unchanged
-- [ ] 7.5 The log test: a command, a held command, a refused one and one in a sequence, at debug with
-  the SDK's messages; none of the text in the log
-- [ ] 7.6 The sentence about commands on the first page of the setup, in 15 languages (design D11)
-- [ ] 7.7 `docs/command_mapping.md`: `ADB:` with examples that change nothing for good, the bounds, the
-  profile entry; `docs/settings.md`; `CHANGELOG.md`
+- [ ] 7.3 The log lines of design D10; a log test: a command that works, one that fails, one without an
+  answer and a refused one, at info and at debug; the output of one that works is not in the log
+- [ ] 7.4 The sentence about commands on the first page of the setup, in 15 languages (design D11)
+- [ ] 7.5 `docs/command_mapping.md`: `ADB:` with examples that change nothing for good, the bounds, the
+  profile entry, and that commands are in the log (no passwords); `docs/settings.md`; `CHANGELOG.md`
 
 ## 8. Device checks (maintainers)
 
@@ -200,8 +199,9 @@ Remote 3 (name it) and the preview archive of PR 3 for 8.1 to 8.5, of PR 4 for t
   turn ADB off in one of them: does the other keep its helper?
 - [ ] 8.9 A day on a Remote with one TV with ADB: the memory of the driver at the start and at the end,
   and with the lists, images and media of that TV
-- [ ] 8.10 With the archive of PR 5: `ADB:settings get global device_name` on a button, once held; the
-  debug log holds no word of it
+- [ ] 8.10 With the archive of PR 5: `ADB:settings get global device_name` on a button, once held;
+  the debug log holds the command and not the answer. `ADB:setings` (a typing error): the log at
+  info says what failed
 
 ## 9. Device checks (testers with TV sets, #292)
 

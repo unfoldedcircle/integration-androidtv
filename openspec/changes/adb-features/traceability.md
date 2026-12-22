@@ -80,4 +80,4 @@ yet.
 | A user can run a shell command on a TV with ADB | decision 4; ADR 0011 item 5; #292 (the audio output) | new (design D10); device check 8.10 |
 | The result of a shell command | `adb-protocol` (exit codes) | new (design D10) |
 | Shell commands are bounded | `remote-entity` "A remote command is bounded" (8 s) | new (design D10) |
-| The text of a shell command is never logged | ADR 0011 item 5 | new; needs the SDK (tasks 7.1); device check 8.10 |
+| Shell commands are in the log | decision 6; ADR 0011 item 5 as amended | new (design D10); device check 8.10 |

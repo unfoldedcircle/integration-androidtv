@@ -31,9 +31,7 @@ their TV.
   the app in front, pushed by the helper. Google Cast's media comes first where the user enabled it.
 - **The banners** of the apps come from the TV, without the internet.
 - **Commands of the user**: a `send_cmd` of the remote entity with `ADB:<shell command>`, and a
-  command kind `adb` in the device profiles. The last pull request; it waits for a change in the SDK,
-  which today writes the text of a command to the debug log (design "What the SDK does not
-  provide").
+  command kind `adb` in the device profiles. They are in the log, so that a user can be helped.
 - New texts for the setup in all 15 languages of the driver.
 
 Not in this change:
@@ -107,7 +105,7 @@ that links it.
 - `src/device/`: the ADB part of the machine, the network seam, the task, the commands, the removal.
 - `src/entities/`: sources, state, media, pictures, features; the remote entity's `ADB:` names.
 - `src/profiles.rs`, `src/store/`, `src/setup/`, `locales/*.json`.
-- `crates/adb-client`: the first word of a caller's shell command is no longer logged (design D10).
+- `docs/adr/0011-…`: item 5, a user's own command is logged.
 - `CHANGELOG.md`, `docs/settings.md`, `docs/command_mapping.md`,
   `docs/specs/rust-migration/PLAN.md`.
 
