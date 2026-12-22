@@ -348,6 +348,7 @@ async fn a_key_the_user_always_allows_is_stored_and_used() {
         "The connection is not encrypted.",
         "Anyone who has this key, for example from a backup of the integration, can control the TV \
          completely.",
+        "Buttons of the Remote can run any shell command on the TV.",
     ] {
         assert!(note.contains(said), "{note}");
     }

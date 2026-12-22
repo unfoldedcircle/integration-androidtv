@@ -18,7 +18,7 @@
       "unreachable": "ADB antwortet am Port {port} des Fernsehers nicht. Das Netzwerk-Debugging am Fernseher einschalten und den Port prüfen. Nach einem Neustart kann es bei einem Fernseher mehrere Minuten dauern."
     },
     "setup": {
-      "note": "Mit ADB (Netzwerk-Debugging) werden die Eingänge und die installierten Apps von {name} zu Quellen.\n\nJedes Gerät im Netzwerk, das am Fernseher einmal zugelassen wurde, kann den Fernseher vollständig steuern. Die Verbindung ist nicht verschlüsselt. Die Integration bekommt einen Schlüssel für den Fernseher. Wer diesen Schlüssel hat, zum Beispiel aus einer Sicherung der Integration, kann den Fernseher vollständig steuern.",
+      "note": "Mit ADB (Netzwerk-Debugging) werden die Eingänge und die installierten Apps von {name} zu Quellen.\n\nJedes Gerät im Netzwerk, das am Fernseher einmal zugelassen wurde, kann den Fernseher vollständig steuern. Die Verbindung ist nicht verschlüsselt. Die Integration bekommt einen Schlüssel für den Fernseher. Wer diesen Schlüssel hat, zum Beispiel aus einer Sicherung der Integration, kann den Fernseher vollständig steuern. Tasten der Remote können jeden Shell-Befehl auf dem Fernseher ausführen.",
       "port": "ADB-Port des Fernsehers",
       "prepare": "Die Entwickleroptionen einschalten: In den Einstellungen des Fernsehers die Geräteinformationen öffnen und den Eintrag für den Build siebenmal auswählen. Dann in den Entwickleroptionen das Netzwerk-Debugging einschalten. Bei vielen Fernsehern heißt es USB-Debugging. Mehr dazu steht in der Anleitung dieser Integration.",
       "prepare_label": "Zuerst am Fernseher",

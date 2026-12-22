@@ -18,7 +18,7 @@
       "unreachable": "Az ADB nem válaszol a tévé {port} portján. Kapcsold be a hálózati hibakeresést a tévén, és ellenőrizd a portot. Újraindítás után egy tévének több percre is szüksége lehet."
     },
     "setup": {
-      "note": "Az ADB (hálózati hibakeresés) segítségével a(z) {name} bemenetei és telepített alkalmazásai forrásokká válnak.\n\nA hálózat minden olyan eszköze, amelyet a tévén egyszer engedélyeztek, teljesen vezérelheti a tévét. A kapcsolat nem titkosított. Az integráció kulcsot kap a tévéhez. Bárki, akinek megvan ez a kulcs, például az integráció biztonsági mentéséből, teljesen vezérelheti a tévét.",
+      "note": "Az ADB (hálózati hibakeresés) segítségével a(z) {name} bemenetei és telepített alkalmazásai forrásokká válnak.\n\nA hálózat minden olyan eszköze, amelyet a tévén egyszer engedélyeztek, teljesen vezérelheti a tévét. A kapcsolat nem titkosított. Az integráció kulcsot kap a tévéhez. Bárki, akinek megvan ez a kulcs, például az integráció biztonsági mentéséből, teljesen vezérelheti a tévét. A Remote gombjai bármilyen shell-parancsot futtathatnak a tévén.",
       "port": "A tévé ADB-portja",
       "prepare": "Kapcsold be a fejlesztői beállításokat: a tévé beállításaiban nyisd meg az eszköz adatait, és válaszd ki hétszer a buildszám bejegyzését. Ezután kapcsold be a hálózati hibakeresést a fejlesztői beállításokban. Sok tévén USB-hibakeresés a neve. Az integráció útmutatója többet mond erről.",
       "prepare_label": "Először a tévén",

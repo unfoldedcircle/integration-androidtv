@@ -18,7 +18,7 @@
       "unreachable": "ADB svarar inte på tv:ns port {port}. Slå på nätverksfelsökning på tv:n och kontrollera porten. Efter en omstart kan det ta flera minuter för en tv."
     },
     "setup": {
-      "note": "Med ADB (nätverksfelsökning) blir ingångarna och de installerade apparna på {name} källor.\n\nVarje enhet i nätverket som tv:n har tillåtit en gång kan styra tv:n helt. Anslutningen är inte krypterad. Integrationen får en nyckel till tv:n. Den som har nyckeln, till exempel från en säkerhetskopia av integrationen, kan styra tv:n helt.",
+      "note": "Med ADB (nätverksfelsökning) blir ingångarna och de installerade apparna på {name} källor.\n\nVarje enhet i nätverket som tv:n har tillåtit en gång kan styra tv:n helt. Anslutningen är inte krypterad. Integrationen får en nyckel till tv:n. Den som har nyckeln, till exempel från en säkerhetskopia av integrationen, kan styra tv:n helt. Knappar på Remote kan köra vilket skalkommando som helst på tv:n.",
       "port": "Tv:ns ADB-port",
       "prepare": "Slå på utvecklaralternativen: öppna informationen om enheten i tv:ns inställningar och välj posten för versionsnumret sju gånger. Slå sedan på nätverksfelsökning i utvecklaralternativen. På många tv-apparater heter det USB-felsökning. Guiden till den här integrationen berättar mer.",
       "prepare_label": "Först på tv:n",

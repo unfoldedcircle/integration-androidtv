@@ -18,7 +18,7 @@
       "unreachable": "ADB non risponde sulla porta {port} del televisore. Attiva il debug di rete sul televisore e controlla la porta. Dopo un riavvio, un televisore può impiegare diversi minuti."
     },
     "setup": {
-      "note": "Con ADB (debug di rete), gli ingressi e le app installate di {name} diventano sorgenti.\n\nOgni dispositivo della rete consentito una volta sul televisore può controllarlo completamente. La connessione non è crittografata. L'integrazione riceve una chiave per il televisore. Chiunque abbia questa chiave, per esempio da un backup dell'integrazione, può controllare completamente il televisore.",
+      "note": "Con ADB (debug di rete), gli ingressi e le app installate di {name} diventano sorgenti.\n\nOgni dispositivo della rete consentito una volta sul televisore può controllarlo completamente. La connessione non è crittografata. L'integrazione riceve una chiave per il televisore. Chiunque abbia questa chiave, per esempio da un backup dell'integrazione, può controllare completamente il televisore. I tasti del Remote possono eseguire qualsiasi comando shell sul televisore.",
       "port": "Porta ADB del televisore",
       "prepare": "Attiva le opzioni sviluppatore: nelle impostazioni del televisore apri le informazioni sul dispositivo e seleziona sette volte la voce della build. Poi attiva il debug di rete nelle opzioni sviluppatore. Su molti televisori si chiama debug USB. La guida di questa integrazione dice di più.",
       "prepare_label": "Prima sul televisore",

@@ -33,7 +33,7 @@ pub fn catalog() -> Result<Catalog, CatalogError> {
 pub mod keys {
     /// The title of the first page of the setup of ADB (design D11 of the change adb-features).
     pub const ADB_SETUP_TITLE: &str = "adb.setup.title";
-    /// What ADB is for and what it means for the TV: `{name}`.
+    /// What ADB is for and what it means for the TV, the user's own commands among it: `{name}`.
     pub const ADB_SETUP_NOTE: &str = "adb.setup.note";
     /// The label of the preparation on the TV.
     pub const ADB_SETUP_PREPARE_LABEL: &str = "adb.setup.prepare_label";
