@@ -8,7 +8,7 @@
 use adb_client::core::helper::install;
 use adb_client::{Client, CommandEvent, CommandLimits, Key, Options};
 
-use super::super::{AdbConfig, ClosedBy, SimulatedAdb};
+use super::super::{AdbConfig, AdbRecord, ClosedBy, SimulatedAdb};
 use super::*;
 
 /// The examples both sides of the protocol are tested with.
@@ -947,13 +947,23 @@ mod on_the_device {
         let helper = within(client.start(&start())).await.expect("starts");
         within(helper.write("1 ping\n")).await.expect("written");
         adb.set_helper_fault(Some(HelperFault::NotReading));
-        let write = helper.write("2 ping\n");
-        let waited = tokio::time::timeout(Duration::from_millis(100), write).await;
-        assert!(waited.is_err(), "acknowledged");
-        // The TV has the bytes, and the rest of the connection works.
-        let record = adb.record();
-        let run = record.helper_runs().next().expect("a run");
-        assert_eq!(run.stdin, b"1 ping\n2 ping\n");
+        // The TV has the bytes, and the write is not done.
+        let there = |record: &AdbRecord| {
+            record
+                .helper_runs()
+                .any(|run| run.stdin == b"1 ping\n2 ping\n")
+        };
+        let record = tokio::select! {
+            biased;
+            result = helper.write("2 ping\n") => panic!("acknowledged: {result:?}"),
+            record = within(async {
+                adb.wait_for(there).await;
+                // An acknowledgement would be here by now.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                adb.record()
+            }) => record,
+        };
+        // And the rest of the connection works.
         assert_eq!(record.helper_lines, ["1 ping"]);
         assert_eq!(exit_code(&client, "echo x").await, Some(0));
     }
