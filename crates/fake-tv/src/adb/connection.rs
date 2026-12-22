@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use adb_client::core::helper::install;
 use adb_client::core::message::{
     AUTH_PUBLIC_KEY, AUTH_SIGNATURE, AUTH_TOKEN, HEADER_LEN, MAX_BODY, VERSION_WITH_CHECKSUM,
     checksum_required,
@@ -28,8 +29,9 @@ use tokio::time::Instant;
 use super::command::{
     self, EXIT, FileCommand, Input, NEW_FILE_MODE, PacketReader, STDERR, STDOUT, Script, StoredFile,
 };
+use super::helper::{Act, NOT_THE_DEX, Run};
 use super::key;
-use super::{AdbAuth, ClosedBy, Dialog, Fault, Push, Received, Sent, Shared, StreamRecord};
+use super::{AdbAuth, ClosedBy, Dialog, Fault, Push, Received, Sent, Shared, StreamRecord, World};
 use super::{SHELL_V2, WriteMode};
 
 /// The pause between the parts of a split write, so the client reads them apart.
@@ -65,7 +67,10 @@ pub(super) async fn serve(shared: Arc<Shared>, tcp: TcpStream) {
             push = pushes.recv() => match push {
                 Ok(Push::Fault(fault)) => connection.on_fault(fault),
                 Ok(Push::Close) | Err(broadcast::error::RecvError::Closed) => Step::Close,
-                Err(broadcast::error::RecvError::Lagged(_)) => Step::Go,
+                // What was missed may have been the helper's; looking again does no harm.
+                Ok(Push::Helper) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                    connection.on_helper_change()
+                }
             },
         };
         connection.flush(&out);
@@ -143,6 +148,10 @@ enum Timer {
     Answer(u32),
     /// The next line of the stream is due.
     Line(u32),
+    /// The helper of the stream has something to do.
+    Helper(u32),
+    /// A step of the TV the helper reads is due.
+    HelperStep,
 }
 
 /// Where the connection is.
@@ -174,6 +183,8 @@ enum Running {
     },
     /// It writes a file.
     File(FileCommand),
+    /// It is the helper program.
+    Helper(Box<Run>),
     /// It runs and does nothing.
     Endless,
     /// It has ended.
@@ -195,6 +206,10 @@ struct Stream {
     /// Whether the client's last data was not acknowledged.
     unacknowledged: bool,
     packets: PacketReader,
+    /// The most bytes of output in one message, if less than the connection's largest body.
+    message_size: Option<usize>,
+    /// The time of the earliest timer set for the helper.
+    helper_timer: Option<Instant>,
     /// The bytes of standard input received.
     input: usize,
     /// The index of its record.
@@ -517,6 +532,8 @@ impl Connection {
             ended: false,
             unacknowledged: false,
             packets: PacketReader::default(),
+            message_size: None,
+            helper_timer: None,
             input: 0,
             record: index,
         };
@@ -526,7 +543,8 @@ impl Connection {
         self.pump(local);
     }
 
-    /// What `command` does: scripted, a file, `echo`, an interactive shell, or not found.
+    /// What `command` does: scripted, a file, the helper's, `echo`, an interactive shell, or not
+    /// found.
     fn running(&self, command: &str) -> Running {
         let script = self.shared.state().commands.get(command).cloned();
         if let Some(script) = script {
@@ -549,6 +567,9 @@ impl Connection {
         if let Some(file) = command::file_command(command) {
             return Running::File(file);
         }
+        if let Some(running) = self.helper_command(command) {
+            return running;
+        }
         if command.trim().is_empty() {
             // An interactive shell.
             return Running::Endless;
@@ -560,6 +581,33 @@ impl Connection {
         let program = command::program(command);
         let error = format!("/system/bin/sh: {program}: inaccessible or not found\n");
         Running::Answer(Script::answer(Vec::new(), error, 127))
+    }
+
+    /// The commands that install, start and remove the helper, on the device's files; `None` for
+    /// every other one, and for the start on a device that was given no helper.
+    fn helper_command(&self, command: &str) -> Option<Running> {
+        let (directory, path) = (install::DIRECTORY, install::path());
+        let mut state = self.shared.state();
+        let answer = if command == install::check_command(path) {
+            let file = state.files.get(path);
+            let there = file.is_some_and(|file| !file.content.is_empty());
+            Script::answer("", "", u8::from(!there))
+        } else if command == install::cleanup_command(directory, path) {
+            state.remove_helper_files(Some(path));
+            Script::output("")
+        } else if command == install::remove_command(directory) {
+            state.remove_helper_files(None);
+            Script::output("")
+        } else if command == install::start_command(path) && state.helper.is_some() {
+            if state.has_helper_file() {
+                return Some(Running::Helper(Box::new(Run::new(Instant::now()))));
+            }
+            let error = "the simulated helper's file does not hold its dex\n";
+            Script::answer("", error, NOT_THE_DEX)
+        } else {
+            return None;
+        };
+        Some(Running::Answer(answer))
     }
 
     /// Starts the command of a stream.
@@ -594,6 +642,18 @@ impl Connection {
                 };
                 self.shared.state().files.insert(file.tmp.clone(), created);
                 Running::File(file)
+            }
+            Running::Helper(run) => {
+                let message_size = {
+                    let state = self.shared.state();
+                    state.helper.as_ref().and_then(World::message_size)
+                };
+                if let Some(stream) = self.streams.get_mut(&local) {
+                    stream.running = Running::Helper(run);
+                    stream.message_size = message_size;
+                }
+                self.look_at_helper(local);
+                return;
             }
             other => other,
         };
@@ -671,7 +731,8 @@ impl Connection {
         }
         let remote = stream.remote;
         if !stream.out.is_empty() {
-            let len = stream.out.len().min(max_body);
+            let size = stream.message_size.map_or(max_body, |size| size.max(1));
+            let len = stream.out.len().min(max_body).min(size);
             let body = stream.out.split_to(len).freeze();
             stream.in_flight = true;
             self.send(Message::new(Command::Wrte, local, remote, body));
@@ -695,19 +756,29 @@ impl Connection {
         if let Some(stream) = self.streams.get_mut(&local) {
             stream.in_flight = false;
             self.pump(local);
+            // The client took what the helper wrote: it can write what it held back.
+            self.look_at_helper(local);
+            self.pump(local);
         }
     }
 
     /// The client's data on a stream: standard input of its command.
     fn on_write(&mut self, message: &Message) -> Step {
         let (remote, local) = (message.arg0, message.arg1);
-        let (unacknowledged, close_after) = {
+        let (unacknowledged, close_after, helper_reads_nothing) = {
             let state = self.shared.state();
-            (state.unacknowledged_writes, state.close_after_input)
+            let helper = state.helper.as_ref();
+            (
+                state.unacknowledged_writes,
+                state.close_after_input,
+                helper.is_some_and(|world| world.reads_nothing()),
+            )
         };
         let Some(stream) = self.streams.get_mut(&local).filter(|s| s.remote == remote) else {
             return Step::Go;
         };
+        let unread = helper_reads_nothing && matches!(stream.running, Running::Helper(_));
+        let unacknowledged = unacknowledged || unread;
         let premature = stream.unacknowledged;
         let parsed = if stream.separated {
             stream.packets.push(&message.body)
@@ -740,8 +811,10 @@ impl Connection {
                 }
             }
         });
-        for input in inputs {
-            self.on_input(local, input);
+        if !unread {
+            for input in inputs {
+                self.on_input(local, input);
+            }
         }
         if close_after.is_some_and(|limit| total >= limit) {
             return Step::Close;
@@ -775,8 +848,82 @@ impl Connection {
                 let code = self.finish_file(&file.clone());
                 self.exit(local, code);
             }
+            (Running::Helper(_), input) => {
+                let now = Instant::now();
+                self.run_helper(local, |run, world, _| match input {
+                    Input::Data(data) => run.input(&data, world, now),
+                    Input::Close => run.input_closed(),
+                });
+            }
             _ => {}
         }
+    }
+
+    /// Lets the helper of a stream do what is due by itself.
+    fn look_at_helper(&mut self, local: u32) {
+        let now = Instant::now();
+        self.run_helper(local, |run, world, blocked| run.look(world, now, blocked));
+    }
+
+    /// Lets the helper of a stream run, does what it said, and sets the timer for the next time.
+    /// `step` is told whether the client has not taken yet what the helper wrote.
+    fn run_helper(
+        &mut self,
+        local: u32,
+        step: impl FnOnce(&mut Run, &mut World, bool) -> Vec<Act>,
+    ) {
+        let Some(stream) = self.streams.get_mut(&local) else {
+            return;
+        };
+        let blocked = stream.in_flight || !stream.out.is_empty();
+        let Running::Helper(run) = &mut stream.running else {
+            return;
+        };
+        let (acts, deadline, tv_step) = {
+            let mut state = self.shared.state();
+            let Some(world) = state.helper.as_mut() else {
+                return;
+            };
+            let acts = step(run, world, blocked);
+            // The client's next `OKAY` lets a blocked helper run again, not the time.
+            let wrote = acts.iter().any(|act| matches!(act, Act::Write(_)));
+            let deadline = run.deadline(world, blocked || wrote);
+            (acts, deadline, world.arm())
+        };
+        let timer = deadline.filter(|at| stream.helper_timer.is_none_or(|set| *at < set));
+        if timer.is_some() {
+            stream.helper_timer = timer;
+        }
+        if let Some(at) = timer {
+            self.schedule_at(at, Timer::Helper(local));
+        }
+        if let Some(at) = tv_step {
+            self.schedule_at(at, Timer::HelperStep);
+        }
+        for act in acts {
+            match act {
+                Act::Read(line) => self.shared.record(|r| r.helper_lines.push(line)),
+                Act::Violation(what) => self.violation(what),
+                Act::Write(bytes) => self.output(local, STDOUT, &bytes),
+                Act::Exit {
+                    exit_code,
+                    error_text,
+                } => {
+                    self.output(local, STDERR, error_text.as_bytes());
+                    self.exit(local, exit_code);
+                }
+            }
+        }
+    }
+
+    /// The TV the helper reads changed, or its fault.
+    fn on_helper_change(&mut self) -> Step {
+        let locals: Vec<u32> = self.streams.keys().copied().collect();
+        for local in locals {
+            self.look_at_helper(local);
+            self.pump(local);
+        }
+        Step::Go
     }
 
     /// The rest of the file's command line once `cat` ended: the size check, the permission
@@ -809,7 +956,11 @@ impl Connection {
 
     /// Sends `timer` back to the loop after `pause`, counted from now.
     fn schedule(&mut self, pause: Duration, timer: Timer) {
-        let at = Instant::now() + pause;
+        self.schedule_at(Instant::now() + pause, timer);
+    }
+
+    /// Sends `timer` back to the loop at `at`.
+    fn schedule_at(&mut self, at: Instant, timer: Timer) {
         let timers = self.timers.clone();
         self.tasks.spawn(async move {
             tokio::time::sleep_until(at).await;
@@ -841,6 +992,20 @@ impl Connection {
             Timer::Line(local) => {
                 self.next_line(local);
                 self.pump(local);
+            }
+            Timer::Helper(local) => {
+                if let Some(stream) = self.streams.get_mut(&local) {
+                    stream.helper_timer = None;
+                }
+                self.look_at_helper(local);
+                self.pump(local);
+            }
+            Timer::HelperStep => {
+                if let Some(world) = self.shared.state().helper.as_mut() {
+                    world.run_steps(Instant::now());
+                }
+                // Every connection's helper sees the change; this one sets the next timer.
+                let _ = self.shared.pushes.send(Push::Helper);
             }
         }
         Step::Go
