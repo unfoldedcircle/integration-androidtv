@@ -589,6 +589,67 @@ mod running {
     }
 }
 
+/// Requirement: Names and texts of the TV are checked and do not end the helper. The scenarios in
+/// which a helper writes a name its client does not take: this version of the helper writes
+/// none, so a script plays them. Before the review of the change each of these lines ended the
+/// helper, at every start on a TV with one such app.
+mod names_and_texts_of_the_tv_are_checked_and_do_not_end_the_helper {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_app_with_a_package_that_is_no_name() {
+        let apps = "1 app package=com.example%20odd activity=com.example.Main label=Odd banner=0\n\
+                    1 app package=com.example.tv activity=com.example.tv.Main label=TV banner=1\n\
+                    1 app package=com.example.a activity=com.example/a%0AMain label=Odd banner=1\n\
+                    1 ok count=3\n";
+        let inputs = "2 input id=com.example/.S/HW1%1B%5B2J type=1007 state=0 label=x passthrough=1\n\
+                      2 ok count=1\n";
+        let odd = "- media id=3 rank=0 package=com.example%0A.music state=3 position=0 updated=0 \
+                   now=1 speed=1\n";
+        let script = lines(&[GREETING, apps, inputs, odd, MEDIA, ""], PAUSE, 0);
+        let tv = Tv::with(script).await;
+        let (helper, mut events) = tv.started().await;
+        assert_eq!(helper.unread(), 0);
+
+        let apps = within(helper.apps()).await.expect("the apps");
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].component.package(), "com.example.tv");
+        assert_eq!(helper.unread(), 2);
+        assert_eq!(within(helper.inputs()).await, Ok(Vec::new()));
+        assert_eq!(helper.unread(), 3);
+
+        // The session with a package that is none is not told; the next one is.
+        let Ok(Event::Media(media)) = within(events.recv()).await else {
+            panic!("no media");
+        };
+        assert_eq!(media.id, session(2));
+        assert_eq!(helper.unread(), 4);
+
+        // The helper ends when its process does, and not before.
+        let reason = within(events.recv()).await.expect_err("ended");
+        assert_eq!(reason.exit_code(), Some(0));
+        tv.assert_open().await;
+    }
+
+    #[tokio::test]
+    async fn an_app_in_front_without_an_activity() {
+        let event = "- foreground package=com.example.tv activity= interactive=1\n";
+        let answer = "1 ok package=com.example.tv activity= interactive=0\n";
+        let tv = Tv::with(lines(&[GREETING, event, answer, ""], PAUSE, 0)).await;
+        let (helper, mut events) = tv.started().await;
+        let Ok(Event::Foreground(front)) = within(events.recv()).await else {
+            panic!("no foreground");
+        };
+        assert!(front.in_use && front.activity.is_none());
+        let front = within(helper.foreground()).await.expect("the app in front");
+        assert!(!front.in_use && front.activity.is_none());
+        // No app in front is a value, and nothing that was left out.
+        assert_eq!(helper.unread(), 0);
+        let reason = within(events.recv()).await.expect_err("ended");
+        assert_eq!(reason.exit_code(), Some(0));
+    }
+}
+
 /// The client's sign of life.
 mod liveness {
     use super::*;

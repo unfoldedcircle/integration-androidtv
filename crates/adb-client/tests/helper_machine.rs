@@ -872,6 +872,193 @@ mod lists {
     }
 }
 
+/// What Android or an app says in a name is no reason to end the helper: the entry or the event
+/// is left out and counted (review finding I1 of the change).
+mod names_that_cannot_be_read {
+    use super::*;
+
+    /// An `app` line the helper wrote before the review for an odd app: a space in the package,
+    /// a `/` or a control character in the activity.
+    fn odd_app_line(number: u32, index: usize) -> String {
+        let odd = [
+            ("com.example%20a", "com.example.Main"),
+            ("com.example.a", "com.example/Main"),
+            ("com.example.a", "com.example.Main%0A"),
+        ];
+        let (package, activity) = odd[index % odd.len()];
+        format!("{number} app package={package} activity={activity} label=Odd banner=0\n")
+    }
+
+    fn odd_input_line(number: u32) -> String {
+        format!(
+            "{number} input id=com.example/.S/HW1%1B%5B2J type=1007 state=0 label=x passthrough=1\n"
+        )
+    }
+
+    #[test]
+    fn an_app_with_a_name_that_cannot_be_read_is_left_out_of_its_list() {
+        let mut helper = Helper::greeted();
+        assert_eq!(helper.machine.unread(), 0);
+        let (id, n) = helper.asks(Request::Apps);
+        let text = format!(
+            "{}{}{}{}{}{n} ok count=5\n",
+            app_line(n, 1),
+            odd_app_line(n, 0),
+            odd_app_line(n, 1),
+            app_line(n, 2),
+            odd_app_line(n, 2),
+        );
+        let out = helper.says(&text);
+        let Ok(Reply::Apps(apps)) = answer(&out, id) else {
+            panic!("no apps: {out:?}");
+        };
+        let packages: Vec<_> = apps.iter().map(|app| app.component.package()).collect();
+        assert_eq!(packages, ["com.example.a1", "com.example.a2"]);
+        assert_eq!(helper.machine.unread(), 3);
+        assert!(!helper.machine.has_ended());
+        // The helper goes on.
+        let (id, n) = helper.asks(Request::Apps);
+        let out = helper.says(&format!("{n} ok count=0\n"));
+        assert_eq!(answer(&out, id), &Ok(Reply::Apps(Vec::new())));
+    }
+
+    #[test]
+    fn an_input_with_an_identifier_that_cannot_be_read_is_left_out_of_its_list() {
+        let mut helper = Helper::greeted();
+        let (id, n) = helper.asks(Request::Inputs);
+        let text = format!("{}{}{n} ok count=2\n", odd_input_line(n), input_line(n, 2));
+        let out = helper.says(&text);
+        let Ok(Reply::Inputs(inputs)) = answer(&out, id) else {
+            panic!("no inputs: {out:?}");
+        };
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].id, "com.example.tvinput/.Hdmi/HW2");
+        assert_eq!(helper.machine.unread(), 1);
+    }
+
+    /// The helper counts the lines it wrote: the end of the list names them all.
+    #[test]
+    fn the_end_of_a_list_counts_the_entries_that_were_left_out() {
+        for end in ["ok count=1", "ok count=3", "ok"] {
+            let mut helper = Helper::greeted();
+            let (_, n) = helper.asks(Request::Apps);
+            let text = format!("{}{}{n} {end}\n", app_line(n, 1), odd_app_line(n, 0));
+            let out = helper.says(&text);
+            assert_eq!(
+                violation(&out),
+                Violation::Count { request: "apps" },
+                "{end}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_entry_that_is_left_out_counts_for_the_most_entries_of_a_list() {
+        let mut helper = Helper::greeted();
+        let (id, n) = helper.asks(Request::Apps);
+        let mut text: String = (0..APPS_MAX).map(|index| odd_app_line(n, index)).collect();
+        text.push_str(&format!("{n} ok count={APPS_MAX}\n"));
+        let out = helper.says(&text);
+        assert_eq!(answer(&out, id), &Ok(Reply::Apps(Vec::new())));
+        assert_eq!(helper.machine.unread(), APPS_MAX as u64);
+
+        for last in [odd_app_line, app_line] {
+            let mut helper = Helper::greeted();
+            let (_, n) = helper.asks(Request::Apps);
+            let text: String = (0..APPS_MAX).map(|index| odd_app_line(n, index)).collect();
+            assert!(helper.says(&text).is_empty());
+            let out = helper.says(&last(n, APPS_MAX));
+            let limit = APPS_MAX;
+            assert_eq!(
+                violation(&out),
+                Violation::TooManyEntries {
+                    request: "apps",
+                    limit
+                }
+            );
+        }
+
+        let mut helper = Helper::greeted();
+        let (_, n) = helper.asks(Request::Inputs);
+        let text: String = (0..=INPUTS_MAX).map(|_| odd_input_line(n)).collect();
+        let limit = INPUTS_MAX;
+        assert_eq!(
+            violation(&helper.says(&text)),
+            Violation::TooManyEntries {
+                request: "inputs",
+                limit
+            }
+        );
+    }
+
+    #[test]
+    fn a_session_with_a_package_that_cannot_be_read_is_not_told() {
+        let mut helper = Helper::greeted();
+        let (id, n) = helper.asks(watch(true, false));
+        let odd = "- media id=3 rank=0 package=com.example%0A.music state=3 position=0 \
+                   updated=0 now=1 speed=1 title=Odd\n";
+        let out = helper.says(&format!("{n} ok\n{odd}{MEDIA}{odd}- media-gone id=3\n"));
+        assert_eq!(answer(&out, id), &Ok(Reply::Done));
+        let events = events(&out);
+        // The session that was left out is still told as gone: a caller does not know it.
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert!(matches!(events[0], Event::Media(media) if media.id == session(2)));
+        assert_eq!(events[1], &Event::MediaGone(session(3)));
+        assert_eq!(helper.machine.unread(), 2);
+        assert!(!helper.machine.has_ended());
+    }
+
+    #[test]
+    fn an_app_in_front_without_an_activity_is_none() {
+        let mut helper = Helper::greeted();
+        let out = helper.says("- foreground package=com.example.tv activity= interactive=1\n");
+        assert!(
+            matches!(events(&out)[..], [Event::Foreground(front)] if front.activity.is_none() && front.in_use),
+            "{out:?}"
+        );
+        let (id, n) = helper.asks(Request::Foreground);
+        let out = helper.says(&format!(
+            "{n} ok package=com.example.tv activity= interactive=1\n"
+        ));
+        assert!(
+            matches!(answer(&out, id), Ok(Reply::Foreground(front)) if front.activity.is_none() && front.in_use),
+            "{out:?}"
+        );
+        // None of the two is an entry or an event that was left out.
+        assert_eq!(helper.machine.unread(), 0);
+        assert!(!helper.machine.has_ended());
+    }
+
+    /// The form of a line still ends the helper, whatever its names are.
+    #[test]
+    fn an_entry_that_is_left_out_has_to_belong_to_its_list() {
+        let mut helper = Helper::greeted();
+        let (_, n) = helper.asks(Request::Inputs);
+        let unexpected = Violation::Unexpected {
+            line: "app",
+            request: "inputs",
+        };
+        assert_eq!(violation(&helper.says(&odd_app_line(n, 0))), unexpected);
+
+        let mut helper = Helper::greeted();
+        let (_, n) = helper.asks(Request::Apps);
+        let unexpected = Violation::Unexpected {
+            line: "input",
+            request: "apps",
+        };
+        assert_eq!(violation(&helper.says(&odd_input_line(n))), unexpected);
+
+        let mut helper = Helper::greeted();
+        let out = helper.says(&odd_app_line(9, 0));
+        assert_eq!(violation(&out), Violation::NotOpen("app"));
+
+        let mut helper = Helper::greeted();
+        let (_, n) = helper.asks(Request::Apps);
+        let out = helper.says(&format!("{n} app package=a%20b activity=a.b.C label=x\n"));
+        assert_eq!(violation(&out), Violation::Malformed("app"));
+    }
+}
+
 /// Images: their bytes in `data` lines, checked against the announced size and hash.
 mod images {
     use super::*;
@@ -1634,6 +1821,17 @@ fn a_line() -> impl Strategy<Value = Vec<u8>> {
             .prop_map(|n| format!("{n} error code=failed\n")),
         number.clone().prop_map(|n| app_line(n, 1)),
         number.clone().prop_map(|n| input_line(n, 1)),
+        // Names the crate does not take: left out, and no end of the helper.
+        number.clone().prop_map(|n| format!(
+            "{n} app package=com.example%20a activity=a.Main%0A label=x banner=0\n"
+        )),
+        number.clone().prop_map(|n| format!(
+            "{n} input id=a/.S/HW1%1B type=1007 state=0 label=x passthrough=1\n"
+        )),
+        Just(
+            "- media id=3 rank=0 package= state=0 position=-1 updated=0 now=1 speed=0\n".to_owned()
+        ),
+        Just("- foreground package=com.example.tv activity= interactive=1\n".to_owned()),
         (
             number.clone(),
             prop::sample::select(vec!["banner", "icon", "artwork"])

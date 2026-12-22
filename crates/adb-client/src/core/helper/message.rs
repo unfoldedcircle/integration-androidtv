@@ -20,16 +20,30 @@
 //! values they stand for, are `tools/adb-helper/testdata/lines.txt`; both sides are tested with
 //! that file.
 //!
-//! **A line is read strictly.** The helper is the one this crate installs, so a line that is not
-//! as the protocol says is a fault and not a later version: [`parse`] refuses a kind it does not
-//! know, a key that is missing, a value that is not what its key takes, and an identifier or an
-//! image outside its bounds. Two things are read leniently:
-//! - a key it does not know is skipped;
-//! - what Android itself defines and may extend is kept as it is: a playback state, the type and
-//!   the state of an input.
+//! **The form of a line is read strictly.** The helper is the one this crate installs, so a line
+//! that is not as the protocol says is a fault and not a later version: [`parse`] refuses a kind
+//! it does not know, a key that is missing or there twice, a value that is not encoded as a value
+//! is, and everything the helper writes of its own: a number, a flag, a hash, a word of the
+//! protocol, the size of an image. The machine ends the helper for such a line.
 //!
-//! A text over [`TEXT_MAX`] characters is cut (the helper cuts it already). No title, label, name
-//! or image byte is in the `Debug` output of a value (design D17).
+//! **What the helper passes on from the TV is not a reason to end it.** A package, an activity,
+//! the identifier of an input, a label, a title and an address are what Android or an app says,
+//! and one odd app must not cost the helper:
+//! - a text over [`TEXT_MAX`] characters is cut (the helper cuts it already), and a control
+//!   character in it becomes a space, as in the texts of the shell's queries: a text is one line
+//!   and cannot steer a terminal it is printed on;
+//! - an `app`, an `input` or a `media` line whose package, activity or identifier cannot be read
+//!   (empty, over [`IDENTIFIER_MAX`] bytes, a control character; for a package and an activity
+//!   also white space or a `/`) is [`Message::Unread`]: its entry or its event is left out and
+//!   counted;
+//! - the app in front is none when its package and its activity are not both names;
+//! - an address of artwork that is none (another scheme, over [`ADDRESS_MAX`] bytes, a control
+//!   character) is left out of its session.
+//!
+//! Also read leniently: a key the crate does not know is skipped, and what Android itself defines
+//! and may extend is kept as it is (a playback state, the type and the state of an input).
+//!
+//! No title, label, name or image byte is in the `Debug` output of a value (design D17).
 
 use std::fmt;
 use std::time::Duration;
@@ -671,6 +685,10 @@ pub enum Message {
     Media(MediaSession),
     /// `- media-gone`: a media session is no longer active.
     MediaGone(SessionId),
+    /// A line of the kind in it (`app`, `input` or `media`) whose form is as the protocol says,
+    /// and whose package, activity or identifier is none the crate takes: what the TV says of
+    /// one odd app or input. Its entry or its event is left out; the helper stays.
+    Unread(Origin, &'static str),
 }
 
 impl Message {
@@ -688,6 +706,7 @@ impl Message {
             Self::Foreground(_) => "foreground",
             Self::Media(_) => "media",
             Self::MediaGone(_) => "media-gone",
+            Self::Unread(_, kind) => kind,
         }
     }
 }
@@ -707,6 +726,7 @@ impl fmt::Debug for Message {
             Self::Foreground(foreground) => write!(f, "Foreground({foreground:?})"),
             Self::Media(session) => write!(f, "Media({session:?})"),
             Self::MediaGone(session) => write!(f, "MediaGone({session})"),
+            Self::Unread(origin, kind) => write!(f, "Unread({origin:?}, {kind})"),
         }
     }
 }
@@ -730,14 +750,17 @@ const KINDS: [&str; 10] = [
     "media-gone",
 ];
 
-/// Reads a line of the helper, without its line end.
+/// Reads a line of the helper, without its line end. A line whose form is right and whose
+/// package, activity or identifier is none the crate takes is [`Message::Unread`]; see the
+/// [module](self) for what is the form and what is a value of the TV.
 ///
 /// # Errors
 ///
 /// [`Malformed`] for a line that is not as the protocol says: one that is not words separated by
 /// one space, a kind the crate does not know or that does not go with the line's first word, a
-/// key twice or without its `=`, a key that is missing, a value that is not what its key takes,
-/// and a value outside its bounds.
+/// key twice or without its `=`, a key that is missing, a value that is not encoded as a value
+/// is, and a number, a flag, a hash or a word of the protocol that is not what its key takes or
+/// is outside its bounds.
 pub fn parse(line: &str) -> Result<Message, Malformed> {
     let words = line::words(line).ok_or(Malformed("no line of the protocol"))?;
     let Some(kind) = KINDS.into_iter().find(|kind| *kind == words.kind) else {
@@ -751,7 +774,10 @@ pub fn parse(line: &str) -> Result<Message, Malformed> {
         (origin, _) => Fields::parse(words.rest).and_then(|fields| match (origin, kind) {
             (Origin::Helper, "hello") => hello(&fields),
             (Origin::Helper, "foreground") => foreground(&fields).map(Message::Foreground),
-            (Origin::Helper, "media") => media(&fields).map(Message::Media),
+            (Origin::Helper, "media") => media(&fields).map(|session| match session {
+                Taken::Value(session) => Message::Media(session),
+                Taken::Unread => Message::Unread(origin, kind),
+            }),
             (Origin::Helper, "media-gone") => session(fields.get("id")?).map(Message::MediaGone),
             (Origin::Request(request), "ok") => {
                 done(&fields).map(|done| Message::Ok(request, done))
@@ -760,10 +786,14 @@ pub fn parse(line: &str) -> Result<Message, Malformed> {
                 let failure = Failure::from_word(&line::decode(fields.get("code")?)?)?;
                 Some(Message::Failed(request, failure))
             }
-            (Origin::Request(request), "app") => app(&fields).map(|app| Message::App(request, app)),
-            (Origin::Request(request), "input") => {
-                input(&fields).map(|input| Message::Input(request, input))
-            }
+            (Origin::Request(request), "app") => app(&fields).map(|app| match app {
+                Taken::Value(app) => Message::App(request, app),
+                Taken::Unread => Message::Unread(origin, kind),
+            }),
+            (Origin::Request(request), "input") => input(&fields).map(|input| match input {
+                Taken::Value(input) => Message::Input(request, input),
+                Taken::Unread => Message::Unread(origin, kind),
+            }),
             (Origin::Request(request), "image") => {
                 image(&fields).map(|header| Message::Image(request, header))
             }
@@ -814,44 +844,62 @@ fn done(fields: &Fields<'_>) -> Option<Done> {
     Some(Done { count, foreground })
 }
 
+/// The app in front. A package and an activity that are not both names are none: the helper
+/// writes both empty for none, and what Android says of an odd app is no reason to end it.
 fn foreground(fields: &Fields<'_>) -> Option<Foreground> {
     let package = line::decode(fields.get("package")?)?;
     let activity = line::decode(fields.get("activity")?)?;
     let in_use = flag(fields.get("interactive")?)?;
-    let activity = if package.is_empty() && activity.is_empty() {
-        None
-    } else {
-        Some(Component::new(&package, &activity)?)
-    };
-    Some(Foreground { activity, in_use })
-}
-
-fn app(fields: &Fields<'_>) -> Option<App> {
-    let package = line::decode(fields.get("package")?)?;
-    let activity = line::decode(fields.get("activity")?)?;
-    Some(App {
-        component: Component::new(&package, &activity)?,
-        label: text(fields.get("label")?)?,
-        banner: flag(fields.get("banner")?)?,
+    Some(Foreground {
+        activity: Component::new(&package, &activity),
+        in_use,
     })
 }
 
-fn input(fields: &Fields<'_>) -> Option<TvInput> {
+fn app(fields: &Fields<'_>) -> Option<Taken<App>> {
+    let package = line::decode(fields.get("package")?)?;
+    let activity = line::decode(fields.get("activity")?)?;
+    let label = text(fields.get("label")?)?;
+    let banner = flag(fields.get("banner")?)?;
+    Some(match Component::new(&package, &activity) {
+        Some(component) => Taken::Value(App {
+            component,
+            label,
+            banner,
+        }),
+        None => Taken::Unread,
+    })
+}
+
+fn input(fields: &Fields<'_>) -> Option<Taken<TvInput>> {
     let id = identifier(fields.get("id")?)?;
     let type_number = android_number(fields.get("type")?)?;
     let state = android_number(fields.get("state")?)?;
     let parent = optional(fields.get("parent"), identifier)?;
-    Some(TvInput {
+    let label = text(fields.get("label")?)?;
+    let custom_label = optional(fields.get("custom"), text)?.filter(|label| !label.is_empty());
+    let passthrough = flag(fields.get("passthrough")?)?;
+    let hidden = optional(fields.get("hidden"), flag)?;
+    // The form is right from here on; what is left is what the TV calls the input.
+    let Taken::Value(id) = id else {
+        return Some(Taken::Unread);
+    };
+    let parent = match parent {
+        Some(Taken::Value(parent)) => Some(parent),
+        Some(Taken::Unread) => return Some(Taken::Unread),
+        None => None,
+    };
+    Some(Taken::Value(TvInput {
         kind: input_kind(type_number, &id, parent.is_some()),
         type_number,
         state: u32::try_from(state).ok().and_then(InputState::from_number),
-        label: text(fields.get("label")?)?,
-        custom_label: optional(fields.get("custom"), text)?.filter(|label| !label.is_empty()),
+        label,
+        custom_label,
         parent,
-        passthrough: flag(fields.get("passthrough")?)?,
-        hidden: optional(fields.get("hidden"), flag)?,
+        passthrough,
+        hidden,
         id,
-    })
+    }))
 }
 
 /// What an input is, from the type Android's `TvInputInfo` gives it. A number the crate does not
@@ -896,7 +944,7 @@ fn image(fields: &Fields<'_>) -> Option<ImageHeader> {
     pixels.then_some(header)
 }
 
-fn media(fields: &Fields<'_>) -> Option<MediaSession> {
+fn media(fields: &Fields<'_>) -> Option<Taken<MediaSession>> {
     let state = android_number(fields.get("state")?)?;
     let position = line::signed(fields.get("position")?)?;
     let updated = line::signed(fields.get("updated")?)?;
@@ -915,11 +963,11 @@ fn media(fields: &Fields<'_>) -> Option<MediaSession> {
         (None, None) => None,
         _ => return None,
     };
-    Some(MediaSession {
+    let read = MediaSession {
         id: session(fields.get("id")?)?,
         rank: number(fields.get("rank")?)?,
         button: optional(fields.get("button"), flag)?.unwrap_or(false),
-        package: identifier(fields.get("package")?)?,
+        package: String::new(),
         // A number below 0 is none of Android's: kept as one the crate does not know.
         state: PlaybackState::from_number(u32::try_from(state).unwrap_or(u32::MAX)),
         position: Position::from_millis(position, updated, speed, duration),
@@ -930,7 +978,12 @@ fn media(fields: &Fields<'_>) -> Option<MediaSession> {
         album: optional_text(fields.get("album"))?,
         subtitle: optional_text(fields.get("subtitle"))?,
         artwork,
-        artwork_address: optional(fields.get("art_uri"), address)?,
+        // An address that is none is left out: it is the app's text.
+        artwork_address: optional(fields.get("art_uri"), address)?.flatten(),
+    };
+    Some(match identifier(fields.get("package")?)? {
+        Taken::Value(package) => Taken::Value(MediaSession { package, ..read }),
+        Taken::Unread => Taken::Unread,
     })
 }
 
@@ -990,13 +1043,22 @@ fn speed(raw: &str) -> Option<f32> {
         .filter(|speed| (-1000.0..=1000.0).contains(speed))
 }
 
-/// A text of the TV: cut to [`TEXT_MAX`] characters.
+/// A value the helper passes on from the TV, read from a line whose form is right.
+enum Taken<T> {
+    Value(T),
+    /// None the crate takes: the entry or the event of its line is left out.
+    Unread,
+}
+
+/// A text of the TV: cut to [`TEXT_MAX`] characters, and a control character in it becomes a
+/// space, as in the texts of the shell's queries.
 fn text(raw: &str) -> Option<String> {
-    let mut text = line::decode(raw)?;
-    if let Some((end, _)) = text.char_indices().nth(TEXT_MAX) {
-        text.truncate(end);
-    }
-    Some(text)
+    let text = line::decode(raw)?;
+    let cleaned = text
+        .chars()
+        .take(TEXT_MAX)
+        .map(|c| if c.is_control() { ' ' } else { c });
+    Some(cleaned.collect())
 }
 
 /// A text the line leaves out when there is none: an empty one is none as well.
@@ -1004,20 +1066,33 @@ fn optional_text(raw: Option<&str>) -> Option<Option<String>> {
     Some(optional(raw, text)?.filter(|text| !text.is_empty()))
 }
 
-/// An identifier of the TV: 1 to [`IDENTIFIER_MAX`] bytes.
-fn identifier(raw: &str) -> Option<String> {
-    line::decode(raw).filter(|id| !id.is_empty() && id.len() <= IDENTIFIER_MAX)
+/// An identifier of the TV: 1 to [`IDENTIFIER_MAX`] bytes without a control character. `None`
+/// for a value that is not encoded as a value is.
+fn identifier(raw: &str) -> Option<Taken<String>> {
+    let id = line::decode(raw)?;
+    let is_identifier =
+        !id.is_empty() && id.len() <= IDENTIFIER_MAX && !id.contains(char::is_control);
+    Some(if is_identifier {
+        Taken::Value(id)
+    } else {
+        Taken::Unread
+    })
 }
 
-/// An internet address of artwork: `http:` or `https:`, at most [`ADDRESS_MAX`] bytes.
-fn address(raw: &str) -> Option<String> {
-    let address = line::decode(raw).filter(|address| address.len() <= ADDRESS_MAX)?;
+/// An internet address of artwork: `http:` or `https:`, at most [`ADDRESS_MAX`] bytes, without a
+/// control character. `Some(None)` for another text; `None` for a value that is not encoded as a
+/// value is.
+fn address(raw: &str) -> Option<Option<String>> {
+    let address = line::decode(raw)?;
     let scheme = |scheme: &str| {
         address
             .get(..scheme.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
     };
-    (scheme("http://") || scheme("https://")).then_some(address)
+    let is_address = (scheme("http://") || scheme("https://"))
+        && address.len() <= ADDRESS_MAX
+        && !address.contains(char::is_control);
+    Some(is_address.then_some(address))
 }
 
 /// A text in a debug print: only its length (design D17).
@@ -1376,18 +1451,48 @@ mod tests {
             Some(component("a.b", "a.b.C"))
         );
         for line in [
-            "- foreground package=a.b activity= interactive=1",
-            "- foreground package= activity=a.b.C interactive=1",
             "- foreground package=a.b activity=a.b.C",
-            "- foreground package=a%20b activity=a.b.C interactive=1",
-            "- foreground package=a.b activity=a/b interactive=1",
+            "- foreground package=a.b activity=a.b.C interactive=2",
+            "- foreground package=a.b activity=%ZZ interactive=1",
+            "- foreground package=a.b interactive=1",
             "1 foreground package=a.b activity=a.b.C interactive=1",
         ] {
             assert_eq!(parse(line), Err(Malformed("foreground")), "{line}");
         }
+    }
+
+    /// The helper before the review of the change wrote the package alone when Android named an
+    /// activity that is no identifier; and Android may name a package no app can have.
+    #[test]
+    fn an_app_in_front_that_is_no_pair_of_names_is_none_and_no_fault() {
         let long = "p".repeat(IDENTIFIER_MAX + 1);
-        let line = format!("- foreground package={long} activity=a.b.C interactive=1");
-        assert_eq!(parse(&line), Err(Malformed("foreground")));
+        for (package, activity) in [
+            ("com.example.tv", ""),
+            ("", "a.b.C"),
+            ("a%20b", "a.b.C"),
+            ("a.b", "a/b"),
+            ("a.b", "a.b.C%0A"),
+            ("a%1B.b", "a.b.C"),
+            (long.as_str(), "a.b.C"),
+            ("a.b", long.as_str()),
+        ] {
+            let told = Foreground {
+                activity: None,
+                in_use: true,
+            };
+            let event = format!("- foreground package={package} activity={activity} interactive=1");
+            assert_eq!(
+                parse(&event),
+                Ok(Message::Foreground(told.clone())),
+                "{event}"
+            );
+            let answer = format!("7 ok package={package} activity={activity} interactive=1");
+            let done = Done {
+                count: None,
+                foreground: Some(told),
+            };
+            assert_eq!(parse(&answer), Ok(Message::Ok(7, done)), "{answer}");
+        }
     }
 
     #[test]
@@ -1407,15 +1512,96 @@ mod tests {
             "2 app package=a.b activity=a.b.C label=x",
             "2 app package=a.b activity=a.b.C banner=1",
             "2 app package=a.b label=x banner=1",
-            "2 app package= activity=a.b.C label=x banner=1",
             "2 app package=a.b activity=a.b.C label=x banner=yes",
             "2 app package=a.b activity=a.b.C label=a%2 banner=1",
             "2 app package=a.b activity=a.b.C label=x banner=1 banner=1",
             "2 app package=a.b  activity=a.b.C label=x banner=1",
             "- app package=a.b activity=a.b.C label=x banner=1",
+            // Its form is wrong, whatever its package is.
+            "2 app package=a%20b activity=a.b.C label=x",
+            "2 app package= activity=a.b.C label=x banner=2",
+            "2 app package=a.b activity=a/b label=%ZZ banner=1",
         ] {
             assert_eq!(parse(line), Err(Malformed("app")), "{line}");
         }
+    }
+
+    #[test]
+    fn an_entry_or_an_event_with_a_name_that_cannot_be_read_is_left_out_and_no_fault() {
+        let long = "x".repeat(IDENTIFIER_MAX + 1);
+        let unread = |line: &str, origin: Origin, kind: &'static str| {
+            assert_eq!(parse(line), Ok(Message::Unread(origin, kind)), "{line}");
+        };
+        for (package, activity) in [
+            ("", "a.b.C"),
+            ("a.b", ""),
+            ("a%20b", "a.b.C"),
+            ("a.b", "a.b%20C"),
+            ("a/b", "a.b.C"),
+            ("a.b", "a/b.C"),
+            ("a%0Ab", "a.b.C"),
+            ("a.b", "a.b.C%1B%5B2J"),
+            ("a.b", "a.b.C%C2%85"),
+            (long.as_str(), "a.b.C"),
+            ("a.b", long.as_str()),
+        ] {
+            let line = format!("2 app package={package} activity={activity} label=x banner=1");
+            unread(&line, Origin::Request(2), "app");
+        }
+        for (id, parent) in [
+            ("", ""),
+            ("a/.S/HW4%0A", ""),
+            ("a/.S/%1BHW4", ""),
+            ("a/.S/HW4%7F", ""),
+            (long.as_str(), ""),
+            ("a/.S/HDMI100004", " parent="),
+            ("a/.S/HDMI100004", " parent=a/.S/HW4%0D"),
+            ("a/.S/HDMI100004", &format!(" parent={long}")),
+        ] {
+            let line = format!("6 input id={id} type=1007 state=0 label=x{parent} passthrough=1");
+            unread(&line, Origin::Request(6), "input");
+        }
+        // An identifier of an input may hold a space and a `/`: only a name of a class may not.
+        assert!(matches!(
+            parse("6 input id=a%20b/.S/HW4 type=1007 state=0 label=x passthrough=1"),
+            Ok(Message::Input(6, input)) if input.id == "a b/.S/HW4"
+        ));
+        for package in ["", "a.b%0A", "a%1B.b", "a.b%00", long.as_str()] {
+            let line = format!(
+                "- media id=1 rank=0 package={package} state=3 position=0 updated=0 now=1 speed=1"
+            );
+            unread(&line, Origin::Helper, "media");
+        }
+        assert_eq!(Message::Unread(Origin::Helper, "media").kind(), "media");
+        assert_eq!(
+            format!("{:?}", Message::Unread(Origin::Request(2), "app")),
+            "Unread(Request(2), app)"
+        );
+    }
+
+    #[test]
+    fn a_control_character_in_a_text_becomes_a_space() {
+        let Ok(Message::App(_, app)) = parse(
+            "2 app package=a.b activity=a.b.C label=Two%0ALines%1B%5B2J%09tab%7F%C2%9Bend banner=0",
+        ) else {
+            panic!("no app");
+        };
+        assert_eq!(app.label, "Two Lines [2J tab  end");
+        let Ok(Message::Input(_, input)) = parse(
+            "6 input id=a/.S/HW4 type=1007 state=0 label=HDMI%0D%0A1 custom=My%00Box passthrough=1",
+        ) else {
+            panic!("no input");
+        };
+        assert_eq!(input.label, "HDMI  1");
+        assert_eq!(input.custom_label.as_deref(), Some("My Box"));
+        let session = media_of(&media_line(
+            " title=A%1B%5D0%3Bx%07 artist=B%0A album=%0B subtitle=%E2%80%A8D",
+        ));
+        assert_eq!(session.title.as_deref(), Some("A ]0;x "));
+        assert_eq!(session.artist.as_deref(), Some("B "));
+        assert_eq!(session.album.as_deref(), Some(" "));
+        // A line separator is no control character: it stays, as in the texts of the shell.
+        assert_eq!(session.subtitle.as_deref(), Some("\u{2028}D"));
     }
 
     #[test]
@@ -1507,17 +1693,18 @@ mod tests {
             "",
             " passthrough=2",
             " passthrough=1 hidden=",
-            " passthrough=1 parent=",
+            " passthrough=1 parent=%",
             " passthrough=1 custom=%",
         ] {
-            assert_eq!(input(more), None, "{more}");
+            let line = format!("6 input id=a/.S/HW4 type=1007 state=1 label=HDMI%201{more}");
+            assert_eq!(parse(&line), Err(Malformed("input")), "{more}");
         }
         // A state Android may add is kept as unknown.
         let line = "6 input id=a/.S/HW4 type=1007 state=7 label=x passthrough=1";
         assert!(matches!(parse(line), Ok(Message::Input(_, input)) if input.state.is_none()));
         for line in [
             "6 input type=1007 state=0 label=x passthrough=1",
-            "6 input id= type=1007 state=0 label=x passthrough=1",
+            "6 input id= type=hdmi state=0 label=x passthrough=1",
             "6 input id=a type=hdmi state=0 label=x passthrough=1",
             "6 input id=a type=2147483648 state=0 label=x passthrough=1",
             "6 input id=a type=1007 state= label=x passthrough=1",
@@ -1525,9 +1712,6 @@ mod tests {
         ] {
             assert_eq!(parse(line), Err(Malformed("input")), "{line}");
         }
-        let long = "i".repeat(IDENTIFIER_MAX + 1);
-        let line = format!("6 input id={long} type=0 state=0 label=x passthrough=1");
-        assert_eq!(parse(&line), Err(Malformed("input")));
     }
 
     #[test]
@@ -1774,16 +1958,26 @@ mod tests {
             " button=2",
             " duration=long",
             " title=%ZZ",
+            " art_uri=%ZZ",
+        ] {
+            assert_eq!(parse(&media_line(more)), Err(Malformed("media")), "{more}");
+        }
+        // An address that is none is the app's text: the session is told without it.
+        let long = format!(" art_uri=https://example.com/{}", "a".repeat(ADDRESS_MAX));
+        for more in [
             " art_uri=content://media/1",
             " art_uri=file:///sdcard/a.jpg",
             " art_uri=javascript:alert%281%29",
             " art_uri=",
             " art_uri=http:/x",
+            " art_uri=https://example.com/a%0A.jpg",
+            " art_uri=https://example.com/%1B%5B2J",
+            long.as_str(),
         ] {
-            assert_eq!(parse(&media_line(more)), Err(Malformed("media")), "{more}");
+            let session = media_of(&media_line(&format!(" title=T{more}")));
+            assert_eq!(session.artwork_address, None, "{more}");
+            assert_eq!(session.title.as_deref(), Some("T"), "{more}");
         }
-        let long = format!(" art_uri=https://example.com/{}", "a".repeat(ADDRESS_MAX));
-        assert_eq!(parse(&media_line(&long)), Err(Malformed("media")));
         let longest = format!(" art_uri=HTTPS://{}", "a".repeat(ADDRESS_MAX - 8));
         assert_eq!(
             media_of(&media_line(&longest))
@@ -1796,7 +1990,8 @@ mod tests {
             "- media id=2147483648 rank=0 package=a.b state=3 position=0 updated=0 now=1 speed=1",
             "- media id=1 package=a.b state=3 position=0 updated=0 now=1 speed=1",
             "- media id=1 rank=0 state=3 position=0 updated=0 now=1 speed=1",
-            "- media id=1 rank=0 package= state=3 position=0 updated=0 now=1 speed=1",
+            "- media id=1 rank=0 package=%ZZ state=3 position=0 updated=0 now=1 speed=1",
+            "- media id=1 rank=0 package= state=3 position=0 updated=0 now=1 speed=fast",
             "- media id=1 rank=0 package=a.b position=0 updated=0 now=1 speed=1",
             "- media id=1 rank=0 package=a.b state=3 updated=0 now=1 speed=1",
             "- media id=1 rank=0 package=a.b state=3 position=0 now=1 speed=1",
@@ -2013,12 +2208,15 @@ mod tests {
 
     /// What a value read from a line must hold, whatever the line.
     fn check_bounds(message: &Message) {
-        let is_text = |text: &str| text.chars().count() <= TEXT_MAX;
+        let is_text =
+            |text: &str| text.chars().count() <= TEXT_MAX && !text.contains(char::is_control);
         let is_optional_text = |text: &Option<String>| {
             text.as_deref()
                 .is_none_or(|text| is_text(text) && !text.is_empty())
         };
-        let is_identifier = |id: &str| !id.is_empty() && id.len() <= IDENTIFIER_MAX;
+        let is_identifier = |id: &str| {
+            !id.is_empty() && id.len() <= IDENTIFIER_MAX && !id.contains(char::is_control)
+        };
         let is_component = |component: &Component| {
             is_identifier(component.package()) && is_identifier(component.activity())
         };
@@ -2083,15 +2281,23 @@ mod tests {
                     session
                         .artwork_address
                         .as_deref()
-                        .is_none_or(|address| address.len() <= ADDRESS_MAX)
+                        .is_none_or(|address| address.len() <= ADDRESS_MAX
+                            && !address.contains(char::is_control))
                 );
             }
             Message::MediaGone(session) => assert!(session.number() <= SESSION_MAX),
+            Message::Unread(_, kind) => assert!(["app", "input", "media"].contains(kind)),
         }
     }
 
     /// Pieces of lines, so that random lines get past the first words.
-    const PIECES: [&str; 58] = [
+    const PIECES: [&str; 64] = [
+        " label=Two%0ALines%1B%5B2J",
+        " package=com.example%0A.tv",
+        " activity=com.example.tv%20Main",
+        " id=com.example/.S%1B/HW4",
+        " title=%07%C2%9B",
+        " art_uri=https://images.example.com/%0A.png",
         "- ",
         "1 ",
         "4294967295 ",
@@ -2161,6 +2367,9 @@ mod tests {
             1 => "[ -~]{0,12}",
             1 => "%[0-9A-Fa-f]{2}",
             1 => " title=(%F0%9F%8E%B5){150,250}",
+            // Control characters in what the TV says.
+            1 => "( label| custom| title| artist| package| activity| id| parent| art_uri)=\
+                  (https://)?[a-z./]{0,6}(%[01][0-9A-F]|%7F|%C2%8[0-9A-F]|%20){1,3}[a-z]{0,3}",
         ];
         prop::collection::vec(piece, 0..24).prop_map(|pieces| pieces.concat())
     }
@@ -2187,6 +2396,50 @@ mod tests {
                 // The kind it tells is the second word of the line.
                 prop_assert_eq!(line.split(' ').nth(1), Some(message.kind()));
             }
+        }
+
+        /// Whatever Android or an app says in a value: the line is none that ends the helper,
+        /// and nothing with a control character is handed on.
+        #[test]
+        fn no_value_of_the_tv_is_a_fault_or_keeps_a_control_character(
+            value in prop::collection::vec(any::<char>(), 0..300),
+        ) {
+            let value: String = value.into_iter().collect();
+            let mut encoded = String::new();
+            line::encode(&value, &mut encoded);
+            let lines = [
+                format!("2 app package=a.b activity=a.b.C label={encoded} banner=1"),
+                format!("2 app package={encoded} activity=a.b.C label=x banner=1"),
+                format!("2 app package=a.b activity={encoded} label=x banner=1"),
+                format!(
+                    "6 input id={encoded} type=0 state=0 label={encoded} custom={encoded} \
+                     parent={encoded} passthrough=1"
+                ),
+                format!("6 input id=a/.S/HW1 type=0 state=0 label=x parent={encoded} passthrough=1"),
+                format!("- foreground package={encoded} activity={encoded} interactive=1"),
+                format!("7 ok package=a.b activity={encoded} interactive=0"),
+                media_line(&format!(
+                    " title={encoded} artist={encoded} album={encoded} subtitle={encoded} \
+                     art_uri={encoded}"
+                )),
+                media_line(&format!(" art_uri=https://example.com/{encoded}")),
+                media_line("").replace("com.example.music", &encoded),
+            ];
+            for line in lines {
+                let message = parse(&line);
+                prop_assert!(message.is_ok(), "{:?}", message);
+                if let Ok(message) = message {
+                    check_bounds(&message);
+                }
+            }
+            // A text is what the TV said, but for its control characters and its length.
+            let label: String = value
+                .chars()
+                .take(TEXT_MAX)
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            let line = format!("2 app package=a.b activity=a.b.C label={encoded} banner=1");
+            prop_assert!(matches!(parse(&line), Ok(Message::App(_, app)) if app.label == label));
         }
 
         #[test]

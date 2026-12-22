@@ -101,6 +101,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -220,6 +221,8 @@ pub struct Helper {
     ids: AtomicU64,
     /// The reason the helper ended, once it has.
     end: watch::Receiver<Option<HelperError>>,
+    /// The entries and events the task left out.
+    unread: Arc<AtomicU64>,
 }
 
 /// What a helper says by itself, from [`Helper::start`]: nothing until [`Helper::watch`] asked
@@ -435,6 +438,17 @@ impl Helper {
         }
     }
 
+    /// How many entries of [`Helper::apps`] and [`Helper::inputs`] and how many events were left
+    /// out since the start, because the package, the activity or the identifier the TV gave for
+    /// them is none the crate takes: empty, over 255 bytes, or with a control character, white
+    /// space or a `/` where a name cannot hold one. The helper stays; what the caller got is less
+    /// than what the TV has. A session that was left out can still be told as
+    /// [gone](Event::MediaGone).
+    #[must_use]
+    pub fn unread(&self) -> u64 {
+        self.unread.load(Ordering::Relaxed)
+    }
+
     /// Waits until the helper has ended and returns the reason. With a helper that has ended, at
     /// once.
     pub async fn closed(&self) -> HelperError {
@@ -547,6 +561,8 @@ struct Driver {
     info: Option<HelperInfo>,
     /// Why the helper ended, once it has.
     ended: Option<HelperError>,
+    /// What [`Helper::unread`] tells: the machine's count.
+    unread: Arc<AtomicU64>,
 }
 
 /// A helper whose command was started and that greeted.
@@ -591,6 +607,7 @@ impl Starting {
             write: None,
             info: None,
             ended: None,
+            unread: Arc::default(),
         };
         loop {
             // A line after the greeting may have ended the helper already.
@@ -615,6 +632,7 @@ impl Starting {
     /// Hands the helper to its task and returns the caller's ends of it.
     fn run(self, started: Started) -> (Helper, Events) {
         let (end_tx, end) = watch::channel(None);
+        let unread = Arc::clone(&self.driver.unread);
         tokio::spawn(self.driver.run(end_tx));
         let helper = Helper {
             info: self.info,
@@ -622,6 +640,7 @@ impl Starting {
             asks: self.asks,
             ids: AtomicU64::new(1),
             end: end.clone(),
+            unread,
         };
         let events = Events {
             queue: self.events,
@@ -805,6 +824,8 @@ impl Driver {
 
     /// Does what the machine said.
     fn dispatch(&mut self, outputs: Vec<Output>) {
+        // Before an answer is handed out: its caller may ask at once what its list lacks.
+        self.unread.store(self.machine.unread(), Ordering::Relaxed);
         for output in outputs {
             match output {
                 Output::Write(line) => self.lines.push_back(line),

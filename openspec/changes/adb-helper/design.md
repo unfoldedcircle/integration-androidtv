@@ -1059,9 +1059,17 @@ the helper's own tests on the JDK. These change what is seen from outside:
   be there. When one of them asks for a missing capability the answer is `unsupported` and
   nothing changes. A second `watch` writes the current state again.
 - **`artwork` answers `gone` also for a session that is not reported (D10, D11).**
-- **An identifier over 255 bytes (Bounds).** An app or an input with such a package, activity or
-  identifier is left out of its list, a session of such a package is not reported, and such an
-  activity in front is reported as none. A `parent` of that length is left out of its line.
+- **A name the client would not take (Bounds).** The helper filters with its client's rule, so
+  that it writes no line the client leaves out. An identifier (an input, its `parent`, the package
+  of a session) is 1 to 255 bytes without a control character; the package and the activity of an
+  app are that without white space and without a `/`. An app or an input with another one is left
+  out of its list, a session of such a package is not reported, and a `parent` that is none is
+  left out of its line. An app in front whose package and activity are not both names is reported
+  as none, with both empty: never a package without its activity. Artwork that an encoder returns
+  without a byte is no artwork, and an address with a control character is not passed on.
+  (Changed after the review of 2026-12-22: before it the rule was the length alone, and the
+  package in front was written without an activity that was none. See "Review fixes and
+  records".)
 - **Four threads, not two (D8, D12).** The requests on the main thread and Android's callbacks on
   a thread with a looper, as designed; and a thread that writes what the helper says by itself, so
   a callback never waits for the client; and a thread for the 90 s, so that limit holds also
@@ -1365,12 +1373,25 @@ that answers (phase 5). These change what is seen from outside:
   now)` takes lines from the front of the bytes up to and with the first line that gives an
   event, and leaves the rest to its caller. That is what lets the layer hold one event and stop
   reading, instead of queueing every event of a message that holds many.
-- **Reading the helper's lines is strict (D10, D15, task 4.2).** A line of an unknown kind, a
-  missing key, a number outside its range, a capability named twice or not at all, an image
-  whose pixels exceed the box of its kind, a `data` line with no byte or more than 6144, and
-  Base64 that is not canonical are protocol errors that end the helper. Lenient, as the design
-  says or needs: unknown keys are skipped; a text over 200 characters is cut (Bounds); numbers
-  Android defines and may extend (playback state, input type and state) are kept as they are.
+- **The form of the helper's lines is read strictly; what the TV says in them is not (D10, D15,
+  task 4.2).** The line between the two, drawn after the review of 2026-12-22:
+  - *The form, and what the helper writes of its own, ends the helper as a protocol error:* a
+    line of an unknown kind, a missing key or one twice, a value that is not encoded as a value
+    is, a number or a flag outside its range, a hash, a word of the protocol, a capability named
+    twice or not at all, an image whose pixels exceed the box of its kind or whose kind does not
+    go with its format, a size of an image or of artwork outside 1 to 128 KiB, a `data` line
+    with no byte or more than 6144, and Base64 that is not canonical.
+  - *What the helper passes on from Android or an app never ends it:* a text over 200 characters
+    is cut (Bounds) and a control character in it becomes a space, as in the shell's queries; an
+    `app`, `input` or `media` line with a package, an activity or an identifier that is no name
+    (the deviation of Phase 3, "A name the client would not take") is left out and counted
+    (`Helper::unread`), and its entry still counts for the most entries of its list and for the
+    number at its end; an app in front without both names is none; an address of artwork that
+    is none is left out of its session. The helper filters the same way, so this is for a line
+    of a helper that does not.
+  - Lenient as before: unknown keys are skipped; numbers Android defines and may extend
+    (playback state, input type and state) are kept as they are.
+
   The helper's version in the greeting is at most 32 characters of letters, digits and `.+_-`,
   so it can be logged (D17).
 - **Further protocol errors than the design lists (D15, task 4.4).** Also ended as a protocol

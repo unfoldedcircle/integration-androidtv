@@ -23,8 +23,10 @@
 #     `kind`     the second word
 #     `image`    the key `kind` of an `image` line: banner, icon or artwork
 #     `bytes`    what the third word of a `data` line decodes to
+#     `left_out` true for a line from the helper whose entry or event a client leaves out and
+#                counts, without ending the helper; such an example has no values of its keys
 #   A key the line leaves out has no value. A key of the line without a value here is one its
-#   reader does not know and skips.
+#   reader does not know and skips, or whose value its reader does not take.
 # - A value is one of:
 #     a whole number     34, -1
 #     a decimal number   1.5, -2, 0.125 (the key `speed` only)
@@ -53,6 +55,17 @@
 #   but the last of an image exactly that. Each line is padded by itself, so each can be decoded
 #   by itself. With its number and its line feed such a line is at most 8209 bytes.
 # - The lines of the requests 2, 3, 4, 6 and 12 are whole answers, in their order.
+# - The helper writes a text as the TV has it. A client reads a control character in a text as a
+#   space: for it the label `Two\nLines` is `Two Lines`.
+# - An identifier (the `id` and the `parent` of an input, the `package` of a session) is 1 to 255
+#   bytes without a control character. The package and the activity of an app, and of the app in
+#   front, are that without white space and without a `/`. An address (`art_uri`) is `http:` or
+#   `https:`, at most 2048 bytes once encoded, without a control character.
+# - The helper leaves out an app, an input and a session whose name is none of these, an address
+#   that is none, and writes `package= activity=` for such an app in front. A client that reads
+#   such a line all the same does not end the helper for it: it leaves the entry or the event out
+#   (`left_out`), reads the app in front as none, and the session without its address. The
+#   examples of it are marked `<~`.
 
 # To the helper: every request
 
@@ -601,3 +614,65 @@
 <~ - media-gone id=3 reason=ended
   kind = media-gone
   id = 3
+
+# From the helper: what a TV says in a name that a client does not take. This helper leaves such
+# an app, input or session out and writes none of these lines; before its review it wrote the
+# first of them. A client reads them all the same, and none ends the helper.
+
+<~ - foreground package=com.example.video activity= interactive=1
+  kind = foreground
+  package = ""
+  activity = ""
+  interactive = true
+
+<~ - foreground package=com.example%20video activity=com.example.video/MainActivity interactive=0
+  kind = foreground
+  package = ""
+  activity = ""
+  interactive = false
+
+<~ 7 ok package=com.example.video activity= interactive=1
+  request = 7
+  kind = ok
+  package = ""
+  activity = ""
+  interactive = true
+
+<~ 2 app package=com.example%20video activity=com.example.video.MainActivity label=Odd%20Package banner=0
+  request = 2
+  kind = app
+  left_out = true
+
+<~ 2 app package=com.example.video activity=com.example.video/Main%0AActivity label=Odd%20Activity banner=1
+  request = 2
+  kind = app
+  left_out = true
+
+<~ 6 input id=com.example.tvinput/.HdmiInputService/HW4%1B%5B2J type=1007 state=0 label=HDMI%201 passthrough=1
+  request = 6
+  kind = input
+  left_out = true
+
+<~ 6 input id=com.example.tvinput/.HdmiInputService/HDMI100004 type=1007 state=0 label=Player parent=com.example.tvinput/.HdmiInputService/HW4%0D passthrough=1
+  request = 6
+  kind = input
+  left_out = true
+
+<~ - media id=5 rank=0 package=com.example%0A.music state=3 position=0 updated=86400000 now=86400001 speed=1 title=Odd%20Package
+  kind = media
+  left_out = true
+
+# From the helper: a text with control characters, which a client reads as spaces, and an address
+# with one, which a client leaves out. This helper writes the text this way, and not the address.
+
+<~ - media id=5 rank=0 package=com.example.music state=3 position=0 updated=86400000 now=86400001 speed=1 title=Bell%07%20and%1B%5B2Jscreen art_uri=https://images.example.com/a%0A.png
+  kind = media
+  id = 5
+  rank = 0
+  package = "com.example.music"
+  state = 3
+  position = 0
+  updated = 86400000
+  now = 86400001
+  speed = 1
+  title = "Bell  and [2Jscreen"

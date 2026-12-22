@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use adb_client::core::helper::line::Origin;
 use adb_client::core::helper::machine::{Input, Machine, Output, Reply};
 use adb_client::core::helper::message::{
     App, AppImage, Artwork, Capability, Done, Failure, Foreground, ImageFormat, ImageHash,
@@ -99,6 +100,22 @@ impl Example {
 
     fn optional_text(&self, name: &str) -> Option<String> {
         self.find(name).map(|_| self.text(name))
+    }
+
+    /// A text of the TV as a client reads it: a control character in it is a space. The file
+    /// holds it as the helper writes it. Written apart from the crate's own rule.
+    fn shown(&self, name: &str) -> String {
+        let clean = |c: char| if c.is_control() { ' ' } else { c };
+        self.text(name).chars().map(clean).collect()
+    }
+
+    fn optional_shown(&self, name: &str) -> Option<String> {
+        self.find(name).map(|_| self.shown(name))
+    }
+
+    /// Whether a client leaves the entry or the event of the line out.
+    fn left_out(&self) -> bool {
+        self.find("left_out").is_some_and(|_| self.flag("left_out"))
     }
 
     fn list(&self, name: &str) -> &[String] {
@@ -300,6 +317,18 @@ fn input_kind(type_number: i64, id: &str, has_parent: bool) -> InputKind {
 /// The message the values of an example from the helper stand for. `None` for the greeting,
 /// which is compared by [`assert_greeting`].
 fn expected(example: &Example) -> Option<Message> {
+    if example.left_out() {
+        example.only(&["request", "kind", "left_out"]);
+        let origin = match example.find("request") {
+            Some(_) => Origin::Request(example.request()),
+            None => Origin::Helper,
+        };
+        let kind = ["app", "input", "media"]
+            .into_iter()
+            .find(|kind| *kind == example.word("kind"))
+            .unwrap_or_else(|| example.fail("a line that is never left out:", "kind"));
+        return Some(Message::Unread(origin, kind));
+    }
     let message = match example.word("kind") {
         "hello" => return None,
         "ok" => {
@@ -335,7 +364,7 @@ fn expected(example: &Example) -> Option<Message> {
             example.only(&["request", "kind", "package", "activity", "label", "banner"]);
             let app = App {
                 component: component(example).unwrap_or_else(|| example.fail("no", "package")),
-                label: example.text("label"),
+                label: example.shown("label"),
                 banner: example.flag("banner"),
             };
             Message::App(example.request(), app)
@@ -360,8 +389,8 @@ fn expected(example: &Example) -> Option<Message> {
                 kind: input_kind(type_number, &id, parent.is_some()),
                 type_number: i32::try_from(type_number).expect("a type of 32 bits"),
                 state: InputState::from_number(example.unsigned("state")),
-                label: example.text("label"),
-                custom_label: example.optional_text("custom"),
+                label: example.shown("label"),
+                custom_label: example.optional_shown("custom"),
                 parent,
                 passthrough: example.flag("passthrough"),
                 hidden: example.optional_flag("hidden"),
@@ -436,10 +465,10 @@ fn media(example: &Example) -> MediaSession {
         ),
         clock: millis("now").unwrap_or_else(|| example.fail("no", "now")),
         duration,
-        title: example.optional_text("title"),
-        artist: example.optional_text("artist"),
-        album: example.optional_text("album"),
-        subtitle: example.optional_text("subtitle"),
+        title: example.optional_shown("title"),
+        artist: example.optional_shown("artist"),
+        album: example.optional_shown("album"),
+        subtitle: example.optional_shown("subtitle"),
         artwork: example.find("art").map(|_| Artwork {
             hash: example.hash("art"),
             size: example.unsigned("art_size") as usize,
@@ -508,7 +537,9 @@ fn request(example: &Example) -> (u32, Request) {
 #[test]
 fn every_line_from_the_helper_is_read_into_its_values() {
     let mut kinds = BTreeSet::new();
-    for example in examples().iter().filter(|e| e.mark.starts_with('<')) {
+    let mut seen = BTreeSet::new();
+    let examples = examples();
+    for example in examples.iter().filter(|e| e.mark.starts_with('<')) {
         let message = parse(&example.wire)
             .unwrap_or_else(|error| panic!("{error:?} for `{}`", example.short()));
         assert_eq!(message.kind(), example.word("kind"));
@@ -519,7 +550,14 @@ fn every_line_from_the_helper_is_read_into_its_values() {
             None => assert_greeting(example, &message),
         }
         kinds.insert(message.kind());
+        seen.insert((example.mark.as_str(), example.left_out()));
     }
+    // The file holds what a client reads and this helper does not write, with and without an
+    // entry that is left out.
+    assert_eq!(
+        seen.into_iter().collect::<Vec<_>>(),
+        [("<", false), ("<~", false), ("<~", true)]
+    );
     // The file holds an example of every kind of line.
     let all = [
         "app",

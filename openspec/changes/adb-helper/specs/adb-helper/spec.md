@@ -268,8 +268,8 @@ answered as gone.
 
 The client SHALL accept from the helper only lines of printable ASCII of at most 16 KiB, answers
 to requests that are open, lists of at most 512 apps and 64 inputs, and images of at most 128 KiB
-that match their announced size and hash. Anything else SHALL end the helper as a protocol error;
-the ADB connection stays open. At most 4 requests SHALL be open at once; a further one is refused
+that match their announced size and hash. Anything else in the form of a line SHALL end the helper
+as a protocol error; the ADB connection stays open. At most 4 requests SHALL be open at once; a further one is refused
 as busy.
 
 #### Scenario: A line that does not end
@@ -291,6 +291,30 @@ as busy.
 
 - **WHEN** 4 requests are open and the caller makes another
 - **THEN** it is refused as busy and nothing is sent
+
+### Requirement: Names and texts of the TV are checked and do not end the helper
+
+The client SHALL deliver a text of the TV with every control character replaced by a space. It
+SHALL leave out, and count for its caller, an app, an input and a media session whose package,
+activity or identifier is not a name: empty, over 255 bytes, or with a control character. It SHALL
+report an app in front without both names as none. None of these SHALL end the helper, and the
+helper SHALL NOT write such an entry.
+
+#### Scenario: An app with a package that is no name
+
+- **WHEN** the helper lists an app whose package holds a space, next to other apps
+- **THEN** the caller receives the other apps, and is told that one entry was left out
+- **AND** the helper keeps running
+
+#### Scenario: A title with control characters
+
+- **WHEN** a session's title holds a line end and an escape sequence
+- **THEN** the caller receives the title with a space in place of each control character
+
+#### Scenario: An app in front without an activity
+
+- **WHEN** the helper reports a package in front without an activity
+- **THEN** the caller is told that no app is in front, and the helper keeps running
 
 ### Requirement: The end of the helper says what to do next
 

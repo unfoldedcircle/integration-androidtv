@@ -37,6 +37,13 @@
 //! - an image of another kind or hash than asked for, with more or fewer bytes than announced, or
 //!   whose bytes do not have the announced hash.
 //!
+//! **What the helper passes on from the TV does not end it.** An `app`, an `input` or a `media`
+//! line whose package, activity or identifier the crate does not take
+//! ([`Message::Unread`](message::Message::Unread)) is left out: the list is answered without
+//! that entry, the event is not told, and [`Machine::unread`] counts it. One odd app on a TV
+//! must not cost the helper at every start. An entry that is left out still counts for the most
+//! entries of its list and for the number its end announces.
+//!
 //! The machine keeps one line being read, the entries of the open lists, the bytes of the open
 //! images (at most [`IMAGE_MAX`] each) and [`ERROR_TEXT_MAX`] bytes of error text.
 //!
@@ -49,7 +56,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use tracing::{debug, trace};
 
-use super::line::{LineError, LineReader};
+use super::line::{LineError, LineReader, Origin};
 use super::message::{
     self, APPS_MAX, App, Capability, Failure, Foreground, HelperInfo, INPUTS_MAX, Image, ImageHash,
     ImageHeader, ImageKind, Malformed, MediaSession, Message, PROTOCOL_VERSION, Request, SessionId,
@@ -453,6 +460,8 @@ struct Open {
     /// When the helper counts as hanging.
     deadline: Instant,
     collected: Collected,
+    /// The entries of its list that were left out, which its end counts too.
+    unread: usize,
 }
 
 /// What an answer holds so far.
@@ -493,6 +502,8 @@ pub struct Machine {
     /// When the last line was written, or the helper greeted.
     last_written: Instant,
     error_text: ErrorText,
+    /// The entries and events that were left out.
+    unread: u64,
 }
 
 /// Shows the state, and nothing a helper sent.
@@ -525,6 +536,7 @@ impl Machine {
             next_number: Some(1),
             last_written: now,
             error_text: ErrorText::default(),
+            unread: 0,
         }
     }
 
@@ -635,6 +647,14 @@ impl Machine {
         self.info.as_ref()
     }
 
+    /// How many entries of lists and events were left out so far, because the package, the
+    /// activity or the identifier the TV gave for them is none the crate takes. What a caller
+    /// got is then less than what the TV has.
+    #[must_use]
+    pub fn unread(&self) -> u64 {
+        self.unread
+    }
+
     /// The requests of the caller that wait for their answer: at most [`REQUESTS_MAX`].
     #[must_use]
     pub fn in_flight(&self) -> usize {
@@ -706,7 +726,12 @@ impl Machine {
             Message::Foreground(foreground) => Event::Foreground(foreground),
             Message::Media(session) => Event::Media(Box::new(session)),
             Message::MediaGone(session) => Event::MediaGone(session),
-            Message::Ok(number, _)
+            Message::Unread(Origin::Helper, _) => {
+                self.left_out(kind);
+                return false;
+            }
+            Message::Unread(Origin::Request(number), _)
+            | Message::Ok(number, _)
             | Message::Failed(number, _)
             | Message::App(number, _)
             | Message::Input(number, _)
@@ -729,12 +754,13 @@ impl Machine {
         let open = &mut self.open[index];
         let request = open.kind;
         let unexpected = Violation::Unexpected { line, request };
+        let mut left_out = false;
         let step = match (message, &mut open.collected) {
             // Only the machine's own request has no caller, and the helper never fails it.
             (Message::Failed(..), _) if open.caller.is_none() => Err(unexpected),
             (Message::Failed(_, failure), _) => Ok(Some(Err(failed(failure)))),
             (Message::App(_, app), Collected::Apps(apps)) => {
-                if apps.len() < APPS_MAX {
+                if apps.len() + open.unread < APPS_MAX {
                     apps.push(app);
                     Ok(None)
                 } else {
@@ -743,8 +769,29 @@ impl Machine {
                 }
             }
             (Message::Input(_, input), Collected::Inputs(inputs)) => {
-                if inputs.len() < INPUTS_MAX {
+                if inputs.len() + open.unread < INPUTS_MAX {
                     inputs.push(input);
+                    Ok(None)
+                } else {
+                    let limit = INPUTS_MAX;
+                    Err(Violation::TooManyEntries { request, limit })
+                }
+            }
+            // An entry that is left out is an entry of its list all the same.
+            (Message::Unread(_, "app"), Collected::Apps(apps)) => {
+                if apps.len() + open.unread < APPS_MAX {
+                    open.unread += 1;
+                    left_out = true;
+                    Ok(None)
+                } else {
+                    let limit = APPS_MAX;
+                    Err(Violation::TooManyEntries { request, limit })
+                }
+            }
+            (Message::Unread(_, "input"), Collected::Inputs(inputs)) => {
+                if inputs.len() + open.unread < INPUTS_MAX {
+                    open.unread += 1;
+                    left_out = true;
                     Ok(None)
                 } else {
                     let limit = INPUTS_MAX;
@@ -787,10 +834,12 @@ impl Machine {
                 let collected = std::mem::replace(collected, Collected::Nothing);
                 match collected {
                     Collected::Nothing => Ok(Some(Ok(Reply::Done))),
-                    Collected::Apps(apps) if count_is(done.count, apps.len()) => {
+                    Collected::Apps(apps) if count_is(done.count, apps.len() + open.unread) => {
                         Ok(Some(Ok(Reply::Apps(apps))))
                     }
-                    Collected::Inputs(inputs) if count_is(done.count, inputs.len()) => {
+                    Collected::Inputs(inputs)
+                        if count_is(done.count, inputs.len() + open.unread) =>
+                    {
                         Ok(Some(Ok(Reply::Inputs(inputs))))
                     }
                     Collected::Apps(_) | Collected::Inputs(_) => Err(Violation::Count { request }),
@@ -805,6 +854,9 @@ impl Machine {
             }
             _ => Err(unexpected),
         };
+        if left_out {
+            self.left_out(line);
+        }
         match step {
             Ok(None) => {}
             Ok(Some(result)) => {
@@ -881,6 +933,7 @@ impl Machine {
             kind,
             deadline: now + ANSWER_TIME,
             collected,
+            unread: 0,
         });
         self.last_written = now;
         out.push(Output::Write(request.line(number)));
@@ -943,6 +996,7 @@ impl Machine {
                             kind: Request::Ping.kind(),
                             deadline: now + ANSWER_TIME,
                             collected: Collected::Nothing,
+                            unread: 0,
                         });
                         out.push(Output::Write(Request::Ping.line(number)));
                     }
@@ -968,6 +1022,17 @@ impl Machine {
             Phase::Ended(_) => return,
         };
         self.end(reason, out);
+    }
+
+    /// A line of the kind `kind` whose entry or event is left out. Nothing of the line is logged
+    /// but its kind (design D17).
+    fn left_out(&mut self, kind: &'static str) {
+        self.unread = self.unread.saturating_add(1);
+        debug!(
+            kind,
+            unread = self.unread,
+            "a line of the helper with a name of the TV that cannot be read, left out"
+        );
     }
 
     fn violation(&mut self, violation: Violation, out: &mut Vec<Output>) {

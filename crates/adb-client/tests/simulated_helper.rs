@@ -541,14 +541,7 @@ mod installed_tv_apps_are_listed_with_their_names {
 
     #[tokio::test]
     async fn a_name_with_characters_outside_ascii() {
-        let names = [
-            "Zürich Café",
-            "動画プレーヤー",
-            "Music 🎵",
-            "50% = a b",
-            "Two\nLines",
-            "",
-        ];
+        let names = ["Zürich Café", "動画プレーヤー", "Music 🎵", "50% = a b", ""];
         let apps = names.map(|name| HelperApp::new("com.example.tv", "com.example.tv.Main", name));
         let tv = Tv::with(HelperConfig {
             apps: apps.to_vec(),
@@ -1190,6 +1183,93 @@ mod the_helper_s_lines_and_images_are_bounded_and_checked {
         assert_eq!(violated, Violation::NotPrintable);
         let violated = violation(HelperFault::UnknownAnswer).await;
         assert_eq!(violated, Violation::NotOpen("ok"));
+    }
+}
+
+/// Requirement: Names and texts of the TV are checked and do not end the helper. The helper, and
+/// so the simulated one, writes no name its client would not take; the scenarios in which a
+/// client reads such a line all the same are played by a script, in `helper_client.rs` (its
+/// module of the same name).
+mod names_and_texts_of_the_tv_are_checked_and_do_not_end_the_helper {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_title_with_control_characters() {
+        let mut song = HelperSession::playing("song", "com.example.music");
+        song.title = Some("Two\nLines \u{1b}[2J\u{7}".to_owned());
+        song.artist = Some("Tab\tbed".to_owned());
+        let mut app = HelperApp::new("com.example.tv", "com.example.tv.Main", "Two\r\nLines");
+        app.banner = None;
+        let mut input = HelperInput::hdmi("com.example/.Hdmi/HW1", "HDMI\u{0}1");
+        input.custom_label = Some("My\u{9b}Box".to_owned());
+        let tv = Tv::with(HelperConfig {
+            apps: vec![app],
+            inputs: vec![input],
+            sessions: vec![song],
+            ..HelperConfig::default()
+        })
+        .await;
+        let (helper, mut events) = tv.started().await;
+        // The helper wrote them as the TV has them.
+        let apps = within(helper.apps()).await.expect("the apps");
+        assert_eq!(apps[0].label, "Two  Lines");
+        let inputs = within(helper.inputs()).await.expect("the inputs");
+        assert_eq!(inputs[0].label, "HDMI 1");
+        assert_eq!(inputs[0].custom_label.as_deref(), Some("My Box"));
+        within(helper.watch(true, false)).await.expect("watched");
+        let Ok(Event::Media(session)) = within(events.recv()).await else {
+            panic!("no session");
+        };
+        assert_eq!(session.title.as_deref(), Some("Two Lines  [2J "));
+        assert_eq!(session.artist.as_deref(), Some("Tab bed"));
+        assert_eq!(helper.unread(), 0);
+    }
+
+    /// What the scenarios "An app with a package that is no name" and "An app in front without
+    /// an activity" are on a TV with this helper: nothing the client has to leave out.
+    #[tokio::test]
+    async fn the_helper_writes_no_name_its_client_would_not_take() {
+        let odd = ["com.example tv", "com.example/tv", "com.example.tv\n", ""];
+        let mut apps: Vec<HelperApp> = odd
+            .iter()
+            .map(|package| HelperApp::new(package, "com.example.Main", "odd"))
+            .collect();
+        apps.push(HelperApp::new(
+            "com.example.tv",
+            "com.example.tv.Main",
+            "TV",
+        ));
+        let tv = Tv::with(HelperConfig {
+            apps,
+            inputs: vec![
+                HelperInput::hdmi("com.example/.Hdmi/HW1\u{1b}", "odd"),
+                HelperInput::hdmi("com.example/.Hdmi/HW2", "HDMI 2"),
+            ],
+            foreground: HelperForeground::app("com.example.tv", ""),
+            sessions: vec![
+                HelperSession::playing("odd", "com.example\n.music"),
+                HelperSession::playing("song", "com.example.music"),
+            ],
+            ..HelperConfig::default()
+        })
+        .await;
+        let (helper, mut events) = tv.started().await;
+        let apps = within(helper.apps()).await.expect("the apps");
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].component.package(), "com.example.tv");
+        let inputs = within(helper.inputs()).await.expect("the inputs");
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].id, "com.example/.Hdmi/HW2");
+        let front = within(helper.foreground()).await.expect("the app in front");
+        assert!(front.activity.is_none() && front.in_use);
+        within(helper.watch(true, false)).await.expect("watched");
+        let Ok(Event::Media(session)) = within(events.recv()).await else {
+            panic!("no session");
+        };
+        assert_eq!(session.package, "com.example.music");
+        // Left out by the helper, so the client had nothing to leave out.
+        assert_eq!(helper.unread(), 0);
+        tv.assert_open().await;
     }
 }
 
