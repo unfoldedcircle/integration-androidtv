@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use adb_client::core::query::input_labels;
 use fake_tv::adb::helper::{
-    HelperCapability, HelperChange, HelperConfig, HelperImage, HelperMissing, HelperPlayback,
-    HelperSession,
+    HelperCapability, HelperChange, HelperConfig, HelperFault, HelperImage, HelperMissing,
+    HelperPlayback, HelperSession,
 };
 use fake_tv::adb::{AdbConfig, AdbRecord, Script};
 use intg_androidtv::adb::front::{AFTER_SWITCH, Front, HOME_HOLD, INPUT_INTERVAL, Now};
@@ -335,4 +335,44 @@ async fn a_helper_that_cannot_read_the_media_sessions_tells_the_app_in_front() {
     let record = tv.adb.record();
     assert_eq!(asked(&record, "watch media=0 foreground=1"), 1);
     assert_eq!(requests(&record, "artwork"), 0);
+}
+
+// --- What the review of phase 6 found ----------------------------------------------------------
+
+/// The helper that runs exits when it reads its next line, instead of answering it; the one after
+/// it runs as it should.
+fn exits_at_its_next_line(tv: &Tv) {
+    let lines = tv.adb.record().helper_lines.len();
+    tv.adb.set_helper_fault(Some(HelperFault::ExitAfterLines {
+        lines: lines + 1,
+        exit_code: 137,
+        error_text: String::new(),
+    }));
+}
+
+/// Review finding 1: the helper ends while the cover of the shown session is asked for. The keeper
+/// asked the helper that had ended again and again, never took its end, and so never started the
+/// next one. It is started again, and the cover comes from that one.
+#[tokio::test]
+async fn a_helper_that_ends_while_a_cover_is_asked_for_is_started_again() {
+    let tv = tv_set(playing(MUSIC, vec![song("One", None)]), None).await;
+    tv.wait_now("the song", |now| title(now) == Some("One"))
+        .await;
+    settle().await;
+
+    exits_at_its_next_line(&tv);
+    tv.adb.change_helper(song("One", Some(RED)));
+    tv.wait_for("the end", |record| record.helpers_running() == 0)
+        .await;
+    tv.adb.set_helper_fault(None);
+    eventually("nothing is told", || *tv.now() == Now::default()).await;
+    let asked = requests(&tv.adb.record(), "artwork");
+    assert_eq!(asked, 1, "the helper that ended is not asked again");
+
+    pass(5 * SECOND).await;
+    tv.wait_runs(2).await;
+    let now = tv.wait_now("the cover", |now| now.art.is_some()).await;
+    assert_eq!((title(&now), cover(&now)), (Some("One"), Some(png(RED))));
+    assert_eq!(requests(&tv.adb.record(), "artwork"), 2);
+    tv.assert_no_violation();
 }

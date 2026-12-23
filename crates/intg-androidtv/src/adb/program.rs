@@ -109,10 +109,12 @@ impl Program {
         }
     }
 
-    /// The helper while it runs.
+    /// The helper while it runs and can be asked. Not one that has ended, also before its end was
+    /// taken with [`next`](Self::next): each request to it fails at once, so an owner that asks
+    /// again when a request failed would never come to take the end.
     pub fn helper(&self) -> Option<&Arc<Helper>> {
         match &self.state {
-            State::Running { helper, .. } => Some(helper),
+            State::Running { helper, .. } if !helper.has_ended() => Some(helper),
             _ => None,
         }
     }

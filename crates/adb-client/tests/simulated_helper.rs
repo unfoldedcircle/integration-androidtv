@@ -437,11 +437,17 @@ mod the_helper_ends_with_its_connection {
     async fn the_client_closes_the_helper() {
         let tv = Tv::with(HelperConfig::default()).await;
         let (helper, mut events) = tv.started().await;
+        assert!(!helper.has_ended());
         within(helper.close()).await;
         // It was asked to exit, and did.
         assert_eq!(tv.ended().await.1, Some(0));
         assert_eq!(tv.adb.record().helper_lines, ["1 bye"]);
+        assert!(helper.has_ended());
         assert_eq!(within(helper.closed()).await, HelperError::Closed);
+        // A request to it fails at once, and nothing is written.
+        let refused = within(helper.apps()).await.err();
+        assert_eq!(refused, Some(HelperError::Closed));
+        assert_eq!(tv.adb.record().helper_lines, ["1 bye"]);
         assert_eq!(within(events.recv()).await, Err(HelperError::Closed));
 
         // An owner that drops the helper ends it too, by its stream.

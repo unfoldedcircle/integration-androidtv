@@ -91,6 +91,12 @@ struct Wish {
 /// **Images** (design D8, D9) are asked of the helper one at a time: the artwork of the session that
 /// is shown, of which the last one is held, and after each reading the image of every app that has
 /// none kept. An app that left the list loses its image, and [`Keeper::forget`] removes them all.
+///
+/// **Nothing is asked in a circle.** What is asked because of what the keeper holds, and not
+/// because something happened (an image that is missing, the input that is shown), is asked again
+/// only after an event of the TV or after a time, never because the question before failed; and
+/// never of a helper that has ended (`Program::helper`), whose end is taken first. Without that
+/// the keeper would ask such a helper for ever and never start the next one.
 #[derive(Debug)]
 pub struct Keeper {
     wish: watch::Sender<Wish>,
@@ -827,6 +833,8 @@ enum Loaded {
     App(String, AppLoaded),
     /// The image of an app that left the list is removed.
     Removed(String),
+    /// The helper ended before it gave the image of an app: the next one is asked.
+    Left(Job),
     /// The connection ended.
     ConnectionLost,
 }
@@ -837,7 +845,7 @@ enum AppLoaded {
     Kept,
     /// The TV has none, or one that cannot be kept.
     None,
-    /// Not now: the helper is busy or ended.
+    /// Not now: the helper has no room for the request. The next reading asks again.
     Later,
     /// The kept images are at their limit.
     Full,
@@ -967,11 +975,12 @@ impl Session {
                         image: Ok(image),
                         ..
                     } => self.art = Some((session, Art::new(image))),
-                    // A helper that ended tells it itself.
+                    // A helper that ended tells it itself, and is not asked again.
                     Loaded::Art {
                         image: Err(Unanswered::HelperEnded),
                         ..
                     } => {}
+                    Loaded::Left(job) => self.jobs.push_front(job),
                     Loaded::Art { hash, .. } => self.no_art = Some(hash),
                     Loaded::App(package, loaded) => return Ok(Taken::App(package, loaded)),
                     Loaded::Removed(package) => return Ok(Taken::Removed(package)),
@@ -1086,6 +1095,10 @@ impl Session {
 
     /// Asks the TV what can be asked now: which input it shows, and the next image. With `store`,
     /// the TV's artwork scope, the images of the apps are kept in it.
+    ///
+    /// This runs after every step, so nothing here may be asked again because it failed just now
+    /// (the [`Keeper`]): the input follows the times of [`Told`], an image that the TV did not give
+    /// is not asked for again, and a helper that has ended is none to ask.
     fn go(&mut self, store: Option<&ArtworkStore>) {
         // Never beside a reading: the connection has room for one question of the shell then.
         if self.input.is_none() && self.told.asks() && !self.reading.asks_the_shell() {
@@ -1480,8 +1493,14 @@ async fn load(
                     debug!(tv, package, banner, %error, "the TV gave no image of the app");
                     AppLoaded::None
                 }
-                // The program tells its end itself.
-                _ => AppLoaded::Later,
+                // The program tells its end itself: the image is asked of the next one.
+                _ => {
+                    return Loaded::Left(Job::Load {
+                        package,
+                        activity,
+                        banner,
+                    });
+                }
             };
             return Loaded::App(package, loaded);
         }

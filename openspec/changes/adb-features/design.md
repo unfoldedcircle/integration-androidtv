@@ -899,3 +899,10 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **For the tests**, the TV set of `tests/support/adb.rs` shows a home screen the driver knows, so that the
   tests of the lists ask the TV nothing more; `readings` counts the question for the user's labels, since
   the inputs are now also asked for between the readings.
+- **A helper that has ended is asked nothing** (D3; found by the review of phase 6). The artwork that is
+  missing was asked for again whenever the request failed, also of a helper that had ended: its requests
+  fail at once, so the keeper asked for ever, never took the end and never started the next helper. The
+  crate tells whether a helper has ended (`Helper::has_ended`), and `Program::helper` gives none that has;
+  its end is taken next. Whatever the keeper asks because of what it holds, and not because something
+  happened, is asked again only after an event of the TV or after a time. The image of an app that was
+  being asked for when the helper ended is asked of the next one.

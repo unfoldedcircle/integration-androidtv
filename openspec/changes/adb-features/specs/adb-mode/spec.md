@@ -510,6 +510,12 @@ wait for the next ADB connection.
 - **WHEN** 10 seconds have passed
 - **THEN** the media player shows what the app in front plays again
 
+#### Scenario: Ended while an image was asked for
+
+- **GIVEN** the helper on the TV ends while the driver asks it for the artwork of what plays
+- **WHEN** 10 seconds have passed
+- **THEN** the helper runs again and the media player shows what plays with its artwork
+
 #### Scenario: Ends again and again
 
 - **WHEN** the helper ends four times in a row soon after its start
