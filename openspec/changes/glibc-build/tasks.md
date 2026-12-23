@@ -16,7 +16,7 @@ resolves names, and that is verified by the archive in phase 4 and on a Remote i
 ## 2. The checks (`deny.toml`, `about.toml`, `.github/workflows/ci.yml`, `CONTRIBUTING.md`, `THIRD-PARTY-LICENSES.md`)
 
 - [x] 2.1 `deny.toml` `targets`: `aarch64-unknown-linux-gnu` instead of `aarch64-unknown-linux-musl` (design D4); verify `cargo deny --locked check licenses sources bans` passes and `cargo tree --locked -p intg-androidtv --target aarch64-unknown-linux-gnu -i ring` (also `openssl-sys`, `native-tls`) finds nothing.
-- [ ] 2.2 `about.toml` (`targets` and the command in the comment), the licence step of `ci.yml` and the command in `CONTRIBUTING.md`: `--target aarch64-unknown-linux-gnu`. Regenerate `THIRD-PARTY-LICENSES.md` with `cargo about generate --locked --target aarch64-unknown-linux-gnu -m crates/intg-androidtv/Cargo.toml -o THIRD-PARTY-LICENSES.md about.hbs`; it is expected unchanged (design CSA). Verify the licence step of CI passes on the pull request; if the file changes, commit it and explain the difference in the pull request.
+- [x] 2.2 `about.toml` (`targets` and the command in the comment), the licence step of `ci.yml` and the command in `CONTRIBUTING.md`: `--target aarch64-unknown-linux-gnu`. Regenerate `THIRD-PARTY-LICENSES.md` with `cargo about generate --locked --target aarch64-unknown-linux-gnu -m crates/intg-androidtv/Cargo.toml -o THIRD-PARTY-LICENSES.md about.hbs`; it is expected unchanged (design CSA). Verify the licence step of CI passes on the pull request; if the file changes, commit it and explain the difference in the pull request.
 - [x] 2.3 `git grep -n musl -- ':!openspec/changes/archive'` finds only history: ADR 0006 (spike S3), ADR 0007 (the rejected alternative, S3 and its kept file name, also in `docs/adr/README.md`), `PLAN.md` (the spike S3 and the record of the decision), `research.md`, this change, and the checked tasks and decisions of other open changes (design CSA, D5).
 
 ## 3. Records (`CHANGELOG.md`, `openspec/changes/glibc-build/`)
@@ -24,13 +24,13 @@ resolves names, and that is verified by the archive in phase 4 and on a Remote i
 Needs phases 1 and 2.
 
 - [x] 3.1 `CHANGELOG.md` under `## Unreleased`, `### Fixed`: preview of the Rust rewrite, a TV can be entered in the advanced setup by its `.local` host name, and a TV the Python driver stored by such a name is connected after the upgrade; host names and the driver's internet requests are resolved by the Remote's system as for the released driver; the executable links the Remote's C library ([#314](https://github.com/unfoldedcircle/integration-androidtv/issues/314)).
-- [ ] 3.2 Feed every deviation from this plan back into `design.md` (section Deviations), and the measurements of 4.1 into the CSA where they differ.
+- [x] 3.2 Feed every deviation from this plan back into `design.md` (section Deviations), and the measurements of 4.1 into the CSA where they differ.
 
 ## 4. Verification
 
-- [ ] 4.1 From the archive of the pull request's CI build: `file bin/driver`, the libraries needed (`readelf -d`), the highest `GLIBC_` symbol version (`objdump -T`), the sizes of the executable and the archive. Compare with the CSA (`GLIBC_2.34`; `libgcc_s.so.1`, `libm.so.6`, `libc.so.6`) and record them in the pull request.
-- [ ] 4.2 Start that executable in an arm64 `debian:12-slim` container (glibc 2.36): it listens on the port of `UC_INTEGRATION_HTTP_PORT` and ends on SIGTERM with exit code 0. With nss-mdns and avahi as in the CSA: a TV stored as `tv-test.local` is resolved and the TCP connection reaches the second container.
-- [ ] 4.3 `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`, `tools/check-headers.sh`, `cargo deny --locked check licenses sources bans`, `python3 tools/openspec-version.py`, `npx --yes @fission-ai/openspec@2.4.1 validate --all --strict --no-interactive`. Verify all pass and report any failure verbatim.
+- [x] 4.1 From the archive of the pull request's CI build: `file bin/driver`, the libraries needed (`readelf -d`), the highest `GLIBC_` symbol version (`objdump -T`), the sizes of the executable and the archive. Compare with the CSA (`GLIBC_2.34`; `libgcc_s.so.1`, `libm.so.6`, `libc.so.6`) and record them in the pull request.
+- [x] 4.2 Start that executable in an arm64 `debian:12-slim` container (glibc 2.36): it listens on the port of `UC_INTEGRATION_HTTP_PORT` and ends on SIGTERM with exit code 0. With nss-mdns and avahi as in the CSA: a TV stored as `tv-test.local` is resolved and the TCP connection reaches the second container.
+- [x] 4.3 `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`, `tools/check-headers.sh`, `cargo deny --locked check licenses sources bans`, `python3 tools/openspec-version.py`, `npx --yes @fission-ai/openspec@2.4.1 validate --all --strict --no-interactive`. Verify all pass and report any failure verbatim.
 
 ## 5. Device checks
 

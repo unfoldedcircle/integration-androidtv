@@ -286,6 +286,19 @@ Verification target:
 
 Recorded by the implementing pull request.
 
+- **None from the decisions.** The CI build of the implementation (run 51409276915, commit
+  `eb7f2c5`) matches the CSA: `bin/driver` 15,489,504 bytes, "ELF 64-bit LSB pie executable, ARM
+  aarch64, dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, for GNU/Linux 3.7.0,
+  stripped"; `NEEDED` `libgcc_s.so.1`, `libm.so.6`, `libc.so.6`; highest versions `GLIBC_2.34` and
+  `GCC_4.2.0`; archive 7,006,897 bytes. The CPU target reaches the build from the workflow: the
+  executable has the same instructions of the Cortex-A55 (`ldapr`, LSE atomics) as the musl build
+  of `5a11967`. In `debian:12-slim` on arm64 it listens and ends on SIGTERM with exit code 0
+  (22.4 MB resident, idle); with nss-mdns and avahi it resolves a TV stored as `tv-test.local` and
+  reaches it.
+- **`THIRD-PARTY-LICENSES.md` is unchanged**: the licence check of CI passes with the gnu target.
+- **CI of the stacked pull request** runs by `workflow_dispatch` on its branch, because the
+  workflows run on pull requests against `rust` only.
+
 ## Open Questions
 
 None. The oldest firmware the driver must run on was answered by the maintainers on 2026-12-23:
