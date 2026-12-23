@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} fragt „USB-Debugging zulassen?“. „Von diesem Computer immer zulassen“ ankreuzen und dann zulassen. Dafür sind zwei Minuten Zeit.",
+      "once_only": "Der Fernseher hat die Verbindung nur einmal zugelassen. Er fragt noch einmal: Dieses Mal „Von diesem Computer immer zulassen“ ankreuzen.",
+      "title": "Die Verbindung am Fernseher zulassen"
+    },
+    "connecting": {
+      "message": "Verbindung mit {name} über ADB. Der Fernseher muss eingeschaltet sein.",
+      "title": "Verbindung mit dem Fernseher"
+    },
+    "given_up": "ADB wurde nicht eingerichtet: Die Verbindung wurde am Fernseher in drei Versuchen nicht dauerhaft zugelassen. Es wurde nichts geändert. Falls der Fernseher die Frage noch anzeigt, sie vor einem neuen Versuch dort schließen.",
+    "problem": {
+      "failed": "Die ADB-Verbindung mit dem Fernseher ist fehlgeschlagen. Erneut versuchen.",
+      "not_allowed": "Die Verbindung wurde am Fernseher nicht zugelassen. Falls der Fernseher die Frage noch anzeigt, sie dort schließen. Dann Weiter wählen, und der Fernseher fragt noch einmal.",
+      "port_range": "Der Port ist eine ganze Zahl von 1 bis 65535.",
+      "tls": "Der Fernseher bietet am Port {port} nur „Debugging über WLAN“ mit einem Kopplungscode an. Das wird nicht unterstützt. Was sonst möglich ist, steht in der Anleitung dieser Integration.",
+      "unreachable": "ADB antwortet am Port {port} des Fernsehers nicht. Das Netzwerk-Debugging am Fernseher einschalten und den Port prüfen. Nach einem Neustart kann es bei einem Fernseher mehrere Minuten dauern."
+    },
+    "setup": {
+      "note": "Mit ADB (Netzwerk-Debugging) werden die Eingänge und die installierten Apps von {name} zu Quellen.\n\nJedes Gerät im Netzwerk, das am Fernseher einmal zugelassen wurde, kann den Fernseher vollständig steuern. Die Verbindung ist nicht verschlüsselt. Die Integration bekommt einen Schlüssel für den Fernseher. Wer diesen Schlüssel hat, zum Beispiel aus einer Sicherung der Integration, kann den Fernseher vollständig steuern.",
+      "port": "ADB-Port des Fernsehers",
+      "prepare": "Die Entwickleroptionen einschalten: In den Einstellungen des Fernsehers die Geräteinformationen öffnen und den Eintrag für den Build siebenmal auswählen. Dann in den Entwickleroptionen das Netzwerk-Debugging einschalten. Bei vielen Fernsehern heißt es USB-Debugging. Mehr dazu steht in der Anleitung dieser Integration.",
+      "prepare_label": "Zuerst am Fernseher",
+      "title": "ADB einrichten"
+    }
+  },
   "address": {
     "invalid": "Das ist weder eine IP-Adresse noch ein Hostname.",
     "no_answer": "Unter {address} hat kein Android TV geantwortet. Die Adresse prüfen und sicherstellen, dass der Fernseher eingeschaltet ist."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Einen Fernseher erneut koppeln",
-    "pair_shield": "Die Apps eines SHIELD koppeln"
+    "pair_shield": "Die Apps eines SHIELD koppeln",
+    "setup_adb": "ADB für einen Fernseher einrichten"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {{names} wurde gefunden, hat aber nicht geantwortet.} other {{names} wurden gefunden, haben aber nicht geantwortet.}} Einen offenen Kopplungsdialog auf dem Fernseher schließen oder den Fernseher neu starten, dann Weiter wählen, um erneut zu suchen."
   },
   "settings": {
+    "adb": "ADB: Eingänge und installierte Apps (abwählen, um ADB auszuschalten)",
     "cast_media_info": "Vorschau: Medieninformationen von Google Cast",
     "cast_volume": "Vorschau: Lautstärke über Google Cast",
     "connect_wait": "Wartezeit auf die Verbindung zum Fernseher, wenn die Remote aufwacht, in Millisekunden (0: nicht warten)",
     "connect_wait_range": "Die Wartezeit auf die Verbindung zum Fernseher ist eine ganze Zahl von 0 bis 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "eingerichtet, aber der Fernseher kennt den Schlüssel nicht mehr",
+      "adb_set_up": "eingerichtet",
       "address": "Adresse",
       "attention": "Erfordert Aufmerksamkeit",
       "entities": "Entitäten",

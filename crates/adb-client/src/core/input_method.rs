@@ -43,7 +43,7 @@ pub enum InputMethod {
 pub enum TvApp {
     /// The one of Philips TVs (TP Vision). In use on a 48OLED806 (Android 11).
     Philips,
-    /// The one of Sony TVs. From another integration, not checked on a TV.
+    /// The one of Sony TVs. Works on an XR-77A80J (Android 12).
     Sony,
 }
 
@@ -131,8 +131,8 @@ impl InputKey {
 pub fn input_methods(product: &Product, port: Option<u8>) -> Vec<InputMethod> {
     let app = TvApp::of(product);
     let mut methods = Vec::with_capacity(3);
-    // Over ADB the keys work on a Sony XR-77A80J (Android 12). No other TV was tried, and it would
-    // not say that it ignored them, so it does not get them by itself.
+    // Over ADB the keys work on a Sony XR-77A80J (Android 12) and do nothing on a Philips
+    // 48OLED806 and a Hisense U7. No TV says that it ignored them, so another one does not get them.
     if app == Some(TvApp::Sony) {
         methods.extend(port.and_then(InputKey::hdmi).map(InputMethod::Key));
     }

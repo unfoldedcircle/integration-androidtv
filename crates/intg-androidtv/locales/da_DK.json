@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} spørger \"Vil du tillade USB-fejlretning?\". Markér \"Tillad altid fra denne computer\", og tillad det derefter. Du har to minutter.",
+      "once_only": "Tv'et tillod kun forbindelsen én gang. Det spørger igen: Markér \"Tillad altid fra denne computer\" denne gang.",
+      "title": "Tillad forbindelsen på tv'et"
+    },
+    "connecting": {
+      "message": "Forbinder til {name} via ADB. Tv'et skal være tændt.",
+      "title": "Forbinder til tv'et"
+    },
+    "given_up": "ADB blev ikke konfigureret: Forbindelsen blev ikke tilladt permanent på tv'et i tre forsøg. Intet blev ændret. Hvis tv'et stadig viser spørgsmålet, så luk det, før du begynder igen.",
+    "problem": {
+      "failed": "ADB-forbindelsen til tv'et mislykkedes. Prøv igen.",
+      "not_allowed": "Forbindelsen blev ikke tilladt på tv'et. Hvis tv'et stadig viser spørgsmålet, så luk det. Vælg derefter Næste, så spørger tv'et igen.",
+      "port_range": "Porten er et helt tal fra 1 til 65535.",
+      "tls": "Tv'et tilbyder kun trådløs fejlretning med en parringskode på port {port}. Det understøttes ikke. Vejledningen til denne integration fortæller, hvad der ellers er muligt.",
+      "unreachable": "ADB svarer ikke på tv'ets port {port}. Slå netværksfejlretning til på tv'et, og kontrollér porten. Efter en genstart kan et tv være flere minutter om det."
+    },
+    "setup": {
+      "note": "Med ADB (netværksfejlretning) bliver indgangene og de installerede apps på {name} til kilder.\n\nEnhver enhed på netværket, som tv'et én gang har tilladt, kan styre tv'et fuldstændigt. Forbindelsen er ikke krypteret. Integrationen får en nøgle til tv'et. Den, der har denne nøgle, for eksempel fra en sikkerhedskopi af integrationen, kan styre tv'et fuldstændigt.",
+      "port": "Tv'ets ADB-port",
+      "prepare": "Slå udviklerindstillingerne til: Åbn oplysningerne om enheden i tv'ets indstillinger, og vælg punktet for build syv gange. Slå derefter netværksfejlretning til i udviklerindstillingerne. På mange tv hedder det USB-fejlretning. Vejledningen til denne integration fortæller mere.",
+      "prepare_label": "Først på tv'et",
+      "title": "Konfigurer ADB"
+    }
+  },
   "address": {
     "invalid": "Dette er hverken en IP-adresse eller et værtsnavn.",
     "no_answer": "Intet Android TV svarede på {address}. Kontrollér adressen, og sørg for, at tv'et er tændt."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Par et tv igen",
-    "pair_shield": "Par en SHIELD's apps"
+    "pair_shield": "Par en SHIELD's apps",
+    "setup_adb": "Konfigurer ADB for et tv"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {{names} blev fundet, men svarede ikke.} other {{names} blev fundet, men svarede ikke.}} Luk en åben parringsdialog på tv'et, eller genstart tv'et, og vælg derefter Næste for at søge igen."
   },
   "settings": {
+    "adb": "ADB: indgange og installerede apps (fjern markeringen for at slå ADB fra)",
     "cast_media_info": "Forhåndsversion: medieoplysninger fra Google Cast",
     "cast_volume": "Forhåndsversion: lydstyrke via Google Cast",
     "connect_wait": "Ventetid på forbindelsen til tv'et, når Remote vågner, i millisekunder (0: ingen ventetid)",
     "connect_wait_range": "Ventetiden på forbindelsen til tv'et er et helt tal fra 0 til 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "konfigureret, men tv'et kender ikke længere nøglen",
+      "adb_set_up": "konfigureret",
       "address": "Adresse",
       "attention": "Kræver handling",
       "entities": "Entiteter",

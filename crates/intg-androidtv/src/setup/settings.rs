@@ -1,7 +1,8 @@
 //! The settings page of a TV (design D7 of the change setup-flow): the options, only in the
 //! advanced setup, and their values; for a SHIELD paired for its apps also the apps and the option
-//! for the Play Store (design D8 of the change shield-apps); the reconnection settings (design D5
-//! of the change reconnect-policy). Pure: no I/O.
+//! for the Play Store (design D8 of the change shield-apps), and for a TV with ADB the option to turn
+//! it off (design D12 of the change adb-features); the reconnection settings (design D5 of the change
+//! reconnect-policy). Pure: no I/O.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
@@ -52,6 +53,8 @@ pub mod field {
     /// A SHIELD app opens through the Play Store while the SHIELD's app service is not connected
     /// (design D8 of the change shield-apps).
     pub const STORE_FALLBACK: &str = "store_fallback";
+    /// ADB: cleared, ADB is turned off for the TV (design D12 of the change adb-features).
+    pub const ADB: &str = "adb";
 }
 
 /// The value of an option on the settings page.
@@ -79,8 +82,8 @@ pub struct Setting {
 
 /// The options of `tv` in the order of the page (design D7). Voice is not an option: a TV that
 /// supports voice has its voice-assistant entity (design D6 of the change voice-by-support). A TV
-/// paired for its SHIELD apps has two more at the end: the apps, checked, and the option for the
-/// Play Store.
+/// paired for its SHIELD apps has two more: the apps, checked, and the option for the Play Store. A
+/// TV with ADB has ADB as the last one, checked.
 #[must_use]
 pub fn settings(tv: &Tv) -> Vec<Setting> {
     let options = tv.options();
@@ -168,6 +171,13 @@ pub fn settings(tv: &Tv) -> Vec<Setting> {
             Value::Checkbox(options.store_fallback),
         ));
     }
+    if tv.adb().is_some() {
+        settings.push(setting(
+            field::ADB,
+            keys::SETTINGS_ADB,
+            Value::Checkbox(true),
+        ));
+    }
     settings
 }
 
@@ -226,7 +236,9 @@ pub fn form(texts: &Catalog, tv: &Tv, ctx: &SettingsContext) -> Option<Form> {
 /// field the page does not have, such as `voice` of a page shown before this version, is ignored
 /// (design D6 of the change voice-by-support). For a TV paired for its SHIELD apps, the option
 /// for the Play Store is stored, and the SHIELD pairing is removed when its checkbox is cleared
-/// (design D8 of the change shield-apps); the registry then removes it on the SHIELD.
+/// (design D8 of the change shield-apps); the registry then removes it on the SHIELD. For a TV with
+/// ADB, ADB is removed when its checkbox is cleared (design D12 of the change adb-features); the
+/// registry then removes what belongs to it.
 ///
 /// # Errors
 ///
@@ -286,6 +298,11 @@ pub fn apply(texts: &Catalog, mut tv: Tv, input: &InputValues) -> Result<Tv, Set
         if !input.checked(field::SHIELD_APPS) {
             tv.set_shield(None);
         }
+    }
+    // A page without the field says nothing about ADB: the key would be lost, and the TV has to ask
+    // the user for another one.
+    if input.get(field::ADB) == Some("false") {
+        tv.set_adb(None);
     }
     Ok(tv)
 }
@@ -846,6 +863,38 @@ mod tests {
         let tv = apply(&texts, tv, &input).expect("valid");
         assert!(!tv.options().store_fallback);
         assert!(tv.shield().is_none());
+    }
+
+    /// Design D12 of the change adb-features: only for a TV with ADB, the last one, also while the TV
+    /// does not know the key.
+    #[test]
+    fn a_tv_with_adb_has_the_option_to_turn_it_off() {
+        let texts = catalog().expect("a catalog");
+        assert_eq!(value(&shield(), field::ADB), None);
+        let mut tv = shield();
+        let mut adb = crate::store::Adb::new("key", 5557);
+        adb.set_needs_authorisation(true);
+        tv.set_adb(Some(adb.clone()));
+        assert_eq!(settings(&tv).last().map(|last| last.id), Some(field::ADB));
+        assert_eq!(value(&tv, field::ADB), Some(Value::Checkbox(true)));
+
+        let kept = values(&[(field::VOLUME_STEP, "10"), (field::ADB, "true")]);
+        let kept = apply(&texts, tv.clone(), &kept).expect("valid");
+        assert_eq!(kept.adb(), Some(&adb));
+        let without = values(&[(field::VOLUME_STEP, "10")]);
+        let without = apply(&texts, tv.clone(), &without).expect("valid");
+        assert_eq!(without.adb(), Some(&adb), "a page without the field");
+        let cleared = values(&[
+            (field::VOLUME_STEP, "10"),
+            (field::ADB, "false"),
+            (field::SHIELD_APPS, "true"),
+        ]);
+        let cleared = apply(&texts, tv.clone(), &cleared).expect("valid");
+        assert_eq!(cleared.adb(), None);
+        assert!(cleared.shield().is_some(), "the SHIELD's apps stay");
+        // A page with another field that is refused changes nothing.
+        let refused = values(&[(field::VOLUME_STEP, "70"), (field::ADB, "false")]);
+        assert!(apply(&texts, tv, &refused).is_err());
     }
 
     /// Voice is not an option (design D6 of the change voice-by-support): no field for a TV stored

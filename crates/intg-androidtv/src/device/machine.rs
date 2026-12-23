@@ -154,6 +154,8 @@ pub struct AdbTarget {
     pub port: u16,
     /// The stored mark: the TV does not know the key.
     pub needs_authorisation: bool,
+    /// How often the user set ADB up again with this key: another count starts ADB over.
+    pub set_ups: u32,
 }
 
 /// The reconnection settings of a TV as plain values, from which the machine builds the SDK's
@@ -2305,8 +2307,8 @@ impl Machine {
         self.adb.short = 0;
     }
 
-    /// A new record. Another key or port, a member that comes or goes, or a mark that was taken
-    /// away (the user set ADB up again with the same key) starts over; the mark stops. The same
+    /// A new record. Another key or port, a member that comes or goes, ADB that was set up again with
+    /// the same key, or a mark that was taken away starts over; the mark stops. The same
     /// member changes nothing: a record written before the mark was stored does not lead out of
     /// `Stopped`.
     fn adb_configured(&mut self, old: Option<AdbTarget>, now: Instant, out: &mut Vec<Effect>) {
@@ -2314,7 +2316,10 @@ impl Machine {
         let changed = match (old, new) {
             (Some(old), Some(new)) => {
                 let authorised = old.needs_authorisation && !new.needs_authorisation;
-                old.key != new.key || old.port != new.port || authorised
+                old.key != new.key
+                    || old.port != new.port
+                    || old.set_ups != new.set_ups
+                    || authorised
             }
             (old, new) => old.is_some() != new.is_some(),
         };
@@ -5437,6 +5442,7 @@ mod tests {
             key: ADB_KEY,
             port: ADB_PORT,
             needs_authorisation: false,
+            set_ups: 0,
         }
     }
 
@@ -5798,8 +5804,13 @@ mod tests {
         let effects = tv.on(Event::Configured(with_adb()));
         assert!(open_adb_of(&effects).is_some());
 
-        // Another key, or another port, also before the mark came back with the record.
+        // Another key, another port, or a setup that kept both, also before the mark came back with
+        // the record: the mark may not have been stored at all.
         for changed in [
+            AdbTarget {
+                set_ups: 1,
+                ..member()
+            },
             AdbTarget {
                 key: Fingerprint(91),
                 ..member()
@@ -6748,7 +6759,7 @@ mod tests {
             }
         }
 
-        /// No ADB member, or one of two keys at one of two ports.
+        /// No ADB member, or one of two keys at one of two ports, one of them also set up again.
         fn adb_of(choice: u8, needs_authorisation: bool) -> Option<AdbTarget> {
             let (key, port) = match choice {
                 0 => return None,
@@ -6760,6 +6771,7 @@ mod tests {
                 key,
                 port,
                 needs_authorisation,
+                set_ups: u32::from(choice == 2),
             })
         }
 
@@ -6824,10 +6836,10 @@ mod tests {
                         world.shield_blocked = false;
                     }
                     world.shield_target = target.shield.map(|fp| (fp, target.shield_needs_pairing));
-                    // A changed member: another key or port, or the mark taken away.
+                    // A changed member: another key or port, another setup, or the mark taken away.
                     let same = match (world.adb_target, target.adb) {
                         (Some(old), Some(new)) => {
-                            (old.key, old.port) == (new.key, new.port)
+                            (old.key, old.port, old.set_ups) == (new.key, new.port, new.set_ups)
                                 && (new.needs_authorisation || !old.needs_authorisation)
                         }
                         (old, new) => old == new,

@@ -227,6 +227,28 @@ async fn a_public_key_shows_the_dialog_and_always_allow_stores_it() {
 }
 
 #[tokio::test]
+async fn the_next_dialog_can_be_answered_in_another_way() {
+    let (key, _) = keys();
+    let adb = SimulatedAdb::start(AdbConfig::default().with_keys(KeyAuth::allowing(vec![]))).await;
+    let mut unanswered = Raw::connect(&adb).await;
+    unanswered.hello().await;
+    let mut body = form(key).into_bytes();
+    body.push(0);
+    unanswered
+        .send(Command::Auth, AUTH_PUBLIC_KEY, 0, &body)
+        .await;
+    adb.wait_for(|record| record.dialogs == 1).await;
+    adb.set_dialog(Dialog::Allow {
+        after: Duration::ZERO,
+        always: true,
+    });
+    let mut raw = Raw::connect(&adb).await;
+    assert_eq!(offer(&mut raw, key).await.command, Command::Cnxn);
+    assert_eq!(adb.record().dialogs, 2);
+    assert_eq!(adb.allowed_keys(), [form(key)]);
+}
+
+#[tokio::test]
 async fn the_daemon_of_android_5_to_10_asks_again_after_the_first_public_key() {
     let (key, _) = keys();
     let dialog = Dialog::Allow {

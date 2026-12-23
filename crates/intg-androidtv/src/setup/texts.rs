@@ -31,6 +31,38 @@ pub fn catalog() -> Result<Catalog, CatalogError> {
 
 /// The keys of the catalog that the code uses. Every one is in `en_US`.
 pub mod keys {
+    /// The title of the first page of the setup of ADB (design D11 of the change adb-features).
+    pub const ADB_SETUP_TITLE: &str = "adb.setup.title";
+    /// What ADB is for and what it means for the TV: `{name}`.
+    pub const ADB_SETUP_NOTE: &str = "adb.setup.note";
+    /// The label of the preparation on the TV.
+    pub const ADB_SETUP_PREPARE_LABEL: &str = "adb.setup.prepare_label";
+    /// How network debugging is turned on.
+    pub const ADB_SETUP_PREPARE: &str = "adb.setup.prepare";
+    /// The label of the port.
+    pub const ADB_SETUP_PORT: &str = "adb.setup.port";
+    /// The title of the page while the driver connects without offering the key.
+    pub const ADB_CONNECTING_TITLE: &str = "adb.connecting.title";
+    /// The message of that page: `{name}`.
+    pub const ADB_CONNECTING_MESSAGE: &str = "adb.connecting.message";
+    /// The title of the page while the TV shows its dialog.
+    pub const ADB_ALLOW_TITLE: &str = "adb.allow.title";
+    /// The message of that page: `{name}`. It names the texts of Android's dialog.
+    pub const ADB_ALLOW_MESSAGE: &str = "adb.allow.message";
+    /// The TV allowed the key once and did not keep it; it asks again.
+    pub const ADB_ALLOW_ONCE_ONLY: &str = "adb.allow.once_only";
+    /// A port out of range.
+    pub const ADB_PROBLEM_PORT_RANGE: &str = "adb.problem.port_range";
+    /// Nothing answers as ADB at `{port}`.
+    pub const ADB_PROBLEM_UNREACHABLE: &str = "adb.problem.unreachable";
+    /// The TV asks for TLS at `{port}`: wireless debugging with a pairing code.
+    pub const ADB_PROBLEM_TLS: &str = "adb.problem.tls";
+    /// The key was not allowed on the TV.
+    pub const ADB_PROBLEM_NOT_ALLOWED: &str = "adb.problem.not_allowed";
+    /// The ADB connection failed in another way.
+    pub const ADB_PROBLEM_FAILED: &str = "adb.problem.failed";
+    /// The end after the last dialog without success.
+    pub const ADB_GIVEN_UP: &str = "adb.given_up";
     /// No IP address or host name was entered. No parameter.
     pub const ADDRESS_INVALID: &str = "address.invalid";
     /// No TV answered at the entered address: `{address}`.
@@ -70,6 +102,8 @@ pub mod keys {
     pub const MENU_PAIR_AGAIN: &str = "menu.pair_again";
     /// The menu entry "pair the apps of a SHIELD".
     pub const MENU_PAIR_SHIELD: &str = "menu.pair_shield";
+    /// The menu entry "set up ADB for a TV" (design D11 of the change adb-features).
+    pub const MENU_SETUP_ADB: &str = "menu.setup_adb";
     /// The label of the code field.
     pub const PAIR_CODE_LABEL: &str = "pair.code.label";
     /// The note of the code page: `{name}`.
@@ -138,6 +172,8 @@ pub mod keys {
     pub const SETTINGS_SHIELD_APPS: &str = "settings.shield_apps";
     /// The option "open an app through the Play Store" (the change shield-apps).
     pub const SETTINGS_STORE_FALLBACK: &str = "settings.store_fallback";
+    /// The option "ADB", to turn it off (design D12 of the change adb-features).
+    pub const SETTINGS_ADB: &str = "settings.adb";
     /// The title of the page that offers the SHIELD's apps in the advanced setup.
     pub const SHIELD_OFFER_TITLE: &str = "shield.offer.title";
     /// The note of that page.
@@ -217,6 +253,12 @@ pub mod keys {
     pub const DEVICE_SHIELD_FORGOTTEN: &str = "settings.device.shield_forgotten";
     /// The SHIELD's apps are not paired.
     pub const DEVICE_SHIELD_NOT_PAIRED: &str = "settings.device.shield_not_paired";
+    /// The label of ADB on the device page (design D12 of the change adb-features).
+    pub const DEVICE_ADB: &str = "settings.device.adb";
+    /// ADB is set up.
+    pub const DEVICE_ADB_SET_UP: &str = "settings.device.adb_set_up";
+    /// ADB is set up, but the TV no longer knows the key.
+    pub const DEVICE_ADB_NOT_AUTHORISED: &str = "settings.device.adb_not_authorised";
     /// The media-player entity, in the list of entities.
     pub const DEVICE_ENTITY_MEDIA_PLAYER: &str = "settings.device.entity_media_player";
     /// The remote entity, in the list of entities.
@@ -232,6 +274,22 @@ pub mod keys {
 
     /// Every key above.
     pub const ALL: &[&str] = &[
+        ADB_SETUP_TITLE,
+        ADB_SETUP_NOTE,
+        ADB_SETUP_PREPARE_LABEL,
+        ADB_SETUP_PREPARE,
+        ADB_SETUP_PORT,
+        ADB_CONNECTING_TITLE,
+        ADB_CONNECTING_MESSAGE,
+        ADB_ALLOW_TITLE,
+        ADB_ALLOW_MESSAGE,
+        ADB_ALLOW_ONCE_ONLY,
+        ADB_PROBLEM_PORT_RANGE,
+        ADB_PROBLEM_UNREACHABLE,
+        ADB_PROBLEM_TLS,
+        ADB_PROBLEM_NOT_ALLOWED,
+        ADB_PROBLEM_FAILED,
+        ADB_GIVEN_UP,
         ADDRESS_INVALID,
         ADDRESS_NO_ANSWER,
         ATTENTION_ADB_NOT_AUTHORISED,
@@ -250,6 +308,7 @@ pub mod keys {
         ERROR_UNREACHABLE,
         MENU_PAIR_AGAIN,
         MENU_PAIR_SHIELD,
+        MENU_SETUP_ADB,
         PAIR_CODE_LABEL,
         PAIR_CODE_NOTE,
         PAIR_CODE_TITLE,
@@ -283,6 +342,7 @@ pub mod keys {
         SETTINGS_VOLUME_STEP_RANGE,
         SETTINGS_SHIELD_APPS,
         SETTINGS_STORE_FALLBACK,
+        SETTINGS_ADB,
         SHIELD_OFFER_TITLE,
         SHIELD_OFFER_NOTE,
         SHIELD_OFFER_LABEL,
@@ -322,6 +382,9 @@ pub mod keys {
         DEVICE_SHIELD_PAIRED,
         DEVICE_SHIELD_FORGOTTEN,
         DEVICE_SHIELD_NOT_PAIRED,
+        DEVICE_ADB,
+        DEVICE_ADB_SET_UP,
+        DEVICE_ADB_NOT_AUTHORISED,
         DEVICE_ENTITY_MEDIA_PLAYER,
         DEVICE_ENTITY_REMOTE,
         DEVICE_ENTITY_VOICE,
@@ -349,6 +412,7 @@ mod tests {
             .with("id", "AABBCCDDEEFF")
             .with("name", "Living room")
             .with("names", "Living room, Kitchen")
+            .with("port", "5555")
             .with("reason", "The SHIELD did not answer.")
     }
 

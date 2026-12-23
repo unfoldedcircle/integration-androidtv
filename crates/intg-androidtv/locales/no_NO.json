@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} spør «Vil du tillate USB-feilsøking?». Kryss av for «Tillat alltid fra denne datamaskinen», og tillat det deretter. Du har to minutter.",
+      "once_only": "TV-en tillot tilkoblingen bare én gang. Den spør på nytt: Kryss av for «Tillat alltid fra denne datamaskinen» denne gangen.",
+      "title": "Tillat tilkoblingen på TV-en"
+    },
+    "connecting": {
+      "message": "Kobler til {name} via ADB. TV-en må være slått på.",
+      "title": "Kobler til TV-en"
+    },
+    "given_up": "ADB ble ikke satt opp: Tilkoblingen ble ikke tillatt permanent på TV-en på tre forsøk. Ingenting ble endret. Hvis TV-en fortsatt viser spørsmålet, lukker du det før du begynner på nytt.",
+    "problem": {
+      "failed": "ADB-tilkoblingen til TV-en mislyktes. Prøv på nytt.",
+      "not_allowed": "Tilkoblingen ble ikke tillatt på TV-en. Hvis TV-en fortsatt viser spørsmålet, lukker du det. Velg deretter Neste, så spør TV-en på nytt.",
+      "port_range": "Porten er et heltall fra 1 til 65535.",
+      "tls": "TV-en tilbyr bare trådløs feilsøking med en paringskode på port {port}. Det støttes ikke. Veiledningen til denne integrasjonen forteller hva som ellers er mulig.",
+      "unreachable": "ADB svarer ikke på port {port} på TV-en. Slå på nettverksfeilsøking på TV-en, og kontroller porten. Etter en omstart kan en TV bruke flere minutter."
+    },
+    "setup": {
+      "note": "Med ADB (nettverksfeilsøking) blir inngangene og de installerte appene på {name} til kilder.\n\nAlle enheter i nettverket som TV-en har tillatt én gang, kan styre TV-en fullstendig. Tilkoblingen er ikke kryptert. Integrasjonen får en nøkkel til TV-en. Den som har denne nøkkelen, for eksempel fra en sikkerhetskopi av integrasjonen, kan styre TV-en fullstendig.",
+      "port": "ADB-porten til TV-en",
+      "prepare": "Slå på utvikleralternativene: Åpne informasjonen om enheten i innstillingene på TV-en, og velg oppføringen for build sju ganger. Slå deretter på nettverksfeilsøking i utvikleralternativene. På mange TV-er heter det USB-feilsøking. Veiledningen til denne integrasjonen forteller mer.",
+      "prepare_label": "Først på TV-en",
+      "title": "Sett opp ADB"
+    }
+  },
   "address": {
     "invalid": "Dette er verken en IP-adresse eller et vertsnavn.",
     "no_answer": "Ingen Android TV svarte på {address}. Kontroller adressen, og sørg for at TV-en er slått på."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Par en TV på nytt",
-    "pair_shield": "Par appene på en SHIELD"
+    "pair_shield": "Par appene på en SHIELD",
+    "setup_adb": "Sett opp ADB for en TV"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {{names} ble funnet, men svarte ikke.} other {{names} ble funnet, men svarte ikke.}} Lukk en åpen paringsdialog på TV-en eller start TV-en på nytt, og velg deretter Neste for å søke på nytt."
   },
   "settings": {
+    "adb": "ADB: innganger og installerte apper (fjern merket for å slå av ADB)",
     "cast_media_info": "Forhåndsversjon: medieinformasjon fra Google Cast",
     "cast_volume": "Forhåndsversjon: volum via Google Cast",
     "connect_wait": "Ventetid på tilkoblingen til TV-en når Remote våkner, i millisekunder (0: ingen venting)",
     "connect_wait_range": "Ventetiden på tilkoblingen til TV-en er et heltall fra 0 til 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "satt opp, men TV-en kjenner ikke lenger nøkkelen",
+      "adb_set_up": "satt opp",
       "address": "Adresse",
       "attention": "Krever oppmerksomhet",
       "entities": "Entiteter",

@@ -14,20 +14,10 @@ use fake_tv::adb::Script;
 use intg_androidtv::device::commands::{AdbCommand, Command};
 use intg_androidtv::store::Adb;
 use support::adb::{
-    ALL_ANSWERS, PORT, Running, TV, TestKey, allowing, has_inputs, helper, input_id, key,
-    open_netflix, other_key,
+    ALL_ANSWERS, PORT, Running, TV, allowing, has_inputs, helper, input_id, key, open_netflix,
+    other_key, secrets,
 };
 use support::{CapturedLog, eventually};
-
-/// Every part of the key and of its public form that would tell it.
-fn secrets(key: &TestKey) -> Vec<&str> {
-    let pem = key.pem.lines().filter(|line| !line.starts_with("-----"));
-    let public = key.public_form.split(' ').next().expect("the key");
-    // The public form is one long text: a cut one counts, too.
-    let parts = public.as_bytes().chunks(32);
-    let parts = parts.map(|part| std::str::from_utf8(part).expect("ASCII"));
-    pem.chain(parts).filter(|part| part.len() >= 16).collect()
-}
 
 /// A connection, the lists, a command, a key the TV refuses, and the removal at trace level; the
 /// lines of D14 are there.

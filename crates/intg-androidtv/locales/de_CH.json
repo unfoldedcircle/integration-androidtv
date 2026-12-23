@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} fragt «USB-Debugging zulassen?». Chrüz «Von diesem Computer immer zulassen» aa und lah s denn zue. Du hesch zwöi Minute Zyt.",
+      "once_only": "Dr Fernseh het d Verbindig nur einisch zueglah. Er fragt nomal: Chrüz das Mal «Von diesem Computer immer zulassen» aa.",
+      "title": "D Verbindig am Fernseh zuelah"
+    },
+    "connecting": {
+      "message": "Verbindig mit {name} über ADB. Dr Fernseh muess iigschaltet si.",
+      "title": "Verbindig mit em Fernseh"
+    },
+    "given_up": "ADB isch nid iigrichtet worde: D Verbindig isch am Fernseh i drü Versüech nid duurhaft zueglah worde. Es isch nüt gänderet worde. Wenn dr Fernseh d Frag no azeigt, mach si dört zue, bevor du nomal aafangsch.",
+    "problem": {
+      "failed": "D ADB-Verbindig mit em Fernseh het nid klappet. Probier s nomal.",
+      "not_allowed": "D Verbindig isch am Fernseh nid zueglah worde. Wenn dr Fernseh d Frag no azeigt, mach si dört zue. Wähl denn Wiiter, und dr Fernseh fragt nomal.",
+      "port_range": "Dr Port isch e ganzi Zahl vo 1 bis 65535.",
+      "tls": "Dr Fernseh bietet am Port {port} nur „Debugging über WLAN“ mit emne Kopplungscode a. Das wird nid unterstützt. Was süscht möglich isch, staht i dr Aaleitig vo dere Integration.",
+      "unreachable": "ADB antwortet am Port {port} vom Fernseh nid. Schalt s Netzwerk-Debugging am Fernseh ii und prüef dr Port. Nach emne Neustart cha s bi emne Fernseh mehreri Minute duure."
+    },
+    "setup": {
+      "note": "Mit ADB (Netzwerk-Debugging) wärde d Iigäng und d installierte Apps vo {name} zu Quelle.\n\nJedes Gerät im Netzwerk, wo am Fernseh einisch zueglah worde isch, cha dr Fernseh vollständig stüüre. D Verbindig isch nid verschlüsslet. D Integration überchunnt e Schlüssel für dr Fernseh. Wär dä Schlüssel het, zum Bischpiel us ere Sicherig vo dr Integration, cha dr Fernseh vollständig stüüre.",
+      "port": "ADB-Port vom Fernseh",
+      "prepare": "Schalt d Entwickleroptione ii: Gang i de Iistellige vom Fernseh zu de Gräteinformatione und wähl dr Iitrag für dr Build sibemal us. Denn schalt i de Entwickleroptione s Netzwerk-Debugging ii. Bi vilne Fernseh heisst es USB-Debugging. Meh dezue staht i dr Aaleitig vo dere Integration.",
+      "prepare_label": "Zerscht am Fernseh",
+      "title": "ADB iirichte"
+    }
+  },
   "address": {
     "invalid": "Das isch weder e IP-Adrässe no en Hostname.",
     "no_answer": "Under {address} het kei Android TV gantwortet. Prüef d Adrässe und lueg, dass dr Fernseh iigschaltet isch."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "En Fernseh nomal kopple",
-    "pair_shield": "D Apps vomene SHIELD kopple"
+    "pair_shield": "D Apps vomene SHIELD kopple",
+    "setup_adb": "ADB für en Fernseh iirichte"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {{names} isch gfunde worde, het aber nid gantwortet.} other {{names} sind gfunde worde, hend aber nid gantwortet.}} Schliess en offene Kopplungsdialog uf em Fernseh oder start dr Fernseh nöi, und wähl denn Wiiter, zum nomal z sueche."
   },
   "settings": {
+    "adb": "ADB: Iigäng und installierti Apps (abwähle, zum ADB uszschalte)",
     "cast_media_info": "Vorschau: Mediainformatione vo Google Cast",
     "cast_volume": "Vorschau: Lutstärchi über Google Cast",
     "connect_wait": "Wartezyt uf d Verbindig zum Fernseh, wenn d Remote ufwacht, in Millisekunde (0: nid warte)",
     "connect_wait_range": "D Wartezyt uf d Verbindig zum Fernseh isch e ganzi Zahl vo 0 bis 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "iigrichtet, aber dr Fernseh kennt dr Schlüssel nümm",
+      "adb_set_up": "iigrichtet",
       "address": "Adrässe",
       "attention": "Bruucht Ufmerksamkeit",
       "entities": "Entitäte",

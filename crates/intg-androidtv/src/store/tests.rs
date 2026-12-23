@@ -327,6 +327,17 @@ async fn the_adb_mark_follows_only_the_key_that_was_used() {
     assert!(!mark("0A1B2C3D4E5F", &b).await);
     // The TV's own mark is not touched.
     assert!(!store.get(TV).expect("a TV").needs_pairing());
+
+    // Set up again with the same key: an attempt from before it says nothing of it any more.
+    let again = b.set_up_again(5555);
+    store
+        .devices()
+        .update(TV, |tv| tv.set_adb(Some(again.clone())))
+        .await
+        .expect("stored");
+    assert!(!mark(TV, &b).await);
+    assert_eq!(marked(&store), Some(false));
+    assert!(mark(TV, &again).await);
 }
 
 /// The mark of a SHIELD pairing is set only on the pairing that was used (design D2 of the

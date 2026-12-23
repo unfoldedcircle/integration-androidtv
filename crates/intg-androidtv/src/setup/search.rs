@@ -2,9 +2,10 @@
 //! setup-flow).
 //!
 //! [`PairingNetwork`] is all the I/O of the setup: the search, the certificate of a device at an
-//! address, the start of a pairing, the reading of a TV after it, the identity of a pairing, and
+//! address, the start of a pairing, the reading of a TV after it, the identity of a pairing,
 //! the app service of an NVIDIA SHIELD for the pairing of its apps (design D7 of the change
-//! shield-apps).
+//! shield-apps), and the key and the connection of ADB, the only one that can offer the key to a TV
+//! (design D11 of the change adb-features).
 //! [`SetupNetwork`] is the production implementation on the protocol crate and the SDK's
 //! discovery; tests route it to simulated TVs. [`find`] is the search of `DeviceSetup::discover`:
 //! every TV found is identified by the certificate it presents, so that a configured TV is
@@ -72,6 +73,15 @@ pub struct DeviceRead {
     pub os_version: String,
 }
 
+/// The offer of an ADB key to a TV that does not know it: the TV shows a dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdbOffer {
+    /// The name the TV stores with the key ([`adb_key_name`](super::client_name::adb_key_name)).
+    pub name: String,
+    /// How long the user has to allow it.
+    pub wait: Duration,
+}
+
 /// All I/O of the setup towards the network. Each call returns a future that owns what it
 /// needs; dropping it ends what it opened.
 pub trait PairingNetwork: Send + Sync + 'static {
@@ -121,6 +131,22 @@ pub trait PairingNetwork: Send + Sync + 'static {
         address: String,
         client_name: String,
     ) -> impl Future<Output = Result<shield_remote::Client, shield_remote::Error>> + Send + 'static;
+
+    /// Generates an ADB key. Takes seconds of CPU on the Remote.
+    fn generate_adb_key(
+        &self,
+    ) -> impl Future<Output = Result<adb_client::Key, adb_client::Error>> + Send + 'static;
+
+    /// Connects to the ADB service of the TV at `address` and `port` with `key` (design D11 of the
+    /// change adb-features). Without an `offer` nothing shows on the TV, and a TV that does not know
+    /// the key ends the attempt; with one it shows its dialog.
+    fn connect_adb(
+        &self,
+        address: String,
+        port: u16,
+        key: Arc<adb_client::Key>,
+        offer: Option<AdbOffer>,
+    ) -> impl Future<Output = Result<adb_client::Client, adb_client::Error>> + Send + 'static;
 }
 
 /// The network of the setup: the protocol crate towards the TVs and the SDK's discovery.
@@ -275,6 +301,38 @@ impl PairingNetwork for SetupNetwork {
         let port = self.shield_port;
         let options = shield_remote::Options::new(client_name);
         async move { shield_remote::Client::connect(&address, port, options).await }
+    }
+
+    // The future owns what it needs and borrows nothing of `self` (`'static`).
+    #[allow(clippy::manual_async_fn)]
+    fn generate_adb_key(
+        &self,
+    ) -> impl Future<Output = Result<adb_client::Key, adb_client::Error>> + Send + 'static {
+        async {
+            let generated = tokio::task::spawn_blocking(adb_client::Key::generate).await;
+            generated.unwrap_or(Err(adb_client::Error::Key(
+                adb_client::KeyError::Generation,
+            )))
+        }
+    }
+
+    // The future owns what it needs and borrows nothing of `self` (`'static`).
+    #[allow(clippy::manual_async_fn)]
+    fn connect_adb(
+        &self,
+        address: String,
+        port: u16,
+        key: Arc<adb_client::Key>,
+        offer: Option<AdbOffer>,
+    ) -> impl Future<Output = Result<adb_client::Client, adb_client::Error>> + Send + 'static {
+        async move {
+            let options = adb_client::Options::new(key);
+            let options = match offer {
+                Some(offer) => options.offer_key(&offer.name, offer.wait)?,
+                None => options,
+            };
+            adb_client::Client::connect(&address, port, options).await
+        }
     }
 }
 

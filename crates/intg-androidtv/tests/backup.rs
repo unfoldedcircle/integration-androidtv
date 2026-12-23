@@ -11,8 +11,9 @@
 mod support;
 
 use intg_androidtv::metadata;
-use intg_androidtv::store::{Attention, FILE_NAME, StoredIdentity, Tv, TvStore, check_backup};
+use intg_androidtv::store::{Adb, Attention, FILE_NAME, StoredIdentity, Tv, TvStore, check_backup};
 use serde_json::{Value, json};
+use support::adb::{key, secrets};
 use support::{TestDir, fixture_text};
 use ucr_integration::setup::{
     Candidate, DeviceSetup, DeviceSetupFlow, Search, SetupError, SetupUi,
@@ -195,6 +196,64 @@ async fn a_backup_of_two_paired_tvs_is_restored() {
             .load()
             .expect("it loads");
     }
+}
+
+/// Spec `device-configuration` "Restore" and "What is stored for ADB" (the change adb-features): the
+/// key, the port, the mark and the count of the setups come back, so that the TV needs no new dialog.
+#[tokio::test]
+async fn adb_is_kept_through_a_backup_and_a_restore() {
+    let dir = TestDir::new();
+    let (store, mut remote) = driver(&dir).await;
+    let mut tvs = two_tvs();
+    let first = Adb::new(key().pem.clone(), 5555);
+    let mut again = first.set_up_again(42481);
+    again.set_needs_authorisation(true);
+    tvs[0].set_adb(Some(first));
+    tvs[1].set_adb(Some(again));
+    store.devices().replace(tvs.clone()).await.expect("stored");
+
+    let backup = take_backup(&mut remote).await;
+    store.devices().clear().await.expect("cleared");
+    restore(&mut remote, &backup).await.expect("restored");
+    assert_eq!(store.all(), tvs);
+    for tv in store.all() {
+        tv.adb().expect("ADB").load().expect("the key loads");
+    }
+
+    // A backup of a TV without ADB turns it off.
+    let mut without: Value = serde_json::from_str(&backup).expect("JSON");
+    for tv in without.as_array_mut().expect("a list") {
+        tv.as_object_mut().expect("a TV").remove("adb");
+    }
+    let without = without.to_string();
+    restore(&mut remote, &without).await.expect("restored");
+    assert!(store.all().iter().all(|tv| tv.adb().is_none()));
+}
+
+/// Spec "What is stored for ADB": a backup whose key cannot be read is refused without quoting it.
+#[tokio::test]
+async fn a_backup_with_a_broken_adb_key_is_refused() {
+    let dir = TestDir::new();
+    let (store, mut remote) = driver(&dir).await;
+    let mut tvs = two_tvs();
+    tvs[1].set_adb(Some(Adb::new(key().pem.clone(), 5555)));
+    store.devices().replace(tvs.clone()).await.expect("stored");
+    let mut backup: Value = serde_json::from_str(&take_backup(&mut remote).await).expect("JSON");
+    let cut: String = key()
+        .pem
+        .lines()
+        .take(5)
+        .map(|line| format!("{line}\n"))
+        .collect();
+    backup[1]["adb"]["key"] = json!(cut);
+    let refused = restore(&mut remote, &backup.to_string()).await;
+    let message = refused.expect_err("refused");
+    assert_eq!(
+        message,
+        "Bedroom (0A1B2C3D4E07): the pairing cannot be read."
+    );
+    assert!(secrets(key()).iter().all(|part| !message.contains(part)));
+    assert_eq!(store.all(), tvs, "nothing changed");
 }
 
 /// Spec "A backup of an earlier version".

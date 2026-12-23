@@ -42,6 +42,8 @@ pub mod field {
     pub const ENTITIES: &str = "entities";
     /// Whether the apps of a SHIELD are paired.
     pub const SHIELD_APPS: &str = "shield_apps";
+    /// Whether the TV knows the ADB key (design D12 of the change adb-features).
+    pub const ADB: &str = "adb";
     /// Why the TV needs the user.
     pub const ATTENTION: &str = "attention";
     /// The note under the fields.
@@ -147,6 +149,14 @@ pub fn rows(tv: &Tv) -> Vec<Row> {
             keys::DEVICE_SHIELD_APPS,
             Shown::Text(apps),
         ));
+    }
+    if let Some(adb) = tv.adb() {
+        let state = if adb.needs_authorisation() {
+            keys::DEVICE_ADB_NOT_AUTHORISED
+        } else {
+            keys::DEVICE_ADB_SET_UP
+        };
+        rows.push(row(field::ADB, keys::DEVICE_ADB, Shown::Text(state)));
     }
     if let Some(attention) = tv.attention() {
         rows.push(row(
@@ -383,6 +393,29 @@ mod tests {
         );
         // Another TV has no such field.
         assert_eq!(apps(&chromecast()), None);
+    }
+
+    #[test]
+    fn a_tv_with_adb_shows_whether_it_knows_the_key() {
+        let mut tv = chromecast();
+        assert_eq!(shown(&rows(&tv), field::ADB), None);
+        tv.set_adb(Some(crate::store::Adb::new("key", 5555)));
+        assert_eq!(
+            shown(&rows(&tv), field::ADB),
+            Some(&Shown::Text(keys::DEVICE_ADB_SET_UP))
+        );
+        assert_eq!(shown(&rows(&tv), field::ATTENTION), None);
+        if let Some(adb) = tv.adb_mut() {
+            adb.set_needs_authorisation(true);
+        }
+        assert_eq!(
+            shown(&rows(&tv), field::ADB),
+            Some(&Shown::Text(keys::DEVICE_ADB_NOT_AUTHORISED))
+        );
+        assert_eq!(
+            shown(&rows(&tv), field::ATTENTION),
+            Some(&Shown::Text(keys::ATTENTION_ADB_NOT_AUTHORISED))
+        );
     }
 
     #[test]

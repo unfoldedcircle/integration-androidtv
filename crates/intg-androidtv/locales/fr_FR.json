@@ -1,4 +1,30 @@
 {
+  "adb": {
+    "allow": {
+      "message": "{name} demande « Autoriser le débogage USB ? ». Cochez « Toujours autoriser sur cet ordinateur », puis autorisez. Vous avez deux minutes.",
+      "once_only": "Le téléviseur n'a autorisé la connexion qu'une seule fois. Il demande de nouveau : cochez cette fois « Toujours autoriser sur cet ordinateur ».",
+      "title": "Autorisez la connexion sur le téléviseur"
+    },
+    "connecting": {
+      "message": "Connexion à {name} par ADB. Le téléviseur doit être allumé.",
+      "title": "Connexion au téléviseur"
+    },
+    "given_up": "ADB n'a pas été configuré : la connexion n'a pas été autorisée durablement sur le téléviseur en trois tentatives. Rien n'a été modifié. Si le téléviseur affiche encore la question, fermez-la avant de recommencer.",
+    "problem": {
+      "failed": "La connexion ADB au téléviseur a échoué. Réessayez.",
+      "not_allowed": "La connexion n'a pas été autorisée sur le téléviseur. Si le téléviseur affiche encore la question, fermez-la. Sélectionnez ensuite Suivant et le téléviseur demandera de nouveau.",
+      "port_range": "Le port est un nombre entier de 1 à 65535.",
+      "tls": "Le téléviseur ne propose sur le port {port} que le débogage sans fil avec un code d'association. Ce n'est pas pris en charge. Le guide de cette intégration indique ce qui est possible.",
+      "unreachable": "ADB ne répond pas sur le port {port} du téléviseur. Activez le débogage réseau sur le téléviseur et vérifiez le port. Après un redémarrage, un téléviseur peut mettre plusieurs minutes."
+    },
+    "setup": {
+      "note": "Avec ADB (débogage réseau), les entrées et les applications installées de {name} deviennent des sources.\n\nTout appareil du réseau autorisé une fois sur le téléviseur peut contrôler entièrement le téléviseur. La connexion n'est pas chiffrée. L'intégration reçoit une clé pour le téléviseur. Toute personne qui possède cette clé, par exemple à partir d'une sauvegarde de l'intégration, peut contrôler entièrement le téléviseur.",
+      "port": "Port ADB du téléviseur",
+      "prepare": "Activez les options pour les développeurs : dans les paramètres du téléviseur, ouvrez les informations sur l'appareil et sélectionnez sept fois l'entrée du numéro de build. Activez ensuite le débogage réseau dans les options pour les développeurs. Sur beaucoup de téléviseurs, il s'appelle débogage USB. Le guide de cette intégration en dit plus.",
+      "prepare_label": "D'abord sur le téléviseur",
+      "title": "Configurer ADB"
+    }
+  },
   "address": {
     "invalid": "Ce n'est ni une adresse IP ni un nom d'hôte.",
     "no_answer": "Aucune Android TV n'a répondu à l'adresse {address}. Vérifiez l'adresse et assurez-vous que le téléviseur est allumé."
@@ -25,7 +51,8 @@
   },
   "menu": {
     "pair_again": "Appairer de nouveau un téléviseur",
-    "pair_shield": "Appairer les applications d'un SHIELD"
+    "pair_shield": "Appairer les applications d'un SHIELD",
+    "setup_adb": "Configurer ADB pour un téléviseur"
   },
   "pair": {
     "code": {
@@ -55,11 +82,15 @@
     "no_answer": "{count, plural, one {{names} a été trouvé mais n'a pas répondu.} other {{names} ont été trouvés mais n'ont pas répondu.}} Fermez une demande d'appairage ouverte sur le téléviseur ou redémarrez-le, puis sélectionnez Suivant pour rechercher à nouveau."
   },
   "settings": {
+    "adb": "ADB : entrées et applications installées (décocher pour désactiver ADB)",
     "cast_media_info": "Aperçu : informations multimédias de Google Cast",
     "cast_volume": "Aperçu : volume par Google Cast",
     "connect_wait": "Attente de la connexion au téléviseur au réveil de la Remote, en millisecondes (0 : pas d'attente)",
     "connect_wait_range": "L'attente de la connexion au téléviseur est un nombre entier de 0 à 5000.",
     "device": {
+      "adb": "ADB",
+      "adb_not_authorised": "configuré, mais le téléviseur ne connaît plus la clé",
+      "adb_set_up": "configuré",
       "address": "Adresse",
       "attention": "Nécessite une action",
       "entities": "Entités",

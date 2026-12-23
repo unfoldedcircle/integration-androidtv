@@ -232,7 +232,11 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   XR-77A80J (Android 12): the keys of HDMI 1 to 3 work over ADB; the address was tried with `HW1`
   and `HDMI 1` for an identifier only, so it is untested. To do with 0.10.1: `input "HDMI <port>"`
   on the Philips and the Sony TV, on the Philips TV `--method key`, and on the Sony TV `--method
-  address` and `--method tv-app`.)*
+  address` and `--method tv-app`.
+  With 0.10.1, the same day: Philips: HDMI 1 to 4 by the TV app, the keys do nothing. Hisense U7
+  (manufacturer `HVCL`): the address from HDMI, from an app and with a CEC device on the port, the
+  check afterwards is right, the keys do nothing. Sony: the key, the TV app and the address each
+  switch; the two activities were tried only while the TV app was in front already.)*
 - [ ] 8.6 `launch <package>` with and without `--activity` on every device: the app opens, also
   from an input and from the screensaver. An app that Android archived (`apps` lists it with
   `com.google.android.archive.ReactivateActivity`) is installed again when it is opened

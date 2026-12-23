@@ -1,7 +1,7 @@
 //! ADB of a TV, where the driver has it ([`Tv::adb`](crate::store::Tv::adb); the change
 //! adb-features): where what is kept for it is, the task that reads the TV's inputs and apps
-//! ([`keeper`]) with the helper program it runs on the TV (`program`), and the source list made of
-//! them ([`sources`], pure).
+//! ([`keeper`]) with the helper program it runs on the TV (`program`), the source list made of
+//! them ([`sources`], pure), and the conversation of the setup that turns ADB on ([`setup`]).
 //!
 //! The connection is the device task's ([`device::machine`](crate::device::machine)), and what
 //! belongs to ADB is removed by the registry ([`device::registry`](crate::device::registry)).
@@ -15,6 +15,7 @@ use crate::installed::file;
 
 pub mod keeper;
 mod program;
+pub mod setup;
 pub mod sources;
 
 /// The directory of what is kept of ADB in the data directory: one directory per TV in it.

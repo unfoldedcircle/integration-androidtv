@@ -16,8 +16,8 @@ The sizes are estimates after the pull requests of `shield-apps` (#275: 5,000 li
 Phases 1 and 2 touch different files and can run in parallel worktrees; phase 3 needs both. PR 3 and
 PR 4 can be built in parallel after PR 2: they share only `CHANGELOG.md` and the guide.
 
-**Agents.** The complex phases and every review are for Opus 5.6 with extra high effort, each a fresh
-agent; the others for Opus with high effort.
+**Agents.** The complex phases and every review that is not trivial are for Fable, each a fresh agent;
+the others for Opus with high effort. Phases 3 and 4 were done by Opus with extra high effort.
 
 Verification for every phase: `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets
 -- -D warnings`, `cargo test --locked`, `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
@@ -121,29 +121,29 @@ Needs phase 3. Suggested agent: Opus, extra high effort, for 4.2 and 4.3; Opus, 
 Needs phase 4 for its effect, phase 2 for its code. Suggested agent: Opus, high effort. **Review by a
 fresh agent**: what the pages say about security, and each way out of the conversation.
 
-- [ ] 5.1 The menu action `setup_adb`: advanced, applies to a TV with Android 11 or newer or an unknown
+- [x] 5.1 The menu action `setup_adb`: advanced, applies to a TV with Android 11 or newer or an unknown
   version (design D11); tests with the test client: offered, not offered outside the advanced setup, an
   Android 9 TV not offered
-- [ ] 5.2 The conversation of design D11, through the setup's network seam; the key made off the async
+- [x] 5.2 The conversation of design D11, through the setup's network seam; the key made off the async
   threads; tests with the simulated ADB device: allowed with and without "Always allow", not answered,
   allowed at the third dialog, a known key with a new port (no dialog), nothing at the port, TLS, an
   abort at each page (nothing stored)
-- [ ] 5.3 The checkbox on the options page, the row on the device page, the mark (design D12); tests
+- [x] 5.3 The checkbox on the options page, the row on the device page, the mark (design D12); tests
   with the test client: turned off, both states of the row, the mark shown, preselected and gone after
   the action
-- [ ] 5.4 The texts of design D15 in all 15 catalogs; German and French checked with care; the pull
+- [x] 5.4 The texts of design D15 in all 15 catalogs; German and French checked with care; the pull
   request lists the others for review
-- [ ] 5.5 A restore with a TV with ADB (`tests/backup.rs`); the log test of 3.6 extended by a setup
-- [ ] 5.6 `docs/settings.md`: a section for ADB after the pattern of the SHIELD's: what it gives, the
+- [x] 5.5 A restore with a TV with ADB (`tests/backup.rs`); the log test of 3.6 extended by a setup
+- [x] 5.6 `docs/settings.md`: a section for ADB after the pattern of the SHIELD's: what it gives, the
   risk, the preparation per kind of TV, ADB Auto-Enable as an example with its risk, the port, the 7
   days, a TV that needs minutes, archived apps, turning it off and removing the key on the TV, the
   devices it was checked on
-- [ ] 5.7 `CHANGELOG.md`: ADB with inputs and installed apps as sources; `PLAN.md`: a row for
+- [x] 5.7 `CHANGELOG.md`: ADB with inputs and installed apps as sources; `PLAN.md`: a row for
   `adb-protocol`, `adb-helper` and `adb-features`, and ADB out of the row "Out of scope"
 
 ## 6. The app in front, what plays, the images (`src/adb/`, `src/entities/`)
 
-Needs phase 4. Suggested agent: Opus, extra high effort. **Review by a fresh agent**: the choice of the
+Needs phase 4. Suggested agent: Fable. **Review by a fresh agent**: the choice of the
 session, the two sources of the app in front, and Google Cast next to ADB.
 
 - [ ] 6.1 `adb/front.rs`: the last change of either source, the home screen after 2 s, "not in use",
@@ -189,7 +189,10 @@ On the SHIELD TV (Android 11) and the onn 4K Pro (Android 14, ADB Auto-Enable), 
 Remote 3 (name it) and the preview archive of PR 3 for 8.1 to 8.5, of PR 4 for the others.
 
 - [ ] 8.1 Set up ADB: once without "Always allow", then with it; the page tells the difference. Again
-  with the same port: no dialog
+  with the same port: no dialog. Once with a port where nothing answers: does the page that shows again
+  keep the port? Do the texts name the question and the checkbox as the TV does, in German and French?
+  Leave the question of the TV unanswered: does the page stay for the two minutes it names, or does the
+  Remote end the setup before?
 - [ ] 8.2 The source list: every app of the TV's launcher with its name; on the SHIELD once with and once
   without the pairing of its apps
 - [ ] 8.3 Start apps from the source list; note the time. On the onn an archived app. The same with the
