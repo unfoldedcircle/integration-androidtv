@@ -114,7 +114,8 @@ the Python driver does on `main`; the SDK at the pin speaks the Integration API 
 firmware that brought the Core API 0.20.0, or the glibc of a firmware. Known: a current Remote has
 glibc 2.38 (ADR 0007, read by the maintainers on 2026-12-16); the Remote's Buildroot toolchain
 `ucr2-toolchain` 1.0.1 has glibc 2.33, so a firmware built with it may have 2.33; the Python
-bundle needs `GLIBC_2.30` (ADR 0007).
+bundle needs `GLIBC_2.30` (ADR 0007). The maintainers confirmed on 2026-12-23 that glibc 2.34 is
+fine: every firmware the driver supports has it or a newer one.
 
 **Toolchain images.** Docker Hub has `rust:1.99.1-bookworm` for arm64 (Debian 12, glibc 2.36),
 and `-trixie` (Debian 13, glibc 2.41, newer than the Remote's). The Debian 11 images end with
@@ -172,8 +173,8 @@ is not.
 *Alternatives:*
 - *The runner's own Ubuntu 24.04 (glibc 2.39)*: newer than the Remote's.
 - *The Buildroot toolchain on x86-64* (glibc 2.33, ADR 0007): a 411 MB download with manual
-  steps, not needed while the Remote has glibc 2.34 or newer. It is the option if a supported
-  firmware has less (Open Questions).
+  steps, not needed: every firmware the driver supports has glibc 2.34 or newer (maintainers,
+  2026-12-23).
 - *`cross`*: an x86-64 runner with emulation or a cross C compiler for `aws-lc-sys`; nothing gained
   over a native build.
 
@@ -238,9 +239,9 @@ well.
 
 ## Risks / Trade-offs
 
-- [A supported firmware has glibc older than 2.34] → the archive does not start there ("version
-  `GLIBC_2.34' not found"). Open question to the maintainers; the options are listed there. The
-  current Remote has 2.38.
+- [A firmware with glibc older than 2.34] → the archive does not start there ("version
+  `GLIBC_2.34' not found"). Every firmware the driver supports has 2.34 or newer (maintainers,
+  2026-12-23); the current Remote has 2.38.
 - [A firmware update changes the C library] → glibc keeps its old symbol versions, so a newer glibc
   runs the executable; only an older one breaks it. The firmware build itself is linked to glibc.
 - [More memory than musl] → the S3 skeleton used 7.5 MB against 5.3 MB with a Remote and a TV, the
@@ -287,17 +288,5 @@ Recorded by the implementing pull request.
 
 ## Open Questions
 
-- **The oldest firmware the driver must run on, and its glibc.** The archive needs glibc 2.34 or
-  newer (CSA). The driver needs the Core API 0.20.0 (`min_core_api`); which firmware versions of
-  the Remote Two and the Remote 3 report it, and which glibc they have, is not written down here. A
-  current Remote has 2.38; the Buildroot toolchain has 2.33, so an older firmware may have 2.33. If
-  a firmware the driver supports has less than 2.34, the options are:
-  1. Raise the stated minimum (`min_core_api`, or a firmware version in the release notes) to a
-     firmware with glibc 2.34 or newer.
-  2. Build with the Buildroot toolchain (glibc 2.33) on x86-64, the former fallback of ADR 0007:
-     the executable then needs 2.33.
-  3. An older Debian image: none exists for the pinned toolchain (the Debian 11 images end with
-     1.98.0), so this would mean holding the toolchain back.
-
-  Until answered, the plan assumes option 1 is not needed: every firmware the driver supports has
-  glibc 2.34 or newer.
+None. The oldest firmware the driver must run on was answered by the maintainers on 2026-12-23:
+glibc 2.34 is fine, every firmware the driver supports has it or a newer one (CSA).

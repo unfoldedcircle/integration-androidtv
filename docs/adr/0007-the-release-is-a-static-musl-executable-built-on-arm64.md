@@ -110,8 +110,9 @@ moved into `libc.so.6`; every executable linked against glibc 2.34 or newer need
 - **musl, with `.local` names resolved by the driver through mDNS.** The DNS differences stay, and
   it is a resolver of the driver's own for what the system already does.
 - **gnu with the Buildroot toolchain, as the reference drivers.** Not chosen: CI needs a 411 MB
-  x86-64 toolchain with a relocation and a removed link before cargo works. It stays the option if
-  a firmware the driver supports has a glibc older than 2.34: the executable then needs 2.33.
+  x86-64 toolchain with a relocation and a removed link before cargo works. The glibc 2.34 the
+  Debian 12 build needs is fine: every firmware the driver supports has it or a newer one
+  (maintainers, 2026-12-23).
 - **gnu on the runner's own Ubuntu.** Rejected: its glibc (2.39) is newer than the Remote's.
 - **musl with `cross` on x86-64, as the SDK's template.** The same name resolution as static musl.
 
@@ -144,6 +145,4 @@ moved into `libc.so.6`; every executable linked against glibc 2.34 or newer need
 - **On a Remote:** that the archive installs and starts, a TV added by its `.local` name, its
   memory after a day compared with the musl build, and the number of Tokio worker threads, which
   follows the core count (change `glibc-build`, device checks).
-- **The oldest firmware the driver supports and its glibc** (change `glibc-build`, open question).
-  A current Remote has 2.38; a firmware built with the Buildroot toolchain may have 2.33.
 - The effect of `cortex-a55` on size and memory; the spike's builds were measured without it.

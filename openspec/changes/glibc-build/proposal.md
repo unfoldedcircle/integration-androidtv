@@ -61,7 +61,8 @@ a library that is part of the firmware, and the C library is.
 - **Integration API.** Not affected: the SDK and the messages do not change. The driver needs the
   Core API 0.20.0 (`min_core_api` in `driver.json`), as before.
 - **Dependencies.** No new dependency. The C library of the firmware becomes a runtime
-  requirement of the archive: glibc 2.34 or newer (design D1, Open Questions).
+  requirement of the archive: glibc 2.34 or newer (design D1), which every firmware the driver
+  supports has (maintainers, 2026-12-23).
 - **Existing installations.** Nothing stored changes: configuration, pairing identities and entity
   identifiers stay. A TV stored with a `.local` name by the Python driver is connected by that name
   again after the upgrade.
