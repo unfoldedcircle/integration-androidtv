@@ -1348,10 +1348,15 @@ impl Driver {
     /// A driver that keeps images, the banners of SHIELD apps, in `dir`, as the driver does (16
     /// MB), with its cache in memory.
     pub async fn keeping(dir: &Path) -> Self {
+        Self::keeping_at_most(dir, 16).await
+    }
+
+    /// The same with another limit of the kept images, in MB.
+    pub async fn keeping_at_most(dir: &Path, limit: u32) -> Self {
         let config = ArtworkConfig::new()
             .cache_size_mb(0)
             .cache_dir(dir)
-            .kept_size_mb(16);
+            .kept_size_mb(limit);
         Self::with_artwork(config).await
     }
 

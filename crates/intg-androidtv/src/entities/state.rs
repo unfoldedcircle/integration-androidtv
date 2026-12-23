@@ -6,6 +6,11 @@
 //! cast-media-info): while a Cast session is shown, its playback state, title, artist, album,
 //! type, duration and position are the entity's, and with "Google Cast volume" its volume.
 //!
+//! What ADB tells of this moment ([`Now`], design D7 and D8 of the change adb-features) adds to it:
+//! the app in front is the one either connection reported last ([`Newest`]); an input the TV shows
+//! is the source and the title; and what the app in front plays is shown, after a Google Cast
+//! session with a title of its own and before one without. The two are never mixed.
+//!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
@@ -16,7 +21,9 @@ use androidtv_remote::session::Volume;
 use google_cast::api::CastState;
 use ucr_integration::entity::{MediaPlayerState, MediaPlayerUpdate};
 
-use super::cast::{CastView, Front, Moment, Playback};
+use super::cast::{CastView, Front, Moment, Playback, Shown};
+use crate::adb::front::{Newest, Now};
+use crate::adb::media::{Art, Playing};
 use crate::adb::sources::{Lists, Sources};
 use crate::apps::{Apps, Kind};
 use crate::device::machine::Report;
@@ -83,7 +90,9 @@ pub struct Foreground {
 pub struct PlayerState {
     /// The power last reported.
     power: Option<bool>,
-    /// The package of the foreground app last reported; `None` for none.
+    /// The app in front as the remote connection and ADB reported it, each last.
+    newest: Newest,
+    /// The package of the foreground app: the one reported last by either; `None` for none.
     app: Option<String>,
     /// The volume last reported.
     volume: Option<Volume>,
@@ -91,35 +100,48 @@ pub struct PlayerState {
     app_state: State,
     /// The title by app, without Google Cast.
     app_title: Option<String>,
+    /// The source by app: its name.
+    app_source: Option<String>,
     /// The volume in percent the remote connection reported.
     remote_volume: Option<u8>,
     /// The mute state the remote connection reported.
     remote_muted: Option<bool>,
     /// What Google Cast reports.
     cast: CastView,
-    /// Whether the title is the name of the foreground app, not one Google Cast reports.
+    /// Whether the title is the name of the foreground app, not one Google Cast or ADB reports.
     title_by_app: bool,
+    /// Whether the title is one Google Cast reports.
+    title_by_cast: bool,
+    /// Whether the session of Google Cast is that of the app that is shown.
+    cast_in_front: bool,
+    /// What ADB tells of the TV at this moment; empty without ADB and while its helper does not
+    /// run. Its titles are not for the log (design D14 of the change adb-features).
+    adb_now: Arc<Now>,
+    /// The name of the input the TV shows, as ADB tells; `None` while it shows none.
+    input: Option<String>,
     /// The foreground app; `None` for none.
     pub foreground: Option<Foreground>,
     /// The state.
     pub state: State,
-    /// The name of the foreground app.
+    /// The name of the foreground app, or of the input the TV shows.
     pub source: Option<String>,
-    /// The title: the title Google Cast reports, else the name of the foreground app, none for
-    /// home screen and screensaver.
+    /// The title: the title Google Cast or ADB reports, the name of the input the TV shows, else
+    /// the name of the foreground app, none for home screen and screensaver.
     pub title: Option<String>,
-    /// The artist Google Cast reports.
+    /// The artist Google Cast or ADB reports.
     pub artist: Option<String>,
-    /// The album Google Cast reports.
+    /// The album Google Cast or ADB reports.
     pub album: Option<String>,
     /// The media type of what Google Cast reports.
     pub media_type: Option<&'static str>,
     /// The address of the media image Google Cast reports, as it reports it. Not published here:
     /// the SDK's artwork shows it (design D11 of the change cast-media-info, wired by M7).
     pub image: Option<String>,
-    /// The duration in seconds Google Cast reports.
+    /// The artwork of what ADB reports, as bytes of the TV. Shown as the image is.
+    pub artwork: Option<Art>,
+    /// The duration in seconds Google Cast or ADB reports.
     pub duration: Option<u32>,
-    /// The position in seconds Google Cast reports, and the time it was valid.
+    /// The position in seconds Google Cast or ADB reports, and the time it was valid.
     pub position: Option<(u32, SystemTime)>,
     /// The volume in percent of the TV's range, or of Google Cast while its volume applies.
     pub volume_percent: Option<u8>,
@@ -145,14 +167,20 @@ impl PlayerState {
     pub fn new(source_list: impl Into<Arc<[String]>>) -> Self {
         Self {
             power: None,
+            newest: Newest::default(),
             app: None,
             volume: None,
             app_state: State::Unknown,
             app_title: None,
+            app_source: None,
             remote_volume: None,
             remote_muted: None,
             cast: CastView::new(),
             title_by_app: false,
+            title_by_cast: false,
+            cast_in_front: false,
+            adb_now: Arc::default(),
+            input: None,
             foreground: None,
             state: State::Unknown,
             source: None,
@@ -161,6 +189,7 @@ impl PlayerState {
             album: None,
             media_type: None,
             image: None,
+            artwork: None,
             duration: None,
             position: None,
             volume_percent: None,
@@ -200,7 +229,47 @@ impl PlayerState {
     /// without ADB. Whether the source list changed.
     pub fn set_adb_lists(&mut self, lists: Arc<Lists>, apps: &Apps) -> bool {
         self.adb = lists;
-        self.follow_lists(apps)
+        let changed = self.follow_lists(apps);
+        // The name of the input the TV shows is one of the list.
+        self.derive(apps);
+        changed
+    }
+
+    /// The installed apps of a TV with ADB, with those whose image is kept; empty for any other TV
+    /// and until ADB told them.
+    #[must_use]
+    pub fn adb_apps(&self) -> &InstalledApps {
+        &self.adb.apps
+    }
+
+    /// The keeper published what ADB tells of the TV at this moment (design D7, D8 of the change
+    /// adb-features), read by the view at `at`: the app in front, if the helper did not tell it
+    /// just before; the input the TV shows; what the app in front plays. Empty when the helper
+    /// does not run: the app is then the one of the remote connection.
+    pub fn set_adb_now(&mut self, now: Arc<Now>, apps: &Apps, at: Option<Moment>) {
+        let told = self.newest.adb(&now.front);
+        self.adb_now = now;
+        self.follow_front(told, apps, at);
+    }
+
+    /// The name of the input the TV shows, as ADB tells: the source and the title then.
+    #[must_use]
+    pub fn input(&self) -> Option<&str> {
+        self.input.as_deref()
+    }
+
+    /// The title, if it is one Google Cast reports: no other one is for the log.
+    #[must_use]
+    pub fn cast_title(&self) -> Option<&str> {
+        self.title.as_deref().filter(|_| self.title_by_cast)
+    }
+
+    /// Whether the session of Google Cast is that of the app that is shown: the app in front of a TV
+    /// that is on, while no input is shown (design D8 of the change adb-features). Only then a
+    /// `seek` acts on what the user sees, also when ADB tells the title and the position of it.
+    #[must_use]
+    pub fn cast_in_front(&self) -> bool {
+        self.cast_in_front
     }
 
     /// Makes the source list of what the SHIELD and ADB told. Whether it changed.
@@ -254,9 +323,12 @@ impl PlayerState {
         if let Some(power) = report.power {
             self.power = Some(power);
         }
-        if let Some(app) = &report.app {
-            self.app = Some(app.clone()).filter(|app| !app.is_empty());
-        }
+        // Without ADB every report of an app counts; with it, one that tells another app than
+        // the remote connection told before (design D7 of the change adb-features).
+        let told = report.app.as_ref().is_some_and(|app| {
+            let app = Some(app.as_str()).filter(|app| !app.is_empty());
+            self.newest.remote(app)
+        });
         if let Some(volume) = &report.volume {
             if let Some(percent) = percent(volume) {
                 self.remote_volume = Some(percent);
@@ -266,6 +338,14 @@ impl PlayerState {
             }
             self.volume = Some(volume.clone());
         }
+        self.follow_front(told, apps, now);
+    }
+
+    /// Derives everything from the power and the app in front, which was `told` anew or not.
+    fn follow_front(&mut self, told: bool, apps: &Apps, now: Option<Moment>) {
+        if told {
+            self.app = self.newest.app().map(str::to_owned);
+        }
         let kind = self.app.as_deref().map(|app| apps.kind(app));
         self.app_state = match (self.power, kind) {
             (None, _) => self.app_state,
@@ -274,7 +354,7 @@ impl PlayerState {
             (Some(true), Some(Kind::Screensaver)) => State::Standby,
             (Some(true), Some(Kind::App)) => State::Playing,
         };
-        if report.app.is_some() {
+        if told {
             match &self.app {
                 Some(app) => {
                     let naming = apps.table_name(app).map_or(Naming::Package, Naming::Table);
@@ -283,7 +363,7 @@ impl PlayerState {
                         Naming::Package => app.clone(),
                     };
                     self.app_title = (kind == Some(Kind::App)).then(|| name.clone());
-                    self.source = Some(name);
+                    self.app_source = Some(name);
                     self.foreground = Some(Foreground {
                         package: app.clone(),
                         kind: apps.kind(app),
@@ -324,9 +404,58 @@ impl PlayerState {
         self.derive(apps);
     }
 
-    /// What the entity shows: the app's, with what Google Cast shows of its session over it.
+    /// What the entity shows: the app's, with what Google Cast or ADB shows over it (design D8 of
+    /// the change adb-features). The first that applies:
+    /// 1. the input the TV shows: its name, and no media information;
+    /// 2. the session of Google Cast, if it has a title of its own;
+    /// 3. what ADB tells that the app in front plays;
+    /// 4. what Google Cast shows otherwise: its state, and the name of its app.
+    ///
+    /// What ADB tells counts while its app is the one in front of a TV that is on.
     fn derive(&mut self, apps: &Apps) {
-        let shown = self.cast.shown(apps).unwrap_or_default();
+        let kind = self.app.as_deref().map(|app| apps.kind(app));
+        let adbs = self.newest.is_adbs() && self.power == Some(true) && kind == Some(Kind::App);
+        let told = adbs.then_some(&*self.adb_now);
+        let input = told
+            .and_then(|now| now.input.as_deref())
+            .and_then(|id| self.sources.input_name(id));
+        self.input = input.map(str::to_owned);
+        self.source = self.input.clone().or_else(|| self.app_source.clone());
+        let media = told
+            .filter(|now| now.input.is_none())
+            .and_then(|now| now.media.as_ref())
+            .filter(|media| Some(media.package.as_str()) == self.app.as_deref());
+        let mut artwork = None;
+        self.title_by_cast = false;
+        let cast = self.cast.shown(apps);
+        self.cast_in_front = self.input.is_none() && cast.is_some();
+        let shown = if let Some(input) = &self.input {
+            Shown {
+                title: Some(input.clone()),
+                ..Shown::default()
+            }
+        } else if let Some(media) = media.filter(|_| !self.cast.has_title()) {
+            artwork = self.adb_now.art.clone().filter(|_| media.title.is_some());
+            Shown {
+                state: Some(match media.state {
+                    Playing::Playing => Playback::Playing,
+                    Playing::Paused => Playback::Paused,
+                    Playing::Buffering => Playback::Buffering,
+                }),
+                title: media.title.clone(),
+                artist: media.artist.clone(),
+                album: media.album.clone(),
+                media_type: None,
+                image: None,
+                duration: media.duration,
+                position: media.position,
+            }
+        } else {
+            let shown = cast.unwrap_or_default();
+            self.title_by_cast = shown.title.is_some();
+            shown
+        };
+        self.artwork = artwork;
         self.state = match shown.state {
             Some(Playback::Playing) => State::Playing,
             Some(Playback::Paused) => State::Paused,
@@ -436,7 +565,11 @@ fn percent(volume: &Volume) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    use adb_client::helper::SessionId;
+
     use super::*;
+    use crate::adb::front::Front;
+    use crate::adb::media::Media;
     use crate::adb::sources::Input;
 
     const HOME: &str = "com.google.android.apps.tv.launcherx";
@@ -655,6 +788,179 @@ mod tests {
         assert_eq!(&*state.source_list, ["Console", "Kodi"]);
         assert!(state.set_adb_lists(Arc::default(), &apps));
         assert_eq!(state, before);
+    }
+
+    const KODI: &str = "org.xbmc.kodi";
+
+    /// What ADB tells of this moment: the app `package` in front, and what plays.
+    fn now(package: &str, media: Option<Media>) -> Arc<Now> {
+        Arc::new(Now {
+            front: Front::App(package.to_owned()),
+            media,
+            ..Now::default()
+        })
+    }
+
+    /// A paused film of the app `package`.
+    fn film(package: &str, title: Option<&str>) -> Media {
+        Media {
+            package: package.to_owned(),
+            session: SessionId::new(1).expect("a session"),
+            state: Playing::Paused,
+            title: title.map(str::to_owned),
+            artist: title.map(|_| "A director".to_owned()),
+            album: None,
+            duration: title.map(|_| 5400),
+            position: title.map(|_| (60, SystemTime::UNIX_EPOCH)),
+            artwork: None,
+        }
+    }
+
+    /// Task 6.4 of the change adb-features: what the app in front plays, as ADB tells it; a session
+    /// without a title gives its state alone, and one of another app nothing.
+    #[test]
+    fn adb_tells_the_app_in_front_and_what_it_plays() {
+        let (mut state, apps) = player();
+        state.report(&power(true), &apps);
+        state.set_adb_now(now(KODI, Some(film(KODI, Some("A film")))), &apps, None);
+        assert_eq!(
+            state.foreground.as_ref().map(|app| app.package.as_str()),
+            Some(KODI)
+        );
+        assert_eq!(
+            (state.state, state.title.as_deref()),
+            (State::Paused, Some("A film"))
+        );
+        assert_eq!(state.artist.as_deref(), Some("A director"));
+        assert_eq!(
+            (state.duration, state.position.map(|at| at.0)),
+            (Some(5400), Some(60))
+        );
+        assert_eq!((state.media_type, state.cast_title()), (None, None));
+        assert!(!state.title_by_app());
+        let app_name = state.source.clone();
+
+        state.set_adb_now(now(KODI, Some(film(KODI, None))), &apps, None);
+        assert_eq!((state.state, &state.title), (State::Paused, &app_name));
+        assert_eq!(
+            (&state.artist, state.duration, state.position),
+            (&None, None, None)
+        );
+        assert!(state.title_by_app());
+
+        state.set_adb_now(
+            now(KODI, Some(film(NETFLIX, Some("A series")))),
+            &apps,
+            None,
+        );
+        assert_eq!((state.state, &state.title), (State::Playing, &app_name));
+        state.set_adb_now(now(KODI, None), &apps, None);
+        assert_eq!((state.state, &state.title), (State::Playing, &app_name));
+    }
+
+    /// Design D7 of the change adb-features: the last change of either source is the app in front;
+    /// what ADB tells of another app, of a TV that is off and of a home screen is not shown; and
+    /// without the helper the app is the one of the remote connection.
+    #[test]
+    fn what_adb_tells_counts_for_its_app_in_front_of_a_tv_that_is_on() {
+        let (mut state, apps) = player();
+        let playing = now(KODI, Some(film(KODI, Some("A film"))));
+        state.report(&power(true), &apps);
+        state.report(&app(NETFLIX), &apps);
+        state.set_adb_now(playing.clone(), &apps, None);
+        assert_eq!(state.title.as_deref(), Some("A film"));
+
+        // The remote connection tells another app; the same report again changes nothing.
+        state.report(&app(NETFLIX), &apps);
+        assert_eq!(state.title.as_deref(), Some("A film"), "a repeated report");
+        state.report(&app(HOME), &apps);
+        assert_eq!(
+            (state.state, &state.title, &state.artist),
+            (State::On, &None, &None)
+        );
+        state.report(&app(NETFLIX), &apps);
+        assert_eq!(
+            (state.state, state.title.as_deref()),
+            (State::Playing, Some("Netflix"))
+        );
+        assert_eq!(state.artist, None);
+
+        // ADB tells its app again only with a change.
+        state.set_adb_now(now(KODI, None), &apps, None);
+        assert_eq!(state.source.as_deref(), Some("Netflix"));
+        state.set_adb_now(now(HOME, None), &apps, None);
+        assert_eq!(state.state, State::On);
+        state.set_adb_now(playing.clone(), &apps, None);
+        assert_eq!(state.title.as_deref(), Some("A film"));
+
+        // Off: the power is the remote connection's, and a TV that is not in use tells no app.
+        state.report(&power(false), &apps);
+        assert_eq!((state.state, &state.artist), (State::Off, &None));
+        let standby = Now {
+            front: Front::Standby,
+            ..Now::default()
+        };
+        state.set_adb_now(Arc::new(standby), &apps, None);
+        assert_eq!(state.state, State::Off);
+        state.report(&power(true), &apps);
+        assert_eq!(state.artist, None, "not what it told before the standby");
+        state.set_adb_now(playing, &apps, None);
+        assert_eq!(state.title.as_deref(), Some("A film"));
+
+        // The helper ended.
+        state.set_adb_now(Arc::default(), &apps, None);
+        assert_eq!(
+            (state.state, state.title.as_deref()),
+            (State::Playing, Some("Netflix"))
+        );
+    }
+
+    /// Spec "The input being shown is the source": its name as the source and the title, the state
+    /// of an app, and nothing of what plays. An input that is not offered shows the app.
+    #[test]
+    fn an_input_the_tv_shows_is_the_source_and_the_title() {
+        let (mut state, apps) = player();
+        state.report(&power(true), &apps);
+        state.set_adb_lists(adb_lists(), &apps);
+        let showing = |input: &str| {
+            Arc::new(Now {
+                front: Front::App(KODI.to_owned()),
+                input: Some(input.to_owned()),
+                media: Some(film(KODI, Some("A film"))),
+                art: None,
+            })
+        };
+        state.set_adb_now(showing("a/.S/HW1"), &apps, None);
+        assert_eq!(
+            (state.source.as_deref(), state.title.as_deref()),
+            (Some("Console"), Some("Console"))
+        );
+        assert_eq!(
+            (state.state, state.input()),
+            (State::Playing, Some("Console"))
+        );
+        assert_eq!(
+            (&state.artist, state.duration, state.position),
+            (&None, None, None)
+        );
+        assert!(!state.title_by_app());
+
+        state.set_adb_now(showing("a/.S/HW9"), &apps, None);
+        assert_eq!(state.input(), None);
+        assert_eq!(
+            state.foreground.as_ref().map(|app| app.package.as_str()),
+            Some(KODI)
+        );
+        assert_eq!(
+            (state.state, state.artist.as_deref()),
+            (State::Playing, None)
+        );
+        assert!(state.title_by_app());
+
+        // The list goes with ADB: so does the name.
+        state.set_adb_now(showing("a/.S/HW1"), &apps, None);
+        state.set_adb_lists(Arc::default(), &apps);
+        assert_eq!(state.input(), None);
     }
 
     #[test]
@@ -943,6 +1249,54 @@ mod tests {
             state.set_cast_volume(false);
             state.report_at(&power(true), &apps, clock.now());
             assert_eq!((state.volume_percent, state.muted), (Some(20), Some(false)));
+        }
+
+        /// Review of phase 6 of the change adb-features: whether the session of Google Cast is that
+        /// of the app that is shown, for a `seek`. Not while another app is in front of it, nor at
+        /// the home screen; also when ADB tells what the same app plays.
+        #[test]
+        fn the_session_of_google_cast_is_of_the_shown_app_or_not() {
+            let mut clock = Clock::new();
+            let (mut state, apps) = casting(&clock);
+            assert!(state.cast_in_front());
+            // ADB tells the same app: Google Cast has a title and comes first.
+            let video = now(YOUTUBE, Some(film(YOUTUBE, Some("A film"))));
+            state.set_adb_now(video, &apps, Some(clock.now()));
+            assert_eq!(state.title.as_deref(), Some("Video"));
+            assert!(state.cast_in_front());
+
+            // Another app comes to the front and plays: the session of Google Cast is behind it.
+            clock.pass(60);
+            let film_in_kodi = now(KODI, Some(film(KODI, Some("A film"))));
+            state.set_adb_now(film_in_kodi, &apps, Some(clock.now()));
+            assert_eq!(state.title.as_deref(), Some("A film"));
+            assert!(!state.cast_in_front());
+            // It plays nothing that is shown: the app alone.
+            state.set_adb_now(now(KODI, None), &apps, Some(clock.now()));
+            assert_eq!(state.cast_title(), None);
+            assert!(!state.cast_in_front());
+            state.set_adb_now(now(HOME, None), &apps, Some(clock.now()));
+            assert!(!state.cast_in_front(), "the home screen");
+
+            // Its app is back.
+            state.set_adb_now(now(YOUTUBE, None), &apps, Some(clock.now()));
+            assert_eq!(state.title.as_deref(), Some("Video"));
+            assert!(state.cast_in_front());
+            // A session without a title of its own behind what ADB tells of the same app.
+            let mut untitled = snapshot(Player::Playing, 50.0, &clock);
+            let media = untitled.media.as_mut().expect("media");
+            media.status.metadata = None;
+            state.cast(&untitled, &apps, clock.now());
+            assert!(state.cast_in_front(), "the name of its app, and its state");
+            let video = now(YOUTUBE, Some(film(YOUTUBE, Some("A film"))));
+            state.set_adb_now(video, &apps, Some(clock.now()));
+            assert_eq!(state.title.as_deref(), Some("A film"));
+            assert!(state.cast_in_front(), "the same app, with the title of ADB");
+
+            state.cast_lost(&apps);
+            assert!(!state.cast_in_front());
+            let (plain, _) = player();
+            assert!(!plain.cast_in_front());
         }
 
         /// "Google Cast cannot be re-established".

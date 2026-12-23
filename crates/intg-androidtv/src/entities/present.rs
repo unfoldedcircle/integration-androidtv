@@ -2,16 +2,20 @@
 //! state the device task publishes, the TV's option "app names and icons from the internet" and
 //! what the lookup service found (design D8 of the change app-metadata). Pure.
 //!
-//! The name follows `app-launching`: on a SHIELD paired for its apps, the name of its source list
-//! (`shield-apps`); on a TV with ADB, the name of its source list (`adb-mode`); then the tables of
-//! the driver, then the name found on the internet, then the package. The picture follows one order for every state: the image of the played media (Google
-//! Cast, design D11 of the change cast-media-info), the kept banner of an app of a SHIELD's list
-//! (design D6 of the change shield-apps), the app icon, the Android TV image of the driver.
+//! The name follows `app-launching`: the input the TV shows, as ADB tells (`adb-mode`); on a SHIELD
+//! paired for its apps, the name of its source list (`shield-apps`); on a TV with ADB, the name of
+//! its source list (`adb-mode`); then the tables of the driver, then the name found on the
+//! internet, then the package. The picture follows one order for every state: the image of the
+//! played media (Google Cast, design D11 of the change cast-media-info; or the artwork ADB gives,
+//! design D8 of the change adb-features), the kept image of an app of a SHIELD's or ADB's list
+//! (design D6 of the change shield-apps, D9 of the change adb-features), the app icon, the Android
+//! TV image of the driver.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use super::state::{Naming, PlayerState};
+use crate::adb::media::Art;
 use crate::apps::Kind;
 use crate::metadata::policy::{Found, Known};
 
@@ -24,7 +28,10 @@ pub const ANDROID_TV: &[u8] = include_bytes!("../../assets/androidtv.png");
 pub enum Picture {
     /// The image of the played media, at the address Google Cast reports.
     Media(String),
-    /// The kept banner of the app of a SHIELD's list with this package.
+    /// The artwork of the played media, as the bytes a TV with ADB gave.
+    Artwork(Art),
+    /// The kept image of the app with this package: the banner of an app of a SHIELD's list, or the
+    /// banner or the icon of an app of ADB's list.
     Banner(String),
     /// The icon of the app, at the address the store's page gave.
     Icon(String),
@@ -41,8 +48,8 @@ pub struct Presented {
     pub title: Option<String>,
     /// The first picture of the order.
     pub picture: Picture,
-    /// The package of the app of a SHIELD's list with a kept banner, the next picture after a
-    /// media image; `None` without one.
+    /// The package of the app of a SHIELD's or ADB's list with a kept image, the next picture
+    /// after a media image; `None` without one.
     pub banner: Option<String>,
     /// The icon of the app that applies, the next picture after a media image or a banner;
     /// `None` for the Android TV image.
@@ -54,7 +61,9 @@ pub struct Presented {
 /// foreground now. An app of the source list of a SHIELD or of a TV with ADB is named as in that
 /// list, before the tables and what was found (`app-launching` "The foreground app is named in a
 /// fixed order"). An app of a SHIELD's list shows its kept banner before the icon, with and
-/// without the option (`shield-apps` "A SHIELD's banners are the image of its apps").
+/// without the option (`shield-apps` "A SHIELD's banners are the image of its apps"), and so does
+/// an app of ADB's list with its kept image (`adb-mode` "The images of the apps come from the TV").
+/// While the TV shows an input, its name is the source and the title.
 #[must_use]
 pub fn present(state: &PlayerState, option: bool, known: &Known) -> Presented {
     let foreground = state.foreground.as_ref();
@@ -73,6 +82,8 @@ pub fn present(state: &PlayerState, option: bool, known: &Known) -> Presented {
         .and(found)
         .map(|found| found.name.clone());
     let name = listed.or(found_name);
+    // The input the TV shows is the source already.
+    let name = name.filter(|_| state.input().is_none());
     let source = name.clone().or_else(|| state.source.clone());
     let title = match &name {
         Some(name) if state.title_by_app() => Some(name.clone()),
@@ -81,13 +92,16 @@ pub fn present(state: &PlayerState, option: bool, known: &Known) -> Presented {
     let icon = found.and_then(|found| found.icon.clone());
     let banner = foreground
         .map(|app| app.package.as_str())
-        .filter(|package| state.shield_apps().has_banner(package))
+        .filter(|package| {
+            state.shield_apps().has_banner(package) || state.adb_apps().has_banner(package)
+        })
         .map(str::to_owned);
-    let picture = match (&state.image, &banner, &icon) {
-        (Some(image), _, _) => Picture::Media(image.clone()),
-        (None, Some(banner), _) => Picture::Banner(banner.clone()),
-        (None, None, Some(icon)) => Picture::Icon(icon.clone()),
-        (None, None, None) => Picture::AndroidTv,
+    let picture = match (&state.image, &state.artwork, &banner, &icon) {
+        (Some(image), _, _, _) => Picture::Media(image.clone()),
+        (None, Some(artwork), _, _) => Picture::Artwork(artwork.clone()),
+        (None, None, Some(banner), _) => Picture::Banner(banner.clone()),
+        (None, None, None, Some(icon)) => Picture::Icon(icon.clone()),
+        (None, None, None, None) => Picture::AndroidTv,
     };
     Presented {
         source,

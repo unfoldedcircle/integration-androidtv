@@ -552,7 +552,9 @@ languages are first translations, listed in the pull request for review.
 | An own command | 1000 characters, 256 KiB output, 5 of the 8 s of a command | D10 |
 | A home screen only the helper tells | 2 s | applied |
 | The input shown is asked for | every 10 s while an input is shown, one query at a time | the next one is left out |
+| The input shown, for an app that shows none | when the app comes to the front and once more 3 s later; 1 s after a switch by the driver | not asked while the app stays in front |
 | A position that does not follow | 5 s | reported at once |
+| A request to watch that the helper failed | again after 10 s, 3 times for one helper | not asked again until the helper is started again |
 | The dialog on the TV | 120 s, 3 offers | the action ends without a change |
 | Removal of the helper's file | 5 s, 4 jobs at a time with the SHIELD's | the file stays on the TV |
 | Streams on the connection | at most 4 of the crate's 8: helper, query, command, removal | — |
@@ -841,3 +843,107 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **An options page without the ADB field** (D12) leaves ADB as it is, unlike the other checkboxes: turning
   it off deletes the key, and the user has to go to the TV to allow another one.
 - **For the tests**, `SimulatedAdb::set_dialog` of `fake-tv` changes the answer to the next dialog.
+
+### Phase 6
+
+- **A second snapshot** (D3, D7, D8): the keeper publishes "now" (`adb::front::Now`: the app in front, the
+  input shown, the shown session, its artwork) as a `watch` beside the lists, and the device task hands it to
+  the view (`TvView::adb_now`). It is empty while no helper runs, also when the keeper's task ends.
+- **Which part decides what** (D7). The keeper holds back the home screen for 2 s (`adb::front::Told`),
+  since only it sees the helper's events; the entity keeps the last change of either source
+  (`adb::front::Newest`). "If the remote connection tells it too, at once" follows from that: its report is
+  a change of its own. A TV that is not in use changes nothing in the entity, and the first app after it
+  counts as a change, as the first one after a connection. When the helper tells nothing any more, the app
+  is the one the remote connection told last. For a TV without ADB every report counts, as before.
+- **The keeper needs the app tables** (D7), to know a home screen and a screensaver: `DeviceHooks::apps`
+  and `DeviceTask::with_apps`, the built-in ones by default.
+- **The input shown** (D7):
+  - "After it switched an input" is told by the device task (`Keeper::input_switched`) when its command
+    ended well; the TV is asked 1 s later, since it needs a moment.
+  - It is asked for by a question of its own and not taken from a reading, which may be much older. The
+    question waits while a reading asks the shell, and one that runs is dropped when a reading starts
+    (Bounds: four streams).
+  - The identifier is turned into that of the port's input in the keeper (`Inputs::port_input`), since the
+    view has only the list.
+  - When another app comes to the front, the input told before is no longer shown: it was the input of the
+    app before, and an app opened from an input showed the app, then the name of the input, then the app
+    (found by the review of phase 6). Only an input the TV told less than 3 s before stays until the TV
+    answered for the app in front: after a switch by the driver the TV tells the input before the helper
+    tells the TV's input app, and the name would disappear for a moment. The answer to a question from
+    before the change is not used; the TV is asked anew.
+  - A first "none", and a question without an answer, are asked about once more 3 s later; the second one
+    is final while the app stays in front (found by the review). The TV's input app can be in front a moment
+    before the TV has its input. So an app that shows no input costs two questions when it comes to the
+    front, and none after that. A time that comes while the TV is being asked, as the second after a
+    switch, is a question of its own and does not use up the later one (found by the second review).
+  - The question 1 s after a switch has a time of its own: another app that comes to the front meanwhile,
+    as the TV's input app does after a switch from the home screen, no longer drops it (found by the review).
+  - While a home screen is held back for its 2 s, the TV is not asked, and the answer to a question from
+    before is not used: it would say "none" for the home screen. An app that is back before the 2 s are
+    over is asked about (found by the review: its input was not shown again).
+  - Not seen: an input the TV begins to show more than about 3 s after its input app came to the front,
+    while that app stays in front and the driver switches nothing. It is seen with the next change of the
+    app in front or the next switch.
+  - An input that is not offered (the user hid it) shows the app, with no media information.
+- **What is held of the sessions** (D8): the session and the last position reported
+  (`adb::media::Sessions`). The keeper applies the rule of the 5 s, so that a repeated state ends there and
+  the device task is not woken. The moment of the line is the one `recv_with_time` gives; no clock of the TV
+  is compared with the Remote's. Two things the review of phase 6 found: the Remote counts on only up to
+  the duration, so a position that stays at the end follows from the last report and is not reported every
+  6 s; and it counts by its wall clock, so when that clock was set by more than 5 s between two lines of a
+  session that plays, the position is reported with the new time. A clock that is set while the session
+  tells nothing is corrected with its next line.
+- **Artwork** (D8): the picture got a variant of its own (`Picture::Artwork` with the bytes) instead of
+  `Media` holding either, so that the code and the tests of Google Cast stay as they are. While the next
+  image of the same session is loaded, the one before stays, so that the image of the app does not show
+  between two songs. An image the TV does not give is not asked for again while its session names it
+  (`adb::media::Covers`): asking again because it was not given would never end. It is asked for with
+  another session that names it, and when its session names it again after the TV gave another image; a
+  hash alone, kept for every failure, left a new session with the same cover without it (found by the
+  review of phase 6). After a song without an image the one before that song does not come back while the
+  next one is loaded (found by the second review). It is shown only with a title,
+  and never while an input is shown, whatever the input app's session says (seen on a Sony and a Philips
+  TV). The SDK writes each image it serves into its cache, as it does for Google Cast. After the artwork
+  comes the Android TV image alone, and not the image of the app: the SDK names a source by all its
+  pictures, so the Remote would get a new address for the same artwork when the image of the app is kept
+  while a song plays (found by the repeated runs under load).
+- **`media_type`** is not set by ADB: the helper does not tell it. A TV with both options has the feature
+  from Google Cast.
+- **`seek`** (D8, "Seek stays with Google Cast"; found by the review of phase 6). The command went to the
+  session of Google Cast whatever was shown: with a paused session of Google Cast in an app behind the one
+  whose media ADB tells, it moved that hidden session and was answered 200. On a TV with ADB it is answered
+  "service unavailable" unless the session of Google Cast is that of the app that is shown
+  (`PlayerState::cast_in_front`): not while another app, the home screen or an input is. It is sent when
+  Google Cast has no title and ADB tells that of the same app, since it moves what the user sees; the first
+  fix refused that, too (found by the second review). The feature stays, since it belongs to the
+  option and not to the moment. A TV without ADB is not looked at: its `seek` is sent as before.
+- **Images of the apps** (D9):
+  - One image is asked of the helper at a time, the artwork first, then the images of the apps.
+  - The apps with a kept image are marked in the published list (`InstalledApps::with_banners`, as for a
+    SHIELD) once, when all of a reading are done. The marks are not in the file and no reason to write it
+    (`Lists::same_kept`). At its start the keeper looks which images of the kept list are there, so the
+    media player shows them before ADB is connected.
+  - An app without an image, or with one over 128 KiB, is not asked about again until the driver starts
+    again or ADB is set up anew. This is kept in memory only: one request per such app and start.
+  - When the kept images are at their limit, no further one is loaded on that connection.
+  - The images under these keys are the SHIELD's banners while a SHIELD is paired for its apps: ADB then
+    loads and removes none.
+- **Turned off** (D12, the note of phase 4): `Keeper::forget` removes the images by what the keeper knows
+  in memory, when the device task ends the keeper because the TV has no ADB any more. The registry's job by
+  the file stays, for a TV without a running task.
+- **For the tests**, the TV set of `tests/support/adb.rs` shows a home screen the driver knows, so that the
+  tests of the lists ask the TV nothing more; `readings` counts the question for the user's labels, since
+  the inputs are now also asked for between the readings.
+- **The request to watch** (D3, step 1; found by the review of phase 6). When the helper fails it, as when
+  Android fails the call, it is made again after 10 s, three times for one helper; then the log says that
+  the helper does not tell what the TV shows and plays, and the next helper is asked. Before, the TV told
+  neither its app nor what plays until the next connection.
+- **A helper that has ended is asked nothing** (D3; found by the review of phase 6). The artwork that is
+  missing was asked for again whenever the request failed, also of a helper that had ended: its requests
+  fail at once, so the keeper asked for ever, never took the end and never started the next helper. The
+  crate tells whether a helper has ended (`Helper::has_ended`), and `Program::helper` gives none that has;
+  its end is taken next. Whatever the keeper asks because of what it holds, and not because something
+  happened, is asked again only after an event of the TV or after a time. The image of an app that was
+  being asked for when the helper ended is asked of the next one, after all the others, and not again when
+  a helper ends at it a second time (found by the second review): an image that ends the helper would else
+  cost the others, since the helper is off for the connection after its fourth end.

@@ -146,26 +146,26 @@ fresh agent**: what the pages say about security, and each way out of the conver
 Needs phase 4. Suggested agent: Fable. **Review by a fresh agent**: the choice of the
 session, the two sources of the app in front, and Google Cast next to ADB.
 
-- [ ] 6.1 `adb/front.rs`: the last change of either source, the home screen after 2 s, "not in use",
+- [x] 6.1 `adb/front.rs`: the last change of either source, the home screen after 2 s, "not in use",
   when the shown input is asked for (design D7); unit tests with the sequences seen on devices: a
   start of an app, a wake-up with a short launcher activity, the screensaver and its end, standby, two
   quick changes
-- [ ] 6.2 `adb/media.rs`: which session, its state, the position from the moment of the line, the
+- [x] 6.2 `adb/media.rs`: which session, its state, the position from the moment of the line, the
   report after more than 5 s, shared with `entities/cast.rs` (design D8); unit tests: no media button
   session (Android 11), an old paused session of another app, the input app with and without a title,
   playing with speed 0, repeated states, a skip; the tests of Google Cast pass unchanged
-- [ ] 6.3 The keeper follows the events: `watch`, "missed", the artwork of the shown session, the query
+- [x] 6.3 The keeper follows the events: `watch`, "missed", the artwork of the shown session, the query
   of the shown input every 10 s while one is shown (design D3, D7, D8); tests with the simulated ADB
   device: a song, a change of the app, an input changed on the TV, the end of the helper clears the
   media
-- [ ] 6.4 The state of the media player with Google Cast, ADB and the remote connection (design D7,
+- [x] 6.4 The state of the media player with Google Cast, ADB and the remote connection (design D7,
   D8); the four features (design D8); tests with the test client: only ADB, both with the same video,
   both with different media, the features after setting ADB up and turning it off
-- [ ] 6.5 The images of the apps kept with the SDK, loaded one at a time, removed with their app;
+- [x] 6.5 The images of the apps kept with the SDK, loaded one at a time, removed with their app;
   artwork as bytes (design D8, D9); tests: an app without a banner gets its icon, a second start loads
   nothing, an image that is too large, turned off
-- [ ] 6.6 The log test extended by a session with a title: neither title nor artist in the log
-- [ ] 6.7 `CHANGELOG.md` and the guide: what plays, the images, Google Cast first
+- [x] 6.6 The log test extended by a session with a title: neither title nor artist in the log
+- [x] 6.7 `CHANGELOG.md` and the guide: what plays, the images, Google Cast first
 
 ## 7. The user's own commands (`src/entities/remote/`, `src/profiles.rs`, `src/device/`)
 

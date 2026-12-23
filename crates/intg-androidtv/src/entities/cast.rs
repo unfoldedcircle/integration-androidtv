@@ -22,6 +22,7 @@ use google_cast::api::{
 };
 use tracing::debug;
 
+use crate::adb::media::jumped;
 use crate::apps::{Apps, Kind};
 use crate::device::commands::{Command, VolumeChange};
 
@@ -30,8 +31,9 @@ use crate::device::commands::{Command, VolumeChange};
 pub const BINDING_GRACE: Duration = Duration::from_secs(3);
 
 /// How far, in seconds, a position may be from the one that follows from the last report before
-/// it is reported at once.
-pub const POSITION_JUMP: f64 = 5.0;
+/// it is reported at once: the rule of the media of ADB as well (design D8 of the change
+/// adb-features).
+pub use crate::adb::media::POSITION_JUMP;
 
 /// How often a position that follows is reported at most.
 pub const POSITION_INTERVAL: Duration = Duration::from_secs(30);
@@ -248,16 +250,12 @@ impl CastView {
             None => true,
             Some(last) => {
                 let since = media.taken.saturating_duration_since(last.taken);
-                let expected = if last.state == Some(Player::Playing) {
-                    last.exact + since.as_secs_f64()
-                } else {
-                    last.exact
-                };
+                let counts = last.state == Some(Player::Playing);
                 last.state != status.player_state
                     || last.duration != status.duration
                     || last.media_session != status.media_session_id
                     || last.metadata != metadata
-                    || (exact - expected).abs() > POSITION_JUMP
+                    || jumped(last.exact, counts, since, exact)
                     || (since >= POSITION_INTERVAL && whole(exact) != last.seconds)
             }
         };
@@ -312,6 +310,16 @@ impl CastView {
                 .map(whole),
             position: self.position.as_ref().map(|p| (p.seconds, p.wall)),
         })
+    }
+
+    /// Whether the shown session has a title of its own, and not only the name of its app: then
+    /// it comes before what ADB tells of the app in front (design D8 of the change adb-features).
+    #[must_use]
+    pub fn has_title(&self) -> bool {
+        let metadata = self
+            .playing_media()
+            .and_then(|m| m.status.metadata.as_ref());
+        metadata.is_some_and(|metadata| metadata.title.is_some())
     }
 
     /// The name of the Cast app: the name of the package of that name in the app table, else as

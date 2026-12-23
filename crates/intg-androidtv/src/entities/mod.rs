@@ -130,6 +130,7 @@ impl MediaPlayers {
             profile: self.profiles.select(tv.manufacturer(), tv.model()),
             options: *tv.options(),
             long_press: long_press(tv),
+            adb: tv.adb().is_some(),
         }
     }
 }
@@ -428,8 +429,10 @@ impl DeviceHooks for MediaPlayers {
     fn view(&self, entities: &TvEntities) -> MediaPlayerView {
         let mut state = entities.state.borrow().clone();
         // The task that starts gives the lists of ADB again, or none if ADB was turned off while no
-        // task ran: nothing would take the old ones away then.
+        // task ran: nothing would take the old ones away then. What its helper told of the moment
+        // the task before ended is not what the TV does now.
         state.set_adb_lists(Arc::default(), &self.apps);
+        state.set_adb_now(Arc::default(), &self.apps, None);
         MediaPlayerView {
             id: entities.id.clone(),
             state,
@@ -442,6 +445,10 @@ impl DeviceHooks for MediaPlayers {
 
     fn profiles(&self) -> Arc<Profiles> {
         self.profiles.clone()
+    }
+
+    fn apps(&self) -> Option<Arc<Apps>> {
+        Some(self.apps.clone())
     }
 }
 

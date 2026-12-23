@@ -28,6 +28,7 @@ yet.
 | The app in front comes from the newest report | `adb-helper` (the helper looks once a second); `adb-protocol` notes (in standby the last app is still named) | new (design D7); device check 8.6 |
 | A home screen that shows for a moment is not reported | `adb-helper` notes (a launcher activity for about a second, SHIELD and onn) | new; 2 s are a choice (design D7); device check 8.6 |
 | The input being shown is the source | `adb-protocol` and `adb-helper` notes (the app in front is the same for every input) | new (design D7); device check 9.5 |
+| The TV is asked for its input when it can have changed | `adb-helper` notes (the TV does not tell a change of its input; the app in front is the same for every input); that the input app is in front before its input is assumed | new (design D7, Phase 6 deviations); 3 s are a choice |
 | What the app in front plays is shown | #49, #292; `adb-helper` D4 and its device checks | new (design D8); device check 8.6 |
 | Playback without a title shows the app | `media-player-entity` "The title shows the app when nothing else is known" | new (design D8) |
 | Google Cast media comes before ADB media | `cast-media-info`, seek belongs to the session of Google Cast | new; a choice (design D8); device check 8.6 |

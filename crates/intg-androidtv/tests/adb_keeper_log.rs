@@ -1,5 +1,6 @@
-//! What the keeper of ADB's lists logs, and that it logs no name of an app or an input (design D14 of
-//! the change adb-features, task 4.2). Alone in its test program: the log of one thread is captured,
+//! What the keeper of ADB's lists logs, and that it logs no name of an app or an input and nothing of
+//! what a session plays (design D14 of the change adb-features, tasks 4.2 and 6.6). Alone in its test
+//! program: the log of one thread is captured,
 //! and no other test may meet the same log lines first without it.
 //!
 //! :copyright: (c) 2026 by Unfolded Circle ApS.
@@ -10,16 +11,21 @@ mod support;
 use std::fs;
 
 use fake_tv::adb::AdbConfig;
-use fake_tv::adb::helper::{HelperConfig, HelperFault};
+use fake_tv::adb::helper::{HelperConfig, HelperFault, HelperImage, HelperSession};
+use intg_androidtv::adb::front::{Front, HOME_HOLD};
 use support::adb::{
-    ALL_ANSWERS, TV, asked, has_inputs, helper, keep, kept, pass_connected, readings, use_tv_set,
+    ALL_ANSWERS, HOME, TV, asked, front_of, has_inputs, helper, input_id, keep, kept,
+    pass_connected, readings, shows_input, use_tv_set,
 };
 use support::adb_keeper::{MINUTE, SECOND, Tv, exiting, not_greeting, settle};
 use support::devices::pass;
-use support::{CapturedLog, TestDir, eventually};
+use support::{CapturedLog, TestDir, eventually, png};
 
-/// A damaged file, lists that are read, a file that cannot be written, a helper that is given up, one
-/// that cannot run and one that is left out, at trace level.
+const MUSIC: &str = "com.example.music";
+
+/// A damaged file, lists that are read, a session that plays, an input that is shown, a file that
+/// cannot be written, a helper that is given up, one that cannot run and one that is left out, at
+/// trace level.
 #[tokio::test]
 async fn the_log_tells_what_happened_and_no_name() {
     let log = CapturedLog::start();
@@ -46,6 +52,36 @@ async fn the_log_tells_what_happened_and_no_name() {
         .await;
     settle().await;
     assert_eq!(count("the lists of the TV changed"), 1);
+
+    // An app in front that plays: its package and the state of its session, and none of its texts.
+    shows_input(&tv.adb, None);
+    let song = HelperSession {
+        title: Some("Verysecrettitle".to_owned()),
+        artist: Some("Verysecretartist".to_owned()),
+        album: Some("Verysecretalbum".to_owned()),
+        artwork: Some(HelperImage::jpeg(1, 1, png([200, 0, 0]))),
+        ..HelperSession::playing("song", MUSIC)
+    };
+    tv.adb.change_helper(song);
+    tv.adb.change_helper(front_of(MUSIC));
+    pass(SECOND).await;
+    tv.wait_now("the cover", |now| now.art.is_some()).await;
+    let front = "DEBUG message=the helper program told the app in front tv=\"0A1B2C3D4E01\" package=\"com.example.music\" in_use=true published=true";
+    let session = "DEBUG message=the helper program told a media session in another state tv=\"0A1B2C3D4E01\" package=\"com.example.music\" session=1 state=Playing has_title=true";
+    assert_eq!((count(front), count(session)), (1, 1), "{}", log.text());
+    // The input it shows then: that it shows one, and not which.
+    shows_input(&tv.adb, Some(&input_id(3)));
+    tv.keeper.input_switched();
+    settle().await;
+    pass(SECOND).await;
+    tv.wait_now("the input", |now| now.input.is_some()).await;
+    let input = "DEBUG message=the TV told which input it shows tv=\"0A1B2C3D4E01\" shows_one=true";
+    assert_eq!(count(input), 1);
+    tv.adb.change_helper(front_of(HOME));
+    pass(SECOND + HOME_HOLD).await;
+    let home = Front::App(HOME.to_owned());
+    tv.wait_now("the home screen", |now| now.front == home)
+        .await;
 
     // A TV that is used again while the helper owes an answer: the event is taken at once.
     let used = "DEBUG message=the TV is used again: its lists are read again";
@@ -143,6 +179,7 @@ async fn the_log_tells_what_happened_and_no_name() {
         "Console",
         "HDMI 1",
         "HDMI 2",
+        "HDMI 3",
         "an invented reason",
     ] {
         assert!(!text.contains(name), "{name:?} in {text}");

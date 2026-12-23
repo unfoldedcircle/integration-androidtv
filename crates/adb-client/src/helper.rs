@@ -519,6 +519,15 @@ impl Helper {
         end_reason(&self.end).await
     }
 
+    /// Whether the helper has ended: every request fails at once then, for the reason
+    /// [`Helper::closed`] returns. An owner that asks again whenever a request failed looks here
+    /// first, so that it takes the end from its [`Events`] instead of asking for ever.
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        // A task that is gone without a reason takes no request either.
+        self.end.borrow().is_some() || self.asks.is_closed()
+    }
+
     /// Ends the helper: it is asked to exit and has [`CLOSE_TIME`] for it, then the command's
     /// stream is closed. Returns when that is done. The requests that wait, and every later
     /// one, end as [`HelperError::Closed`].

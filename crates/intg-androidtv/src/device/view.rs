@@ -19,7 +19,9 @@ use ucr_integration::DeviceHandle;
 
 use super::commands::DeviceCommands;
 use super::machine::{Report, TvInfo};
+use crate::adb::front::Now;
 use crate::adb::sources::Lists;
+use crate::apps::Apps;
 use crate::installed::list::InstalledApps;
 use crate::profiles::Profiles;
 use crate::store::Tv;
@@ -75,6 +77,14 @@ pub trait TvView: Send + 'static {
     fn adb_lists(&mut self, lists: &Arc<Lists>) {
         let _ = lists;
     }
+
+    /// What the helper program tells of the TV at this moment changed (design D7, D8 of the change
+    /// adb-features): the app in front, the input the TV shows, and what the app plays. Empty while
+    /// no helper runs, and when the TV no longer has ADB. Nothing by default. The titles in it
+    /// are not for the log.
+    fn adb_now(&mut self, now: &Arc<Now>) {
+        let _ = now;
+    }
 }
 
 /// What the registry asks of the entities of the TVs. One value serves every TV; what belongs to
@@ -125,6 +135,12 @@ pub trait DeviceHooks: Send + Sync + 'static {
     /// voice-assistant); the built-in default by default.
     fn profiles(&self) -> Arc<Profiles> {
         Arc::new(Profiles::built_in())
+    }
+
+    /// The app tables, which say for the keeper of ADB which app is a home screen or a screensaver
+    /// (design D7 of the change adb-features); `None` for the built-in ones, by default.
+    fn apps(&self) -> Option<Arc<Apps>> {
+        None
     }
 }
 

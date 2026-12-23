@@ -198,7 +198,7 @@ async fn the_end_of_a_standby_the_device_task_tells_counts_without_the_helper() 
 #[tokio::test]
 async fn nothing_is_read_on_a_timer() {
     let tv = Tv::read(helper(&["Plex", "Kodi"])).await;
-    let watches = |record: &AdbRecord| asked(record, "watch media=0 foreground=1");
+    let watches = |record: &AdbRecord| asked(record, "watch media=1 foreground=1");
     tv.wait_for("the watch", |record| watches(record) == 1)
         .await;
     let streams = tv.adb.record().streams.len();
@@ -206,7 +206,11 @@ async fn nothing_is_read_on_a_timer() {
     let record = tv.adb.record();
     assert_eq!(record.streams.len(), streams);
     assert_eq!((asked(&record, "apps"), asked(&record, "inputs")), (1, 1));
-    assert_eq!(watches(&record), 1, "only whether the TV is used");
+    assert_eq!(
+        watches(&record),
+        1,
+        "what the TV shows and plays is asked for once"
+    );
     assert_eq!(record.helpers_running(), 1);
 }
 
@@ -374,7 +378,7 @@ async fn a_helper_that_ended_is_started_again_after_5_seconds() {
         tv.runs_now(runs + 1).await;
     }
     // It tells the use of the TV again.
-    let watches = |record: &AdbRecord| asked(record, "watch media=0 foreground=1");
+    let watches = |record: &AdbRecord| asked(record, "watch media=1 foreground=1");
     tv.wait_for("the watch", |record| watches(record) == 3)
         .await;
     settle().await;
@@ -753,7 +757,7 @@ async fn standbys_that_end_while_a_list_is_read_are_one_more_reading() {
     let record = tv.adb.record();
     assert_eq!(readings(&record), 3);
     assert_eq!(
-        asked(&record, "watch media=0 foreground=1"),
+        asked(&record, "watch media=1 foreground=1"),
         1,
         "no event was missed"
     );

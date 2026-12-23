@@ -532,6 +532,12 @@ pub enum HelperFault {
     /// It answers nothing, as while a call to Android does not return; its events go on. Taken
     /// back, it answers what waits, in its order: a slow answer.
     NoAnswers,
+    /// It answers every request of this kind, as `watch` or `artwork`, with the error `failed`, as
+    /// when Android fails the call. It does nothing of what was asked.
+    RequestFails(String),
+    /// It exits with 137 when it reads a line with this text, as `image package=com.example`,
+    /// instead of answering it: a process the TV kills because of what it was asked.
+    ExitAtRequest(String),
     /// It does not read its standard input any more, and the TV acknowledges nothing that is
     /// written to it, as with a full pipe. What was written then stays unread also when the
     /// fault is taken back.
@@ -920,6 +926,11 @@ impl Run {
         acts.push(Act::Read(line.clone()));
         self.lines += 1;
         self.exit_after_lines(world, acts);
+        if let Some(HelperFault::ExitAtRequest(text)) = &world.config.fault
+            && line.contains(text.as_str())
+        {
+            self.exit(137, String::new(), acts);
+        }
         self.waiting.push_back(line);
         self.answer_waiting(world, now, acts);
     }
@@ -959,6 +970,9 @@ impl Run {
             }
             Some(HelperFault::UnknownAnswer) => {
                 return write_line(format!("{} ok", u32::MAX), acts);
+            }
+            Some(HelperFault::RequestFails(kind)) if request.kind == Some(kind.as_str()) => {
+                return write_line(format!("{number} error code=failed"), acts);
             }
             _ => {}
         }

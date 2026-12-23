@@ -375,8 +375,10 @@ A home screen that only ADB tells SHALL be reported when it has been in front fo
 ### Requirement: The input being shown is the source
 
 While a TV with ADB shows one of its offered inputs, `source` and `media_title` SHALL be the name of
-that input, the state SHALL be `PLAYING`, and no media information SHALL be shown. A change of the
-input made on the TV itself SHALL be reported within 15 seconds.
+that input, the state SHALL be `PLAYING`, and no media information SHALL be shown. A change from one
+input to another made on the TV itself SHALL be reported within 15 seconds. The name of an input SHALL
+NOT be shown for an app that came to the front after the TV told that input, unless the TV tells it
+again.
 
 #### Scenario: Switched on the TV
 
@@ -384,11 +386,36 @@ input made on the TV itself SHALL be reported within 15 seconds.
 - **WHEN** the user switches to HDMI 2 with the TV's own remote
 - **THEN** within 15 seconds `source` is the name of the input HDMI 2
 
+#### Scenario: An app opened from an input
+
+- **GIVEN** a TV with ADB connected that shows HDMI 1
+- **WHEN** the user opens Netflix
+- **THEN** `source` changes to `Netflix`, and the name of the input is not shown after it
+
 #### Scenario: The input app reports playback
 
 - **GIVEN** a TV that shows an input, and whose input app reports that it plays
 - **WHEN** the Remote reads the media player
 - **THEN** `media_title` is the name of the input and there is no artist, position or duration
+
+### Requirement: The TV is asked for its input when it can have changed
+
+The driver SHALL ask a TV with ADB which input it shows when an app that is neither home screen nor
+screensaver comes to the front, once more a few seconds later when the TV showed none or did not
+answer, after the driver switched an input, and every 10 seconds while an input is shown. It SHALL NOT
+ask a TV without inputs, and SHALL NOT go on asking while an app that shows no input stays in front.
+
+#### Scenario: The input app is in front before its input
+
+- **GIVEN** a TV with ADB whose input app comes to the front, and that shows HDMI 1 two seconds later
+- **WHEN** 5 seconds have passed
+- **THEN** `source` is the name of the input HDMI 1
+
+#### Scenario: An app that shows no input
+
+- **GIVEN** a TV with ADB and inputs
+- **WHEN** Netflix comes to the front and stays there for an hour
+- **THEN** the driver asked the TV twice which input it shows
 
 ### Requirement: What the app in front plays is shown
 
@@ -406,6 +433,12 @@ or while the TV shows its home screen, its screensaver or an input, SHALL NOT be
 
 - **WHEN** the user pauses the app in front
 - **THEN** the state is `PAUSED` and the title stays
+
+#### Scenario: The same artwork in the next session
+
+- **GIVEN** a song whose artwork the TV did not give when the driver asked for it
+- **WHEN** the app starts a new session with the same artwork, and the TV gives it now
+- **THEN** the media player shows the artwork
 
 #### Scenario: An old session of another app
 
@@ -431,7 +464,10 @@ state, with the name of the app as `media_title` and without artist, album, posi
 ### Requirement: Google Cast media comes before ADB media
 
 For a TV with both, the media player SHALL show the media information of Google Cast while it belongs
-to the app in front and has a title, and otherwise that of ADB. It SHALL NOT mix the two.
+to the app in front and has a title, and otherwise that of ADB. It SHALL NOT mix the two. A `seek`
+SHALL be sent to Google Cast only while the app that is shown is the one of the session of Google Cast,
+and SHALL be answered "service unavailable" otherwise. For a TV without ADB, `seek` SHALL stay as it is without this
+change.
 
 #### Scenario: Cast to the TV
 
@@ -444,6 +480,18 @@ to the app in front and has a title, and otherwise that of ADB. It SHALL NOT mix
 - **GIVEN** a TV with ADB and Google Cast media information
 - **WHEN** the app in front plays something Google Cast does not report
 - **THEN** the media player shows the information of ADB
+
+#### Scenario: A seek in the app in front, with the title of ADB
+
+- **GIVEN** a TV with both, whose app in front plays a video that Google Cast reports without a title and ADB with one
+- **WHEN** the Remote sends `seek`
+- **THEN** Google Cast gets it
+
+#### Scenario: A seek with Google Cast in an app behind
+
+- **GIVEN** a TV with ADB and Google Cast media information, with a paused video of Google Cast in an app that is no longer in front
+- **WHEN** the app in front plays a song that ADB tells, and the Remote sends `seek`
+- **THEN** the command is answered "service unavailable" and Google Cast gets no seek
 
 ### Requirement: The position is reported when it does not follow
 
@@ -460,6 +508,11 @@ report. It SHALL NOT report a state again when nothing visible changed.
 
 - **WHEN** the user skips forward by one minute on the TV
 - **THEN** the Remote gets the new position
+
+#### Scenario: At the end
+
+- **WHEN** an app stays at the end of what it played and repeats every second that it plays
+- **THEN** the Remote gets no change for it
 
 ### Requirement: ADB adds media features
 
@@ -509,6 +562,12 @@ wait for the next ADB connection.
 - **GIVEN** the helper on the TV is ended by Android
 - **WHEN** 10 seconds have passed
 - **THEN** the media player shows what the app in front plays again
+
+#### Scenario: Ended while an image was asked for
+
+- **GIVEN** the helper on the TV ends while the driver asks it for the artwork of what plays
+- **WHEN** 10 seconds have passed
+- **THEN** the helper runs again and the media player shows what plays with its artwork
 
 #### Scenario: Ends again and again
 

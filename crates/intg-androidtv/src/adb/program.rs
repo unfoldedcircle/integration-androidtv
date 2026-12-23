@@ -77,8 +77,8 @@ enum State {
 pub enum News {
     /// It runs. Nothing is watched yet.
     Started(Arc<Helper>),
-    /// It told something.
-    Event(Event),
+    /// It told something, in a line that arrived at this time.
+    Event(Event, Instant),
     /// It ended or did not start. [`Program::is_expected`] says whether another one comes at once.
     Ended,
     /// The ADB connection ended, and the helper with it.
@@ -109,10 +109,12 @@ impl Program {
         }
     }
 
-    /// The helper while it runs.
+    /// The helper while it runs and can be asked. Not one that has ended, also before its end was
+    /// taken with [`next`](Self::next): each request to it fails at once, so an owner that asks
+    /// again when a request failed would never come to take the end.
     pub fn helper(&self) -> Option<&Arc<Helper>> {
         match &self.state {
-            State::Running { helper, .. } => Some(helper),
+            State::Running { helper, .. } if !helper.has_ended() => Some(helper),
             _ => None,
         }
     }
@@ -145,8 +147,8 @@ impl Program {
                     events,
                     since,
                 } => {
-                    let error = match events.recv().await {
-                        Ok(event) => return News::Event(event),
+                    let error = match events.recv_with_time().await {
+                        Ok((event, arrived)) => return News::Event(event, arrived),
                         Err(error) => error,
                     };
                     let run = Run {
