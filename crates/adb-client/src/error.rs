@@ -261,7 +261,8 @@ pub enum ProtocolError {
         /// The state of the connection, for a person.
         state: &'static str,
     },
-    /// The TV sent data on a stream before the data it sent before was acknowledged (design D6).
+    /// The TV sent more data on a stream than the client holds, before the data it sent before
+    /// was acknowledged (design D6): [`STREAM_HELD_MAX`](crate::core::stream::STREAM_HELD_MAX).
     UnacknowledgedData {
         /// The client's number of the stream.
         stream: u32,
@@ -306,7 +307,7 @@ impl fmt::Display for ProtocolError {
             Self::UnacknowledgedData { stream } => {
                 write!(
                     f,
-                    "data on stream {stream} before the data sent before was acknowledged"
+                    "too much data on stream {stream} before the data sent before was acknowledged"
                 )
             }
             Self::EmptyExit { stream } => {

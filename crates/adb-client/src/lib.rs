@@ -132,6 +132,7 @@
 //! | A short command's time | the caller's, 10 s by default ([`core::command::DEFAULT_COMMAND_TIME`]), at most 1 h ([`core::command::MAX_COMMAND_TIME`]) | no answer; the stream is closed; a longer time is refused locally |
 //! | A short command's output and error text | the caller's, 256 KiB by default ([`core::command::DEFAULT_OUTPUT_LIMIT`]), at most 4 MiB ([`core::command::MAX_OUTPUT_LIMIT`]) | cut; the stream is closed |
 //! | Data queued for one stream | 1 MiB ([`core::stream::STREAM_QUEUE_MAX`]) | the write is refused as busy |
+//! | Data of the TV held for one stream, sent before the data before it was taken | 1 MiB in 256 messages ([`core::stream::STREAM_HELD_MAX`]) | protocol error |
 //! | A file | 1 MiB ([`core::file::FILE_MAX`]) | refused locally |
 //! | Writing a file, to the TV's confirmation | 30 s ([`core::file::FILE_TIME`]) | no answer; the stream is closed |
 //! | Requests queued in the Tokio layer | 16 ([`client::REQUEST_QUEUE`]) | busy |

@@ -275,9 +275,11 @@ impl CommandStream {
     /// What the command did next, as it arrives. `Ok(None)` when the TV closed the stream: the
     /// command has ended. The end is told again by every later call.
     ///
-    /// **The TV sends more only when the caller has taken what it sent.** At most one message
-    /// of the TV waits here, so a caller that does not call `recv` stops the command's output
-    /// on the TV; the other streams of the connection go on. Read to the end, or drop the
+    /// **The TV sends more only when the caller has taken what it sent.** One message of the TV
+    /// waits here, so a caller that does not call `recv` stops the command's output on the TV;
+    /// the other streams of the connection go on. Only the rest of a command that ended comes
+    /// without waiting, and is kept for the caller (at most
+    /// [`STREAM_HELD_MAX`](crate::core::stream::STREAM_HELD_MAX)). Read to the end, or drop the
     /// handle.
     ///
     /// Cancel-safe: no event is lost when the future is dropped.

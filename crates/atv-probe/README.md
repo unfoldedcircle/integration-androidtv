@@ -627,7 +627,7 @@ The output of `info` after pairing and of `apps`, here from the simulated SHIELD
 SHIELD prints its own values:
 
 ```text
-atv-probe 0.10.2 — SHIELD report for 192.168.1.20
+atv-probe 0.10.3 — SHIELD report for 192.168.1.20
 identity: stored in .
 port 8987: TLS handshake ok
   protocol        TLSv1_3
@@ -649,7 +649,7 @@ host information
 ```
 
 ```text
-atv-probe 0.10.2 — SHIELD apps for 192.168.1.20
+atv-probe 0.10.3 — SHIELD apps for 192.168.1.20
 connected with the stored identity: TLSv1_3, access level full, SHIELD "SHIELD"
   package                        name     category  TV app  enabled  banner
   com.google.android.youtube.tv  YouTube  video     yes     yes      http://192.168.1.20:40123/com.google.android.youtube.tv
@@ -843,7 +843,7 @@ The output of `adb info` after `authorise`, here from the simulated TV of the te
 own values:
 
 ```text
-atv-probe 0.10.2 — ADB report for 192.168.1.20 port 5555
+atv-probe 0.10.3 — ADB report for 192.168.1.20 port 5555
 key: stored in ./atv-probe-adb-key.pem
 authorisation     the TV knows the key
   version         0x01000001 (without checksums)
@@ -1125,10 +1125,18 @@ watching until Ctrl+C; the current state comes first …
 [   31.90 s] in front: com.example.video/com.example.video.tv.MainActivity; the TV is in use
 [   44.18 s] stopped; closing
 2 lines of the app in front, 2 of media, 0 sessions gone, 0 events missed, 1 artworks transferred
+round trips: 2, 7 to 9 ms, 8 ms on average
 the helper was asked to exit and its command is closed, after 12 ms
 ```
 
 End it with Ctrl+C: the probe then ends the helper on the TV and says so in the last line.
+
+The computer has to stay awake during a watch, so turn its automatic standby off for a long one.
+"this program stood still for about … s" says that the probe itself did not run for that time:
+the helper ends itself when it hears nothing for 90 seconds, and the TV may close the connection,
+so an end after that line says nothing about the TV. A round trip is the time the TV takes to
+answer the connection, asked after 10 seconds without traffic; one of a second or more has a line
+of its own. `adb watch` tells both as well.
 
 #### The device checks of the connection
 
@@ -1158,7 +1166,7 @@ Google TV if possible:
 
 #### The device checks of the queries and the helper
 
-These are for version 0.10.2 (change `adb-helper`, tasks group 8). Run `authorise` once before
+These are for version 0.10.3 (change `adb-helper`, tasks group 8). Run `authorise` once before
 (see above). Every number is one result: do as many as you like, in any order, and leave out what
 your device does not have. `<host>` is the address of the TV. The number in brackets is the task.
 

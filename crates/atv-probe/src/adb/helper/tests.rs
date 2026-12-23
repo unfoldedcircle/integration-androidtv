@@ -660,6 +660,7 @@ async fn watch_ends_after_its_seconds_without_what_the_helper_lacks() {
             "watching for 1 s, or until Ctrl+C",
             "the time is over; closing",
             "0 lines of the app in front, 1 of media, 0 sessions gone, 0 events missed, 0 artworks",
+            "round trips: none\n",
         ],
     );
     let lines = setup.adb.record().helper_lines;

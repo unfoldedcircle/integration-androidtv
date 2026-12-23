@@ -879,7 +879,8 @@ with the fixtures as their output.
   file on the TV and how to remove it), and the device checks of tasks group 8. The titles and
   labels the commands print are the tester's to remove before sharing.
 - The probe's version becomes 0.10.0; with the methods of `adb input` 0.10.1; with
-  the longer limits of the helper and the TV app first on a Sony TV 0.10.2.
+  the longer limits of the helper and the TV app first on a Sony TV 0.10.2; with
+  the line for a standstill of the probe and the round trips in `helper watch` 0.10.3.
 
 ### D20 What is left out, and why
 

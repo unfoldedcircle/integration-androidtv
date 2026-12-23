@@ -91,10 +91,10 @@
 //! **What a caller that does not take the events learns late.** While the helper's output is
 //! not read, the end of its process is not seen either: the TV tells it behind the output that
 //! waits. It is seen when the caller takes an event, at its next request, or with the client's
-//! `ping` after at most [`PING_AFTER`]; every request and [`Helper::closed`] wait as long. The
-//! exit code is told then, unless the line that was written to a process that is gone fails
-//! before the TV's end of the command arrives: the helper then ends as [`Ended::Stream`]
-//! without a code. The end of the connection is seen at once in either case.
+//! `ping` after at most [`PING_AFTER`]; every request and [`Helper::closed`] wait as long. A line
+//! that fails because the TV closed the command does not end the helper by itself: what the TV
+//! sent before is read to its end, events without room are missed, and the exit code is told.
+//! The end of the connection is seen at once in either case.
 //!
 //! # Giving up
 //!
@@ -649,6 +649,9 @@ struct Driver {
     lines: VecDeque<String>,
     /// The line being written.
     write: Option<Write>,
+    /// A line failed because the TV closed the command: its output is read to the end, which
+    /// tells how it ended.
+    command_closed: bool,
     /// The greeting, once it came.
     info: Option<HelperInfo>,
     /// Why the helper ended, once it has.
@@ -694,6 +697,7 @@ impl Starting {
             waiting: HashMap::new(),
             lines: VecDeque::new(),
             write: None,
+            command_closed: false,
             info: None,
             ended: None,
             unread: Arc::default(),
@@ -764,8 +768,7 @@ impl Driver {
         // While an event waits for room, the helper's output is not read: the TV holds it back.
         let read = self.held.is_none() && self.rest.is_empty();
         // In this order: a time that is due is never kept waiting by a helper that writes without
-        // a pause, and the end of the command is told by the command (its exit code) before a
-        // write that failed because of it. A stream that is not read does not tell that its
+        // a pause. A stream that is not read does not tell that its
         // connection ended, so the connection is asked then.
         let woke = tokio::select! {
             biased;
@@ -803,6 +806,14 @@ impl Driver {
             }
             Woke::Written(Ok(())) => {
                 self.write = None;
+                Vec::new()
+            }
+            Woke::Written(Err(Error::StreamClosed)) => {
+                // The command is gone, and the stream tells how (its exit code) once what the
+                // TV sent before is read.
+                self.write = None;
+                self.command_closed = true;
+                self.lines.clear();
                 Vec::new()
             }
             Woke::Written(Err(error)) => {
@@ -846,11 +857,11 @@ impl Driver {
         while self.ended.is_none() {
             self.deliver();
             if self.held.is_some() {
-                if !self.machine.awaits_answer() {
+                if !self.machine.awaits_answer() && !self.command_closed {
                     // Nothing is behind the event: the helper is held back until there is room.
                     break;
                 }
-                // An answer is behind it: read on, and tell the caller what it missed.
+                // An answer or the end is behind it: read on, and tell the caller what it missed.
                 self.held = None;
                 self.missed = self.missed.saturating_add(1);
                 trace!(missed = self.missed, "an event dropped: its queue is full");

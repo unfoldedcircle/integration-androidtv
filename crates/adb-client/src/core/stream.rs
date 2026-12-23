@@ -19,6 +19,10 @@
 //!   acknowledged all of it.
 //! - **Reading.** A `WRTE` of the TV is acknowledged only when [`Streams::data_taken`] says its
 //!   data was taken, so a reader that stops stops the TV on that stream, and on no other.
+//! - **What comes without waiting.** When the command behind a stream ended, Android's daemon
+//!   sends the rest of its output at once, without waiting for `OKAY`, and closes the stream.
+//!   That data waits here, at most [`STREAM_HELD_MAX`] bytes, and is handed out one body after
+//!   the other as the reader takes them; the end of the stream is told with the last one.
 //! - **Closing.** `CLSE` from either side ends the stream. A message for a stream that is not
 //!   open is answered with `CLSE`, except a `CLSE`.
 
@@ -42,6 +46,16 @@ pub const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most bytes that wait to be sent on one stream, not counting the `WRTE` on its way: 1 MiB.
 /// A write that would exceed it is refused as busy.
 pub const STREAM_QUEUE_MAX: usize = 1024 * 1024;
+
+/// The most bytes of the TV that wait on one stream because they came before the data before them
+/// was taken: 1 MiB. Android's daemon sends that way what is left in the socket between it and a
+/// command that ended, a few hundred KiB. A TV that sends more ignores the flow control, which is
+/// a protocol error.
+pub const STREAM_HELD_MAX: usize = 1024 * 1024;
+
+/// The most messages those bytes may come in: with the smallest body the TV may announce (4096),
+/// as many as [`STREAM_HELD_MAX`] holds.
+const HELD_MESSAGES_MAX: usize = 256;
 
 /// The client's number of a stream: unique on its connection, counted from 1.
 ///
@@ -76,11 +90,14 @@ pub enum StreamEvent {
     /// The stream was not opened and is closed: [`Error::StreamRefused`] if the TV answered with
     /// `CLSE`, [`Error::NoAnswer`] if it did not answer within [`OPEN_TIMEOUT`].
     OpenFailed(StreamId, Error),
-    /// The TV sent data. The TV sends no more on this stream until [`Streams::data_taken`].
+    /// The TV sent data. No more is handed out on this stream until [`Streams::data_taken`].
     Data(StreamId, Bytes),
     /// The TV acknowledged all the data of a write.
     Written(StreamId, WriteTag),
-    /// The TV closed the stream.
+    /// The TV closed the stream and did not acknowledge these writes in full, while data of the
+    /// stream still waits to be taken: [`StreamEvent::Closed`] follows with the last of it.
+    Unfinished(StreamId, Vec<WriteTag>),
+    /// The TV closed the stream, and all of its data was handed out.
     Closed {
         /// The stream.
         stream: StreamId,
@@ -97,6 +114,7 @@ impl fmt::Debug for StreamEvent {
             Self::OpenFailed(stream, error) => write!(f, "OpenFailed({stream}, {error:?})"),
             Self::Data(stream, data) => write!(f, "Data({stream}, {} bytes)", data.len()),
             Self::Written(stream, tag) => write!(f, "Written({stream}, {tag})"),
+            Self::Unfinished(stream, writes) => write!(f, "Unfinished({stream}, {writes:?})"),
             Self::Closed { stream, unfinished } => {
                 write!(f, "Closed({stream}, unfinished {unfinished:?})")
             }
@@ -122,6 +140,8 @@ enum State {
     Opening(Instant),
     /// The TV answered `OKAY`; its number of the stream.
     Open(u32),
+    /// The TV closed the stream, and data of it is still held for the reader.
+    Draining,
 }
 
 /// A write that is not acknowledged in full.
@@ -143,6 +163,9 @@ struct Stream {
     waiting: usize,
     /// Whether a `WRTE` of the TV was handed out and not taken yet.
     unacknowledged: bool,
+    /// What the TV sent after that without waiting, the oldest first. Empty unless
+    /// `unacknowledged`.
+    held: VecDeque<Bytes>,
     /// Whether the stream counts for [`MAX_STREAMS`]; not the reserved one.
     counted: bool,
 }
@@ -218,12 +241,12 @@ impl Streams {
         self.streams.is_empty()
     }
 
-    /// Whether the TV opened `stream` and it is not closed.
+    /// Whether the TV opened `stream` and its end was not told yet.
     #[must_use]
     pub fn is_open(&self, stream: StreamId) -> bool {
         self.streams
             .iter()
-            .any(|s| s.id == stream && matches!(s.state, State::Open(_)))
+            .any(|s| s.id == stream && !matches!(s.state, State::Opening(_)))
     }
 
     /// Asks the TV to open a stream to `destination`, for example `shell:ls`. The answer comes
@@ -298,6 +321,7 @@ impl Streams {
             in_flight: false,
             waiting: 0,
             unacknowledged: false,
+            held: VecDeque::new(),
             counted,
         });
         let mut body = Vec::with_capacity(len);
@@ -351,15 +375,36 @@ impl Streams {
         Ok(())
     }
 
-    /// The data of the last [`StreamEvent::Data`] of `stream` was taken: the TV may send more.
-    /// Without data that waits to be taken, or for a stream that is closed, nothing happens.
-    pub fn data_taken(&mut self, stream: StreamId, out: &mut Vec<Message>) {
-        let Some(s) = self.open_stream(stream) else {
+    /// The data of the last [`StreamEvent::Data`] of `stream` was taken: the TV may send more,
+    /// and what it sent already is handed out next. Without data that waits to be taken, or for
+    /// a stream that is closed, nothing happens.
+    pub fn data_taken(
+        &mut self,
+        stream: StreamId,
+        out: &mut Vec<Message>,
+        events: &mut Vec<StreamEvent>,
+    ) {
+        let Some(index) = self.streams.iter().position(|s| s.id == stream) else {
             return;
         };
-        if let (true, State::Open(remote)) = (s.unacknowledged, s.state) {
-            s.unacknowledged = false;
+        let s = &mut self.streams[index];
+        if !std::mem::take(&mut s.unacknowledged) {
+            return;
+        }
+        if let State::Open(remote) = s.state {
             out.push(Message::new(Command::Okay, stream.0, remote, Bytes::new()));
+        }
+        if let Some(data) = s.held.pop_front() {
+            s.unacknowledged = true;
+            events.push(StreamEvent::Data(stream, data));
+        }
+        if s.state == State::Draining && s.held.is_empty() {
+            debug!(%stream, "the last data of a stream the TV closed is handed out");
+            self.streams.swap_remove(index);
+            events.push(StreamEvent::Closed {
+                stream,
+                unfinished: Vec::new(),
+            });
         }
     }
 
@@ -391,8 +436,9 @@ impl Streams {
     ///
     /// # Errors
     ///
-    /// [`ProtocolError::UnacknowledgedData`] if the TV sent data on a stream whose data before
-    /// was not acknowledged: it ignores the flow control, and the connection has to end.
+    /// [`ProtocolError::UnacknowledgedData`] if the TV sent more than [`STREAM_HELD_MAX`] on a
+    /// stream whose data before was not acknowledged: it ignores the flow control, and the
+    /// connection has to end.
     pub fn on_message(
         &mut self,
         message: Message,
@@ -439,7 +485,7 @@ impl Streams {
             .iter()
             .filter_map(|s| match s.state {
                 State::Opening(deadline) => Some(deadline),
-                State::Open(_) => None,
+                State::Open(_) | State::Draining => None,
             })
             .min()
     }
@@ -450,7 +496,7 @@ impl Streams {
             .drain(..)
             .map(|mut s| EndedStream {
                 stream: s.id,
-                open: matches!(s.state, State::Open(_)),
+                open: !matches!(s.state, State::Opening(_)),
                 unfinished: s.unfinished(),
             })
             .collect()
@@ -500,6 +546,7 @@ impl Streams {
                 }
                 s.pump(max_body, out);
             }
+            State::Draining => debug!(local, "OKAY for a stream the TV closed, ignored"),
             State::Open(_) => {
                 debug!(
                     local,
@@ -536,12 +583,22 @@ impl Streams {
             out.push(Message::new(Command::Clse, local, remote, Bytes::new()));
             return Ok(());
         };
-        if s.unacknowledged {
-            return Err(ProtocolError::UnacknowledgedData { stream: local });
-        }
         if data.is_empty() {
-            // Nothing to take.
-            out.push(Message::new(Command::Okay, local, remote, Bytes::new()));
+            // Nothing to take. While other data waits, its `OKAY` is the one the TV gets.
+            if !s.unacknowledged {
+                out.push(Message::new(Command::Okay, local, remote, Bytes::new()));
+            }
+            return Ok(());
+        }
+        if s.unacknowledged {
+            let held = s.held.iter().map(Bytes::len).sum::<usize>() + data.len();
+            if held > STREAM_HELD_MAX || s.held.len() >= HELD_MESSAGES_MAX {
+                return Err(ProtocolError::UnacknowledgedData { stream: local });
+            }
+            debug!(stream = %s.id, len = data.len(), held, "data before the last was taken, held");
+            // A copy: the body is a part of the buffer it was received in, and would keep all of
+            // it in memory, which the limits do not count.
+            s.held.push_back(Bytes::copy_from_slice(&data));
             return Ok(());
         }
         trace!(stream = %s.id, len = data.len(), "data received");
@@ -558,19 +615,32 @@ impl Streams {
                 && match s.state {
                     State::Opening(_) => true,
                     State::Open(known) => remote == 0 || known == remote,
+                    State::Draining => false,
                 }
         });
         let Some(index) = index else {
             debug!(local, remote, "CLSE for a stream that is not open, ignored");
             return;
         };
+        let s = &mut self.streams[index];
+        if !s.held.is_empty() {
+            debug!(stream = %s.id, held = s.held.len(), "stream closed by the TV, with data to take");
+            s.state = State::Draining;
+            s.in_flight = false;
+            s.waiting = 0;
+            let unfinished = s.unfinished();
+            if !unfinished.is_empty() {
+                events.push(StreamEvent::Unfinished(s.id, unfinished));
+            }
+            return;
+        }
         let mut s = self.streams.swap_remove(index);
         match s.state {
             State::Opening(_) => {
                 debug!(stream = %s.id, "the TV refused to open the stream");
                 events.push(StreamEvent::OpenFailed(s.id, Error::StreamRefused));
             }
-            State::Open(_) => {
+            State::Open(_) | State::Draining => {
                 debug!(stream = %s.id, "stream closed by the TV");
                 events.push(StreamEvent::Closed {
                     stream: s.id,

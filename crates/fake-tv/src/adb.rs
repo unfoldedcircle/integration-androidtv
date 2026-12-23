@@ -391,6 +391,8 @@ struct State {
     paused: bool,
     /// Whether the client's data is acknowledged.
     unacknowledged_writes: bool,
+    /// Whether the rest of a command that ended is sent without waiting for the client.
+    rest_at_once: bool,
     /// Close the connection once a stream received this many bytes of standard input.
     close_after_input: Option<usize>,
     next_connection: u64,
@@ -629,6 +631,13 @@ impl SimulatedAdb {
     /// `WRTE`). Without, the client's next write on that stream waits.
     pub fn set_acknowledge_writes(&self, acknowledge: bool) {
         self.shared.state().unacknowledged_writes = !acknowledge;
+    }
+
+    /// Whether it sends what is left of a command that ended without waiting for the client's
+    /// `OKAY`, and closes the stream, as Android's daemon does (AOSP `fdevent_poll.cpp`: when
+    /// the command hangs up, "we fake a read"). Off at the start: each message waits.
+    pub fn set_sends_the_rest_at_once(&self, at_once: bool) {
+        self.shared.state().rest_at_once = at_once;
     }
 
     /// Closes a connection as soon as one of its streams received `bytes` bytes of standard

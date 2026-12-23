@@ -785,7 +785,14 @@ impl Connection {
         }
         loop {
             let deadline = self.deadline();
+            // The socket first: after a standstill of the program (the computer slept) the time of
+            // the silence is over and what the TV sent meanwhile waits, and that is a sign of
+            // life. A TV that keeps to the protocol leaves the socket empty again and again, since
+            // it sends no more on a stream than its reader takes. One that floods the socket
+            // keeps the requests waiting; the core's limits are checked with every read, and the
+            // close of the client comes before this loop.
             let outputs = tokio::select! {
+                biased;
                 read = self.stream.read(&mut buf) => {
                     let input = match read {
                         Ok(0) => Input::ConnectionEnded(Error::ConnectionClosed),

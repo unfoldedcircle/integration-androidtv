@@ -46,6 +46,10 @@ const READ_SIZE: usize = 64 * 1024;
 /// The bytes of a token.
 const TOKEN_LEN: usize = 20;
 
+/// What the socket between Android's daemon and a command holds: a command that writes more has
+/// not ended before the client took the rest.
+const SOCKET_BUFFER: usize = 200 * 1024;
+
 /// Serves one connection until either side ends it.
 pub(super) async fn serve(shared: Arc<Shared>, tcp: TcpStream) {
     let _ = tcp.set_nodelay(true);
@@ -725,14 +729,22 @@ impl Connection {
     }
 
     /// Sends the next part of a stream's output if the client took the one before, or closes
-    /// the stream once its command ended and everything was taken.
+    /// the stream once its command ended and everything was taken. As configured, what is left
+    /// of a command that ended does not wait for the client.
     fn pump(&mut self, local: u32) {
+        while self.pump_once(local) {}
+    }
+
+    /// Whether there may be more to send at once.
+    fn pump_once(&mut self, local: u32) -> bool {
         let max_body = self.max_body;
+        let rest_at_once = self.shared.state().rest_at_once;
         let Some(stream) = self.streams.get_mut(&local) else {
-            return;
+            return false;
         };
-        if stream.in_flight {
-            return;
+        let hung_up = rest_at_once && stream.ended && stream.out.len() <= SOCKET_BUFFER;
+        if stream.in_flight && !hung_up {
+            return false;
         }
         let remote = stream.remote;
         if !stream.out.is_empty() {
@@ -741,10 +753,13 @@ impl Connection {
             let body = stream.out.split_to(len).freeze();
             stream.in_flight = true;
             self.send(Message::new(Command::Wrte, local, remote, body));
-        } else if stream.ended {
+            return true;
+        }
+        if stream.ended {
             self.remove(local, ClosedBy::Tv);
             self.send(Message::new(Command::Clse, local, remote, Vec::new()));
         }
+        false
     }
 
     /// The stream ends: its command is killed.

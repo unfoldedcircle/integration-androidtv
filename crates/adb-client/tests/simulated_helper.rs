@@ -1364,6 +1364,35 @@ mod the_end_of_the_helper_says_what_to_do_next {
         tv.assert_open().await;
     }
 
+    /// Android's daemon sends the rest without waiting and closes the stream, while a line is
+    /// still on its way: that line fails before the rest is read, and the code is told all the
+    /// same.
+    #[tokio::test]
+    async fn the_exit_code_is_told_also_when_a_line_failed_before_it_was_read() {
+        let config = HelperConfig {
+            // The error text and the exit code come in many messages.
+            message_size: Some(16),
+            ..broken(HelperFault::ExitAfterLines {
+                lines: 1,
+                exit_code: 137,
+                error_text: "Killed by the system\n".repeat(10),
+            })
+        };
+        let tv = Tv::with(config).await;
+        tv.adb.set_sends_the_rest_at_once(true);
+        let (helper, mut events) = tv.started().await;
+        let open = async { tokio::join!(helper.apps(), helper.inputs(), helper.foreground()) };
+        let (apps, inputs, foreground) = within(open).await;
+        let reason = apps.expect_err("ended");
+        assert_eq!(reason.exit_code(), Some(137), "{reason:?}");
+        let text = reason.error_text().expect("an error text");
+        assert_eq!(text.as_bytes().len(), 210);
+        assert_eq!(inputs, Err(reason.clone()));
+        assert_eq!(foreground.expect_err("ended"), reason);
+        assert_eq!(within(events.recv()).await, Err(reason));
+        tv.assert_open().await;
+    }
+
     #[tokio::test]
     async fn the_helper_stops_answering() {
         let tv = Tv::with(broken(HelperFault::NoAnswers)).await;
