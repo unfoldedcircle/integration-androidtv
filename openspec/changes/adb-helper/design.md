@@ -878,7 +878,8 @@ with the fixtures as their output.
 - The README's section "ADB" documents the commands, the helper (what it is, what it may do, its
   file on the TV and how to remove it), and the device checks of tasks group 8. The titles and
   labels the commands print are the tester's to remove before sharing.
-- The probe's version becomes 0.10.0; with the methods of `adb input` 0.10.1.
+- The probe's version becomes 0.10.0; with the methods of `adb input` 0.10.1; with
+  the longer limits of the helper and the TV app first on a Sony TV 0.10.2.
 
 ### D20 What is left out, and why
 
