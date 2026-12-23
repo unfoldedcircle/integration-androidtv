@@ -627,7 +627,7 @@ The output of `info` after pairing and of `apps`, here from the simulated SHIELD
 SHIELD prints its own values:
 
 ```text
-atv-probe 0.10.1 — SHIELD report for 192.168.1.20
+atv-probe 0.10.2 — SHIELD report for 192.168.1.20
 identity: stored in .
 port 8987: TLS handshake ok
   protocol        TLSv1_3
@@ -649,7 +649,7 @@ host information
 ```
 
 ```text
-atv-probe 0.10.1 — SHIELD apps for 192.168.1.20
+atv-probe 0.10.2 — SHIELD apps for 192.168.1.20
 connected with the stored identity: TLSv1_3, access level full, SHIELD "SHIELD"
   package                        name     category  TV app  enabled  banner
   com.google.android.youtube.tv  YouTube  video     yes     yes      http://192.168.1.20:40123/com.google.android.youtube.tv
@@ -843,7 +843,7 @@ The output of `adb info` after `authorise`, here from the simulated TV of the te
 own values:
 
 ```text
-atv-probe 0.10.1 — ADB report for 192.168.1.20 port 5555
+atv-probe 0.10.2 — ADB report for 192.168.1.20 port 5555
 key: stored in ./atv-probe-adb-key.pem
 authorisation     the TV knows the key
   version         0x01000001 (without checksums)
@@ -1158,7 +1158,7 @@ Google TV if possible:
 
 #### The device checks of the queries and the helper
 
-These are for version 0.10.1 (change `adb-helper`, tasks group 8). Run `authorise` once before
+These are for version 0.10.2 (change `adb-helper`, tasks group 8). Run `authorise` once before
 (see above). Every number is one result: do as many as you like, in any order, and leave out what
 your device does not have. `<host>` is the address of the TV. The number in brackets is the task.
 
