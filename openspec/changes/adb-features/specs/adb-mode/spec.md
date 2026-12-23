@@ -458,7 +458,10 @@ state, with the name of the app as `media_title` and without artist, album, posi
 ### Requirement: Google Cast media comes before ADB media
 
 For a TV with both, the media player SHALL show the media information of Google Cast while it belongs
-to the app in front and has a title, and otherwise that of ADB. It SHALL NOT mix the two.
+to the app in front and has a title, and otherwise that of ADB. It SHALL NOT mix the two. A `seek`
+SHALL be sent to Google Cast only while the media player shows what Google Cast reports, and SHALL be
+answered "service unavailable" otherwise. For a TV without ADB, `seek` SHALL stay as it is without this
+change.
 
 #### Scenario: Cast to the TV
 
@@ -471,6 +474,12 @@ to the app in front and has a title, and otherwise that of ADB. It SHALL NOT mix
 - **GIVEN** a TV with ADB and Google Cast media information
 - **WHEN** the app in front plays something Google Cast does not report
 - **THEN** the media player shows the information of ADB
+
+#### Scenario: A seek while ADB's media is shown
+
+- **GIVEN** a TV with ADB and Google Cast media information, with a paused video of Google Cast in an app that is no longer in front
+- **WHEN** the app in front plays a song that ADB tells, and the Remote sends `seek`
+- **THEN** the command is answered "service unavailable" and Google Cast gets no seek
 
 ### Requirement: The position is reported when it does not follow
 

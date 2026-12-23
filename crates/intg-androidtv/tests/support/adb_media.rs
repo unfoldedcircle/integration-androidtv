@@ -271,6 +271,20 @@ impl Player {
         panic!("another image: {} bytes", served.len());
     }
 
+    /// Asks the media player to seek to `position` seconds; the status of the response.
+    pub async fn seek(&mut self, position: u32) -> i64 {
+        let data = json!({
+            "entity_type": "media_player",
+            "entity_id": TV,
+            "cmd_id": "seek",
+            "params": { "media_position": position },
+        });
+        let response = self.remote.request("entity_command", Some(data)).await;
+        response.expect("a response")["code"]
+            .as_i64()
+            .unwrap_or_default()
+    }
+
     /// The changes of the media player the Remote got until the driver was silent.
     pub async fn changes(&mut self) -> Vec<Value> {
         let mut changes = Vec::new();

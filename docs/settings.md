@@ -119,9 +119,12 @@ TV, and the remote control does not depend on it: without ADB, or while ADB does
   opening it installs it again, as on the TV itself.
 - **What plays** in the app in front is shown by the media player: title, artist, album, duration, position, whether it
   plays or is paused, and its picture, for every app that tells Android what it plays. What an app plays in the
-  background is not shown, and seeking stays with Google Cast.
+  background is not shown. ADB cannot seek.
   - With the option *Media information from Google Cast*, what Google Cast reports comes first when it has a title;
     otherwise what ADB tells is shown. The two are never mixed.
+  - Seeking needs that option, and works while the media player shows what Google Cast reports. While it shows
+    what ADB tells, an input or the home screen, a seek is refused: it would move something else than what you see,
+    for example a paused video of Google Cast in an app behind.
   - The picture of what plays comes from the TV itself. Not every app gives one.
 - **The input the TV shows** is the source and the title of the media player while the TV shows one of the inputs of its
   source list. The TV does not tell when its input changes, so the driver asks it: when another app comes to the front,

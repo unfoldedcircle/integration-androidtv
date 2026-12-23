@@ -898,6 +898,12 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   while a song plays (found by the repeated runs under load).
 - **`media_type`** is not set by ADB: the helper does not tell it. A TV with both options has the feature
   from Google Cast.
+- **`seek`** (D8, "Seek stays with Google Cast"; found by the review of phase 6). The command went to the
+  session of Google Cast whatever was shown: with a paused session of Google Cast in an app behind the one
+  whose media ADB tells, it moved that hidden session and was answered 200. On a TV with ADB it is answered
+  "service unavailable" unless the media that is shown is that of Google Cast (`PlayerState::shows_cast`):
+  not while what ADB tells, an input or only the app is shown. The feature stays, since it belongs to the
+  option and not to the moment. A TV without ADB is not looked at: its `seek` is sent as before.
 - **Images of the apps** (D9):
   - One image is asked of the helper at a time, the artwork first, then the images of the apps.
   - The apps with a kept image are marked in the published list (`InstalledApps::with_banners`, as for a

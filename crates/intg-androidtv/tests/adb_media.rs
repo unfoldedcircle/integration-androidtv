@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use fake_tv::adb::helper::{HelperChange, HelperImage, HelperSession};
 use intg_androidtv::adb::front::{HOME_HOLD, INPUT_INTERVAL};
+use intg_androidtv::entities::cast::BINDING_GRACE;
 use intg_androidtv::entities::present::ANDROID_TV;
 use serde_json::{Value, json};
 use support::adb::{
@@ -383,5 +384,47 @@ async fn a_session_that_ends_leaves_the_app() {
     assert_eq!(shown["state"], "PLAYING");
     assert_no_media(&shown);
     player.shows(&png(BANNER)).await;
+    player.stop().await;
+}
+
+/// Review finding 3: with Google Cast and ADB, a paused session of Google Cast can be behind the
+/// app whose media ADB tells. A seek went to that hidden session and was answered "ok". It is
+/// refused unless what is shown is the session of Google Cast.
+#[tokio::test]
+async fn a_seek_is_refused_while_the_session_of_google_cast_is_not_what_is_shown() {
+    let net = ScriptedNetwork::default();
+    net.google_cast().answer(CastAnswer::Accept);
+    net.google_cast().start_with(cast(Some("A cast video")));
+    let config = playing(VIDEO, vec![song("One", None)]);
+    let mut player = Player::start_with(cast_tv(), config, None, VIDEO, net).await;
+    player.net.google_cast().wait_for(|r| r.open == 1).await;
+    player.titled("A cast video").await;
+    assert_eq!(player.seek(700).await, 200);
+    assert_eq!(player.net.google_cast().record().lines(), ["seek 700"]);
+
+    // The music app comes to the front, with its song as ADB tells it: later than an app that
+    // takes over a session of Google Cast that was just seen.
+    pass(BINDING_GRACE + SECOND).await;
+    player.show_app(MUSIC);
+    pass(SECOND).await;
+    let shown = player.titled("One").await;
+    assert_eq!(shown["media_duration"], 180);
+    assert_eq!(player.seek(30).await, 503);
+    // Nor at the home screen, where nothing plays.
+    player.show_app(HOME);
+    pass(SECOND + HOME_HOLD).await;
+    player.attributes_where(|a| a["state"] == "ON").await;
+    assert_eq!(player.seek(30).await, 503);
+    assert_eq!(player.net.google_cast().record().lines(), ["seek 700"]);
+
+    // The app of the Cast session is back.
+    player.show_app(VIDEO);
+    pass(SECOND).await;
+    player.titled("A cast video").await;
+    assert_eq!(player.seek(800).await, 200);
+    assert_eq!(
+        player.net.google_cast().record().lines(),
+        ["seek 700", "seek 800"]
+    );
     player.stop().await;
 }

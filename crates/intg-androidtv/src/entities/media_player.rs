@@ -145,6 +145,12 @@ impl MediaPlayerHandler {
     /// (design D5 of the change cast-media-info; the SDK checked their values). A source is
     /// looked up in the SHIELD's list first (design D5 of the change shield-apps), then in ADB's
     /// (design D6 of the change adb-features).
+    ///
+    /// On a TV with ADB a `seek` is also answered "service unavailable" while the media that is
+    /// shown is not that of Google Cast (design D8 of the change adb-features): what ADB tells of
+    /// the app in front is shown then, or nothing, and the seek would act on a session of Google
+    /// Cast that is not shown, as the paused one of an app behind. A TV without ADB is not looked
+    /// at: its seek goes to Google Cast as it always did.
     fn run(&self, command: MediaPlayerCommand) -> Result<Command, CommandError> {
         let name = command.name();
         let options = self.config.borrow().options;
@@ -161,6 +167,12 @@ impl MediaPlayerHandler {
                 Run::new(vec![Step::Send(Command::SetVolume(volume))])
             }
             MediaPlayerCommand::Seek { position, .. } if options.cast_media_info => {
+                let adb = self.config.borrow().adb;
+                if adb && !self.state.borrow().shows_cast() {
+                    return Err(CommandError::ServiceUnavailable(format!(
+                        "{name} needs the media of Google Cast to be what is shown"
+                    )));
+                }
                 Run::new(vec![Step::Send(Command::Seek(position))])
             }
             MediaPlayerCommand::Volume(_) | MediaPlayerCommand::Seek { .. } => {
@@ -875,6 +887,48 @@ mod tests {
                     press(name)
                 };
                 assert_eq!(sent, expected, "{combination}");
+            }
+        }
+    }
+
+    /// Review of phase 6 of the change adb-features: on a TV with ADB and "Google Cast media
+    /// information", a `seek` went to a session of Google Cast that was not shown and was answered
+    /// 200. It is refused unless the media of Google Cast is what is shown. A TV without ADB is as
+    /// before: its seek is sent whatever is shown.
+    #[tokio::test]
+    async fn a_seek_of_a_tv_with_adb_needs_the_media_of_google_cast_to_be_shown() {
+        for adb in [false, true] {
+            let (mut handler, queues) = handler_with(
+                Profile::built_in_default(),
+                Some(true),
+                options(true, false),
+            );
+            let with_adb = EntityConfig {
+                adb,
+                ..(**handler.config.borrow()).clone()
+            };
+            let (_keep, config) = watch::channel(Arc::new(with_adb));
+            handler.config = config;
+            assert!(!handler.state.borrow().shows_cast(), "no Google Cast");
+            let mut rx = queues.open();
+            let task = tokio::spawn(async move {
+                let mut received = Vec::new();
+                while let Some(queued) = rx.recv().await {
+                    received.push(queued.command.clone());
+                    let _ = queued.reply.send(Ok(()));
+                }
+                received
+            });
+            let (entity, _) = EntityHandle::for_test("tv");
+            let result = handler.command(&entity, seek(600)).await;
+            drop(handler);
+            drop(queues);
+            let sent = task.await.expect("the queue");
+            if adb {
+                assert_eq!(result.expect_err("refused").status(), 503);
+                assert!(sent.is_empty());
+            } else {
+                assert_eq!((result, sent), (Ok(()), one(Command::Seek(600))));
             }
         }
     }
