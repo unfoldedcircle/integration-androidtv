@@ -338,8 +338,14 @@ found, too large, gone) SHALL NOT end the helper.
 
 #### Scenario: The helper stops answering
 
-- **WHEN** a request gets no answer within 15 seconds
+- **WHEN** a request gets no answer within 30 seconds while the TV answers the connection
 - **THEN** the helper is ended, its command is closed, and the connection stays open
+
+#### Scenario: The TV pauses
+
+- **WHEN** the TV sends nothing for a time after which the connection is not lost yet, and goes on
+  then
+- **THEN** the helper stays, and the open requests get their answers
 
 #### Scenario: A start while the connection is busy
 

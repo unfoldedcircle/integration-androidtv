@@ -752,7 +752,7 @@ its reason come out.
 - It reads lines whatever way the bytes are cut, and ends the helper for a line over 16 KiB, a
   line that is not printable ASCII, a first line that is not `hello`, an answer to a request that
   is not open, more items than a list may have, and an image that breaks D11.
-- At most 4 requests are in flight; a further one is refused as busy. Each has 15 s.
+- At most 4 requests are in flight; a further one is refused as busy. Each has 30 s.
 - After 30 s without a line written, it writes a `ping`.
 - A request without its answer in time means the helper hangs: the machine ends it.
 
@@ -800,7 +800,7 @@ the shell: without their capability a caller goes without them.
 |---|---|---|
 | connection | the ADB connection ended; its own kind is inside | as `adb-protocol` D10 |
 | unavailable | no `shell_v2`; the TV did not take the file (`Install`) or refused the stream of the command (`Start`); the process ended before its greeting, also after the file was written again; no greeting in 20 s; another protocol version | uses the shell queries; tries the helper again at the next connection at the earliest |
-| ended | the process exited or was killed, also before its greeting when it exited with 69 (Android's system process is gone, D8); a line broke the protocol; a request or `ping` got no answer in 15 s; a step of the start ended with an error of the client that passes (`NotStarted`: the connection was busy or not open yet, or the TV did not answer the check, the write or the start in time) | may start it again, with its own limit and delay |
+| ended | the process exited or was killed, also before its greeting when it exited with 69 (Android's system process is gone, D8); a line broke the protocol; a request or `ping` got no answer in 30 s; a step of the start ended with an error of the client that passes (`NotStarted`: the connection was busy or not open yet, or the TV did not answer the check, the write or the start in time) | may start it again, with its own limit and delay |
 | request | busy; a missing capability; `not-found`, `too-large`, `gone`, `failed`; an argument that is not allowed | the helper stays; the caller handles the one request |
 | closed by the caller | the owner closed or dropped it | nothing |
 
@@ -914,7 +914,7 @@ with the fixtures as their output.
 | Writing the file and starting again in one `start`, after an exit code that is not the helper's own | once | unavailable |
 | A line of the helper | 16 KiB | ended (protocol); the stream is closed |
 | Requests of the helper in flight | 4 | busy |
-| A request's answer | 15 s | ended; the stream is closed |
+| A request's answer | 30 s | ended; the stream is closed |
 | Apps in one answer | 512 | ended (protocol) |
 | Inputs in one answer | 64 | ended (protocol) |
 | An image | 128 KiB; `data` lines of 6144 bytes | the helper scales down or answers `too-large`; the client ends a helper that sends more |
@@ -972,7 +972,7 @@ on the TV):
   check 8.11 compares the TV's standby with and without it.
 - [The helper is killed by the TV, or throws] → Its stream ends with or without an exit code;
   "ended"; no restart by the client (D15, D16).
-- [The helper hangs in a call to Android] → A request or `ping` without an answer in 15 s ends it;
+- [The helper hangs in a call to Android] → A request or `ping` without an answer in 30 s ends it;
   closing the stream makes the daemon end the process (D15).
 - [The owner's task is dropped or the driver shuts down] → Dropping the `Helper` or the `Client`
   closes the stream; nothing is awaited (D15).
@@ -1453,7 +1453,7 @@ In the order of how likely and how much it costs. Each names what `atv-probe adb
    (`IActivityManager.getConfiguration`, `ResourcesManager.applyConfigurationToResources`); it is
    not done.
 5. **`apps` on a slow TV with many apps.** Each label opens an APK. The answer is written when
-   all are read, and the client waits 15 s for it. `atv-probe adb helper apps` tells the time.
+   all are read, and the client waits 30 s for it. `atv-probe adb helper apps` tells the time.
 6. **A TV with more than one Android user** (a children's profile is one). The helper runs as
    user 0 and asks for that user's media sessions; the shell query asks for all users. `watch`
    shows no session while the shell query shows one.
@@ -1496,7 +1496,7 @@ that answers (phase 5). These change what is seen from outside:
   The design lets the task stop reading whenever the queue of 32 is full. That cannot hold
   without a limit: the helper answers under the one lock of its output, so a helper whose output
   is not taken cannot answer either, not a caller's request and not the client's `ping`; after
-  15 s the machine would end it for not answering, and after 90 s without a line read it would
+  30 s the machine would end it for not answering, and after 90 s without a line read it would
   exit by itself. And a caller that waits for a request in the task that takes its events would
   wait for ever. So:
   - while no answer is awaited (no request of a caller in flight, no `ping`, no close), a full
@@ -1560,7 +1560,7 @@ that answers (phase 5). These change what is seen from outside:
   its place (D15).** A request whose caller dropped it before the task took it is not made.
   Once its line is written there is nothing in the protocol to take it back: the helper answers
   it, the answer is discarded, and its place is free then. A helper that does not answer it is
-  ended after 15 s like any other.
+  ended after 30 s like any other.
 - **Closing (D15, D16).** `Helper::close` writes `bye`, gives the helper 2 s (`CLOSE_TIME`) to
   exit, and closes the stream; the requests in flight end as "closed". It takes `&self`, since
   a request that waits borrows the helper: with `close(self)` the scenario "the owner closes the
@@ -1577,9 +1577,21 @@ that answers (phase 5). These change what is seen from outside:
   room. The file is written again for one case only, a process that exited before its greeting;
   the cleanup runs after that write too.
 - **A write that fails ends the helper (D15, D16).** A line the TV does not acknowledge in the
-  client's 10 s closes the stream; the helper ends as "ended" with the client's error inside
+  client's 30 s closes the stream; the helper ends as "ended" with the client's error inside
   (`Ended::Stream`), or as "connection" when the error is one that ends the connection. A write
-  the connection refuses as busy is tried again every 100 ms, within the request's 15 s.
+  the connection refuses as busy is tried again every 100 ms, within the request's 30 s. Since
+  both limits are 30 s and the answer's begins first, a line that is not acknowledged is told as
+  a request without an answer (2026-12-23).
+- **A TV that pauses keeps its helper (D15, `adb-protocol` D9; #292, 2026-12-23).** The limits
+  were 10 s for the acknowledgement of a line and 15 s for an answer, both shorter than the 25 s
+  of silence after which the connection is lost. A Philips 48OLED806 sent its events up to 9 s
+  late again and again, and in a longer pause the `ping` was not acknowledged in 10 s: the helper
+  was ended after 760 s, while the connection did not count as lost yet. Whether that pause would
+  have passed is not known. Both limits are 30 s now, checked
+  against the connection's when the crate is built: a silent TV is judged by the connection alone,
+  and a helper is ended when it does not answer while the TV does. A helper that hangs is noticed
+  15 s later for it. The driver starts an ended helper again only three times in a row, so on a
+  worse network it would have lost what the helper tells until the next connection.
 - **Further bounds (Bounds).** 8 requests may wait for the task (`REQUEST_QUEUE`; a further one
   is "busy"), next to the 4 in flight; 2 s for a helper that was asked to exit; the helper's
   version text of 32 characters. The rows are in the crate doc's table with their constants.

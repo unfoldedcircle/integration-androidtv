@@ -762,7 +762,17 @@ mod several_streams_run_at_once_within_a_limit {
                     .is_some_and(|stream| !stream.stdin.is_empty())
             })
             .await;
-            skip(STREAM_WRITE_TIMEOUT).await;
+            // The TV answers the round trips meanwhile, so the connection is not lost before.
+            let mut events = client.events();
+            for _ in 1..STREAM_WRITE_TIMEOUT.as_secs() / ROUND_TRIP_AFTER.as_secs() {
+                skip(ROUND_TRIP_AFTER).await;
+                let event = within(events.recv()).await;
+                assert!(
+                    matches!(event, Ok(ConnectionEvent::RoundTrip(_))),
+                    "{event:?}"
+                );
+            }
+            skip(ROUND_TRIP_AFTER).await;
         });
         let no_answer = Error::NoAnswer(STREAM_WRITE_TIMEOUT, "a write on a stream");
         assert_eq!(written, Err(no_answer.clone()));

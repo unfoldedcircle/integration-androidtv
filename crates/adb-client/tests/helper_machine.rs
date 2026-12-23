@@ -1395,8 +1395,8 @@ mod liveness {
     }
 
     #[test]
-    fn a_ping_without_an_answer_in_15_seconds_ends_the_helper() {
-        assert_eq!(ANSWER_TIME, Duration::from_secs(15));
+    fn a_ping_without_an_answer_in_30_seconds_ends_the_helper() {
+        assert_eq!(ANSWER_TIME, Duration::from_secs(30));
         let mut helper = Helper::greeted();
         helper.after(PING_AFTER);
         assert!(helper.after(ANSWER_TIME - MS).is_empty());
@@ -1410,7 +1410,7 @@ mod liveness {
         assert_eq!(reason.kind(), HelperErrorKind::Ended);
         assert_eq!(
             reason.to_string(),
-            "the helper ended: no answer to \"ping\" within 15s"
+            "the helper ended: no answer to \"ping\" within 30s"
         );
     }
 
@@ -1427,15 +1427,16 @@ mod liveness {
     }
 
     #[test]
-    fn a_request_without_an_answer_in_15_seconds_ends_the_helper() {
+    fn a_request_without_an_answer_in_30_seconds_ends_the_helper() {
         let mut helper = Helper::greeted();
         let (apps, n) = helper.asks(Request::Apps);
         helper.now += 10 * SECOND;
         let (inputs, _) = helper.asks(Request::Inputs);
         // Entries alone do not answer it.
         assert!(helper.says(&app_line(n, 1)).is_empty());
-        assert_eq!(helper.machine.deadline(), Some(helper.now + 5 * SECOND));
-        assert!(helper.after(5 * SECOND - MS).is_empty());
+        let left = ANSWER_TIME - 10 * SECOND;
+        assert_eq!(helper.machine.deadline(), Some(helper.now + left));
+        assert!(helper.after(left - MS).is_empty());
         let out = helper.after(MS);
         let reason = ended(&out).clone();
         let expected = Ended::NoAnswer {
@@ -1453,11 +1454,10 @@ mod liveness {
     fn an_answer_in_time_takes_its_limit_away() {
         let mut helper = Helper::greeted();
         let (_, n) = helper.asks(Request::Apps);
-        helper.now += ANSWER_TIME - MS;
+        helper.now += ANSWER_TIME - 2 * MS;
         helper.says(&format!("{n} ok count=0\n"));
         assert!(helper.after(MS).is_empty());
-        // The next thing due is the ping, 30 s after the request was written.
-        assert!(helper.after(ANSWER_TIME - MS).is_empty());
+        // The next thing due is the ping, 30 s after the request was written: when its limit was.
         assert_eq!(written(&helper.after(MS)), ["2 ping\n"]);
         assert!(!helper.machine.has_ended());
     }
@@ -1605,7 +1605,7 @@ mod the_end_of_the_stream {
     /// A line the TV did not take in time closes the stream, not the connection.
     #[test]
     fn the_end_of_the_stream_alone_is_an_ended_helper() {
-        let no_answer = Error::NoAnswer(10 * SECOND, "a write on a stream");
+        let no_answer = Error::NoAnswer(30 * SECOND, "a write on a stream");
         for error in [no_answer, Error::StreamClosed, Error::Cancelled] {
             let mut helper = Helper::greeted();
             let (id, _) = helper.asks(Request::Apps);

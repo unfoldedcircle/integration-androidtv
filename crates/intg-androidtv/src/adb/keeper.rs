@@ -1604,7 +1604,7 @@ async fn load(
     Loaded::App(package, loaded)
 }
 
-/// A question to the helper: `what` names it in the log. The crate gives it 15 s.
+/// A question to the helper: `what` names it in the log. The crate gives it 30 s.
 fn of_helper<T: 'static>(
     tv: String,
     what: &'static str,

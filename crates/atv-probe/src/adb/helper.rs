@@ -176,14 +176,9 @@ fn helper_failed(tv: &Tv, files: &Files, error: &HelperError) -> Error {
                  foreground`, `media`, `inputs` and `apps` work without the helper"
             )
         }
-        HelperError::Ended(why) => {
-            let why = match why {
-                Ended::Exited { exit_code, .. } => {
-                    format!("its process ended ({})", exit(*exit_code))
-                }
-                other => other.to_string(),
-            };
-            format!("the helper ended: {why}. Run the command again, and report this if it repeats")
+        HelperError::Ended(_) => {
+            let ended = how_it_ended(error);
+            format!("{ended}. Run the command again, and report this if it repeats")
         }
         HelperError::Request(why) => {
             format!("the helper stays, but this request failed: {why}. Report it")
@@ -191,6 +186,16 @@ fn helper_failed(tv: &Tv, files: &Files, error: &HelperError) -> Error {
         other => other.to_string(),
     };
     Error::Adb(format!("{message} (kind {:?})", error.kind()))
+}
+
+/// How a helper that ran ended, in one line.
+fn how_it_ended(error: &HelperError) -> String {
+    match error {
+        HelperError::Ended(Ended::Exited { exit_code, .. }) => {
+            format!("the helper ended: its process ended ({})", exit(*exit_code))
+        }
+        other => other.to_string(),
+    }
 }
 
 /// Prints what the helper's process wrote to its standard error before it ended, before or
@@ -932,7 +937,9 @@ async fn watching(
                 }
                 Ok(_) => at("an event the probe does not know"),
                 Err(reason) => {
-                    at("the helper ended");
+                    // With the reason: the error itself goes to standard error, which a tester
+                    // who writes the output to a file does not send.
+                    at(&how_it_ended(&reason));
                     return Err(reason);
                 }
             },

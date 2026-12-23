@@ -1071,14 +1071,36 @@ async fn a_dropped_handle_closes_its_stream_on_the_tv() {
 
 // ---- 4.2: a write on a stream ----
 
+impl Tv {
+    /// Lets `time` pass at once on a TV that answers the round trips and nothing else: one that
+    /// is silent altogether is a lost connection before the limit of a write.
+    async fn answers_only_round_trips(&mut self, client: &Client, time: Duration) {
+        let mut events = client.events();
+        let mut left = time;
+        while left > ROUND_TRIP_AFTER {
+            skip(ROUND_TRIP_AFTER).await;
+            left -= ROUND_TRIP_AFTER;
+            let (event, ()) = both(events.recv(), async {
+                let ping = self.read_any().await;
+                assert_eq!(&ping.body[..], b"ping:\0");
+                self.send(Wire::Clse, 0, ping.arg0, b"").await;
+            })
+            .await;
+            assert!(event.is_ok(), "{event:?}");
+        }
+        skip(left).await;
+    }
+}
+
 #[tokio::test]
-async fn a_write_the_tv_does_not_acknowledge_for_10_s_ends_its_stream_and_not_the_connection() {
+async fn a_write_the_tv_does_not_acknowledge_for_30_s_ends_its_stream_and_not_the_connection() {
     let (client, mut tv) = connected().await;
     let (mut command, stream) = started(&client, &mut tv, "sleep 600").await;
     // A command that does not read its input: the TV takes the message and never says so.
     let (written, ()) = both(command.write("into the void"), async {
         tv.expect(Wire::Wrte, stream).await;
-        skip(STREAM_WRITE_TIMEOUT).await;
+        tv.answers_only_round_trips(&client, STREAM_WRITE_TIMEOUT)
+            .await;
     })
     .await;
     let no_answer = Error::NoAnswer(STREAM_WRITE_TIMEOUT, "a write on a stream");
@@ -1097,7 +1119,8 @@ async fn the_close_of_standard_input_has_the_limit_of_a_write() {
     let (mut command, stream) = started(&client, &mut tv, "sleep 600").await;
     let (closed, ()) = both(command.close_input(), async {
         tv.expect(Wire::Wrte, stream).await;
-        skip(STREAM_WRITE_TIMEOUT).await;
+        tv.answers_only_round_trips(&client, STREAM_WRITE_TIMEOUT)
+            .await;
     })
     .await;
     let no_answer = Error::NoAnswer(STREAM_WRITE_TIMEOUT, "a write on a stream");

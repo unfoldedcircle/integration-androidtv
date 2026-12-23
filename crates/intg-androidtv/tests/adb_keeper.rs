@@ -12,6 +12,7 @@ use std::fs;
 use std::time::Duration;
 
 use adb_client::core::query::{input_labels, inputs};
+use adb_client::helper::ANSWER_TIME;
 use fake_tv::adb::helper::{
     HelperCapability, HelperConfig, HelperFault, HelperForeground, HelperMissing,
 };
@@ -737,7 +738,7 @@ async fn standbys_that_end_while_a_list_is_read_are_one_more_reading() {
     tv.keeper.read_again();
     tv.wait_for("the question", |record| asked(record, "apps") == 2)
         .await;
-    // Within the 15 s the crate gives a question.
+    // Within the 30 s the crate gives a question.
     for step in 0..13 {
         use_tv_set(&tv.adb, step % 2 == 1);
         pass(SECOND).await;
@@ -811,7 +812,7 @@ async fn a_reading_without_an_answer_ends() {
     tv.connect().await;
     tv.wait_for("the questions", |record| asked(record, "apps") == 1)
         .await;
-    pass_connected(16 * SECOND).await;
+    pass_connected(ANSWER_TIME + SECOND).await;
     settle().await;
     assert_eq!(tv.adb.record().helpers_running(), 0, "the crate ended it");
     has_inputs(&tv.adb);
