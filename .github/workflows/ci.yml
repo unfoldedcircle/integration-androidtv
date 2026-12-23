@@ -128,7 +128,7 @@ jobs:
 
       - name: The list of third-party licences is up to date
         run: |
-          cargo about generate --locked --target aarch64-unknown-linux-musl \
+          cargo about generate --locked --target aarch64-unknown-linux-gnu \
               -m crates/intg-androidtv/Cargo.toml -o THIRD-PARTY-LICENSES.md about.hbs
           git diff --exit-code -- THIRD-PARTY-LICENSES.md
 

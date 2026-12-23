@@ -9,21 +9,21 @@ resolves names, and that is verified by the archive in phase 4 and on a Remote i
 
 ## 1. The build (`.github/workflows/build.yml`, `.cargo/config.toml`)
 
-- [ ] 1.1 `TARGET: aarch64-unknown-linux-gnu`; `RUST_IMAGE: rust:1.99.1-bookworm`; the image check expects `rust:${channel}-bookworm` (design D2).
-- [ ] 1.2 The build step runs `cargo build --locked --release -p intg-androidtv --target $TARGET` in the image without installing packages, and passes `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-cpu=cortex-a55"` into the container (design D3). Remove `.cargo/config.toml`. Verify that `git grep -n target-cpu -- ':!openspec' ':!docs'` finds only `build.yml`, and that `cargo build -v -p intg-androidtv` for the host passes no `target-cpu`.
-- [ ] 1.3 The header comment of `build.yml` (`:1-4`): a glibc executable for `aarch64-unknown-linux-gnu` built natively on a hosted arm64 runner in the Debian 12 image of the toolchain, ADR 0007, change `glibc-build`.
+- [x] 1.1 `TARGET: aarch64-unknown-linux-gnu`; `RUST_IMAGE: rust:1.99.1-bookworm`; the image check expects `rust:${channel}-bookworm` (design D2).
+- [x] 1.2 The build step runs `cargo build --locked --release -p intg-androidtv --target $TARGET` in the image without installing packages, and passes `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-cpu=cortex-a55"` into the container (design D3). Remove `.cargo/config.toml`. Verify that `git grep -n target-cpu -- ':!openspec' ':!docs'` finds only `build.yml`, and that `cargo build -v -p intg-androidtv` for the host passes no `target-cpu`.
+- [x] 1.3 The header comment of `build.yml` (`:1-4`): a glibc executable for `aarch64-unknown-linux-gnu` built natively on a hosted arm64 runner in the Debian 12 image of the toolchain, ADR 0007, change `glibc-build`.
 
 ## 2. The checks (`deny.toml`, `about.toml`, `.github/workflows/ci.yml`, `CONTRIBUTING.md`, `THIRD-PARTY-LICENSES.md`)
 
-- [ ] 2.1 `deny.toml` `targets`: `aarch64-unknown-linux-gnu` instead of `aarch64-unknown-linux-musl` (design D4); verify `cargo deny --locked check licenses sources bans` passes and `cargo tree --locked -p intg-androidtv --target aarch64-unknown-linux-gnu -i ring` (also `openssl-sys`, `native-tls`) finds nothing.
+- [x] 2.1 `deny.toml` `targets`: `aarch64-unknown-linux-gnu` instead of `aarch64-unknown-linux-musl` (design D4); verify `cargo deny --locked check licenses sources bans` passes and `cargo tree --locked -p intg-androidtv --target aarch64-unknown-linux-gnu -i ring` (also `openssl-sys`, `native-tls`) finds nothing.
 - [ ] 2.2 `about.toml` (`targets` and the command in the comment), the licence step of `ci.yml` and the command in `CONTRIBUTING.md`: `--target aarch64-unknown-linux-gnu`. Regenerate `THIRD-PARTY-LICENSES.md` with `cargo about generate --locked --target aarch64-unknown-linux-gnu -m crates/intg-androidtv/Cargo.toml -o THIRD-PARTY-LICENSES.md about.hbs`; it is expected unchanged (design CSA). Verify the licence step of CI passes on the pull request; if the file changes, commit it and explain the difference in the pull request.
-- [ ] 2.3 `git grep -n musl -- ':!openspec/changes/archive'` finds only history: ADR 0006 (spike S3), ADR 0007 (the rejected alternative and S3), `research.md`, this change, and the checked tasks and decisions of other open changes (design CSA, D5).
+- [x] 2.3 `git grep -n musl -- ':!openspec/changes/archive'` finds only history: ADR 0006 (spike S3), ADR 0007 (the rejected alternative, S3 and its kept file name, also in `docs/adr/README.md`), `PLAN.md` (the spike S3 and the record of the decision), `research.md`, this change, and the checked tasks and decisions of other open changes (design CSA, D5).
 
 ## 3. Records (`CHANGELOG.md`, `openspec/changes/glibc-build/`)
 
 Needs phases 1 and 2.
 
-- [ ] 3.1 `CHANGELOG.md` under `## Unreleased`, `### Fixed`: preview of the Rust rewrite, a TV can be entered in the advanced setup by its `.local` host name, and a TV the Python driver stored by such a name is connected after the upgrade; host names and the driver's internet requests are resolved by the Remote's system as for the released driver; the executable links the Remote's C library ([#314](https://github.com/unfoldedcircle/integration-androidtv/issues/314)).
+- [x] 3.1 `CHANGELOG.md` under `## Unreleased`, `### Fixed`: preview of the Rust rewrite, a TV can be entered in the advanced setup by its `.local` host name, and a TV the Python driver stored by such a name is connected after the upgrade; host names and the driver's internet requests are resolved by the Remote's system as for the released driver; the executable links the Remote's C library ([#314](https://github.com/unfoldedcircle/integration-androidtv/issues/314)).
 - [ ] 3.2 Feed every deviation from this plan back into `design.md` (section Deviations), and the measurements of 4.1 into the CSA where they differ.
 
 ## 4. Verification
