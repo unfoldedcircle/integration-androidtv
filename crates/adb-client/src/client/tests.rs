@@ -903,6 +903,26 @@ async fn what_the_tv_sent_during_a_standstill_keeps_the_connection() {
     }
 }
 
+/// The same when the task of the connection has something else to do first: it does not know yet
+/// that bytes arrived, since the runtime did not ask the system.
+#[tokio::test]
+async fn what_the_tv_sent_during_a_standstill_counts_before_anything_else_is_done() {
+    let (client, mut tv) = connected().await;
+    let (mut command, stream) = started(&client, &mut tv, "logcat").await;
+    tv.data(stream, &packet(PacketKind::Stdout, b"line 1\n"))
+        .await;
+    // Taken: the task is woken for it, and has not run yet.
+    assert_eq!(within(command.recv()).await, Ok(Some(stdout(b"line 1\n"))));
+    tv.data(stream, &packet(PacketKind::Stdout, b"line 2\n"))
+        .await;
+    std::thread::sleep(Duration::from_millis(5));
+    skip(IDLE_LIMIT + Duration::from_secs(1)).await;
+    assert_eq!(within(command.recv()).await, Ok(Some(stdout(b"line 2\n"))));
+    tv.expect(Wire::Okay, stream).await;
+    tv.expect(Wire::Okay, stream).await;
+    still_open(&client, &mut tv).await;
+}
+
 #[tokio::test]
 async fn more_than_a_stream_keeps_for_its_reader_ends_the_stream_only() {
     let (client, mut tv) = connected().await;

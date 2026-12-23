@@ -697,11 +697,13 @@ crate. These change what is seen from outside:
   `DataTaken` per received body, given when the caller took every event of that stream from the
   call; a stream's number is valid only for the machine that issued it; the end of file of the
   socket comes as `Input::ConnectionEnded`, a read of no bytes is ignored.
-- **After a standstill the socket is read first (D9; #292, 2026-12-23).** When the computer slept or
+- **The socket is read once more before the silence ends a connection (D9; #292, 2026-12-23).** When the computer slept or
   the program was held, the limit of the silence has passed when it goes on, and what the TV sent
   meanwhile waits in the socket. The task of the connection took one of the two by chance, and so
-  ended a connection that was alive. It reads first now. A TV that closed the connection meanwhile
-  is noticed as before.
+  ended a connection that was alive. Before the core hears of a time after
+  that limit, the task reads the socket for up to 100 ms. Only preferring the read was not enough: the
+  runtime may not have asked the system for new bytes yet. A TV that closed the connection
+  meanwhile is noticed as before.
 - **A write is done when the TV acknowledged all of it (D6, task 3.4).** Its result comes with
   the last `OKAY`, which is what lets a caller wait for the TV. The bound of 1 MiB counts the
   bytes that wait behind the `WRTE` on its way; a write that does not fit is refused whole.

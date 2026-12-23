@@ -100,6 +100,22 @@ const EVENT_QUEUE: usize = 16;
 /// Size of one read from the connection.
 const READ_SIZE: usize = 16 * 1024;
 
+/// How long the socket is read once more before a connection ends for its silence.
+///
+/// After a standstill of the program (the computer slept, the process was stopped) the time of the
+/// silence is over, and what the TV sent meanwhile waits in the socket: a sign of life. The task
+/// does not see it at once, since the runtime has not asked the system yet.
+const LAST_LOOK: Duration = Duration::from_millis(100);
+
+/// What woke the task of a connection.
+enum Woke {
+    Read(std::io::Result<usize>),
+    Signed(Result<Vec<u8>, Error>),
+    Control(Control),
+    Command(Command),
+    Time,
+}
+
 /// How to connect.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -785,33 +801,49 @@ impl Connection {
         }
         loop {
             let deadline = self.deadline();
-            // The socket first: after a standstill of the program (the computer slept) the time of
-            // the silence is over and what the TV sent meanwhile waits, and that is a sign of
-            // life. A TV that keeps to the protocol leaves the socket empty again and again, since
-            // it sends no more on a stream than its reader takes. One that floods the socket
-            // keeps the requests waiting; the core's limits are checked with every read, and the
-            // close of the client comes before this loop.
-            let outputs = tokio::select! {
-                biased;
-                read = self.stream.read(&mut buf) => {
-                    let input = match read {
-                        Ok(0) => Input::ConnectionEnded(Error::ConnectionClosed),
-                        Ok(n) => Input::Received(&buf[..n]),
-                        Err(error) => Input::ConnectionEnded(io_error(&error)),
-                    };
-                    self.machine.handle(input, now())
+            let woke = tokio::select! {
+                read = self.stream.read(&mut buf) => Woke::Read(read),
+                signature = signed(&mut self.signing) => Woke::Signed(signature),
+                Some(control) = self.control.recv() => Woke::Control(control),
+                Some(command) = self.commands.recv() => Woke::Command(command),
+                () = sleep_until(deadline) => Woke::Time,
+            };
+            // Whatever is given to the core now would end the connection for its silence.
+            if !matches!(woke, Woke::Read(_))
+                && self.silence_is_over()
+                && let Ok(read) = tokio::time::timeout(LAST_LOOK, self.stream.read(&mut buf)).await
+            {
+                let outputs = self.on_read(read, &buf);
+                if let Some(reason) = self.execute(outputs).await {
+                    return reason;
                 }
-                signature = signed(&mut self.signing) => {
-                    self.machine.handle(Input::Signature(signature), now())
-                }
-                Some(control) = self.control.recv() => self.on_control(control),
-                Some(command) = self.commands.recv() => self.on_command(command),
-                () = sleep_until(deadline) => self.on_timer(),
+            }
+            let outputs = match woke {
+                Woke::Read(read) => self.on_read(read, &buf),
+                Woke::Signed(signature) => self.machine.handle(Input::Signature(signature), now()),
+                Woke::Control(control) => self.on_control(control),
+                Woke::Command(command) => self.on_command(command),
+                Woke::Time => self.on_timer(),
             };
             if let Some(reason) = self.execute(outputs).await {
                 return reason;
             }
         }
+    }
+
+    /// What a read of the socket brought into `buf`.
+    fn on_read(&mut self, read: std::io::Result<usize>, buf: &[u8]) -> Vec<Output> {
+        let input = match read {
+            Ok(0) => Input::ConnectionEnded(Error::ConnectionClosed),
+            Ok(n) => Input::Received(&buf[..n]),
+            Err(error) => Input::ConnectionEnded(io_error(&error)),
+        };
+        self.machine.handle(input, now())
+    }
+
+    /// Whether nothing was read for so long that the open connection counts as lost.
+    fn silence_is_over(&self) -> bool {
+        self.machine.is_open() && now() >= self.machine.last_received() + IDLE_LIMIT
     }
 
     /// The client was closed or dropped: the core ends every request and every stream as
