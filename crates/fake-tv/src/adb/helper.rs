@@ -532,6 +532,9 @@ pub enum HelperFault {
     /// It answers nothing, as while a call to Android does not return; its events go on. Taken
     /// back, it answers what waits, in its order: a slow answer.
     NoAnswers,
+    /// It answers every request of this kind, as `watch` or `artwork`, with the error `failed`, as
+    /// when Android fails the call. It does nothing of what was asked.
+    RequestFails(String),
     /// It does not read its standard input any more, and the TV acknowledges nothing that is
     /// written to it, as with a full pipe. What was written then stays unread also when the
     /// fault is taken back.
@@ -959,6 +962,9 @@ impl Run {
             }
             Some(HelperFault::UnknownAnswer) => {
                 return write_line(format!("{} ok", u32::MAX), acts);
+            }
+            Some(HelperFault::RequestFails(kind)) if request.kind == Some(kind.as_str()) => {
+                return write_line(format!("{number} error code=failed"), acts);
             }
             _ => {}
         }

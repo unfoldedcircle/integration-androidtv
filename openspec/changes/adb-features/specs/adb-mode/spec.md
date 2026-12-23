@@ -434,6 +434,12 @@ or while the TV shows its home screen, its screensaver or an input, SHALL NOT be
 - **WHEN** the user pauses the app in front
 - **THEN** the state is `PAUSED` and the title stays
 
+#### Scenario: The same artwork in the next session
+
+- **GIVEN** a song whose artwork the TV did not give when the driver asked for it
+- **WHEN** the app starts a new session with the same artwork, and the TV gives it now
+- **THEN** the media player shows the artwork
+
 #### Scenario: An old session of another app
 
 - **GIVEN** a music app that was paused and is no longer in front
@@ -496,6 +502,11 @@ report. It SHALL NOT report a state again when nothing visible changed.
 
 - **WHEN** the user skips forward by one minute on the TV
 - **THEN** the Remote gets the new position
+
+#### Scenario: At the end
+
+- **WHEN** an app stays at the end of what it played and repeats every second that it plays
+- **THEN** the Remote gets no change for it
 
 ### Requirement: ADB adds media features
 

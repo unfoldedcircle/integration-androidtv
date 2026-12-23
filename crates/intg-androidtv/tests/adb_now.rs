@@ -9,6 +9,7 @@
 mod support;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use adb_client::core::query::input_labels;
 use fake_tv::adb::helper::{
@@ -17,6 +18,7 @@ use fake_tv::adb::helper::{
 };
 use fake_tv::adb::{AdbConfig, AdbRecord, Script};
 use intg_androidtv::adb::front::{AFTER_SWITCH, ASK_AGAIN, Front, HOME_HOLD, INPUT_INTERVAL, Now};
+use intg_androidtv::adb::keeper::{WATCH_AGAIN, WATCH_TRIES};
 use intg_androidtv::adb::media::Playing;
 use support::adb::{
     ALL_ANSWERS, HOME, asked, front_of, has_inputs, helper, input_id, looks_at_the_input,
@@ -421,5 +423,113 @@ async fn the_input_app_is_in_front_a_moment_before_its_input() {
     pass_connected(MINUTE).await;
     settle().await;
     assert_eq!(looks_at_the_input(&tv.adb.record()), 4);
+    tv.assert_no_violation();
+}
+
+/// Review finding 4: a cover the TV did not give was never asked for again, also not for another
+/// session that names the same one.
+#[tokio::test]
+async fn a_cover_the_tv_did_not_give_is_asked_for_with_the_next_session() {
+    let config = HelperConfig {
+        fault: Some(HelperFault::RequestFails("artwork".to_owned())),
+        ..playing(MUSIC, vec![song("One", Some(RED))])
+    };
+    let tv = tv_set(config, None).await;
+    tv.wait_for("the cover is asked for", |record| {
+        requests(record, "artwork") == 1
+    })
+    .await;
+    settle().await;
+    // The song goes on: the TV is not asked again for it.
+    tv.adb
+        .change_helper(in_state(song("One", Some(RED)), 2, 10));
+    let is_paused = |now: &Now| now.media.as_ref().map(|m| m.state) == Some(Playing::Paused);
+    let now = tv.wait_now("paused", is_paused).await;
+    assert_eq!(now.art, None);
+    settle().await;
+    assert_eq!(requests(&tv.adb.record(), "artwork"), 1);
+
+    // The next session of the app has the same cover.
+    tv.adb.set_helper_fault(None);
+    tv.adb
+        .change_helper(HelperChange::SessionEnded("song".to_owned()));
+    let next = HelperSession {
+        name: "next".to_owned(),
+        ..song("Two", Some(RED))
+    };
+    tv.adb.change_helper(next);
+    let now = tv.wait_now("the cover", |now| now.art.is_some()).await;
+    assert_eq!((title(&now), cover(&now)), (Some("Two"), Some(png(RED))));
+    assert_eq!(requests(&tv.adb.record(), "artwork"), 2);
+    tv.assert_no_violation();
+}
+
+/// The same session in Android's state `state` at `position` seconds.
+fn in_state(session: HelperSession, state: i32, position: i64) -> HelperSession {
+    HelperSession {
+        playback: Some(HelperPlayback {
+            state,
+            position: position * 1000,
+            updated: 0,
+            speed: 0.0,
+        }),
+        ..session
+    }
+}
+
+/// Lets time pass in steps of a second until `done` holds, at most `limit`: for a time that began
+/// when the keeper took an answer, a moment after the TV gave it.
+async fn pass_until(limit: Duration, what: &str, mut done: impl FnMut() -> bool) {
+    let mut passed = Duration::ZERO;
+    while passed <= limit {
+        for _ in 0..5 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        pass(SECOND).await;
+        passed += SECOND;
+    }
+    eventually(what, done).await;
+}
+
+/// Review finding: a request to watch that failed was not made again, so the TV told neither its
+/// app nor what plays for the whole connection. It is made again a few times.
+#[tokio::test]
+async fn a_request_to_watch_that_fails_is_made_again() {
+    let config = HelperConfig {
+        fault: Some(HelperFault::RequestFails("watch".to_owned())),
+        ..playing(MUSIC, vec![song("One", None)])
+    };
+    let tv = tv_set(config, None).await;
+    let watches = |record: &AdbRecord| asked(record, "watch media=1 foreground=1");
+    tv.wait_for("the watch", |record| watches(record) == 1)
+        .await;
+    settle().await;
+    assert_eq!(*tv.now(), Now::default());
+
+    let limit = WATCH_AGAIN + 2 * SECOND;
+    pass_until(limit, "the second watch", || watches(&tv.adb.record()) == 2).await;
+    tv.adb.set_helper_fault(None);
+    pass_until(limit, "the song", || title(&tv.now()) == Some("One")).await;
+    assert_eq!(tv.now().front, Front::App(MUSIC.to_owned()));
+    // And not again once it was taken.
+    pass_connected(MINUTE).await;
+    settle().await;
+    assert_eq!((watches(&tv.adb.record()), tv.runs()), (3, 1));
+
+    // One that fails every time is given up for this helper.
+    let config = HelperConfig {
+        fault: Some(HelperFault::RequestFails("watch".to_owned())),
+        ..playing(MUSIC, vec![song("One", None)])
+    };
+    let tv = tv_set(config, None).await;
+    pass_connected(10 * MINUTE).await;
+    settle().await;
+    let record = tv.adb.record();
+    let tries = usize::from(WATCH_TRIES) + 1;
+    assert_eq!((watches(&record), tv.runs()), (tries, 1));
+    assert_eq!(*tv.now(), Now::default());
     tv.assert_no_violation();
 }

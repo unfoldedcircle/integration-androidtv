@@ -554,6 +554,7 @@ languages are first translations, listed in the pull request for review.
 | The input shown is asked for | every 10 s while an input is shown, one query at a time | the next one is left out |
 | The input shown, for an app that shows none | when the app comes to the front and once more 3 s later; 1 s after a switch by the driver | not asked while the app stays in front |
 | A position that does not follow | 5 s | reported at once |
+| A request to watch that the helper failed | again after 10 s, 3 times for one helper | not asked again until the helper is started again |
 | The dialog on the TV | 120 s, 3 offers | the action ends without a change |
 | Removal of the helper's file | 5 s, 4 jobs at a time with the SHIELD's | the file stays on the TV |
 | Streams on the connection | at most 4 of the crate's 8: helper, query, command, removal | — |
@@ -886,11 +887,19 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **What is held of the sessions** (D8): the session and the last position reported
   (`adb::media::Sessions`). The keeper applies the rule of the 5 s, so that a repeated state ends there and
   the device task is not woken. The moment of the line is the one `recv_with_time` gives; no clock of the TV
-  is compared with the Remote's.
+  is compared with the Remote's. Two things the review of phase 6 found: the Remote counts on only up to
+  the duration, so a position that stays at the end follows from the last report and is not reported every
+  6 s; and it counts by its wall clock, so when that clock was set by more than 5 s between two lines of a
+  session that plays, the position is reported with the new time. A clock that is set while the session
+  tells nothing is corrected with its next line.
 - **Artwork** (D8): the picture got a variant of its own (`Picture::Artwork` with the bytes) instead of
   `Media` holding either, so that the code and the tests of Google Cast stay as they are. While the next
   image of the same session is loaded, the one before stays, so that the image of the app does not show
-  between two songs. An image the TV does not give is not asked for again. It is shown only with a title,
+  between two songs. An image the TV does not give is not asked for again while its session names it
+  (`adb::media::Covers`): asking again because it was not given would never end. It is asked for with
+  another session that names it, and when its session names it again after the TV gave another image; a
+  hash alone, kept for every failure, left a new session with the same cover without it (found by the
+  review of phase 6). It is shown only with a title,
   and never while an input is shown, whatever the input app's session says (seen on a Sony and a Philips
   TV). The SDK writes each image it serves into its cache, as it does for Google Cast. After the artwork
   comes the Android TV image alone, and not the image of the app: the SDK names a source by all its
@@ -921,6 +930,10 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **For the tests**, the TV set of `tests/support/adb.rs` shows a home screen the driver knows, so that the
   tests of the lists ask the TV nothing more; `readings` counts the question for the user's labels, since
   the inputs are now also asked for between the readings.
+- **The request to watch** (D3, step 1; found by the review of phase 6). When the helper fails it, as when
+  Android fails the call, it is made again after 10 s, three times for one helper; then the log says that
+  the helper does not tell what the TV shows and plays, and the next helper is asked. Before, the TV told
+  neither its app nor what plays until the next connection.
 - **A helper that has ended is asked nothing** (D3; found by the review of phase 6). The artwork that is
   missing was asked for again whenever the request failed, also of a helper that had ended: its requests
   fail at once, so the keeper asked for ever, never took the end and never started the next helper. The

@@ -38,7 +38,7 @@ use tracing::{debug, info, warn};
 use ucr_integration::artwork::{ArtworkError, ArtworkSource, ArtworkStore};
 
 use super::front::{Now, Told};
-use super::media::{Arrived, Art, Media, Sessions};
+use super::media::{Arrived, Covers, Media, Sessions};
 use super::program::{News, Program};
 use super::sources::{InputAnswers, Lists};
 use crate::apps::Apps;
@@ -48,6 +48,13 @@ use crate::store::TvStore;
 
 /// How long [`Keeper::stop`] waits for a write that runs.
 pub const STOP_LIMIT: Duration = Duration::from_secs(2);
+
+/// How long after a request to watch that the helper failed it is made again: without it the TV
+/// tells neither its app nor what plays.
+pub const WATCH_AGAIN: Duration = Duration::from_secs(10);
+
+/// How often a request to watch that failed is made again for one helper.
+pub const WATCH_TRIES: u8 = 3;
 
 /// After how many connections in a row that the TV ended while the helper was being started the
 /// helper is left out: each of them would end before the lists are read.
@@ -89,7 +96,8 @@ struct Wish {
 /// [`ASK_AGAIN`](super::front::ASK_AGAIN) after an app that came to the front showed none, and
 /// [`AFTER_SWITCH`](super::front::AFTER_SWITCH) after the driver switched an input. Never beside a
 /// reading: the connection then has the helper, one question of the shell and one command of the
-/// user.
+/// user. A helper that failed the request to tell all this is asked again [`WATCH_AGAIN`] later,
+/// [`WATCH_TRIES`] times.
 ///
 /// **Images** (design D8, D9) are asked of the helper one at a time: the artwork of the session that
 /// is shown, of which the last one is held, and after each reading the image of every app that has
@@ -752,6 +760,10 @@ struct Session {
     has_helper: bool,
     /// The request to tell whether the TV is used, until it is answered.
     watching: Option<Question<()>>,
+    /// When the request to watch is made again, after the helper failed it.
+    watch_again: Option<Instant>,
+    /// How often it was made again for the helper that runs, since it last did what was asked.
+    watch_tries: u8,
     /// Whether the TV was in standby when the helper told last.
     standby: bool,
     shield: bool,
@@ -775,10 +787,8 @@ struct Session {
     sessions: Sessions,
     /// What is shown of them now.
     shown: Option<Media>,
-    /// The artwork that is held: the last one that was loaded, with its session.
-    art: Option<(SessionId, Art)>,
-    /// The artwork the TV did not give: not asked for again.
-    no_art: Option<ImageHash>,
+    /// The artwork that is held, and the one the TV did not give.
+    covers: Covers,
     /// The image that is asked of the helper: one at a time.
     image: Option<Loading>,
     /// What is still to do about the images of the apps after the last reading, in order.
@@ -791,15 +801,15 @@ struct Session {
 enum Step {
     /// A question has its answer, or will have none in this reading.
     Answered,
-    /// The helper answered the request to watch, or will not.
-    Watching,
+    /// The helper answered the request to watch, or did not.
+    Watching(Result<(), Unanswered>),
     /// The helper started, told something or ended.
     Program(News),
     /// The TV told which input it shows, or did not.
     Input(Result<query::Inputs, Unanswered>),
     /// The image that was asked for is there, or is not.
     Image(Loaded),
-    /// The time of [`Told::deadline`] has come.
+    /// The time of [`Told::deadline`] has come, or the one to ask the helper to watch again.
     Tick,
     /// A question failed because the connection ended.
     ConnectionLost,
@@ -871,6 +881,8 @@ impl Session {
             has_helper: program.is_starting(),
             program,
             watching: None,
+            watch_again: None,
+            watch_tries: 0,
             standby: false,
             shield: wish.shield,
             again: wish.again,
@@ -884,8 +896,7 @@ impl Session {
             switches: wish.switches,
             sessions: Sessions::default(),
             shown: None,
-            art: None,
-            no_art: None,
+            covers: Covers::default(),
             image: None,
             jobs: VecDeque::new(),
             full: false,
@@ -900,6 +911,7 @@ impl Session {
         let Self {
             program,
             watching,
+            watch_again,
             reading,
             told,
             input,
@@ -913,13 +925,14 @@ impl Session {
             labels,
         } = reading;
         let deadline = told.deadline().map(Instant::from_std);
+        let deadline = [deadline, *watch_again].into_iter().flatten().min();
         tokio::select! {
             biased;
             step = apps.next() => step,
             step = inputs.next() => step,
             step = shell.next() => step,
             step = labels.next() => step,
-            () = watched(watching) => Step::Watching,
+            watched = watched(watching) => Step::Watching(watched),
             answer = answered(input) => Step::Input(answer),
             loaded = loaded(image) => Step::Image(loaded),
             news = program.next() => Step::Program(news),
@@ -931,16 +944,32 @@ impl Session {
         let now = Instant::now().into_std();
         match step {
             Step::Answered => self.unpublished = true,
-            // Without it only the next connection has the lists read again. A helper that ended
-            // tells it itself.
-            Step::Watching => {}
+            Step::Watching(Ok(())) => self.watch_tries = 0,
+            Step::Watching(Err(Unanswered::ConnectionLost)) => return Err(ConnectionLost),
+            // A helper that ended tells it itself, and the next one is asked.
+            Step::Watching(Err(Unanswered::HelperEnded)) => {}
+            // Without it the TV tells neither its app nor what plays, and only the next
+            // connection has the lists read again: it is asked again, a few times.
+            Step::Watching(Err(Unanswered::Failed)) => {
+                if self.watch_tries < WATCH_TRIES {
+                    self.watch_tries += 1;
+                    self.watch_again = Some(Instant::now() + WATCH_AGAIN);
+                } else {
+                    info!(
+                        tv = self.tv,
+                        tries = WATCH_TRIES + 1,
+                        "the helper program does not tell what the TV shows and plays: it is not asked again"
+                    );
+                }
+            }
             Step::Program(News::Started(helper)) => {
+                self.watch_tries = 0;
                 self.watch(&helper);
                 self.ask(&helper);
             }
             Step::Program(News::Event(event, arrived)) => self.event(event, arrived),
             Step::Program(News::Ended) => {
-                self.watching = None;
+                (self.watching, self.watch_again) = (None, None);
                 self.reading.ask_later();
                 // Without the helper the reading may be done.
                 self.unpublished = true;
@@ -948,7 +977,8 @@ impl Session {
                 // ends by itself; the images that are left are asked of the next helper.
                 self.told.ended();
                 self.sessions.clear();
-                (self.input, self.art, self.no_art) = (None, None, None);
+                self.covers.clear();
+                self.input = None;
             }
             Step::Input(Ok(inputs)) => {
                 self.input = None;
@@ -977,14 +1007,15 @@ impl Session {
                         session,
                         image: Ok(image),
                         ..
-                    } => self.art = Some((session, Art::new(image))),
+                    } => self.covers.loaded(session, image),
                     // A helper that ended tells it itself, and is not asked again.
                     Loaded::Art {
                         image: Err(Unanswered::HelperEnded),
                         ..
                     } => {}
                     Loaded::Left(job) => self.jobs.push_front(job),
-                    Loaded::Art { hash, .. } => self.no_art = Some(hash),
+                    // Not asked for again while the session names it.
+                    Loaded::Art { session, hash, .. } => self.covers.refused(session, hash),
                     Loaded::App(package, loaded) => return Ok(Taken::App(package, loaded)),
                     Loaded::Removed(package) => return Ok(Taken::Removed(package)),
                     Loaded::ConnectionLost => return Err(ConnectionLost),
@@ -992,6 +1023,14 @@ impl Session {
             }
             Step::Tick => {
                 self.told.tick(now);
+                if self
+                    .watch_again
+                    .take_if(|at| *at <= Instant::now())
+                    .is_some()
+                    && let Some(helper) = self.program.helper().cloned()
+                {
+                    self.watch(&helper);
+                }
             }
             Step::Program(News::ConnectionLost) | Step::ConnectionLost => {
                 return Err(ConnectionLost);
@@ -1046,7 +1085,10 @@ impl Session {
                     );
                 }
             }
-            Event::MediaGone(session) => self.sessions.gone(session),
+            Event::MediaGone(session) => {
+                self.sessions.gone(session);
+                self.covers.gone(session);
+            }
             // What the TV is doing now may be another thing than the helper told last.
             Event::Missed(missed) => {
                 debug!(
@@ -1068,6 +1110,7 @@ impl Session {
         let info = helper.info();
         let media = info.has(Capability::Media);
         let foreground = info.has(Capability::Foreground);
+        self.watch_again = None;
         if !media && !foreground {
             self.watching = None;
             return;
@@ -1086,14 +1129,14 @@ impl Session {
     }
 
     /// The artwork the shown session names and that is not held: its session and its hash. `None`
-    /// also for one the TV did not give before, and on a TV whose helper cannot tell it.
+    /// also for one the TV did not give for the session ([`Covers`]), on a TV whose helper cannot
+    /// tell it, and while no helper runs that can be asked.
     fn missing_art(&self) -> Option<(SessionId, ImageHash)> {
-        let media = self.shown.as_ref()?;
-        let hash = media.artwork?.hash;
-        let is_held = matches!(&self.art, Some((_, art)) if art.hash() == hash);
         let helper = self.program.helper()?;
-        let can_be_asked = helper.info().has(Capability::Artwork) && self.no_art != Some(hash);
-        (!is_held && can_be_asked).then_some((media.session, hash))
+        let can_be_asked = helper.info().has(Capability::Artwork);
+        self.covers
+            .missing(self.shown.as_ref())
+            .filter(|_| can_be_asked)
     }
 
     /// Asks the TV what can be asked now: which input it shows, and the next image. With `store`,
@@ -1167,14 +1210,11 @@ impl Session {
 
     /// What the helper tells of the TV at this moment.
     fn now(&self) -> Now {
-        let art = self.shown.as_ref().and_then(|media| {
-            let wanted = media.artwork?.hash;
-            let (session, art) = self.art.as_ref()?;
-            // The one before stays while the next one of the same session is loaded, so that the
-            // image of the app does not show between two songs.
-            let is_coming = *session == media.session && self.missing_art().is_some();
-            (art.hash() == wanted || is_coming).then(|| art.clone())
-        });
+        // The one before stays while the next one of the same session is loaded, so that the image
+        // of the app does not show between two songs.
+        let is_coming = self.missing_art().is_some();
+        let art = self.shown.as_ref();
+        let art = art.and_then(|media| self.covers.of(media, is_coming));
         Now {
             front: self.told.front().clone(),
             input: self.told.input().map(str::to_owned),
@@ -1429,13 +1469,14 @@ impl<T> Answer<T> {
     }
 }
 
-/// Waits for the answer to the request to watch, whatever it is; forever without one.
-async fn watched(watching: &mut Option<Question<()>>) {
+/// Waits for the answer to the request to watch; forever without one.
+async fn watched(watching: &mut Option<Question<()>>) -> Result<(), Unanswered> {
     let Some(question) = watching else {
         return std::future::pending().await;
     };
-    let _ = question.await;
+    let answer = question.await;
     *watching = None;
+    answer
 }
 
 /// Waits for the answer about the shown input; forever while it is not asked.

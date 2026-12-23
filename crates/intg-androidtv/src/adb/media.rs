@@ -11,6 +11,7 @@
 //! - **The position** is the one at the moment of the line. It is reported again when the media,
 //!   the state or the duration changes, or when it does not follow from the one reported last
 //!   ([`jumped`], the rule of Google Cast). A state an app repeats ends here.
+//! - **The artwork** ([`Covers`]): the last image that was loaded, and what the TV did not give.
 //!
 //! Titles, artists and albums are never logged; the `Debug` output of [`Media`] leaves them out.
 //!
@@ -154,6 +155,66 @@ impl Eq for Art {}
 impl fmt::Debug for Art {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Art({}, {} bytes)", self.0.hash, self.0.bytes.len())
+    }
+}
+
+/// The artwork of the shown session (design D8): the last image that was loaded, and the one the TV
+/// did not give. It says which image is asked of the TV next.
+///
+/// An image the TV did not give is not asked for again while its session names it: asking again
+/// because it was not given would never end. It is asked for with another session that names it,
+/// and when its session names it again after the TV gave another image.
+#[derive(Debug, Default)]
+pub struct Covers {
+    held: Option<(SessionId, Art)>,
+    /// The image the TV did not give last, and the session it was asked for.
+    refused: Option<(SessionId, ImageHash)>,
+}
+
+impl Covers {
+    /// The image to ask the TV for: the one `media` names, unless it is held or the TV did not
+    /// give it for this session.
+    #[must_use]
+    pub fn missing(&self, media: Option<&Media>) -> Option<(SessionId, ImageHash)> {
+        let media = media?;
+        let hash = media.artwork?.hash;
+        let is_held = matches!(&self.held, Some((_, art)) if art.hash() == hash);
+        let is_refused = self.refused == Some((media.session, hash));
+        (!is_held && !is_refused).then_some((media.session, hash))
+    }
+
+    /// The image that is shown for `media`: the one it names, or while that one is `coming` the
+    /// one before of the same session, so that the image of the app does not show between two
+    /// songs.
+    #[must_use]
+    pub fn of(&self, media: &Media, coming: bool) -> Option<Art> {
+        let wanted = media.artwork?.hash;
+        let (session, art) = self.held.as_ref()?;
+        let stays = coming && *session == media.session;
+        (art.hash() == wanted || stays).then(|| art.clone())
+    }
+
+    /// The TV gave the image of `session`: it is held in place of the one before.
+    pub fn loaded(&mut self, session: SessionId, image: Image) {
+        self.held = Some((session, Art::new(image)));
+        self.refused = None;
+    }
+
+    /// The TV did not give the image `hash` of `session`: too large, gone by the time it was
+    /// asked for, or the request failed.
+    pub fn refused(&mut self, session: SessionId, hash: ImageHash) {
+        self.refused = Some((session, hash));
+    }
+
+    /// The session `session` is no longer active: what was not given for it is forgotten, for a
+    /// session that gets its number later.
+    pub fn gone(&mut self, session: SessionId) {
+        self.refused.take_if(|(refused, _)| *refused == session);
+    }
+
+    /// Forgets everything: the helper ended.
+    pub fn clear(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -334,13 +395,28 @@ impl Sessions {
 }
 
 impl Reported {
-    /// Whether the Remote, which was told this, shows what `now` says without another report.
+    /// Whether the Remote, which was told this, shows what `now` says without another report. The
+    /// Remote counts on by its wall clock from the time of the report, up to the duration: so a
+    /// position that stays at the end follows, and one whose wall clock was set meanwhile, by
+    /// more than [`POSITION_JUMP`], does not.
     fn follows(&self, now: &Self) -> bool {
         let since = now
             .arrived
             .instant
             .saturating_duration_since(self.arrived.instant);
-        self.session == now.session
+        let by_wall_clock = match now.arrived.wall.duration_since(self.arrived.wall) {
+            Ok(later) => later.as_secs_f64(),
+            Err(earlier) => -earlier.duration().as_secs_f64(),
+        };
+        let clock_was_set =
+            self.counts && (by_wall_clock - since.as_secs_f64()).abs() > POSITION_JUMP;
+        // Where the Remote stops counting.
+        let left = self
+            .duration
+            .map(|end| (f64::from(end) - self.exact).max(0.0));
+        let since = left.map_or(since, |left| since.min(Duration::from_secs_f64(left)));
+        !clock_was_set
+            && self.session == now.session
             && self.state == now.state
             && self.title == now.title
             && self.artist == now.artist
@@ -727,6 +803,67 @@ mod tests {
         assert_eq!(reports, [0, 0, 9, 9, 9, 18, 18, 18, 27, 27]);
     }
 
+    /// Review finding: an app that stays "playing" at the end of its media and repeats that. The
+    /// Remote does not count beyond the duration, so nothing is reported again.
+    #[test]
+    fn a_position_that_stays_at_the_duration_is_not_reported_again() {
+        let mut clock = Clock::new();
+        let mut sessions = Sessions::default();
+        let mut short = song(1, MUSIC);
+        short.duration = Some(Duration::from_secs(60));
+        sessions.told(playing(short.clone(), 58_000, &clock), clock.arrived());
+        let first = sessions.shown(Some(MUSIC)).expect("shown");
+        assert_eq!(first.position.map(|p| p.0), Some(58));
+        for second in 1..=30 {
+            clock.pass(1_000);
+            let position = (58_000 + second * 1_000).min(60_000);
+            sessions.told(playing(short.clone(), position, &clock), clock.arrived());
+            let shown = sessions.shown(Some(MUSIC));
+            assert_eq!(shown.as_ref(), Some(&first), "{second}");
+        }
+        // Started again from the beginning: that is a jump.
+        clock.pass(1_000);
+        sessions.told(playing(short, 0, &clock), clock.arrived());
+        let again = sessions.shown(Some(MUSIC)).and_then(|m| m.position);
+        assert_eq!(again, Some((0, clock.arrived().wall)));
+    }
+
+    /// Review finding: the Remote counts on by its wall clock from the time of the report. When
+    /// that clock is set, by an hour here, the next line of a session that plays is reported with
+    /// the new time; a paused one needs none.
+    #[test]
+    fn a_step_of_the_wall_clock_is_corrected_with_the_next_line() {
+        for back in [false, true] {
+            let mut clock = Clock::new();
+            let mut sessions = Sessions::default();
+            sessions.told(playing(song(1, MUSIC), 10_000, &clock), clock.arrived());
+            let first = sessions.shown(Some(MUSIC)).expect("shown");
+            clock.pass(1_000);
+            // Three seconds off are within what a position may be off.
+            clock.wall += Duration::from_secs(3);
+            sessions.told(playing(song(1, MUSIC), 11_000, &clock), clock.arrived());
+            assert_eq!(sessions.shown(Some(MUSIC)), Some(first));
+            clock.pass(1_000);
+            if back {
+                clock.wall -= Duration::from_secs(3600);
+            } else {
+                clock.wall += Duration::from_secs(3600);
+            }
+            sessions.told(playing(song(1, MUSIC), 12_000, &clock), clock.arrived());
+            let position = sessions.shown(Some(MUSIC)).and_then(|m| m.position);
+            assert_eq!(position, Some((12, clock.arrived().wall)), "{back}");
+        }
+        let mut clock = Clock::new();
+        let mut sessions = Sessions::default();
+        let paused = at(song(1, MUSIC), PlaybackState::Paused, 10_000, 0.0, &clock);
+        sessions.told(paused.clone(), clock.arrived());
+        let first = sessions.shown(Some(MUSIC)).expect("shown");
+        clock.pass(1_000);
+        clock.wall += Duration::from_secs(3600);
+        sessions.told(paused, clock.arrived());
+        assert_eq!(sessions.shown(Some(MUSIC)), Some(first));
+    }
+
     /// A position beyond the duration is the end; one the app does not tell is none; a duration of
     /// 0 is none.
     #[test]
@@ -817,6 +954,115 @@ mod tests {
         assert!(jumped(10.0, true, secs(20), 24.9));
         assert!(!jumped(10.0, false, secs(20), 10.0));
         assert!(jumped(10.0, false, secs(20), 30.0));
+    }
+
+    fn image(bytes: &'static [u8]) -> Image {
+        Image {
+            kind: adb_client::helper::ImageKind::Artwork,
+            format: adb_client::helper::ImageFormat::Jpeg,
+            width: 1,
+            height: 1,
+            hash: ImageHash::of(bytes),
+            bytes: bytes.into(),
+        }
+    }
+
+    /// The shown media of the session `id` with the cover `cover`.
+    fn with_cover(id: u32, cover: &'static [u8]) -> Media {
+        let clock = Clock::new();
+        let mut sessions = Sessions::default();
+        let mut told = playing(song(id, MUSIC), 0, &clock);
+        told.artwork = Some(Artwork {
+            hash: ImageHash::of(cover),
+            size: cover.len(),
+        });
+        sessions.told(told, clock.arrived());
+        sessions.shown(Some(MUSIC)).expect("shown")
+    }
+
+    /// Design D8: the image the shown session names is asked for once and held; the one before
+    /// stays while the next one of the same session comes.
+    #[test]
+    fn the_cover_of_the_shown_session_is_asked_for_once_and_held() {
+        let id = |id| SessionId::new(id).expect("an id");
+        let mut covers = Covers::default();
+        assert_eq!(covers.missing(None), None);
+        let mut without = with_cover(1, b"one");
+        without.artwork = None;
+        assert_eq!(covers.missing(Some(&without)), None);
+        let one = with_cover(1, b"one");
+        assert_eq!(
+            covers.missing(Some(&one)),
+            Some((id(1), ImageHash::of(b"one")))
+        );
+        assert_eq!(covers.of(&one, true), None);
+        covers.loaded(id(1), image(b"one"));
+        assert_eq!(covers.missing(Some(&one)), None);
+        assert_eq!(
+            covers.of(&one, false).map(|art| art.hash()),
+            Some(ImageHash::of(b"one"))
+        );
+        // The next song of the session: the cover before, until the new one is there or refused.
+        let two = with_cover(1, b"two");
+        assert_eq!(
+            covers.missing(Some(&two)),
+            Some((id(1), ImageHash::of(b"two")))
+        );
+        assert_eq!(
+            covers.of(&two, true).map(|art| art.hash()),
+            Some(ImageHash::of(b"one"))
+        );
+        assert_eq!(covers.of(&two, false), None);
+        // Another session with another cover: not the one of the session before.
+        assert_eq!(covers.of(&with_cover(2, b"two"), true), None);
+        // Another session with the cover that is held needs nothing.
+        assert_eq!(covers.missing(Some(&with_cover(2, b"one"))), None);
+        covers.clear();
+        assert_eq!(covers.of(&one, false), None);
+    }
+
+    /// Review finding: an image the TV did not give was never asked for again, also not for a new
+    /// session with the same cover, nor when it was only gone at that moment. It is not asked for
+    /// again while its session names it, which would be a loop; another session is asked about, and
+    /// so is the same one when it names the image again after the TV gave another.
+    #[test]
+    fn a_cover_the_tv_did_not_give_is_not_asked_for_again_for_that_session() {
+        let id = |id| SessionId::new(id).expect("an id");
+        let hash = ImageHash::of(b"one");
+        let one = with_cover(1, b"one");
+        let mut covers = Covers::default();
+        covers.refused(id(1), hash);
+        assert_eq!(covers.missing(Some(&one)), None);
+        assert_eq!(covers.of(&one, false), None);
+        assert_eq!(
+            covers.missing(Some(&with_cover(2, b"one"))),
+            Some((id(2), hash)),
+            "another session"
+        );
+
+        // The next song of the session has a cover the TV gives; the first song again.
+        let two = with_cover(1, b"two");
+        assert_eq!(
+            covers.missing(Some(&two)),
+            Some((id(1), ImageHash::of(b"two")))
+        );
+        assert_eq!(covers.missing(Some(&one)), None, "not before that");
+        covers.loaded(id(1), image(b"two"));
+        assert_eq!(covers.missing(Some(&one)), Some((id(1), hash)));
+        // Refused again, while the cover of the song before is held: neither is asked for.
+        covers.refused(id(1), hash);
+        assert_eq!(covers.missing(Some(&one)), None);
+        assert_eq!(covers.missing(Some(&two)), None);
+        assert_eq!(
+            covers.of(&one, false),
+            None,
+            "not the cover of another song"
+        );
+        // The session ended: one that gets its number is asked about.
+        covers.gone(id(2));
+        assert_eq!(covers.missing(Some(&one)), None, "another session ended");
+        covers.gone(id(1));
+        assert_eq!(covers.missing(Some(&one)), Some((id(1), hash)));
     }
 
     #[test]
