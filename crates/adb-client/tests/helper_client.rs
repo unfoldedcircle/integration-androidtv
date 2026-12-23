@@ -839,7 +839,7 @@ mod liveness {
     }
 
     #[tokio::test]
-    async fn a_request_without_an_answer_in_15_seconds_ends_the_helper() {
+    async fn a_request_without_an_answer_in_30_seconds_ends_the_helper() {
         let tv = Tv::with(staying(GREETING)).await;
         let (helper, _events) = tv.started().await;
         let asked = async {

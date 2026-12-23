@@ -139,7 +139,7 @@
 //! | Silence before a round trip | 10 s ([`core::liveness::ROUND_TRIP_AFTER`]) | a round trip is sent |
 //! | Silence | 25 s ([`core::liveness::IDLE_LIMIT`]) | lost |
 //! | A write the TV does not take: on the socket | 10 s ([`client::WRITE_TIMEOUT`]) | lost |
-//! | A write the TV does not take: on a stream, to its acknowledgement | 10 s ([`client::STREAM_WRITE_TIMEOUT`]) | no answer; the stream is closed |
+//! | A write the TV does not take: on a stream, to its acknowledgement | 30 s ([`client::STREAM_WRITE_TIMEOUT`]) | no answer; the stream is closed |
 //!
 //! A write on a stream that the TV does not acknowledge is not a dead connection: a command that
 //! does not read its input leaves its standard input unacknowledged while the TV answers
@@ -180,7 +180,7 @@
 //! | The helper's own version in its greeting | 32 characters ([`VERSION_MAX`](core::helper::message::VERSION_MAX)) | protocol error |
 //! | Requests in flight | 4 ([`helper::REQUESTS_MAX`]) | busy |
 //! | Requests that wait for the task | 8 ([`helper::REQUEST_QUEUE`]) | busy |
-//! | The answer to a request or to the client's `ping` | 15 s ([`helper::ANSWER_TIME`]) | the helper is ended: no answer |
+//! | The answer to a request or to the client's `ping` | 30 s ([`helper::ANSWER_TIME`]) | the helper is ended: no answer |
 //! | Without a line written to the helper | 30 s ([`helper::PING_AFTER`]) | a `ping` is written |
 //! | Apps in one answer | 512 ([`APPS_MAX`](core::helper::message::APPS_MAX)) | protocol error |
 //! | Inputs in one answer | 64 ([`INPUTS_MAX`](core::helper::message::INPUTS_MAX)) | protocol error |

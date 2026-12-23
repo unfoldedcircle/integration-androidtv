@@ -19,10 +19,11 @@ use adb_client::core::file;
 use adb_client::core::helper::install::{
     DEX, DIRECTORY, FILE_MODE, check_command, cleanup_command, path, remove_command, start_command,
 };
+use adb_client::core::liveness::IDLE_LIMIT;
 use adb_client::helper::{
     ANSWER_TIME, App, AppImage, CLOSE_TIME, Capability, Ended, Event, Events, Helper, HelperError,
     HelperErrorKind, HelperOptions, Image, ImageFormat, ImageKind, MediaSession, Missing,
-    REQUESTS_MAX, RequestError, Unavailable, Violation, remove,
+    PING_AFTER, REQUESTS_MAX, RequestError, Unavailable, Violation, remove,
 };
 use adb_client::{
     Client, CommandEvent, CommandLimits, Error, InputKind, InputState, Key, Options, PlaybackState,
@@ -1382,6 +1383,68 @@ mod the_end_of_the_helper_says_what_to_do_next {
         tv.assert_open().await;
     }
 
+    /// A Philips TV in #292: what it wrote came up to 9 s late again and again, and one pause of
+    /// more than 12 s ended the helper while the connection did not count as lost yet. How long a TV may be
+    /// silent is the connection's to say.
+    #[tokio::test]
+    async fn a_tv_that_pauses_for_less_than_the_connection_allows_keeps_the_helper() {
+        const PAUSE: Duration = Duration::from_secs(20);
+        let config = HelperConfig {
+            apps: vec![video()],
+            ..HelperConfig::default()
+        };
+        let tv = Tv::with(config).await;
+        let (helper, _events) = tv.started().await;
+        assert_eq!(within(helper.apps()).await.expect("the apps").len(), 1);
+
+        tv.adb.set_paused(true);
+        let pause = async {
+            tv.read(2).await;
+            skip(PAUSE).await;
+            tv.adb.set_paused(false);
+        };
+        let (apps, ()) = within(async { tokio::join!(helper.apps(), pause) }).await;
+        assert_eq!(apps.expect("the answer after the pause").len(), 1);
+        assert_eq!(tv.adb.record().helpers_running(), 1);
+        assert_eq!(tv.adb.record().helper_runs().count(), 1);
+        tv.assert_open().await;
+    }
+
+    /// The same for a pause that begins just before the client's `ping`.
+    #[tokio::test]
+    async fn a_pause_at_the_ping_keeps_the_helper() {
+        let tv = Tv::with(HelperConfig::default()).await;
+        let (helper, _events) = tv.started().await;
+        // The last round trip before the ping, so the silence starts a few seconds before it.
+        skip(PING_AFTER - Duration::from_secs(2)).await;
+        tv.adb.set_paused(true);
+        skip(Duration::from_secs(2)).await;
+        let lines = tv.read(1).await;
+        assert!(lines[0].ends_with(" ping"), "{lines:?}");
+        skip(Duration::from_secs(12)).await;
+        tv.adb.set_paused(false);
+        assert_eq!(within(helper.apps()).await, Ok(Vec::new()));
+        assert_eq!(tv.adb.record().helper_runs().count(), 1);
+        tv.assert_open().await;
+    }
+
+    /// A TV that stays silent is a lost connection, and not a helper that hangs: the owner
+    /// connects again, and does not start a helper on a connection that is gone.
+    #[tokio::test]
+    async fn a_tv_that_stays_silent_ends_the_connection_and_not_only_the_helper() {
+        let tv = Tv::with(HelperConfig::default()).await;
+        let (helper, _events) = tv.started().await;
+        tv.adb.set_paused(true);
+        let silence = async {
+            tv.read(1).await;
+            skip(IDLE_LIMIT).await;
+        };
+        let (apps, ()) = within(async { tokio::join!(helper.apps(), silence) }).await;
+        let lost = HelperError::Connection(Error::Idle(IDLE_LIMIT));
+        assert_eq!(apps, Err(lost.clone()));
+        assert_eq!(within(helper.closed()).await, lost);
+    }
+
     #[tokio::test]
     async fn the_owner_closes_the_helper() {
         let tv = Tv::with(broken(HelperFault::NoAnswers)).await;
@@ -1575,18 +1638,15 @@ mod the_client {
                     .any(|run| run.stdin.ends_with(b"foreground\n"))
             };
             tv.record(there).await;
-            skip(Duration::from_secs(10)).await;
+            skip(ANSWER_TIME).await;
         };
         let (answer, ()) = within(async { tokio::join!(helper.foreground(), limit) }).await;
-        let error = answer.expect_err("ended");
-        assert_eq!(error.kind(), HelperErrorKind::Ended);
-        assert!(
-            matches!(
-                error,
-                HelperError::Ended(Ended::Stream(Error::NoAnswer { .. }))
-            ),
-            "{error:?}"
-        );
+        // The limit of the answer runs as long as that of the line, and began before it.
+        let expected = HelperError::Ended(Ended::NoAnswer {
+            request: "foreground",
+            limit: ANSWER_TIME,
+        });
+        assert_eq!(answer, Err(expected));
         assert_eq!(tv.ended().await, (Some(ClosedBy::Client), None));
         assert!(tv.adb.record().helper_lines.is_empty());
         tv.assert_open().await;

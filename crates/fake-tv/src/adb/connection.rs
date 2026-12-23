@@ -66,6 +66,8 @@ pub(super) async fn serve(shared: Arc<Shared>, tcp: TcpStream) {
             Some(timer) = timer_rx.recv() => connection.on_timer(timer),
             push = pushes.recv() => match push {
                 Ok(Push::Fault(fault)) => connection.on_fault(fault),
+                // What was held is flushed below.
+                Ok(Push::Resume) => Step::Go,
                 Ok(Push::Close) | Err(broadcast::error::RecvError::Closed) => Step::Close,
                 // What was missed may have been the helper's; looking again does no harm.
                 Ok(Push::Helper) | Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -290,11 +292,14 @@ impl Connection {
         if self.outputs.is_empty() {
             return;
         }
-        let outputs = std::mem::take(&mut self.outputs);
-        let (silent, mode) = {
+        let (silent, paused, mode) = {
             let state = self.shared.state();
-            (state.silent, state.write_mode)
+            (state.silent, state.paused, state.write_mode)
         };
+        if paused {
+            return;
+        }
+        let outputs = std::mem::take(&mut self.outputs);
         if silent {
             return;
         }

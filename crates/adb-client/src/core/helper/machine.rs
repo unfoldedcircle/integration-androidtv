@@ -63,6 +63,7 @@ use super::message::{
     TvInput,
 };
 use crate::Error;
+use crate::core::liveness::IDLE_LIMIT;
 
 #[cfg(doc)]
 use super::message::IMAGE_MAX;
@@ -71,8 +72,13 @@ use super::message::IMAGE_MAX;
 pub const GREETING_TIME: Duration = Duration::from_secs(20);
 
 /// How long the helper may take to answer a request, from the line written to the end of its
-/// answer: 15 s. A helper that takes longer hangs, and is ended.
-pub const ANSWER_TIME: Duration = Duration::from_secs(15);
+/// answer: 30 s. A helper that takes longer hangs, and is ended.
+///
+/// Longer than the silence that ends the connection ([`IDLE_LIMIT`]): a TV that is silent for a
+/// while is not a helper that hangs, and whether it is gone is the connection's to say.
+pub const ANSWER_TIME: Duration = Duration::from_secs(30);
+
+const _: () = assert!(ANSWER_TIME.as_secs() > IDLE_LIMIT.as_secs());
 
 /// The exit code of the helper's process when Android's system process is gone (it restarted,
 /// for example): everything the helper held of Android is dead, so it ends, with one line of

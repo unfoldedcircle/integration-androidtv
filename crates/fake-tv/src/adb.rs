@@ -35,7 +35,7 @@
 //!   ([`SimulatedAdb::set_helper`]).
 //! - **Faults**: writes cut into pieces and joined ([`WriteMode`]), a wrong `magic`, an oversized
 //!   `length`, a wrong checksum and an unknown command ([`Fault`]), no `OKAY` for the client's
-//!   data, a silent connection, and a close by the TV, at once or after some input.
+//!   data, a silent connection, one that pauses, and a close by the TV, at once or after some input.
 //!
 //! Everything it received and the header of everything it sent is in its [`AdbRecord`].
 //!
@@ -387,6 +387,8 @@ struct State {
     files: BTreeMap<String, StoredFile>,
     write_mode: WriteMode,
     silent: bool,
+    /// Whether what it writes is held until the pause is over.
+    paused: bool,
     /// Whether the client's data is acknowledged.
     unacknowledged_writes: bool,
     /// Close the connection once a stream received this many bytes of standard input.
@@ -426,6 +428,8 @@ enum Push {
     Close,
     /// Something changed for the helper: the TV, or its fault.
     Helper,
+    /// The pause is over: what was held is written.
+    Resume,
 }
 
 struct Shared {
@@ -610,6 +614,15 @@ impl SimulatedAdb {
     /// Whether it writes nothing at all from now on, not even the answer to a round trip.
     pub fn set_silent(&self, silent: bool) {
         self.shared.state().silent = silent;
+    }
+
+    /// Whether what it writes is held from now on, as when its Wi-Fi pauses: nothing is lost, and
+    /// all of it arrives in its order once the pause is over. It goes on reading meanwhile.
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.state().paused = paused;
+        if !paused {
+            let _ = self.shared.pushes.send(Push::Resume);
+        }
     }
 
     /// Whether it acknowledges the client's data on a stream from now on (`OKAY` after

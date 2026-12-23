@@ -55,6 +55,7 @@ use crate::core::connection::{
     AdbMachine, ConnectionInfo, Event, Input, KeyOffer, Options as MachineOptions, Output, Reply,
     Request, RequestId, Token,
 };
+use crate::core::liveness::IDLE_LIMIT;
 use crate::core::shell::Channel;
 use crate::core::stream::StreamId;
 use crate::{Error, Key, KeyError};
@@ -77,7 +78,13 @@ pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the TV may take to acknowledge all the data of a write on a stream, or the close of
 /// a command's standard input, from the moment the task takes the request. When it passes, the
 /// write ends as [`Error::NoAnswer`] and its stream is closed; the connection stays.
-pub const STREAM_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+///
+/// Longer than the silence that ends the connection ([`IDLE_LIMIT`]): a TV whose Wi-Fi pauses
+/// acknowledges nothing either, and whether it is gone is the connection's to say. With 10 s, one
+/// pause ended a command while the connection did not count as lost yet (a Philips TV in #292).
+pub const STREAM_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
+const _: () = assert!(STREAM_WRITE_TIMEOUT.as_secs() > IDLE_LIMIT.as_secs());
 
 /// Requests waiting for the task; a request beyond is refused as busy.
 pub const REQUEST_QUEUE: usize = 16;

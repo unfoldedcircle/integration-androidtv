@@ -684,7 +684,8 @@ async fn watch_says_how_a_helper_that_ends_by_itself_ended() {
             error_text: "uc-adb-helper: the system process of Android is \u{1b}[2Jgone\n"
                 .to_owned(),
         }));
-        out.printed("] the helper ended\n").await;
+        out.printed("] the helper ended: its process ended (exit code 69)\n")
+            .await;
     })
     .await;
     assert_eq!(

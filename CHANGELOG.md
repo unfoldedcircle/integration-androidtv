@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 _Changes in the next release_
 
 ### Fixed
+- Preview of the Rust rewrite, and `atv-probe`: a pause in the network of a TV no longer ends the helper program that tells what the TV shows and plays over ADB, as long as the connection itself is not lost ([#292](https://github.com/unfoldedcircle/integration-androidtv/issues/292)). A pause of 10 seconds was enough before, less than the 25 seconds after which the connection counts as lost; the driver starts an ended helper again only three times in a row. `atv-probe adb helper watch` also prints why the helper ended next to the events, so the reason is in a file the output is written to.
 - Preview of the Rust rewrite, compared with the released driver: a button press that wakes the Remote from standby reaches the TV once the driver has connected to it, within 1.5 seconds, instead of failing until the second press ([#108](https://github.com/unfoldedcircle/integration-androidtv/issues/108)); a TV that is not connected by then is answered "service unavailable" as before. The SDK holds the command while the TV connects.
 - Preview of the Rust rewrite: the app shown for a TV no longer changes to `com.google.android.tv.remote.service` when the TV's own keyboard reports; that package is a placeholder of the TV, not an app.
 - The preview presents itself to the Remote with the identifier and name of its archive (`androidtv_rs`, "Android TV (Preview)") also once it runs, not as the built-in Android TV driver.

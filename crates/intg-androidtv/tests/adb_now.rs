@@ -427,7 +427,7 @@ async fn the_input_app_is_in_front_a_moment_before_its_input() {
 }
 
 /// Review finding 1, as it was found: the helper does not answer the request for the cover within
-/// the 15 s the crate gives it, and the crate ends it. The next one is started, and gives the
+/// the 30 s the crate gives it, and the crate ends it. The next one is started, and gives the
 /// cover.
 #[tokio::test]
 async fn a_helper_that_does_not_answer_for_a_cover_is_ended_and_started_again() {

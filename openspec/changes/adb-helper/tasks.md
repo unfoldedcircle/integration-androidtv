@@ -313,7 +313,14 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   connection; no event missed; the TV went to standby and woke as usual. Philips 48OLED806: every
   change of app was told in two runs. One of them was stopped by the tester; the other ended by
   itself after 664 s, more than three minutes after the last event. The file has no reason, since the
-  probe writes it to the error output. Open: why it ended, and a standby on the Philips TV.)*
+  probe writes it to the error output.)*
+  *(2026-12-23, from #292. Philips 48OLED806 again, a programme for 12 minutes: 199 media events,
+  up to 9 s late, none missed. The helper ended by itself after 760 s, 12.7 s after the last event
+  and 10 s after a `ping` was due: the pause was longer than the 10 s the client gave a line, and is
+  30 s now (design, Deviations). The reason is worked out from the times, since the file lacks it
+  again; the first end fits a pause too, but its times do not say which limit it was. The probe
+  writes the reason next to the events now. Open: a run of 30 minutes on this TV with the new
+  limits, and its standby.)*
 - [ ] 8.12 The end of the helper: after the probe is stopped with Ctrl+C, and after the network
   cable or Wi-Fi of the computer is cut, no process `uc-adb-helper` is left on the TV (`adb shell
   "ps -A | grep uc-adb-helper"`), within 90 seconds at the latest; `/data/local/tmp` holds the one

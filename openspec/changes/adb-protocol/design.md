@@ -389,7 +389,7 @@ user reads them before attaching them to an issue. The probe's version becomes 0
 | Silence before a round trip | 10 s | a round trip is sent |
 | Silence | 25 s | lost |
 | A write the TV does not take: on the socket | 10 s | lost |
-| A write the TV does not take: on a stream, to its acknowledgement | 10 s | no answer; the stream is closed |
+| A write the TV does not take: on a stream, to its acknowledgement | 30 s | no answer; the stream is closed |
 
 ## Risks / Trade-offs
 
@@ -457,7 +457,7 @@ Nothing is migrated; the driver does not change. Verification:
   the tags of Android 11 and later were not read) ties the answer to the connection that asked
   (`adbd_auth_key_authorized`).
 - *A write the TV does not acknowledge.* A write to a command's standard input that the TV does
-  not acknowledge within 10 s ends as "no answer" and closes that command; the connection stays
+  not acknowledge within 30 s ends as "no answer" and closes that command; the connection stays
   (Deviations, Bounds). The driver starts the command again if it needs it, and does not take
   it for a lost connection. Only a write the socket does not take ends the connection, as lost.
 - *A cancelled dialog says nothing* (device check 8.3, SHIELD). The SHIELD's dialog has Cancel
@@ -540,7 +540,7 @@ crate. These change what is seen from outside:
 - *A TV sees* the checksum on the client's `CNXN` and `AUTH` before it said its version (D2),
   the public key again for a further token, up to 3 times (D4), the end of standard input of a
   short command (D7), the liveness stream beyond the caller's 8 (D9), and a stream closed when a
-  write on it is not acknowledged for 10 s (D6). None needs the spec delta: each is within what
+  write on it is not acknowledged for 30 s (D6). None needs the spec delta: each is within what
   a requirement says or below its level.
 - *The driver on a Remote sees* the kind "closed by the caller" (D10), in the spec delta since
   this was found; a long-running command on a TV without `shell_v2` that runs with combined
@@ -716,13 +716,15 @@ crate. These change what is seen from outside:
   full, while the TV answers everything else. The core adds no timer: a `Write` or `CloseInput`
   ends with the TV's `OKAY`, the close of its stream, a cancel or the connection. The row "a
   write the TV does not take" of D9 is therefore two rows. *On the socket*, 10 s:
-  the connection ends as lost (`Error::WriteStalled`). *On a stream*, 10 s from the moment the
+  the connection ends as lost (`Error::WriteStalled`). *On a stream*, 30 s from the moment the
   task takes the request to the TV's acknowledgement of all of its data: the layer gives the
   write up with `Request::Cancel`, the write ends as `Error::NoAnswer`, and the connection
   stays. The cancel closes the stream, as the core decided (what the TV took is not known); its
   reader is told `NoAnswer` too, not "cancelled", and the other writes on it "the stream is
   closed". The close of standard input has the same limit. The limit counts the whole write,
-  since the core tells only its end: a caller writes what a command can take in 10 s. The
+  since the core tells only its end: a caller writes what a command can take in 30 s
+  (10 s until 2026-12-23: shorter than the 25 s of silence that end the connection, so a pause of
+  the TV's network ended the command; `adb-helper`, Deviations). The
   core's own writes are not under it: the content of a file has the file's 30 s, the end of a
   short command's standard input the command's time.
 - **A caller that is gone gives up (D6, Bounds, task 4.2).** Dropping the future of a short
