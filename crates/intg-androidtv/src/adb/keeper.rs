@@ -159,6 +159,7 @@ impl Keeper {
             store: artwork.scoped(tv.as_str()),
             kept: BTreeSet::new(),
             failed: BTreeSet::new(),
+            ended: BTreeSet::new(),
             changed: false,
         });
         let keeping = Keeping {
@@ -292,6 +293,9 @@ struct Images {
     /// The packages of the list whose image the TV does not give, or one that cannot be kept: not
     /// asked for again until the driver starts again or ADB is set up anew.
     failed: BTreeSet<String>,
+    /// The packages whose image was being asked for when a helper ended: asked for once more, after
+    /// all the others, and `failed` when a helper ends again.
+    ended: BTreeSet<String>,
     /// Whether `kept` changed since the lists were published.
     changed: bool,
 }
@@ -452,6 +456,19 @@ impl Keeping {
                 images.failed.insert(package);
             }
             Taken::App(_, AppLoaded::Later) => {}
+            Taken::Ended(job) => {
+                // It may be this image that ends the helper, which is off after a few ends.
+                if images.ended.insert(job.package().to_owned()) {
+                    session.jobs.push_back(job);
+                } else {
+                    debug!(
+                        tv,
+                        package = job.package(),
+                        "the helper program ended twice when it was asked for the image of the app: it is not asked for again"
+                    );
+                    images.failed.insert(job.package().to_owned());
+                }
+            }
             Taken::App(_, AppLoaded::Full) => {
                 debug!(
                     tv,
@@ -473,6 +490,7 @@ impl Keeping {
         let listed = InstalledApps::from(apps);
         let is_listed = |package: &String| listed.by_package(package).is_some();
         images.failed.retain(is_listed);
+        images.ended.retain(is_listed);
         session.jobs.clear();
         let gone = images.kept.iter().filter(|package| !is_listed(package));
         session.jobs.extend(gone.cloned().map(Job::Remove));
@@ -480,6 +498,7 @@ impl Keeping {
             return;
         }
         let mut seen = BTreeSet::new();
+        let mut last = Vec::new();
         for app in apps {
             let package = app.component.package();
             // Of an app with several activities the first, as in the list.
@@ -489,12 +508,18 @@ impl Keeping {
             {
                 continue;
             }
-            session.jobs.push_back(Job::Load {
+            let job = Job::Load {
                 package: package.to_owned(),
                 activity: app.component.activity().to_owned(),
                 banner: app.banner,
-            });
+            };
+            if images.ended.contains(package) {
+                last.push(job);
+            } else {
+                session.jobs.push_back(job);
+            }
         }
+        session.jobs.extend(last);
         debug!(
             tv = self.tv,
             jobs = session.jobs.len(),
@@ -541,6 +566,7 @@ impl Keeping {
             // ADB's again, each is looked for anew.
             images.kept.clear();
             images.failed.clear();
+            images.ended.clear();
         }
         if wish.shield {
             // The apps are the SHIELD's from now on.
@@ -558,6 +584,7 @@ impl Keeping {
             self.lost_starts = 0;
             if let Some(images) = &mut self.images {
                 images.failed.clear();
+                images.ended.clear();
             }
         }
         match &wish.connection {
@@ -831,6 +858,14 @@ enum Job {
     },
 }
 
+impl Job {
+    fn package(&self) -> &str {
+        match self {
+            Self::Remove(package) | Self::Load { package, .. } => package,
+        }
+    }
+}
+
 /// An image that is being loaded.
 type Loading = Pin<Box<dyn Future<Output = Loaded> + Send>>;
 
@@ -846,8 +881,8 @@ enum Loaded {
     App(String, AppLoaded),
     /// The image of an app that left the list is removed.
     Removed(String),
-    /// The helper ended before it gave the image of an app: the next one is asked.
-    Left(Job),
+    /// The helper ended before it gave the image of an app.
+    Ended(Job),
     /// The connection ended.
     ConnectionLost,
 }
@@ -871,6 +906,8 @@ enum Taken {
     App(String, AppLoaded),
     /// The image of an app that left the list is removed.
     Removed(String),
+    /// The helper ended before it gave the image of an app.
+    Ended(Job),
 }
 
 impl Session {
@@ -1013,7 +1050,7 @@ impl Session {
                         image: Err(Unanswered::HelperEnded),
                         ..
                     } => {}
-                    Loaded::Left(job) => self.jobs.push_front(job),
+                    Loaded::Ended(job) => return Ok(Taken::Ended(job)),
                     // Not asked for again while the session names it.
                     Loaded::Art { session, hash, .. } => self.covers.refused(session, hash),
                     Loaded::App(package, loaded) => return Ok(Taken::App(package, loaded)),
@@ -1126,6 +1163,8 @@ impl Session {
     /// Works out what is shown of the media sessions, after anything changed.
     fn refresh(&mut self) {
         self.shown = self.sessions.shown(self.told.playing());
+        let is_coming = self.missing_art().is_some();
+        self.covers.follow(self.shown.as_ref(), is_coming);
     }
 
     /// The artwork the shown session names and that is not held: its session and its hash. `None`
@@ -1537,9 +1576,9 @@ async fn load(
                     debug!(tv, package, banner, %error, "the TV gave no image of the app");
                     AppLoaded::None
                 }
-                // The program tells its end itself: the image is asked of the next one.
+                // The program tells its end itself: the keeper decides whether the next one is asked.
                 _ => {
-                    return Loaded::Left(Job::Load {
+                    return Loaded::Ended(Job::Load {
                         package,
                         activity,
                         banner,

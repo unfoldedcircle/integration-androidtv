@@ -874,7 +874,8 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   - A first "none", and a question without an answer, are asked about once more 3 s later; the second one
     is final while the app stays in front (found by the review). The TV's input app can be in front a moment
     before the TV has its input. So an app that shows no input costs two questions when it comes to the
-    front, and none after that.
+    front, and none after that. A time that comes while the TV is being asked, as the second after a
+    switch, is a question of its own and does not use up the later one (found by the second review).
   - The question 1 s after a switch has a time of its own: another app that comes to the front meanwhile,
     as the TV's input app does after a switch from the home screen, no longer drops it (found by the review).
   - While a home screen is held back for its 2 s, the TV is not asked, and the answer to a question from
@@ -899,7 +900,8 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   (`adb::media::Covers`): asking again because it was not given would never end. It is asked for with
   another session that names it, and when its session names it again after the TV gave another image; a
   hash alone, kept for every failure, left a new session with the same cover without it (found by the
-  review of phase 6). It is shown only with a title,
+  review of phase 6). After a song without an image the one before that song does not come back while the
+  next one is loaded (found by the second review). It is shown only with a title,
   and never while an input is shown, whatever the input app's session says (seen on a Sony and a Philips
   TV). The SDK writes each image it serves into its cache, as it does for Google Cast. After the artwork
   comes the Android TV image alone, and not the image of the app: the SDK names a source by all its
@@ -910,8 +912,10 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
 - **`seek`** (D8, "Seek stays with Google Cast"; found by the review of phase 6). The command went to the
   session of Google Cast whatever was shown: with a paused session of Google Cast in an app behind the one
   whose media ADB tells, it moved that hidden session and was answered 200. On a TV with ADB it is answered
-  "service unavailable" unless the media that is shown is that of Google Cast (`PlayerState::shows_cast`):
-  not while what ADB tells, an input or only the app is shown. The feature stays, since it belongs to the
+  "service unavailable" unless the session of Google Cast is that of the app that is shown
+  (`PlayerState::cast_in_front`): not while another app, the home screen or an input is. It is sent when
+  Google Cast has no title and ADB tells that of the same app, since it moves what the user sees; the first
+  fix refused that, too (found by the second review). The feature stays, since it belongs to the
   option and not to the moment. A TV without ADB is not looked at: its `seek` is sent as before.
 - **Images of the apps** (D9):
   - One image is asked of the helper at a time, the artwork first, then the images of the apps.
@@ -940,4 +944,6 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   crate tells whether a helper has ended (`Helper::has_ended`), and `Program::helper` gives none that has;
   its end is taken next. Whatever the keeper asks because of what it holds, and not because something
   happened, is asked again only after an event of the TV or after a time. The image of an app that was
-  being asked for when the helper ended is asked of the next one.
+  being asked for when the helper ended is asked of the next one, after all the others, and not again when
+  a helper ends at it a second time (found by the second review): an image that ends the helper would else
+  cost the others, since the helper is off for the connection after its fourth end.

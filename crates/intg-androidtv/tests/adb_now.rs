@@ -389,8 +389,7 @@ async fn a_helper_that_ends_while_a_cover_is_asked_for_is_started_again() {
         .await;
     tv.adb.set_helper_fault(None);
     eventually("nothing is told", || *tv.now() == Now::default()).await;
-    let asked = requests(&tv.adb.record(), "artwork");
-    assert_eq!(asked, 1, "the helper that ended is not asked again");
+    assert_eq!(requests(&tv.adb.record(), "artwork"), 1);
 
     pass(5 * SECOND).await;
     tv.wait_runs(2).await;
@@ -448,7 +447,7 @@ async fn a_helper_that_does_not_answer_for_a_cover_is_ended_and_started_again() 
     pass_until(limit, "the end", || tv.adb.record().helpers_running() == 0).await;
     tv.adb.set_helper_fault(None);
     eventually("nothing is told", || *tv.now() == Now::default()).await;
-    assert_eq!(asked(&tv), 1, "the helper that ended is not asked again");
+    assert_eq!(asked(&tv), 1);
 
     pass(5 * SECOND).await;
     tv.wait_runs(2).await;

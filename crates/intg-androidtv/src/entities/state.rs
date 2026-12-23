@@ -112,8 +112,8 @@ pub struct PlayerState {
     title_by_app: bool,
     /// Whether the title is one Google Cast reports.
     title_by_cast: bool,
-    /// Whether the media that is shown is what Google Cast reports of its session.
-    shows_cast: bool,
+    /// Whether the session of Google Cast is that of the app that is shown.
+    cast_in_front: bool,
     /// What ADB tells of the TV at this moment; empty without ADB and while its helper does not
     /// run. Its titles are not for the log (design D14 of the change adb-features).
     adb_now: Arc<Now>,
@@ -178,7 +178,7 @@ impl PlayerState {
             cast: CastView::new(),
             title_by_app: false,
             title_by_cast: false,
-            shows_cast: false,
+            cast_in_front: false,
             adb_now: Arc::default(),
             input: None,
             foreground: None,
@@ -264,12 +264,12 @@ impl PlayerState {
         self.title.as_deref().filter(|_| self.title_by_cast)
     }
 
-    /// Whether the media that is shown is what Google Cast reports: its session is that of the app
-    /// in front of a TV that is on, and neither an input nor what ADB tells is shown in its place
-    /// (design D8 of the change adb-features). Only then a `seek` acts on what is shown.
+    /// Whether the session of Google Cast is that of the app that is shown: the app in front of a TV
+    /// that is on, while no input is shown (design D8 of the change adb-features). Only then a
+    /// `seek` acts on what the user sees, also when ADB tells the title and the position of it.
     #[must_use]
-    pub fn shows_cast(&self) -> bool {
-        self.shows_cast
+    pub fn cast_in_front(&self) -> bool {
+        self.cast_in_front
     }
 
     /// Makes the source list of what the SHIELD and ADB told. Whether it changed.
@@ -427,7 +427,8 @@ impl PlayerState {
             .filter(|media| Some(media.package.as_str()) == self.app.as_deref());
         let mut artwork = None;
         self.title_by_cast = false;
-        self.shows_cast = false;
+        let cast = self.cast.shown(apps);
+        self.cast_in_front = self.input.is_none() && cast.is_some();
         let shown = if let Some(input) = &self.input {
             Shown {
                 title: Some(input.clone()),
@@ -450,9 +451,7 @@ impl PlayerState {
                 position: media.position,
             }
         } else {
-            let shown = self.cast.shown(apps);
-            self.shows_cast = shown.is_some();
-            let shown = shown.unwrap_or_default();
+            let shown = cast.unwrap_or_default();
             self.title_by_cast = shown.title.is_some();
             shown
         };
@@ -1252,52 +1251,52 @@ mod tests {
             assert_eq!((state.volume_percent, state.muted), (Some(20), Some(false)));
         }
 
-        /// Review of phase 6 of the change adb-features: whether the media that is shown is that of
-        /// Google Cast, for a `seek`. Not while ADB's media of another app is shown with a session
-        /// of Google Cast behind it, nor at the home screen, nor while an input is shown.
+        /// Review of phase 6 of the change adb-features: whether the session of Google Cast is that
+        /// of the app that is shown, for a `seek`. Not while another app is in front of it, nor at
+        /// the home screen; also when ADB tells what the same app plays.
         #[test]
-        fn the_media_of_google_cast_is_what_is_shown_or_not() {
+        fn the_session_of_google_cast_is_of_the_shown_app_or_not() {
             let mut clock = Clock::new();
             let (mut state, apps) = casting(&clock);
-            assert!(state.shows_cast());
+            assert!(state.cast_in_front());
             // ADB tells the same app: Google Cast has a title and comes first.
             let video = now(YOUTUBE, Some(film(YOUTUBE, Some("A film"))));
             state.set_adb_now(video, &apps, Some(clock.now()));
             assert_eq!(state.title.as_deref(), Some("Video"));
-            assert!(state.shows_cast());
+            assert!(state.cast_in_front());
 
             // Another app comes to the front and plays: the session of Google Cast is behind it.
             clock.pass(60);
             let film_in_kodi = now(KODI, Some(film(KODI, Some("A film"))));
             state.set_adb_now(film_in_kodi, &apps, Some(clock.now()));
             assert_eq!(state.title.as_deref(), Some("A film"));
-            assert!(!state.shows_cast());
+            assert!(!state.cast_in_front());
             // It plays nothing that is shown: the app alone.
             state.set_adb_now(now(KODI, None), &apps, Some(clock.now()));
             assert_eq!(state.cast_title(), None);
-            assert!(!state.shows_cast());
+            assert!(!state.cast_in_front());
             state.set_adb_now(now(HOME, None), &apps, Some(clock.now()));
-            assert!(!state.shows_cast(), "the home screen");
+            assert!(!state.cast_in_front(), "the home screen");
 
             // Its app is back.
             state.set_adb_now(now(YOUTUBE, None), &apps, Some(clock.now()));
             assert_eq!(state.title.as_deref(), Some("Video"));
-            assert!(state.shows_cast());
+            assert!(state.cast_in_front());
             // A session without a title of its own behind what ADB tells of the same app.
             let mut untitled = snapshot(Player::Playing, 50.0, &clock);
             let media = untitled.media.as_mut().expect("media");
             media.status.metadata = None;
             state.cast(&untitled, &apps, clock.now());
-            assert!(state.shows_cast(), "the name of its app, and its state");
+            assert!(state.cast_in_front(), "the name of its app, and its state");
             let video = now(YOUTUBE, Some(film(YOUTUBE, Some("A film"))));
             state.set_adb_now(video, &apps, Some(clock.now()));
             assert_eq!(state.title.as_deref(), Some("A film"));
-            assert!(!state.shows_cast(), "the position that is shown is ADB's");
+            assert!(state.cast_in_front(), "the same app, with the title of ADB");
 
             state.cast_lost(&apps);
-            assert!(!state.shows_cast());
+            assert!(!state.cast_in_front());
             let (plain, _) = player();
-            assert!(!plain.shows_cast());
+            assert!(!plain.cast_in_front());
         }
 
         /// "Google Cast cannot be re-established".

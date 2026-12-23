@@ -524,7 +524,8 @@ impl Helper {
     /// first, so that it takes the end from its [`Events`] instead of asking for ever.
     #[must_use]
     pub fn has_ended(&self) -> bool {
-        self.end.borrow().is_some()
+        // A task that is gone without a reason takes no request either.
+        self.end.borrow().is_some() || self.asks.is_closed()
     }
 
     /// Ends the helper: it is asked to exit and has [`CLOSE_TIME`] for it, then the command's

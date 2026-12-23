@@ -166,7 +166,10 @@ impl fmt::Debug for Art {
 /// and when its session names it again after the TV gave another image.
 #[derive(Debug, Default)]
 pub struct Covers {
-    held: Option<(SessionId, Art)>,
+    held: Option<Art>,
+    /// The session whose shown media had the held image last: only there it stays while the next
+    /// one comes.
+    stays: Option<SessionId>,
     /// The image the TV did not give last, and the session it was asked for.
     refused: Option<(SessionId, ImageHash)>,
 }
@@ -178,7 +181,7 @@ impl Covers {
     pub fn missing(&self, media: Option<&Media>) -> Option<(SessionId, ImageHash)> {
         let media = media?;
         let hash = media.artwork?.hash;
-        let is_held = matches!(&self.held, Some((_, art)) if art.hash() == hash);
+        let is_held = self.held.as_ref().is_some_and(|art| art.hash() == hash);
         let is_refused = self.refused == Some((media.session, hash));
         (!is_held && !is_refused).then_some((media.session, hash))
     }
@@ -189,14 +192,24 @@ impl Covers {
     #[must_use]
     pub fn of(&self, media: &Media, coming: bool) -> Option<Art> {
         let wanted = media.artwork?.hash;
-        let (session, art) = self.held.as_ref()?;
-        let stays = coming && *session == media.session;
+        let art = self.held.as_ref()?;
+        let stays = coming && self.stays == Some(media.session);
         (art.hash() == wanted || stays).then(|| art.clone())
+    }
+
+    /// `media` is shown now, with an image that is `coming` or not. The held image stays for the
+    /// next song only while this session goes from one image to the next: not after a song without
+    /// one.
+    pub fn follow(&mut self, media: Option<&Media>, coming: bool) {
+        self.stays = media
+            .filter(|media| self.of(media, coming).is_some())
+            .map(|media| media.session);
     }
 
     /// The TV gave the image of `session`: it is held in place of the one before.
     pub fn loaded(&mut self, session: SessionId, image: Image) {
-        self.held = Some((session, Art::new(image)));
+        self.held = Some(Art::new(image));
+        self.stays = Some(session);
         self.refused = None;
     }
 
@@ -1019,6 +1032,30 @@ mod tests {
         assert_eq!(covers.missing(Some(&with_cover(2, b"one"))), None);
         covers.clear();
         assert_eq!(covers.of(&one, false), None);
+    }
+
+    /// Review finding: after a song whose cover the TV did not give, or that has none, the cover of
+    /// the song before that one came back while the next one was loaded.
+    #[test]
+    fn a_cover_does_not_come_back_after_a_song_without_one() {
+        let id = SessionId::new(1).expect("an id");
+        let mut without = with_cover(1, b"two");
+        without.artwork = None;
+        for (between, refused) in [(without, false), (with_cover(1, b"two"), true)] {
+            let mut covers = Covers::default();
+            covers.loaded(id, image(b"one"));
+            covers.follow(Some(&with_cover(1, b"one")), false);
+            if refused {
+                covers.follow(Some(&between), true);
+                assert!(covers.of(&between, true).is_some(), "the one before stays");
+                covers.refused(id, ImageHash::of(b"two"));
+            }
+            covers.follow(Some(&between), false);
+            assert_eq!(covers.of(&between, false), None);
+            assert_eq!(covers.of(&with_cover(1, b"three"), true), None);
+            // The song that has the held image shows it again.
+            assert!(covers.of(&with_cover(1, b"one"), false).is_some());
+        }
     }
 
     /// Review finding: an image the TV did not give was never asked for again, also not for a new

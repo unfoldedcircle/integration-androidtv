@@ -232,9 +232,8 @@ async fn at_the_limit_of_the_kept_images_no_further_one_is_loaded() {
     driver.stop().await;
 }
 
-/// Review finding 1: the helper ends while an image of an app is asked for. The images that were
-/// left were all asked of the helper that had ended, and none of the next one. Each is asked of a
-/// helper that runs, and the one that was being asked for is asked for again.
+/// The helper ends while an image of an app is asked for: the images that are left are asked of the
+/// next one, and the one that was being asked for is asked for again.
 #[tokio::test]
 async fn the_images_that_are_left_are_asked_of_the_next_helper() {
     let banner = |n: u8| Some(HelperImage::png(1, 1, png([n, 0, 0])));
@@ -267,17 +266,60 @@ async fn the_images_that_are_left_are_asked_of_the_next_helper() {
         .await;
     tv.adb.set_helper_fault(None);
     settle().await;
-    assert_eq!(
-        requests(&tv.adb.record(), "image"),
-        2,
-        "none of a helper that ended"
-    );
+    assert_eq!(requests(&tv.adb.record(), "image"), 2);
 
     pass(5 * SECOND).await;
     tv.wait_runs(2).await;
     eventually("the images", || marked(&tv).len() == 4).await;
     settle().await;
     assert_eq!(requests(&tv.adb.record(), "image"), 5, "one of them twice");
+    tv.assert_no_violation();
+    driver.stop().await;
+}
+
+/// Review finding: the image of one app ends the helper each time it is asked for. It was the first
+/// one asked of every next helper, and after the fourth end there was no helper on that connection
+/// and no image of the other apps. It is asked for once more, after all the others, and no more.
+#[tokio::test]
+async fn an_image_that_ends_the_helper_does_not_cost_the_others() {
+    let apps: Vec<HelperApp> = (0..4u8)
+        .map(|n| HelperApp {
+            banner: Some(HelperImage::png(1, 1, png([n, 0, 0]))),
+            ..app(&format!("com.example.app{n}"), &format!("App {n}"))
+        })
+        .collect();
+    let dir = TestDir::new();
+    let driver = Driver::keeping(dir.path()).await;
+    let artwork = driver.handle.artwork();
+    let config = AdbConfig::default();
+    let mut tv = Tv::start_keeping(config, TestDir::new(), false, Some(artwork.clone())).await;
+    has_inputs(&tv.adb);
+    let ends = "image package=com.example.app1";
+    tv.adb.set_helper(HelperConfig {
+        fault: Some(HelperFault::ExitAtRequest(ends.to_owned())),
+        ..with(apps)
+    });
+    tv.connect().await;
+    tv.wait(&format!("{ALL_ANSWERS}|App 0,App 1,App 2,App 3"))
+        .await;
+    let asked = |tv: &Tv| {
+        let lines = tv.adb.record().helper_lines;
+        lines.iter().filter(|line| line.contains(ends)).count()
+    };
+    for run in 1..=2 {
+        tv.wait_runs(run).await;
+        eventually("the image that ends it", || asked(&tv) == run).await;
+        tv.wait_for("the end", |record| record.helpers_running() == 0)
+            .await;
+        settle().await;
+        pass(5 * SECOND).await;
+    }
+    tv.wait_runs(3).await;
+    eventually("the others", || marked(&tv).len() == 3).await;
+    settle().await;
+    let record = tv.adb.record();
+    assert_eq!((record.helpers_running(), asked(&tv)), (1, 2));
+    assert_eq!(requests(&record, "image"), 5, "each of the others once");
     tv.assert_no_violation();
     driver.stop().await;
 }

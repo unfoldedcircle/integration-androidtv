@@ -146,11 +146,10 @@ impl MediaPlayerHandler {
     /// looked up in the SHIELD's list first (design D5 of the change shield-apps), then in ADB's
     /// (design D6 of the change adb-features).
     ///
-    /// On a TV with ADB a `seek` is also answered "service unavailable" while the media that is
-    /// shown is not that of Google Cast (design D8 of the change adb-features): what ADB tells of
-    /// the app in front is shown then, or nothing, and the seek would act on a session of Google
-    /// Cast that is not shown, as the paused one of an app behind. A TV without ADB is not looked
-    /// at: its seek goes to Google Cast as it always did.
+    /// On a TV with ADB a `seek` is also answered "service unavailable" while the session of Google
+    /// Cast is not that of the app that is shown (design D8 of the change adb-features): it would
+    /// act on something the user does not see, as the paused video of an app behind. A TV without
+    /// ADB is not looked at: its seek goes to Google Cast as it always did.
     fn run(&self, command: MediaPlayerCommand) -> Result<Command, CommandError> {
         let name = command.name();
         let options = self.config.borrow().options;
@@ -168,9 +167,9 @@ impl MediaPlayerHandler {
             }
             MediaPlayerCommand::Seek { position, .. } if options.cast_media_info => {
                 let adb = self.config.borrow().adb;
-                if adb && !self.state.borrow().shows_cast() {
+                if adb && !self.state.borrow().cast_in_front() {
                     return Err(CommandError::ServiceUnavailable(format!(
-                        "{name} needs the media of Google Cast to be what is shown"
+                        "{name} needs a session of Google Cast of the app that is shown"
                     )));
                 }
                 Run::new(vec![Step::Send(Command::Seek(position))])
@@ -893,7 +892,7 @@ mod tests {
 
     /// Review of phase 6 of the change adb-features: on a TV with ADB and "Google Cast media
     /// information", a `seek` went to a session of Google Cast that was not shown and was answered
-    /// 200. It is refused unless the media of Google Cast is what is shown. A TV without ADB is as
+    /// 200. It is refused unless that session is of the app that is shown. A TV without ADB is as
     /// before: its seek is sent whatever is shown.
     #[tokio::test]
     async fn a_seek_of_a_tv_with_adb_needs_the_media_of_google_cast_to_be_shown() {
@@ -909,7 +908,7 @@ mod tests {
             };
             let (_keep, config) = watch::channel(Arc::new(with_adb));
             handler.config = config;
-            assert!(!handler.state.borrow().shows_cast(), "no Google Cast");
+            assert!(!handler.state.borrow().cast_in_front(), "no Google Cast");
             let mut rx = queues.open();
             let task = tokio::spawn(async move {
                 let mut received = Vec::new();

@@ -254,7 +254,7 @@ impl Told {
             }
             None => {
                 self.shown = None;
-                self.next = std::mem::take(&mut self.again).then(|| now + ASK_AGAIN);
+                self.ask_once_more(now);
             }
         }
         changed
@@ -271,8 +271,16 @@ impl Told {
             self.next = Some(now + INPUT_INTERVAL);
             return false;
         }
-        self.next = std::mem::take(&mut self.again).then(|| now + ASK_AGAIN);
+        self.ask_once_more(now);
         self.shown.take().is_some()
+    }
+
+    /// The TV showed none or did not answer: it is asked once more, [`ASK_AGAIN`] later. When it
+    /// is to be asked at once anyway, because a time came while it was being asked, that question
+    /// comes first, and it is asked once more after that one.
+    fn ask_once_more(&mut self, now: Instant) {
+        let later = !self.wanted && std::mem::take(&mut self.again);
+        self.next = later.then(|| now + ASK_AGAIN);
     }
 
     /// The TV is to be asked which input it shows, if `wanted`, and once more after a "none".
@@ -826,6 +834,42 @@ mod tests {
         assert!(told.asks());
         told.asked();
         assert!(told.answered(Some(HDMI_1.to_owned()), millis(11_200)));
+    }
+
+    /// Review finding: the second after a switch is over while the TV is being asked. The question
+    /// that followed at once used up the one 3 s later, and an input the TV had after that was not
+    /// seen.
+    #[test]
+    fn a_time_that_comes_during_a_question_does_not_use_up_the_later_one() {
+        let start = Instant::now();
+        let millis = |ms: u64| start + Duration::from_millis(ms);
+        for fails in [false, true] {
+            let none = |told: &mut Told, now| {
+                if fails {
+                    told.unanswered(now)
+                } else {
+                    told.answered(None, now)
+                }
+            };
+            let mut told = tv_set(NETFLIX, start);
+            told.asked();
+            told.answered(None, start);
+            told.switched(millis(10_000));
+            assert!(told.foreground(Some((TV_APP, Kind::App)), true, millis(10_300)));
+            told.asked();
+            told.tick(millis(11_000));
+            assert!(!none(&mut told, millis(11_200)));
+            assert!(told.asks(), "the question of the switch");
+            told.asked();
+            assert!(!none(&mut told, millis(11_300)));
+            assert_eq!(told.deadline(), Some(millis(11_300) + ASK_AGAIN), "{fails}");
+            told.tick(millis(14_300));
+            assert!(told.asks());
+            told.asked();
+            assert!(!none(&mut told, millis(14_400)));
+            assert_eq!(told.deadline(), None, "and no more");
+            assert!(!told.asks());
+        }
     }
 
     /// Review finding: the launcher is in front for less than two seconds, as at the end of a
