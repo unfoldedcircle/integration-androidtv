@@ -1,7 +1,9 @@
 # Builds the archive a Remote installs for every change of the Rust driver; a tag v0.20.* creates
 # a pre-release with it (packaging-release; ADR 0007; design D4, D5, D9 of the change
-# rust-workspace). The archive is a static aarch64-unknown-linux-musl executable built natively
-# on a hosted arm64 runner.
+# rust-workspace). The archive holds an aarch64-unknown-linux-gnu executable linked to the
+# Remote's glibc, so that names resolve through the Remote's system. It is built natively on a
+# hosted arm64 runner in the Debian 12 image of the toolchain, whose glibc is older than the
+# Remote's (design D1 to D3 of the change glibc-build).
 #
 # The tag path: the maintainers push a tag v<version> on a commit of rust whose
 # crates/intg-androidtv/Cargo.toml has that version (CONTRIBUTING.md). The build fails when they
@@ -29,14 +31,18 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  TARGET: aarch64-unknown-linux-musl
+  TARGET: aarch64-unknown-linux-gnu
   # The identifier and name of the pre-release, until the cutover (Q16). The build and the
   # packaging take the same values: the Remote takes them from the archive's driver.json at the
   # installation and from the running driver afterwards.
   DRIVER_ID: androidtv_rs
   DRIVER_NAME: Android TV (Preview)
-  # Must match rust-toolchain.toml.
-  RUST_IMAGE: rust:1.99.1-alpine
+  # Must match rust-toolchain.toml. Debian 12: its glibc (2.36) must not be newer than the
+  # Remote's (2.38); the executable needs 2.34 (ADR 0007).
+  RUST_IMAGE: rust:1.99.1-bookworm
+  # The CPU of the Remote, for the driver's release build only: not in .cargo/config.toml, where it
+  # would also apply to the arm64 build of atv-probe (design D3 of the change glibc-build).
+  REMOTE_RUSTFLAGS: -C target-cpu=cortex-a55
 
 jobs:
   build:
@@ -80,7 +86,7 @@ jobs:
       - name: The toolchain image matches rust-toolchain.toml
         run: |
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
-          [ "$RUST_IMAGE" = "rust:${channel}-alpine" ] || { echo "::error::$RUST_IMAGE does not match the toolchain $channel"; exit 1; }
+          [ "$RUST_IMAGE" = "rust:${channel}-bookworm" ] || { echo "::error::$RUST_IMAGE does not match the toolchain $channel"; exit 1; }
 
       - name: Build
         env:
@@ -88,8 +94,8 @@ jobs:
         run: |
           docker run --rm -v "$PWD":/src -w /src -e UC_VERSION -e CARGO_TARGET_DIR=/src/target \
               -e UC_DRIVER_ID="$DRIVER_ID" -e UC_DRIVER_NAME="$DRIVER_NAME" \
-              "$RUST_IMAGE" sh -c "apk add --no-cache build-base >/dev/null \
-              && cargo build --locked --release -p intg-androidtv --target $TARGET"
+              -e CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="$REMOTE_RUSTFLAGS" \
+              "$RUST_IMAGE" cargo build --locked --release -p intg-androidtv --target "$TARGET"
 
       - name: Package
         id: package
