@@ -987,8 +987,8 @@ known for it, which is what the driver is to do:
 | `--method` | What it does | Tried by itself (`auto`, the default) |
 |---|---|---|
 | `address` | views the address of the input and leaves the rest to the TV | on every TV; on a Philips or Sony TV as the last |
-| `tv-app` | views the same address with the TV's own TV app | on a Philips TV first; on a Sony TV after the key |
-| `key` | presses the key of HDMI 1 to 4 | on a Sony TV first |
+| `tv-app` | views the same address with the TV's own TV app | on a Philips or Sony TV first |
+| `key` | presses the key of HDMI 1 to 4 | on a Sony TV that does not have the TV app |
 
 The next method is tried only when the TV answers that it started nothing. If the TV took one
 and shows something else, the probe does not go on: you choose the next with `--method`. A TV does

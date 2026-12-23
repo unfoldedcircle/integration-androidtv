@@ -224,7 +224,7 @@ version. Report no titles and no app lists.
   port, the inputs with the names given on the TV
 - [ ] 9.2 Hisense, Sony (Android 12), Philips (Android 11): select each HDMI input. Does the TV show it?
   If not, what did the Remote answer, and which `method` does the debug log name? On the Sony also an
-  input without an HDMI port (its TV app is not tried yet). Once with the TV in standby
+  input without an HDMI port. Once with the TV in standby
 - [ ] 9.3 The same TVs: is an input missing in the list, or one too many? Does an input hidden on the TV
   stay away?
 - [ ] 9.4 Does the helper run (the installed apps are in the source list)? If not, the debug log

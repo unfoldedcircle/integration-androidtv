@@ -323,7 +323,7 @@ method is a value, `InputMethod`, open for more (`#[non_exhaustive]`):
 |---|---|---|
 | `Passthrough` | the one above | works on two Hisense TVs and the Sony XR-77A80J; not on a Philips 48OLED806 |
 | `TvApp(Philips)` | the same and `-n org.droidtv.playtv/.PlayTvActivity -f 0x10000000` | works on the 48OLED806, HDMI 1 to 4 |
-| `TvApp(Sony)` | the same and `-n com.sony.dtv.tvx/.MainActivity -f 0x10000000` | works on the XR-77A80J |
+| `TvApp(Sony)` | the same and `-n com.sony.dtv.tvx/.MainActivity -f 0x10000000` | works on the XR-77A80J, also from the home screen and from YouTube |
 | `Key(HDMI 1 to 4)` | `input keyevent KEYCODE_TV_INPUT_HDMI_<port>` | HDMI 1 to 3 work on the XR-77A80J; nothing happens on the 48OLED806 and a Hisense U7 |
 
 `input_methods(product, port)` gives the methods of a TV in their order, and `show_input_by` tries
@@ -332,7 +332,7 @@ them:
 | TV | Order |
 |---|---|
 | Philips | TV app, address |
-| Sony | key for HDMI 1 to 4, TV app, address |
+| Sony | TV app, key for HDMI 1 to 4, address |
 | every other | address, as before |
 
 - **How a TV is recognised**: by what it says about itself, as whole words in any case. Philips:
@@ -349,6 +349,10 @@ them:
   killed: the TV may have shown the input, and a second start could show something else.
 - **A key ends the list.** `input keyevent` succeeds whether or not the TV does something with the
   key. The methods after it are what the probe names for a person to try.
+- **On a Sony TV the TV app comes before the key** (2026-12-23; the key was first before): the TV
+  answers when it does not have the app, and then still gets the key. The other way round, a TV that
+  ignores the key would get nothing more. The tester of #292 saw the app switch from the home screen
+  and from YouTube, too.
 - A TV of TPV with another brand costs one start that fails, then gets the address.
 - **The key of an HDMI port is the only key sent over ADB** (ADR 0011 item 1). There is no
   function that takes the name of a key.
@@ -385,7 +389,7 @@ without `shell_v2` there is no exit code and only the `Error:` line decides. A w
 - **`monkey -p <package> -c … 1`.** Rejected: it starts a test tool that injects an event, and it
   takes longer.
 - **`input keyevent KEYCODE_TV_INPUT_HDMI_1` on every TV.** Rejected: over ADB it is known to work
-  on one Sony TV only, and no TV says that it ignored a key. On a Sony TV it is the first method.
+  on one Sony TV only, and no TV says that it ignored a key. On a Sony TV it follows the TV app.
   That a TV ignores the same key of the Android TV Remote protocol says nothing about ADB: users of
   several TVs reported that it fails there (#49, and earlier reports to the maintainer). Over ADB,
   too, a Philips 48OLED806 and a Hisense U7 ignore it (#292, version 0.10.1).

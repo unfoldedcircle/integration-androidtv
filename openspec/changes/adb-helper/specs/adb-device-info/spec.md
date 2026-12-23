@@ -287,7 +287,7 @@ port and not the identifier. The client SHALL send no other key.
 
 The client SHALL give the ways to show an input on a TV in their order, from the manufacturer, the
 model and the HDMI port of the input: for a Philips TV its TV app, then the address alone; for a
-Sony TV the key of HDMI 1 to 4, then its TV app, then the address alone; for every other TV the
+Sony TV its TV app, then the key of HDMI 1 to 4, then the address alone; for every other TV the
 address alone. The identifiers of the inputs SHALL NOT decide which TV it is.
 
 #### Scenario: A Philips TV
@@ -298,6 +298,12 @@ address alone. The identifiers of the inputs SHALL NOT decide which TV it is.
 #### Scenario: A Sony TV
 
 - **WHEN** the input of HDMI 3 is shown on a TV of the manufacturer `Sony`
+- **THEN** the TV app of Sony is named, and nothing else is sent once the TV took it
+
+#### Scenario: A Sony TV without the TV app
+
+- **WHEN** the input of HDMI 3 is shown on a TV of the manufacturer `Sony` that answers that the
+  activity does not exist
 - **THEN** the key of HDMI 3 is sent, and nothing after it
 
 #### Scenario: Another TV

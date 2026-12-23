@@ -7,7 +7,7 @@
 //! | TV | Input | Methods, in their order |
 //! |---|---|---|
 //! | Philips | every | [`TvApp::Philips`], the plain address |
-//! | Sony | HDMI 1 to 4 | [the key](InputKey), [`TvApp::Sony`], the plain address |
+//! | Sony | HDMI 1 to 4 | [`TvApp::Sony`], [the key](InputKey), the plain address |
 //! | Sony | every other | [`TvApp::Sony`], the plain address |
 //! | every other | every | the plain address |
 //!
@@ -43,7 +43,7 @@ pub enum InputMethod {
 pub enum TvApp {
     /// The one of Philips TVs (TP Vision). In use on a 48OLED806 (Android 11).
     Philips,
-    /// The one of Sony TVs. Works on an XR-77A80J (Android 12).
+    /// The one of Sony TVs. Works on an XR-77A80J (Android 12), also from another app.
     Sony,
 }
 
@@ -131,12 +131,13 @@ impl InputKey {
 pub fn input_methods(product: &Product, port: Option<u8>) -> Vec<InputMethod> {
     let app = TvApp::of(product);
     let mut methods = Vec::with_capacity(3);
+    // Before the key, because the TV says when it does not have the app.
+    methods.extend(app.map(InputMethod::TvApp));
     // Over ADB the keys work on a Sony XR-77A80J (Android 12) and do nothing on a Philips
     // 48OLED806 and a Hisense U7. No TV says that it ignored them, so another one does not get them.
     if app == Some(TvApp::Sony) {
         methods.extend(port.and_then(InputKey::hdmi).map(InputMethod::Key));
     }
-    methods.extend(app.map(InputMethod::TvApp));
     methods.push(InputMethod::Passthrough);
     methods
 }
@@ -187,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sony_tv_gets_the_key_of_the_port_first() {
+    fn a_sony_tv_gets_its_tv_app_then_the_key_of_the_port() {
         for (manufacturer, model) in [
             ("Sony", "BRAVIA 4K VH2"),
             ("SONY", ""),
@@ -199,7 +200,7 @@ mod tests {
             for port in 1..=4 {
                 assert_eq!(
                     input_methods(&product, Some(port)),
-                    [key(port), App(TvApp::Sony), Passthrough],
+                    [App(TvApp::Sony), key(port), Passthrough],
                     "{product:?}"
                 );
             }

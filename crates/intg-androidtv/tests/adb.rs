@@ -345,17 +345,24 @@ async fn a_philips_tv_is_asked_by_its_tv_app_then_by_the_address() {
     running.stop().await;
 }
 
-/// Spec "A Sony TV": the key of the HDMI port, and its TV app for an input without one.
+/// Specs "A Sony TV", "A Sony TV without its TV app": the key of the HDMI port only if the TV app is not
+/// there, and the address for an input without a key.
 #[tokio::test]
-async fn a_sony_tv_is_asked_by_the_key_of_the_port_or_by_its_tv_app() {
+async fn a_sony_tv_is_asked_by_its_tv_app_then_by_the_key_of_the_port() {
     let (running, _remote) = tv_of(SONY).await;
+    let app = by(InputMethod::TvApp(TvApp::Sony));
     assert_eq!(running.send(select_input(Some(2))).await, Ok(()));
     assert_eq!(running.send(select_input(None)).await, Ok(()));
-    let app = by(InputMethod::TvApp(TvApp::Sony));
-    assert_eq!(
-        asked_for_inputs(&running),
-        ["input keyevent KEYCODE_TV_INPUT_HDMI_2", &app]
-    );
+    assert_eq!(asked_for_inputs(&running), [app.as_str(), &app]);
+
+    let missing = Script::answer(STARTING, NO_ACTIVITY, 1);
+    running.adb.set_command(&app, missing);
+    assert_eq!(running.send(select_input(Some(2))).await, Ok(()));
+    assert_eq!(running.send(select_input(None)).await, Ok(()));
+    let key = "input keyevent KEYCODE_TV_INPUT_HDMI_2";
+    let address = by(InputMethod::Passthrough);
+    let asked = asked_for_inputs(&running);
+    assert_eq!(asked[2..], [app.as_str(), key, &app, &address]);
     assert_eq!(running.net.record().lines(), [] as [&str; 0], "no fallback");
     running.stop().await;
 }
@@ -393,15 +400,15 @@ async fn the_kind_of_the_tv_is_the_stored_one_or_what_adb_tells() {
     assert_eq!(asked_for_inputs(&running), [app]);
     running.stop().await;
 
-    let key = "input keyevent KEYCODE_TV_INPUT_HDMI_1";
+    let app = by(InputMethod::TvApp(TvApp::Sony));
     let mut config = allowing();
     config.description.model = Some(SONY.1.to_owned());
     let running = Running::with(config).await;
     running.net.report_product("", "");
-    running.adb.set_command(key, Script::output(""));
+    running.adb.set_command(&app, Script::output(STARTING));
     let _remote = running.connected().await;
     assert_eq!(running.send(select_input(Some(1))).await, Ok(()));
-    assert_eq!(asked_for_inputs(&running), [key]);
+    assert_eq!(asked_for_inputs(&running), [app]);
     running.stop().await;
 }
 

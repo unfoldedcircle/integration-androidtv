@@ -247,7 +247,18 @@ mod an_input_is_shown_the_way_its_tv_needs {
     }
 
     #[tokio::test]
-    async fn the_key_of_a_sony_tv() {
+    async fn a_sony_tv() {
+        let command = format!("{SHOW_INPUT}{SONY_APP}");
+        let script = Script::output(STARTING);
+        let (adb, _client, requests) = tv(AdbConfig::default(), &command, script).await;
+        let shown = of(show(&requests, &sony(), Some(3)).await);
+        assert_eq!(shown, (InputMethod::TvApp(TvApp::Sony), Launched::Started));
+        assert_eq!(commands(&adb), [command]);
+    }
+
+    #[tokio::test]
+    async fn a_sony_tv_without_the_activity_gets_the_key() {
+        let command = format!("{SHOW_INPUT}{SONY_APP}");
         let key = InputMethod::Key(InputKey::hdmi(3).expect("a key"));
         // Whatever the TV answers, nothing follows a key.
         for (script, launched) in [
@@ -257,10 +268,12 @@ mod an_input_is_shown_the_way_its_tv_needs {
                 Launched::NotStarted { exit_code: Some(1) },
             ),
         ] {
-            let (adb, _client, requests) = tv(AdbConfig::default(), KEY_3, script).await;
+            let missing = Script::answer(STARTING, NO_ACTIVITY, 1);
+            let (adb, _client, requests) = tv(AdbConfig::default(), &command, missing).await;
+            adb.set_command(KEY_3, script);
             let shown = of(show(&requests, &sony(), Some(3)).await);
             assert_eq!(shown, (key, launched));
-            assert_eq!(commands(&adb), [KEY_3]);
+            assert_eq!(commands(&adb), [command.as_str(), KEY_3]);
         }
     }
 
@@ -308,7 +321,7 @@ mod an_input_is_shown_the_way_its_tv_needs {
     async fn a_refused_identifier_or_no_method_sends_nothing() {
         let script = Script::output("");
         let (adb, _client, requests) = tv(AdbConfig::default(), KEY_3, script).await;
-        // The key would need no identifier, but the methods after it do.
+        // The key would need no identifier, but the other methods do.
         let methods = input_methods(&sony(), Some(3));
         let refused = within(show_input_by(&requests, "a\nb", &methods)).await;
         assert!(matches!(refused, Err(Error::InvalidRequest(_))));

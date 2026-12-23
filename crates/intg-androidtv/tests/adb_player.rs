@@ -481,24 +481,26 @@ async fn an_input_and_an_app_with_one_name_are_told_apart() {
     player.stop().await;
 }
 
-/// Spec "A Sony TV": an input at an HDMI port by its key over ADB, another one by the TV app of Sony.
+/// Spec "A Sony TV": every input by the TV app of Sony.
 #[tokio::test]
-async fn a_sony_tv_shows_an_input_by_the_key_of_its_port() {
+async fn a_sony_tv_shows_an_input_by_its_tv_app() {
     let mut sony = adb_tv(TV, A);
     sony.set_manufacturer("Sony".to_owned());
     sony.set_model("BRAVIA 4K VH2".to_owned());
     let net = ScriptedNetwork::default();
     let mut player = Player::start(sony, net, Some(three_apps()), TestDir::new()).await;
-    let key = |port: u8| format!("input keyevent KEYCODE_TV_INPUT_HDMI_{port}");
-    let app = input_command(&input_id(6), InputMethod::TvApp(TvApp::Sony)).expect("a command");
-    for command in [&key(1), &key(2), &app] {
-        player.adb.set_command(command, Script::output(""));
+    let app = |number| {
+        let method = InputMethod::TvApp(TvApp::Sony);
+        input_command(&input_id(number), method).expect("a command")
+    };
+    for number in [2, 3, 6] {
+        player.adb.set_command(&app(number), Script::output(""));
     }
     player.subscribe().await;
     player.source_list(&LIST).await;
-    player.selects("HDMI 2 (Game)", &[key(2)], &[]).await;
-    player.selects("Console", &[key(1)], &[]).await;
-    player.selects("AV", &[app], &[]).await;
+    player.selects("HDMI 2 (Game)", &[app(3)], &[]).await;
+    player.selects("Console", &[app(2)], &[]).await;
+    player.selects("AV", &[app(6)], &[]).await;
     player.stop().await;
 }
 

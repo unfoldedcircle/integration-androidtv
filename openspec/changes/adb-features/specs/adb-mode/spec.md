@@ -253,7 +253,7 @@ only when the TV answered that it started nothing.
 | TV | Asked for the input by |
 |---|---|
 | Philips | the TV app of Philips, then the address of the input |
-| Sony, HDMI 1 to HDMI 4 | the key of the port |
+| Sony, HDMI 1 to HDMI 4 | the TV app of Sony, then the key of the port |
 | Sony, another input | the TV app of Sony, then the address of the input |
 | every other | the address of the input |
 
@@ -267,7 +267,14 @@ only when the TV answered that it started nothing.
 
 - **GIVEN** a Sony TV with ADB connected and an input at HDMI 2
 - **WHEN** the Remote selects that input
-- **THEN** `KEYCODE_TV_INPUT_HDMI_2` is sent over ADB, and nothing else
+- **THEN** the TV is asked through the TV app of Sony, and for nothing else
+
+#### Scenario: A Sony TV without its TV app
+
+- **GIVEN** a Sony TV with ADB connected that answers that it does not have the TV app of Sony, and an
+  input at HDMI 2
+- **WHEN** the Remote selects that input
+- **THEN** `KEYCODE_TV_INPUT_HDMI_2` is sent over ADB, and nothing after it
 
 #### Scenario: Another TV
 
