@@ -8,9 +8,10 @@ Evidence for the requirements this change adds.
   the fixtures of the tests are made from them with invented titles, labels and app names.
 - "AOSP" is the Android Open Source Project (Apache-2.0), read on the tags `android-11.0.0_r1`,
   `android-12.0.0_r1` and `android-14.0.0_r1`; no code is copied.
-- The helper has run on a SHIELD TV (Android 11) and an onn 4K Pro (Android 14) since 2026-12-22,
-  and not on a TV set yet. What a requirement of `adb-helper` says about a TV is checked by the
-  device checks, tasks 8.x, which hold the results.
+- The helper has run on a SHIELD TV (Android 11), an onn 4K Pro (Android 14) and three TV sets of
+  testers (#292: Philips, Android 11; Sony, Android 12; Hisense, Android 14) since 2026-12-22.
+  What a requirement of `adb-helper` says about a TV is checked by the device checks, tasks 8.x,
+  which hold the results.
 
 ## adb-device-info
 
@@ -20,8 +21,8 @@ Evidence for the requirements this change adds.
 | Media sessions are read with state, position and title | Reports: the "Media button session" line, `state=3` on Android 11 and 12, `state=PLAYING(3)` on 14, `state=null`, `metadata: null`, custom actions with commas in the state line (Hisense), a playing video without a description (Sony), a second session listed first (SHIELD) | new (design D4); device check 8.1 |
 | A position comes with what is needed to advance it | Reports: `position`, `updated` and `speed` in every state line; a live TV app with the time of day as its position (Philips). AOSP: `PlaybackState.getLastPositionUpdateTime` is the elapsed time since the start of the TV | new; the clock from `/proc/uptime` is not checked on a TV yet (design D4); device check 8.3 |
 | The TV's inputs are listed with kind, port and state | Reports of the Sony, Philips and Hisense TVs: `inputMap`, `mHardwareList` with `type` and `hdmi_port`, `mHardwareInputIdMap`, `mHdmiDeviceList`; doubled hardware lists (Sony, Philips); four tuner inputs on one device (Sony); no hardware on the SHIELD and the onn. AOSP: `TvInputHardwareInfo` (the types), `TvInputInfo` (identifiers end in `/HW<device>` and `/HDMI<address><id>`) | new (design D5); device check 8.4 |
-| The input being shown is reported | Reports: `sessionStateMap` with `inputId` and `mainSessionToken` while an input was shown on the Sony TV and a Hisense; no session and a `null` token with an app in front | new; not seen on the Philips TV (design D5); device check 8.4 |
-| The labels the user gave the inputs are read | AOSP: `TvInputSettings` inside `TvInputInfo.java`, the same text on Android 11, 12 and 14: the secure settings `tv_input_custom_labels` and `tv_input_hidden_inputs`, entries joined by `:`, an identifier and its label by `,`, each encoded by `Uri.encode`. The helper cannot read them: Android refuses the settings to a process that is no app (design, Phase 3) | new, added in phase 6 (design "Phase 6"); the form is from AOSP alone and was printed by no TV yet; device check 8.9 |
+| The input being shown is reported | Reports: `sessionStateMap` with `inputId` and `mainSessionToken` while an input was shown on the Sony TV and a Hisense; no session and a `null` token with an app in front | new; seen on the Philips TV, too, since 2026-12-22 (design D5); device check 8.4 |
+| The labels the user gave the inputs are read | AOSP: `TvInputSettings` inside `TvInputInfo.java`, the same text on Android 11, 12 and 14: the secure settings `tv_input_custom_labels` and `tv_input_hidden_inputs`, entries joined by `:`, an identifier and its label by `,`, each encoded by `Uri.encode`. The helper cannot read them: Android refuses the settings to a process that is no app (design, Phase 3) | new, added in phase 6 (design "Phase 6"); the form is from AOSP; a Sony TV with Android 12 prints it (#292, 2026-12-22); device check 8.9 |
 | The launcher's apps are listed | Reports of the SHIELD, the Sony and Philips TVs and the onn: `cmd package query-activities --brief` for the leanback launcher category | new (design D6); device check 8.1 |
 | Output that is not recognised is told apart from nothing | The print forms differ between Android 11, 12 and 14 in the reports; a vendor or a later version can differ again | new (design D2) |
 | Queries are fixed, read-only and bounded | ADR 0011 item 5; the largest output in the reports is 19 KiB (`dumpsys tv_input`, Philips) | new (design D2, Bounds) |

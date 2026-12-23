@@ -41,7 +41,8 @@ See proposal.md for why. Constraints:
 This design was written before the helper ran on a TV: what it states about what the helper can do
 there is from AOSP. Since 2026-12-22 the helper has run on two streaming boxes, a SHIELD TV
 (Android 11) and an onn 4K Pro (Android 14), with every capability; the results are with the device
-checks of tasks group 8. It has not run on a TV set yet.
+checks of tasks group 8. It also runs on three TV sets of testers (#292): a Philips 48OLED806
+(Android 11), a Sony XR-77A80J (Android 12) and a Hisense U7 (Android 14).
 
 ### Current State Analysis
 
@@ -282,7 +283,8 @@ Per session the parser keeps:
   TV, 1 on the Hisense and Philips TVs. Only 0 says that something is there.
 - **The input being shown** is the `inputId` of the session whose token is `mainSessionToken`.
   Seen on the Sony TV (HDMI 3) and the Hisense TVs (HDMI 2); with an app in front there was no
-  session and the token was `null`. Not seen on the Philips TV. Device check 8.4.
+  session and the token was `null`. Since 2026-12-22 also seen on the Philips TV (HDMI 4). Device
+  check 8.4.
 - **The app in front does not tell the input**: it is the TV's input app for every input
   (`com.sony.dtv.tvx`, `com.vt.tv.tvcenter`).
 - **A TV can name the input of a CEC device instead of that of its port** as the one being shown
