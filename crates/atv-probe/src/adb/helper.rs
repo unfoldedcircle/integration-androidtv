@@ -15,7 +15,7 @@ use std::collections::{HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use adb_client::core::helper::install::{DEX, DIRECTORY, FILE_PREFIX};
 use adb_client::helper::{
@@ -24,15 +24,18 @@ use adb_client::helper::{
     SessionId, Started, TvInput, Unavailable,
 };
 use adb_client::query::{self, InputLabels, Inputs};
-use adb_client::{Component, Requests};
+use adb_client::{Component, ConnectionEvent, Requests};
 use clap::Subcommand;
+use tokio::sync::broadcast;
 use tokio::time::Instant;
 
+use super::awake::{Awake, awake_ticks};
 use super::query::{
     clock_time, connection_ended, detail, input_line, kind, query_failed, shown, state, timed,
     user_label, user_labels,
 };
 use super::{Files, MAX_WATCH, Tv, connect, failed, header, one_line};
+use crate::shield::RoundTrips;
 use crate::{Error, banners};
 
 /// The commands for the helper program on the TV.
@@ -237,6 +240,8 @@ struct Running<'a> {
     requests: &'a Requests,
     helper: &'a Helper,
     events: Events,
+    /// What happens to the connection next to the helper: its round trips.
+    connection: broadcast::Receiver<ConnectionEvent>,
 }
 
 /// Connects, starts the helper, gives it to `body`, and closes it and the connection, whatever
@@ -259,6 +264,7 @@ async fn with_helper<W: Write>(
                 requests: &requests,
                 helper: &helper,
                 events,
+                connection: client.events(),
             };
             let result = body(running, out).await;
             let unread = helper.unread();
@@ -786,7 +792,11 @@ struct Counts {
     gone: usize,
     missed: u32,
     artwork: usize,
+    trips: RoundTrips,
 }
+
+/// The time of a round trip that is told when it happens, not only in the summary.
+const LATE_ANSWER: Duration = Duration::from_secs(1);
 
 /// `adb helper watch`: until `stop`, or for `seconds`.
 pub(crate) async fn watch(
@@ -838,6 +848,7 @@ pub(crate) async fn watch(
             counts.missed,
             counts.artwork
         );
+        say!(out, "{}", counts.trips.summary());
         if let Err(error) = result {
             return Err(helper_ended(tv, files, &error, out));
         }
@@ -871,7 +882,11 @@ async fn watching(
         let elapsed = started.elapsed().as_secs_f64();
         say!(out, "[{elapsed:>8.2} s] {line}");
     };
+    let mut tick = awake_ticks();
+    let mut connected = true;
     helper.watch(media, foreground).await?;
+    // From here on: a TV that takes its time for the request is no standstill of the probe.
+    let mut awake = Awake::new(SystemTime::now());
     let mut seen: HashSet<ImageHash> = HashSet::new();
     let mut waiting: VecDeque<Ask> = VecDeque::new();
     let mut asked: Option<Pin<Box<dyn Future<Output = Answer> + '_>>> = None;
@@ -898,16 +913,40 @@ async fn watching(
                 None => std::future::pending().await,
             }
         };
+        // Whatever comes first after a standstill, the standstill is told before it.
+        let mut told = |at: &mut dyn FnMut(&str)| {
+            if let Some(line) = awake.check(SystemTime::now()) {
+                at(&line);
+            }
+        };
         tokio::select! {
+            _ = tick.tick() => told(&mut at),
+            event = running.connection.recv(), if connected => {
+                told(&mut at);
+                match event {
+                    Ok(ConnectionEvent::RoundTrip(time)) => {
+                        counts.trips.add(time);
+                        if time >= LATE_ANSWER {
+                            let time = time.as_millis();
+                            at(&format!("the TV answered a round trip after {time} ms"));
+                        }
+                    }
+                    // The reason comes with the end of the helper.
+                    Err(broadcast::error::RecvError::Closed) => connected = false,
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                }
+            }
             () = &mut over => {
+                told(&mut at);
                 at("the time is over; closing");
                 return Ok(());
             }
             () = &mut stop => {
+                told(&mut at);
                 at("stopped; closing");
                 return Ok(());
             }
-            event = running.events.recv() => match event {
+            event = running.events.recv() => { told(&mut at); match event {
                 Ok(Event::Foreground(front)) => {
                     counts.foreground += 1;
                     let name = front.activity.map_or_else(
@@ -934,6 +973,8 @@ async fn watching(
                     counts.missed += missed;
                     at(&format!("{missed} events missed; asking for the current state again"));
                     helper.watch(media, foreground).await?;
+                    // The probe waited for the TV and did not tick.
+                    awake = Awake::new(SystemTime::now());
                 }
                 Ok(_) => at("an event the probe does not know"),
                 Err(reason) => {
@@ -942,8 +983,9 @@ async fn watching(
                     at(&how_it_ended(&reason));
                     return Err(reason);
                 }
-            },
+            } },
             ((_, package, hash), image, took) = answer => {
+                told(&mut at);
                 asked = None;
                 match image {
                     Ok(image) => {

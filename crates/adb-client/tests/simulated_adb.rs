@@ -650,6 +650,26 @@ mod a_long_running_command_is_a_stream_in_both_directions {
         assert!(adb.record().writes_on(stream).count() > 4);
     }
 
+    /// Android's daemon does not wait for the client once the command ended (#292).
+    #[tokio::test]
+    async fn the_command_ends_while_the_caller_does_not_read() {
+        let output = content(100 * 1024);
+        let config = AdbConfig {
+            max_body: 4096,
+            ..with_commands(&[("cat big", Script::output(output.clone()))])
+        };
+        let (adb, client) = connected(config).await;
+        adb.set_sends_the_rest_at_once(true);
+        let mut command = within(client.start("cat big")).await.expect("starts");
+        // All of it is sent and the stream is closed, and the caller has read nothing.
+        assert_eq!(ended_on_tv(&adb, "cat big").await, ClosedBy::Tv);
+        still_open(&client).await;
+        assert_eq!(read_to_end(&mut command).await, (output, Some(0)));
+        still_open(&client).await;
+        let violations = adb.record().violations;
+        assert!(violations.is_empty(), "{violations:?}");
+    }
+
     #[tokio::test]
     async fn closing_the_stream_ends_the_command_on_the_tv() {
         let (adb, client) = connected(with_commands(&[("logcat", Script::Endless)])).await;

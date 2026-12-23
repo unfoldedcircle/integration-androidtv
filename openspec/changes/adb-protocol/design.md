@@ -382,6 +382,7 @@ user reads them before attaching them to an issue. The probe's version becomes 0
 | A short command's time | the caller's, 10 s by default, at most 1 h | no answer; the stream is closed; a longer time is refused locally |
 | A short command's output and error text | the caller's, 256 KiB by default, at most 4 MiB | cut; the stream is closed |
 | Data queued for one stream | 1 MiB | the write is refused as busy |
+| Data of the TV held for one stream, sent before the data before it was taken | 1 MiB in 256 messages | protocol error |
 | A file | 1 MiB | refused locally |
 | Writing a file, to the TV's confirmation | 30 s | no answer; the stream is closed |
 | Requests queued in the Tokio layer | 16 | busy |
@@ -679,12 +680,30 @@ crate. These change what is seen from outside:
   is the first offer; the repeats are bounded (Bounds).
 - **Taking the TV's data is an input of the core (D6, task 3.4).** The core hands out the body
   of a `WRTE` as an event and sends `OKAY` when it is told that the caller took it
-  (`Input::DataTaken`). One body per stream is outstanding at most: data of the TV before the
-  `OKAY` for the data before is a protocol error, so a TV that ignores the flow control cannot
-  fill the Remote's memory. A `WRTE` without data is acknowledged at once. **For phase 4:** one
+  (`Input::DataTaken`). One body per stream is handed out at a time. Data of the TV before the
+  `OKAY` for the data before is held, at most 1 MiB in 256 messages for a stream; more is a
+  protocol error, so a TV that ignores the flow control cannot fill the Remote's memory. A
+  `WRTE` without data is acknowledged at once.
+  *Until 2026-12-23 the first such data was a protocol error, which was wrong:* when the command
+  behind a stream ends, Android's daemon reads its socket without waiting for `OKAY` ("we fake a
+  read", AOSP 11 `fdevent_poll.cpp` and `fdevent_epoll.cpp`), sends what is left (a few hundred
+  KiB at most, the size of the socket) and closes the stream; AOSP's client takes it. It shows
+  only when the reader is slow. On a Philips TV (#292) the computer of the probe stood still for
+  more than two minutes, the helper ended itself after 90 s, and the whole connection ended with
+  it. The close of a stream with held data is told with the last of it; its unfinished writes end
+  at once, and nothing more is acknowledged on it. The helper's
+  client therefore does not take such a write for the end of the helper: it reads on to the exit
+  code. **For phase 4:** one
   `DataTaken` per received body, given when the caller took every event of that stream from the
   call; a stream's number is valid only for the machine that issued it; the end of file of the
   socket comes as `Input::ConnectionEnded`, a read of no bytes is ignored.
+- **The socket is read once more before the silence ends a connection (D9; #292, 2026-12-23).** When the computer slept or
+  the program was held, the limit of the silence has passed when it goes on, and what the TV sent
+  meanwhile waits in the socket. The task of the connection took one of the two by chance, and so
+  ended a connection that was alive. Before the core hears of a time after
+  that limit, the task reads the socket for up to 100 ms. Only preferring the read was not enough: the
+  runtime may not have asked the system for new bytes yet. A TV that closed the connection
+  meanwhile is noticed as before.
 - **A write is done when the TV acknowledged all of it (D6, task 3.4).** Its result comes with
   the last `OKAY`, which is what lets a caller wait for the TV. The bound of 1 MiB counts the
   bytes that wait behind the `WRTE` on its way; a write that does not fit is refused whole.

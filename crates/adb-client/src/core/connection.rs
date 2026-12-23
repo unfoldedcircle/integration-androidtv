@@ -397,7 +397,7 @@ pub enum Reply {
 /// Something that happened on the connection without a request.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Event {
-    /// The TV sent data on a stream. The TV sends no more on this stream until the layer says
+    /// The TV sent data on a stream. No more is told on this stream until the layer says
     /// with [`Input::DataTaken`] that the caller took the data.
     Data {
         /// The stream.
@@ -415,7 +415,7 @@ pub enum Event {
         /// if a [`Request::Cancel`] closed it.
         error: Option<Error>,
     },
-    /// A long-running command wrote output. The TV sends no more on this stream until the layer
+    /// A long-running command wrote output. No more is told on this stream until the layer
     /// says with [`Input::DataTaken`] that the caller took it: once for all the output of one
     /// received body.
     Output {
@@ -1050,11 +1050,11 @@ impl AdbMachine {
         unfinished.unwrap_or_default()
     }
 
-    /// The data of `stream` was taken: the TV may send more.
+    /// The data of `stream` was taken: the TV may send more, and what it sent already follows.
     fn taken(&mut self, stream: StreamId, now: Instant, out: &mut Vec<Output>) {
-        let mut messages = Vec::new();
-        self.streams.data_taken(stream, &mut messages);
-        self.flush(messages, Vec::new(), now, out);
+        let (mut messages, mut events) = (Vec::new(), Vec::new());
+        self.streams.data_taken(stream, &mut messages, &mut events);
+        self.flush(messages, events, now, out);
     }
 
     fn on_received(&mut self, bytes: &[u8], now: Instant, out: &mut Vec<Output>) {
@@ -1472,6 +1472,12 @@ impl AdbMachine {
                 Some(user) if user.is_internal() => trace!(%stream, "the TV took the core's write"),
                 _ => out.push(Output::Result(tag, Ok(Reply::Written))),
             },
+            // The core takes the data of its own streams at once: these writes are the caller's.
+            StreamEvent::Unfinished(_, writes) => {
+                for id in writes {
+                    out.push(Output::Result(id, Err(Error::StreamClosed)));
+                }
+            }
             StreamEvent::Closed { stream, unfinished } => {
                 self.on_closed(stream, unfinished, now, out);
             }

@@ -14,7 +14,7 @@ use adb_client::core::liveness::{IDLE_LIMIT, ROUND_TRIP_AFTER};
 use adb_client::core::message::{
     AUTH_PUBLIC_KEY, AUTH_SIGNATURE, AUTH_TOKEN, MAX_BODY, VERSION, VERSION_WITH_CHECKSUM, checksum,
 };
-use adb_client::core::stream::{MAX_STREAMS, OPEN_TIMEOUT, STREAM_QUEUE_MAX};
+use adb_client::core::stream::{MAX_STREAMS, OPEN_TIMEOUT, STREAM_HELD_MAX, STREAM_QUEUE_MAX};
 use adb_client::{
     Authorisation, Command, Error, ErrorKind, KeyError, KeyOffer, Message, ProtocolError, StreamId,
 };
@@ -1026,21 +1026,101 @@ fn a_caller_that_does_not_read_stops_its_stream_only() {
     assert_eq!(commands(&out), [Command::Wrte]);
 }
 
+/// Android's daemon sends what is left of a command that ended without waiting for the client,
+/// and closes the stream (AOSP `fdevent_poll.cpp`, `sockets.cpp`).
 #[test]
-fn data_before_the_data_before_was_acknowledged_ends_the_connection() {
+fn data_that_comes_without_waiting_is_handed_out_as_the_caller_takes_it() {
+    let mut core = Core::open();
+    let stream = core.stream();
+    assert_eq!(events(&core.data(stream, b"first")).len(), 1);
+    // Held: nothing is told, and nothing sent.
+    assert!(core.data(stream, b"second").is_empty());
+    assert!(core.data(stream, b"third").is_empty());
+    let data = |data: &'static [u8]| Event::Data {
+        stream,
+        data: Bytes::from_static(data),
+    };
+    for next in [&b"second"[..], b"third"] {
+        let out = core.taken(stream);
+        // Each body has its own `OKAY`.
+        assert_eq!(commands(&out), [Command::Okay]);
+        assert_eq!(events(&out), [&data(next)]);
+    }
+    let out = core.taken(stream);
+    assert_eq!((commands(&out), out.len()), (vec![Command::Okay], 1));
+    assert!(core.taken(stream).is_empty());
+    // The flow control goes on as before.
+    assert_eq!(events(&core.data(stream, b"more")).len(), 1);
+    assert_eq!(commands(&core.taken(stream)), [Command::Okay]);
+}
+
+#[test]
+fn the_end_of_a_stream_is_told_with_the_last_data_it_brought() {
+    let mut core = Core::open();
+    let stream = core.stream();
+    let (write, _) = core.write(stream, &b"not acknowledged"[..]);
+    core.data(stream, b"first");
+    core.data(stream, b"second");
+    core.data(stream, b"third");
+    // The write cannot be done any more and does not wait for the reader.
+    let out = core.tv(Command::Clse, remote(1), stream.number(), b"");
+    assert_eq!(out, [Output::Result(write, Err(Error::StreamClosed))]);
+    let (late, out) = core.write(stream, &b"too late"[..]);
+    assert_eq!(out, [Output::Result(late, Err(Error::StreamClosed))]);
+    // Nothing is acknowledged on a stream the TV closed.
+    let data = |data: &'static [u8]| Event::Data {
+        stream,
+        data: Bytes::from_static(data),
+    };
+    let out = core.taken(stream);
+    assert_eq!(out, [Output::Event(data(b"second"))]);
+    let out = core.taken(stream);
+    let closed = Event::Closed {
+        stream,
+        error: None,
+    };
+    assert_eq!(out, [Output::Event(data(b"third")), Output::Event(closed)]);
+    assert!(core.taken(stream).is_empty());
+}
+
+#[test]
+fn a_caller_that_closes_a_stream_gives_up_what_is_held() {
     let mut core = Core::open();
     let stream = core.stream();
     core.data(stream, b"first");
-    let out = core.data(stream, b"second");
-    assert_eq!(
-        closed(&out),
-        &Error::Protocol(ProtocolError::UnacknowledgedData { stream: 1 })
-    );
-    assert!(
-        events(&out)
-            .iter()
-            .all(|e| matches!(e, Event::Closed { .. }))
-    );
+    core.data(stream, b"second");
+    core.tv(Command::Clse, remote(1), stream.number(), b"");
+    let (id, out) = core.request(Request::Close { stream });
+    // The TV closed it already: there is nothing to tell it.
+    assert_eq!(out, [Output::Result(id, Ok(Reply::Closed))]);
+    assert!(core.taken(stream).is_empty());
+}
+
+#[test]
+fn a_tv_that_ignores_the_flow_control_ends_the_connection() {
+    // By its bytes, and by the number of its messages.
+    const LARGE: usize = 64 * 1024;
+    for (body, fit) in [
+        (vec![b'x'; LARGE], STREAM_HELD_MAX / LARGE),
+        (vec![b'x'], 256),
+    ] {
+        let mut core = Core::open();
+        let stream = core.stream();
+        core.data(stream, b"first");
+        for _ in 0..fit {
+            assert!(core.data(stream, &body).is_empty());
+        }
+        let out = core.data(stream, &body);
+        assert_eq!(
+            closed(&out),
+            &Error::Protocol(ProtocolError::UnacknowledgedData { stream: 1 })
+        );
+        assert!(
+            events(&out)
+                .iter()
+                .all(|e| matches!(e, Event::Closed { .. }))
+        );
+    }
 }
 
 #[test]

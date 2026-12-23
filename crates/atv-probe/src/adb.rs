@@ -17,7 +17,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use adb_client::core::query::input_labels;
 use adb_client::{
@@ -28,6 +28,7 @@ use clap::{Args, Subcommand};
 use tokio::sync::broadcast;
 use tokio::time::Instant;
 
+use self::awake::{Awake, awake_ticks};
 use crate::shield::RoundTrips;
 use crate::{Error, files};
 
@@ -96,6 +97,7 @@ macro_rules! say {
     };
 }
 
+mod awake;
 pub(crate) mod helper;
 pub(crate) mod input;
 pub(crate) mod launch;
@@ -757,12 +759,23 @@ pub(crate) async fn watch(
         out,
         "watching for {whole} s; a round trip follows 10 s without traffic …"
     );
+    let mut awake = Awake::new(SystemTime::now());
+    let mut tick = awake_ticks();
     loop {
-        let at = |out: &mut dyn Write, line: &str| {
+        // Whatever comes first after a standstill, the standstill is told before it.
+        let mut stood_still = |out: &mut dyn Write| {
+            if let Some(line) = awake.check(SystemTime::now()) {
+                let elapsed = started.elapsed().as_secs_f64();
+                let _ = writeln!(out, "[{elapsed:>7.1} s] {line}");
+            }
+        };
+        let mut at = |out: &mut dyn Write, line: &str| {
+            stood_still(out);
             let elapsed = started.elapsed().as_secs_f64();
             let _ = writeln!(out, "[{elapsed:>7.1} s] {line}");
         };
         tokio::select! {
+            _ = tick.tick() => stood_still(out),
             () = tokio::time::sleep_until(deadline) => {
                 at(out, &format!("still connected after {whole} s; closing"));
                 say!(out, "{}", trips.summary());

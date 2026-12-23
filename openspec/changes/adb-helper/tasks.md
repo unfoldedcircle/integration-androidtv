@@ -319,8 +319,18 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   and 10 s after a `ping` was due: the pause was longer than the 10 s the client gave a line, and is
   30 s now (design, Deviations). The reason is worked out from the times, since the file lacks it
   again; the first end fits a pause too, but its times do not say which limit it was. The probe
-  writes the reason next to the events now. Open: a run of 30 minutes on this TV with the new
-  limits, and its standby.)*
+  writes the reason next to the events now.)*
+  *(2026-12-23, from #292, Philips 48OLED806 with 0.10.2, two runs meant for 30 minutes; every
+  change of app was told and no event missed. The first ended after 684 s with a protocol error of
+  the client. A media event the TV wrote at about 545 s was printed at 684 s only, although a
+  silence of 25 s ends the connection: so the probe, or its computer, stood still. The helper
+  hears nothing then and ends itself after 90 s, as it should, and the client took the rest of its
+  output for an error (`adb-protocol` D6, corrected). The second ended after 1599 s, since nothing
+  came from the TV for 25 s, 15.5 minutes after the last event. After a standstill the client
+  could say so by chance while data of the TV waited (`adb-protocol`, Deviations, corrected);
+  whether the TV, the network or the computer paused here is not known. The probe tells now when
+  it stood still itself. Open: a run of 30 minutes with a computer that does not sleep, and the
+  standby of this TV.)*
 - [ ] 8.12 The end of the helper: after the probe is stopped with Ctrl+C, and after the network
   cable or Wi-Fi of the computer is cut, no process `uc-adb-helper` is left on the TV (`adb shell
   "ps -A | grep uc-adb-helper"`), within 90 seconds at the latest; `/data/local/tmp` holds the one

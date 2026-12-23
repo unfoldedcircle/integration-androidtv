@@ -854,6 +854,75 @@ async fn a_caller_that_does_not_read_stops_the_tv_on_that_stream_only() {
     tv.expect(Wire::Okay, stream).await;
 }
 
+/// A Philips TV in #292: the computer of the client stood still, the helper on the TV ended, and
+/// the TV sent the rest of its output without waiting. The command ended, not the connection.
+#[tokio::test]
+async fn the_rest_of_a_command_that_ended_waits_for_a_slow_reader() {
+    let (client, mut tv) = connected().await;
+    let (mut command, stream) = started(&client, &mut tv, "helper").await;
+    let lines: Vec<Vec<u8>> = (0..2 * STREAM_BACKLOG)
+        .map(|line| format!("line {line}\n").into_bytes())
+        .collect();
+    for line in &lines {
+        tv.data(stream, &packet(PacketKind::Stdout, line)).await;
+    }
+    tv.data(stream, &packet(PacketKind::Exit, &[0])).await;
+    tv.close(stream).await;
+    still_open(&client, &mut tv).await;
+    for line in &lines {
+        let output = CommandEvent::Output {
+            channel: Channel::Stdout,
+            data: line.clone().into(),
+        };
+        assert_eq!(within(command.recv()).await, Ok(Some(output)));
+    }
+    assert_eq!(
+        within(command.recv()).await,
+        Ok(Some(CommandEvent::Exit(0)))
+    );
+    assert_eq!(within(command.recv()).await, Ok(None));
+    still_open(&client, &mut tv).await;
+}
+
+/// A computer that slept, or a program that was held: the time of the silence has passed when it
+/// goes on, and what the TV sent meanwhile waits in the socket.
+#[tokio::test]
+async fn what_the_tv_sent_during_a_standstill_keeps_the_connection() {
+    // Several times: both are ready at once, and it must not be left to chance which counts.
+    for _ in 0..20 {
+        let (client, mut tv) = connected().await;
+        let (mut command, stream) = started(&client, &mut tv, "logcat").await;
+        tv.data(stream, &packet(PacketKind::Stdout, b"a line\n"))
+            .await;
+        // Nothing of this program runs until the bytes have arrived and the time is over.
+        std::thread::sleep(Duration::from_millis(5));
+        skip(IDLE_LIMIT + Duration::from_secs(1)).await;
+        assert_eq!(within(command.recv()).await, Ok(Some(stdout(b"a line\n"))));
+        tv.expect(Wire::Okay, stream).await;
+        still_open(&client, &mut tv).await;
+    }
+}
+
+/// The same when the task of the connection has something else to do first: it does not know yet
+/// that bytes arrived, since the runtime did not ask the system.
+#[tokio::test]
+async fn what_the_tv_sent_during_a_standstill_counts_before_anything_else_is_done() {
+    let (client, mut tv) = connected().await;
+    let (mut command, stream) = started(&client, &mut tv, "logcat").await;
+    tv.data(stream, &packet(PacketKind::Stdout, b"line 1\n"))
+        .await;
+    // Taken: the task is woken for it, and has not run yet.
+    assert_eq!(within(command.recv()).await, Ok(Some(stdout(b"line 1\n"))));
+    tv.data(stream, &packet(PacketKind::Stdout, b"line 2\n"))
+        .await;
+    std::thread::sleep(Duration::from_millis(5));
+    skip(IDLE_LIMIT + Duration::from_secs(1)).await;
+    assert_eq!(within(command.recv()).await, Ok(Some(stdout(b"line 2\n"))));
+    tv.expect(Wire::Okay, stream).await;
+    tv.expect(Wire::Okay, stream).await;
+    still_open(&client, &mut tv).await;
+}
+
 #[tokio::test]
 async fn more_than_a_stream_keeps_for_its_reader_ends_the_stream_only() {
     let (client, mut tv) = connected().await;

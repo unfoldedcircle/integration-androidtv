@@ -170,6 +170,13 @@ and report the end without an exit code, and closing standard input is not suppo
 - **THEN** the client stops acknowledging the TV's data on that stream until the caller reads
 - **AND** other streams continue
 
+#### Scenario: The command ends while the caller does not read
+
+- **WHEN** a command ends, and the TV sends the rest of its output without waiting for the client
+  and closes the stream
+- **THEN** the caller gets all of the output, the exit code and the end when it reads
+- **AND** the connection stays open
+
 ### Requirement: Several streams run at once, within a limit
 
 The client SHALL run several commands at the same time on one connection, each as a stream of its

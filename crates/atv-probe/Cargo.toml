@@ -1,6 +1,6 @@
 [package]
 name = "atv-probe"
-version = "0.10.2"
+version = "0.10.3"
 description = "Tests whether an Android TV works with the protocol, Google Cast and ADB clients of the driver, and a SHIELD with its own remote service"
 edition.workspace = true
 license.workspace = true
