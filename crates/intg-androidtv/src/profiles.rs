@@ -1,5 +1,6 @@
 //! Device profiles (`command-mapping`; design D3 of the change media-player): which features and
-//! simple commands the media player of a TV offers, and which key a command of the profile sends.
+//! simple commands the media player of a TV offers, and which key a command of the profile sends or
+//! which shell command it runs over ADB (design D10 of the change adb-features).
 //!
 //! A profile is a JSON file in `profiles/` of the configuration directory, read once at start
 //! ([`Profiles::load`]). Parsing ([`parse`]) and selection ([`Profiles::select`]) are pure: the
@@ -24,6 +25,8 @@ use androidtv_remote::keycode::KeyCode;
 use androidtv_remote::session::START_SETTLE;
 use serde_json::{Map, Value};
 use ucr_integration::entity::MediaPlayerFeature;
+
+use crate::adb::shell;
 
 /// The largest profile file that is read.
 pub const MAX_FILE_SIZE: usize = 64 * 1024;
@@ -107,6 +110,8 @@ pub struct Profile {
     features: Vec<MediaPlayerFeature>,
     simple_commands: Vec<String>,
     command_map: HashMap<String, Mapping>,
+    /// The shell commands of the command map, by the same names; none is in both.
+    adb_commands: HashMap<String, String>,
     /// The settle time of `settle_ms`; `None` without one.
     settle: Option<Duration>,
 }
@@ -152,6 +157,7 @@ impl Profile {
             ],
             simple_commands: Vec::new(),
             command_map: HashMap::new(),
+            adb_commands: HashMap::new(),
             settle: None,
         }
     }
@@ -192,7 +198,20 @@ impl Profile {
         &self.simple_commands
     }
 
-    /// The mapping of the command of exactly this name.
+    /// The simple commands a TV is offered: a command that is run over ADB only if the TV has ADB,
+    /// as `adb` says.
+    pub fn offered_commands(&self, adb: bool) -> impl Iterator<Item = &String> {
+        let offered = move |name: &&String| adb || self.adb_command(name).is_none();
+        self.simple_commands.iter().filter(offered)
+    }
+
+    /// The shell command of the command of exactly this name, run over ADB.
+    #[must_use]
+    pub fn adb_command(&self, name: &str) -> Option<&str> {
+        self.adb_commands.get(name).map(String::as_str)
+    }
+
+    /// The key mapping of the command of exactly this name.
     #[must_use]
     pub fn mapping(&self, name: &str) -> Option<Mapping> {
         self.command_map.get(name).copied()
@@ -208,7 +227,8 @@ impl Profile {
 
     /// The names of the command map, in no particular order.
     pub fn mapped_names(&self) -> impl Iterator<Item = &str> {
-        self.command_map.keys().map(String::as_str)
+        let names = self.command_map.keys().chain(self.adb_commands.keys());
+        names.map(String::as_str)
     }
 
     /// Whether it is the default profile.
@@ -230,7 +250,7 @@ impl Profile {
 pub enum Skipped {
     /// A feature the media player does not have, such as `search`.
     Feature(String),
-    /// A simple command whose name the Remote does not accept.
+    /// A simple command whose name the Remote does not accept, or that is a shell command itself.
     SimpleCommand(String),
     /// Simple commands over [`MAX_SIMPLE_COMMANDS`]: how many.
     SimpleCommands(usize),
@@ -351,9 +371,9 @@ pub fn parse(name: &str, bytes: &[u8]) -> Result<Parsed, ParseError> {
     let mut skipped = Vec::new();
     let features = features(strings(&object, "features")?, &mut skipped);
     let simple_commands = simple_commands(strings(&object, "simple_commands")?, &mut skipped);
-    let command_map = match object.get("command_map") {
+    let (command_map, adb_commands) = match object.get("command_map") {
         Some(Value::Object(map)) => command_map(map, &mut skipped),
-        None | Some(Value::Null) => HashMap::new(),
+        None | Some(Value::Null) => Default::default(),
         Some(_) => return Err(ParseError::Invalid("command_map")),
     };
     let settle = object
@@ -368,6 +388,7 @@ pub fn parse(name: &str, bytes: &[u8]) -> Result<Parsed, ParseError> {
             features,
             simple_commands,
             command_map,
+            adb_commands,
             settle,
         },
         skipped,
@@ -427,7 +448,7 @@ fn simple_commands(names: Vec<&str>, skipped: &mut Vec<Skipped>) -> Vec<String> 
     let mut commands: Vec<String> = Vec::new();
     let mut over = 0;
     for name in names {
-        if !is_command_name(name) {
+        if !is_command_name(name) || shell::in_name(name).is_some() {
             skipped.push(Skipped::SimpleCommand(name.to_owned()));
         } else if commands.iter().any(|command| command == name) {
             // A duplicate adds nothing.
@@ -443,17 +464,25 @@ fn simple_commands(names: Vec<&str>, skipped: &mut Vec<Skipped>) -> Vec<String> 
     commands
 }
 
-fn command_map(map: &Map<String, Value>, skipped: &mut Vec<Skipped>) -> HashMap<String, Mapping> {
+/// The entries of `command_map`: those that press a key, and those that run a shell command.
+fn command_map(
+    map: &Map<String, Value>,
+    skipped: &mut Vec<Skipped>,
+) -> (HashMap<String, Mapping>, HashMap<String, String>) {
     let mut mappings = HashMap::new();
+    let mut commands = HashMap::new();
     let mut over = 0;
     for (name, value) in map {
-        if mappings.len() >= MAX_ENTRIES {
+        if mappings.len() + commands.len() >= MAX_ENTRIES {
             over += 1;
             continue;
         }
-        match entry(value) {
-            Ok(mapping) => {
+        match entry(name, value) {
+            Ok(Entry::Key(mapping)) => {
                 mappings.insert(name.clone(), mapping);
+            }
+            Ok(Entry::Adb(command)) => {
+                commands.insert(name.clone(), command);
             }
             Err(reason) => skipped.push(Skipped::Entry {
                 name: name.clone(),
@@ -464,14 +493,32 @@ fn command_map(map: &Map<String, Value>, skipped: &mut Vec<Skipped>) -> HashMap<
     if over > 0 {
         skipped.push(Skipped::Entries(over));
     }
-    mappings
+    (mappings, commands)
+}
+
+/// What an entry of `command_map` does.
+enum Entry {
+    /// It presses a key.
+    Key(Mapping),
+    /// It runs a shell command over ADB.
+    Adb(String),
 }
 
 /// One entry of `command_map`.
-fn entry(value: &Value) -> Result<Mapping, String> {
+fn entry(name: &str, value: &Value) -> Result<Entry, String> {
     let Value::Object(entry) = value else {
         return Err("not a JSON object".to_owned());
     };
+    if shell::in_name(name).is_some() {
+        // The remote entity runs the rest of the name: the entry would never be looked up.
+        return Err(format!(
+            "a name with {} is a shell command itself",
+            shell::PREFIX
+        ));
+    }
+    if let Some(command) = entry.get("adb") {
+        return adb_entry(name, command, entry).map(Entry::Adb);
+    }
     let key = match entry.get("keycode") {
         Some(Value::String(name)) => key_name(name),
         Some(Value::Number(number)) => key_number(number),
@@ -485,7 +532,24 @@ fn entry(value: &Value) -> Result<Mapping, String> {
         }
         Some(_) => return Err("the action is not a text".to_owned()),
     };
-    Ok(Mapping { key, action })
+    Ok(Entry::Key(Mapping { key, action }))
+}
+
+/// The shell command of an entry with `adb` (`command-mapping` "Profile file format"). Its name has
+/// to be one the Remote accepts: a media-player command, whose name has lower-case letters, stays a
+/// key.
+fn adb_entry(name: &str, command: &Value, entry: &Map<String, Value>) -> Result<String, String> {
+    if entry.contains_key("keycode") || entry.contains_key("action") {
+        return Err("both a key and an ADB command".to_owned());
+    }
+    if !is_command_name(name) {
+        return Err("the name of an ADB command is not a valid command name".to_owned());
+    }
+    let Value::String(command) = command else {
+        return Err("the ADB command is not a text".to_owned());
+    };
+    shell::check(command).map_err(|refused| refused.to_string())?;
+    Ok(command.clone())
 }
 
 /// A key code given as a text: always a name, with `KEYCODE_` prefixed when it is missing, so
@@ -768,6 +832,7 @@ mod tests {
     fn every_shipped_profile_loads_with_what_it_holds() {
         use MediaPlayerFeature as F;
         let default = shipped("default.json");
+        assert!(default.profile.adb_commands.is_empty());
         assert_eq!(default.profile.manufacturer(), "default");
         assert_eq!(default.profile.simple_commands().len(), 59);
         assert_eq!(default.profile.features().len(), 27);
@@ -950,6 +1015,91 @@ mod tests {
             "NO_KEY",
         ] {
             assert!(entries.contains(&name), "{name}: {entries:?}");
+        }
+    }
+
+    /// Requirement "Profile file format", the scenarios "An ADB command" and "Both kinds in one
+    /// mapping": a faulty entry is reported, and the rest of the profile is used.
+    #[test]
+    fn an_adb_entry_is_a_shell_command_with_a_command_name() {
+        let long = "x".repeat(shell::MAX_CHARS + 1);
+        let json = format!(
+            r#"{{"manufacturer": "Acme", "simple_commands": ["AUDIO_TV", "ADB:REBOOT", "APPS"],
+                "command_map": {{
+                "AUDIO_TV": {{"adb": "settings put global example 0"}},
+                "APPS": {{"keycode": "HOME", "action": "LONG"}},
+                "BOTH": {{"keycode": "HOME", "adb": "input"}},
+                "WITH_ACTION": {{"action": "LONG", "adb": "input"}},
+                "NO_TEXT": {{"adb": 3}},
+                "NULL": {{"adb": null}},
+                "EMPTY": {{"adb": " "}},
+                "NUL": {{"adb": "a\u0000b"}},
+                "LONG": {{"adb": "{long}"}},
+                "settings": {{"adb": "input"}},
+                "MY COMMAND": {{"adb": "input"}},
+                "ADB:X": {{"adb": "input"}},
+                "adb:KEY": {{"keycode": "HOME"}}}}}}"#
+        );
+        let parsed = parse("acme.json", json.as_bytes()).expect("a profile");
+        let profile = &parsed.profile;
+        assert_eq!(
+            profile.adb_command("AUDIO_TV"),
+            Some("settings put global example 0")
+        );
+        assert_eq!(profile.adb_command("audio_tv"), None);
+        assert_eq!(profile.mapping("AUDIO_TV"), None);
+        assert_eq!(profile.mapping("APPS"), Some(mapping("HOME", Action::Long)));
+        assert_eq!(profile.adb_command("APPS"), None);
+        assert_eq!(profile.mapped_names().count(), 2);
+        let mut faulty: Vec<&str> = parsed
+            .skipped
+            .iter()
+            .filter_map(|skipped| match skipped {
+                Skipped::Entry { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        faulty.sort_unstable();
+        assert_eq!(
+            faulty,
+            [
+                "ADB:X",
+                "BOTH",
+                "EMPTY",
+                "LONG",
+                "MY COMMAND",
+                "NO_TEXT",
+                "NUL",
+                "NULL",
+                "WITH_ACTION",
+                "adb:KEY",
+                "settings"
+            ]
+        );
+        let simple = Skipped::SimpleCommand("ADB:REBOOT".to_owned());
+        assert!(parsed.skipped.contains(&simple), "{:?}", parsed.skipped);
+        let offered = |adb| profile.offered_commands(adb).collect::<Vec<_>>();
+        assert_eq!(offered(true), ["AUDIO_TV", "APPS"]);
+        assert_eq!(offered(false), ["APPS"]);
+    }
+
+    /// The example of `docs/command_mapping.md` is a profile the loader takes.
+    #[test]
+    fn the_documented_adb_example_loads() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/command_mapping.md");
+        let text = std::fs::read_to_string(docs).expect("the documentation");
+        let example = text
+            .split("```json")
+            .skip(1)
+            .filter_map(|block| block.split("```").next())
+            .find(|block| block.contains("\"adb\""))
+            .expect("an example with adb");
+        let parsed = parse("example.json", example.as_bytes()).expect("a profile");
+        assert!(parsed.skipped.is_empty(), "{:?}", parsed.skipped);
+        let commands = parsed.profile.simple_commands();
+        assert!(!commands.is_empty());
+        for name in commands {
+            assert!(parsed.profile.adb_command(name).is_some(), "{name}");
         }
     }
 

@@ -9,6 +9,7 @@
 //! The remote entity adds (design D7 of the change remote-entity): runs answered at their start,
 //! a run that replaces one with its [`SameKey`], [held buttons](Sequencer::hold) that the next
 //! command ends first, and [releases](Sequencer::release_entity); an early end ends long presses.
+//! One press of a button runs a shell command of the user [once](Sequencer::has_run).
 //!
 //! It is pure, like the machine: the device task hands it the runs, the results of the steps it
 //! sent and the current time, and executes the [`Effect`]s it returns in order; it sleeps until
@@ -19,12 +20,20 @@
 //! :license: MPL-2.0, see LICENSE for more details.
 
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use androidtv_remote::ErrorKind;
 use androidtv_remote::keycode::{Direction, KeyCode};
 
-use super::commands::{AnswerWhen, Command, CommandError, EntityId, QUEUE, Run, SameKey, Step};
+use super::commands::{
+    AdbCommand, AnswerWhen, Command, CommandError, EntityId, QUEUE, Run, SameKey, Step,
+};
+
+/// A held button is the press that ran its shell command already if the command ended less than this
+/// long ago, since the Remote sends a tap when a physical button is pressed and the hold about 600 ms
+/// later; or if its hold was [interrupted](Sequencer::interrupt_entity) less than this long ago
+/// (design D10 of the change adb-features).
+pub const SAME_PRESS: Duration = Duration::from_secs(1);
 
 /// The number the task gives the reply of a run; the reply itself stays in the task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -100,6 +109,26 @@ struct InFlight {
     key: Option<(KeyCode, Direction)>,
 }
 
+/// The shell command of the user that was the last one to be handed over.
+#[derive(Debug)]
+struct Shell {
+    text: String,
+    step: StepId,
+    /// Whether it went to the TV.
+    sent: bool,
+    ended: Option<Instant>,
+}
+
+/// The held button with a shell command, from its hold to its release.
+#[derive(Debug)]
+struct Press {
+    text: String,
+    /// When its hold was interrupted, if the button may still be held.
+    interrupted: Option<Instant>,
+    /// Commands of the TV arrived since then and are not done: the button can go on after them.
+    waits: bool,
+}
+
 /// The sequencer of one TV. See the [module](self).
 #[derive(Debug, Default)]
 pub struct Sequencer {
@@ -108,6 +137,8 @@ pub struct Sequencer {
     in_flight: Option<InFlight>,
     /// The keys whose long press was started and not ended, one entry per key.
     held: Vec<KeyCode>,
+    shell: Option<Shell>,
+    press: Option<Press>,
     next_step: u64,
 }
 
@@ -148,6 +179,11 @@ impl Sequencer {
         entity: &EntityId,
         now: Instant,
     ) -> Vec<Effect> {
+        self.press = None;
+        self.let_go(reply, entity, now)
+    }
+
+    fn let_go(&mut self, reply: ReplyId, entity: &EntityId, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         // A waiting hold of the entity, and a waiting run of it that was answered because it
         // replaced the active one: both belong to what the release ends.
@@ -183,18 +219,42 @@ impl Sequencer {
         out
     }
 
+    /// A [`release_entity`](Self::release_entity) of a hold that ended although its button may still be
+    /// held. If the button goes on soon, its shell command [has run](Self::has_run).
+    pub fn interrupt_entity(
+        &mut self,
+        reply: ReplyId,
+        entity: &EntityId,
+        now: Instant,
+    ) -> Vec<Effect> {
+        if let Some(press) = &mut self.press {
+            // The end of another held button meanwhile says nothing about this one.
+            press.interrupted.get_or_insert(now);
+        }
+        self.let_go(reply, entity, now)
+    }
+
     fn enqueue(&mut self, reply: ReplyId, run: Run, hold: bool, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
+        if run.answer == AnswerWhen::Accepted {
+            self.press = Press::of(&run);
+        } else if let Some(press) = self.press.as_mut().filter(|_| !hold) {
+            press.waits |= press.goes_on(now);
+        }
         let replaces = !hold && self.replace(&run, &mut out);
         if self.active.is_none() && self.waiting.is_empty() {
             self.active = Some(Active::new(reply, run, hold, false));
         } else if self.waiting.len() >= QUEUE {
+            if run.answer == AnswerWhen::Accepted {
+                self.press = None;
+            }
             out.push(Effect::Answer {
                 reply,
                 result: Err(CommandError::Busy),
             });
         } else {
-            let answered = replaces && run.answer == AnswerWhen::Started;
+            let answered = run.answer == AnswerWhen::Accepted
+                || (replaces && run.answer == AnswerWhen::Started);
             if answered {
                 out.push(Effect::Answer {
                     reply,
@@ -248,6 +308,65 @@ impl Sequencer {
         replaced
     }
 
+    /// The step is on its way to the TV, whose answer comes later with [`sent`](Self::sent). It
+    /// answers a run that waits for no more than that.
+    pub fn handed(&mut self, step: StepId) -> Vec<Effect> {
+        let mut out = Vec::new();
+        if self.in_flight.is_none_or(|flying| flying.step != step) {
+            return out;
+        }
+        if let Some(shell) = self.shell.as_mut().filter(|shell| shell.step == step) {
+            shell.sent = true;
+        }
+        if let Some(active) = self.active.as_mut()
+            && active.answer == AnswerWhen::Accepted
+            && !active.answered
+        {
+            active.answered = true;
+            out.push(Effect::Answer {
+                reply: active.reply,
+                result: Ok(()),
+            });
+        }
+        out
+    }
+
+    /// Whether `run` is a held button whose shell command this press of the button has run already
+    /// or will run: it is waiting, it runs, it ended less than [`SAME_PRESS`] ago, or the hold was
+    /// interrupted less than that ago. A command that never went to the TV does not count. The
+    /// button is then held as if `run` was submitted.
+    #[must_use]
+    pub fn has_run(&mut self, run: &Run, now: Instant) -> bool {
+        let (AnswerWhen::Accepted, Some(text)) =
+            (run.answer, run.steps.iter().find_map(Step::shell))
+        else {
+            return false;
+        };
+        let last = self.shell.as_ref().is_some_and(|shell| {
+            let ended = shell
+                .ended
+                .map(|ended| now.saturating_duration_since(ended));
+            shell.sent && shell.text == text && ended.is_none_or(|ago| ago < SAME_PRESS)
+        });
+        let active = self.active.iter().flat_map(|active| &active.steps);
+        let waiting = self.waiting.iter().flat_map(|waiting| &waiting.run.steps);
+        let goes_on = |press: &Press| press.text == text && press.goes_on(now);
+        let has_run = last
+            || active.chain(waiting).any(|step| step.shell() == Some(text))
+            || self.press.as_ref().is_some_and(goes_on);
+        if has_run {
+            self.press = Press::of(run);
+        }
+        has_run
+    }
+
+    /// The shell command of the step in flight if it did not go to the TV, for the log.
+    #[must_use]
+    pub fn unsent_shell(&self, step: StepId) -> Option<&str> {
+        let shell = self.shell.as_ref()?;
+        (shell.step == step && !shell.sent).then_some(shell.text.as_str())
+    }
+
     /// The result of a step: handed to the TV, or why not. A failed step ends its run, which is
     /// answered with the error; the rest of the run is not sent. The result of a step that is
     /// not the one in flight changes nothing.
@@ -262,6 +381,12 @@ impl Sequencer {
             return out;
         };
         self.in_flight = None;
+        let held = |active: &Active| active.answer == AnswerWhen::Accepted;
+        if self.unsent_shell(step).is_some() && self.active.as_ref().is_some_and(held) {
+            // The held button ran nothing.
+            self.press = None;
+        }
+        self.shell_ended(now);
         if let (Some((key, Direction::StartLong)), Err(_)) = (in_flight.key, &result) {
             // The long press did not start.
             self.held.retain(|held| *held != key);
@@ -301,10 +426,19 @@ impl Sequencer {
         out
     }
 
-    /// Nobody waits for the reply of the run anymore: a waiting run is dropped unsent. The
-    /// active run goes on, so that a long press it started is ended.
-    pub fn abandoned(&mut self, reply: ReplyId) {
-        self.waiting.retain(|waiting| waiting.reply != reply);
+    /// The last shell command ended, if it did not before.
+    fn shell_ended(&mut self, now: Instant) {
+        if let Some(shell) = &mut self.shell {
+            shell.ended.get_or_insert(now);
+        }
+    }
+
+    /// Nobody waits for the reply of the run anymore: a waiting run is dropped unsent, and
+    /// returned for the log. The active run goes on, so that a long press it started is ended.
+    pub fn abandoned(&mut self, reply: ReplyId) -> Option<Run> {
+        let waiting = |waiting: &Waiting| waiting.reply == reply;
+        let index = self.waiting.iter().position(waiting)?;
+        self.waiting.remove(index).map(|dropped| dropped.run)
     }
 
     /// The connection the steps were sent on ended. Nothing more of the active run is sent; it is
@@ -313,6 +447,7 @@ impl Sequencer {
     pub fn connection_ended(&mut self, now: Instant) -> Vec<Effect> {
         let mut out = Vec::new();
         self.in_flight = None;
+        self.shell_ended(now);
         self.held.clear();
         if let Some(active) = self.active.take()
             && !active.answered
@@ -378,7 +513,13 @@ impl Sequencer {
                         self.active = Some(Active::new(reply, run, hold, answered));
                         continue;
                     }
-                    None => return,
+                    None => {
+                        if let Some(press) = self.press.as_mut().filter(|press| press.waits) {
+                            press.waits = false;
+                            press.interrupted = Some(now);
+                        }
+                        return;
+                    }
                 }
             };
             if active.hold && active.steps.is_empty() && !self.waiting.is_empty() {
@@ -433,7 +574,12 @@ impl Sequencer {
                 )) => {
                     self.hand_over(Payload::Command(command), None, out);
                 }
-                Some(Step::Send(Command::Run(_) | Command::Hold(_) | Command::Release(_))) => {
+                Some(Step::Send(
+                    Command::Run(_)
+                    | Command::Hold(_)
+                    | Command::Release(_)
+                    | Command::Interrupted(_),
+                )) => {
                     // Not a step; the planning never makes one.
                     if !active.answered {
                         out.push(Effect::Answer {
@@ -456,7 +602,33 @@ impl Sequencer {
         self.next_step += 1;
         let step = StepId(self.next_step);
         self.in_flight = Some(InFlight { step, key });
+        if let Payload::Command(Command::Adb(AdbCommand::Shell(text))) = &payload {
+            self.shell = Some(Shell {
+                text: text.clone(),
+                step,
+                sent: false,
+                ended: None,
+            });
+        }
         out.push(Effect::Send { step, payload });
+    }
+}
+
+impl Press {
+    /// The press of a held button with a shell command.
+    fn of(run: &Run) -> Option<Self> {
+        let text = run.steps.iter().find_map(Step::shell)?.to_owned();
+        Some(Self {
+            text,
+            interrupted: None,
+            waits: false,
+        })
+    }
+
+    /// Whether a hold of the button at `now` is still this press.
+    fn goes_on(&self, now: Instant) -> bool {
+        let ago = self.interrupted.map(|at| now.saturating_duration_since(at));
+        self.waits || ago.is_some_and(|ago| ago < SAME_PRESS)
     }
 }
 
@@ -762,9 +934,10 @@ mod tests {
         bench.submit(1, Run::new(vec![short("HOME")]));
         bench.submit(2, Run::new(vec![short("BACK")]));
         bench.submit(3, Run::new(vec![short("DPAD_UP")]));
-        bench.seq.abandoned(ReplyId(2));
+        let back = Run::new(vec![short("BACK")]);
+        assert_eq!(bench.seq.abandoned(ReplyId(2)), Some(back));
         // The active run goes on.
-        bench.seq.abandoned(ReplyId(1));
+        assert_eq!(bench.seq.abandoned(ReplyId(1)), None);
         bench.settle();
         let codes: Vec<i32> = bench.keys().iter().map(|(_, code, _)| *code).collect();
         assert_eq!(codes, [3, 19]);
@@ -952,6 +1125,159 @@ mod tests {
                 .find(|(answered, _)| answered.0 == reply)
                 .map(|(_, result)| *result)
         }
+    }
+
+    // The shell commands of the change adb-features (its design D10).
+
+    fn shell(text: &str) -> Run {
+        let command = Command::Adb(AdbCommand::Shell(text.to_owned()));
+        Run::new(vec![Step::Send(command)])
+    }
+
+    /// A held button with a shell command, as the remote entity plans it.
+    fn held_shell(text: &str) -> Run {
+        shell(text).answered(AnswerWhen::Accepted)
+    }
+
+    impl Bench {
+        /// The step in flight is on its way to the TV.
+        fn on_its_way(&mut self) {
+            let (step, _) = self.sending.clone().expect("a step in flight");
+            let effects = self.seq.handed(step);
+            self.take(effects);
+        }
+    }
+
+    #[test]
+    fn a_held_shell_command_is_answered_when_it_is_on_its_way() {
+        let mut bench = Bench::new();
+        bench.submit(1, held_shell("a"));
+        assert!(bench.answers.is_empty(), "it may not be sent");
+        bench.on_its_way();
+        assert_eq!(bench.answers, [(ReplyId(1), Ok(()))]);
+        bench.result(Err(CommandError::AdbExit(Some(1))));
+        assert_eq!(bench.answers.len(), 1, "answered once");
+        // One that is not sent is answered with the reason, and told for the log.
+        bench.submit(2, held_shell("b"));
+        let (step, _) = bench.sending.clone().expect("a step in flight");
+        assert_eq!(bench.seq.unsent_shell(step), Some("b"));
+        bench.result(Err(CommandError::AdbNotConnected));
+        assert_eq!(bench.answer_of(2), Some(Err(CommandError::AdbNotConnected)));
+        // Any other shell command is answered when the TV is done with it.
+        bench.submit(3, shell("c"));
+        bench.on_its_way();
+        assert_eq!(bench.answer_of(3), None);
+        let (step, _) = bench.sending.clone().expect("a step in flight");
+        assert_eq!(bench.seq.unsent_shell(step), None);
+        bench.result(Ok(()));
+        assert_eq!(bench.answer_of(3), Some(Ok(())));
+    }
+
+    #[test]
+    fn a_held_shell_command_that_has_to_wait_is_answered_at_once_and_kept() {
+        let mut bench = Bench::new();
+        bench.submit(1, shell("a"));
+        bench.on_its_way();
+        bench.submit(2, held_shell("b"));
+        assert_eq!(bench.answers, [(ReplyId(2), Ok(()))]);
+        // The release of the button does not take it back.
+        bench.release(3, "remote");
+        bench.settle();
+        assert_eq!(bench.sent.len(), 2);
+        // With a full queue it is busy.
+        bench.submit(10, shell("a"));
+        for reply in 11..=18 {
+            bench.submit(reply, shell("a"));
+        }
+        bench.submit(19, held_shell("b"));
+        assert_eq!(bench.answer_of(19), Some(Err(CommandError::Busy)));
+    }
+
+    #[test]
+    fn a_held_button_whose_shell_command_ran_just_now_is_the_same_press() {
+        let mut bench = Bench::new();
+        let has_run =
+            |bench: &mut Bench, text: &str| bench.seq.has_run(&held_shell(text), bench.now);
+        assert!(!has_run(&mut bench, "a"));
+        // Waiting, on its way, and until a second after its end.
+        bench.submit(1, Run::new(vec![short("HOME")]));
+        bench.submit(2, shell("a"));
+        assert!(has_run(&mut bench, "a"), "it waits");
+        bench.result(Ok(()));
+        bench.on_its_way();
+        bench.pass(Duration::from_secs(4));
+        assert!(has_run(&mut bench, "a"), "it runs");
+        assert!(!has_run(&mut bench, "b"), "another command");
+        bench.result(Err(CommandError::Adb(adb_client::ErrorKind::NoAnswer)));
+        bench.pass(MS(999));
+        assert!(has_run(&mut bench, "a"), "just now, also without an answer");
+        // Only a held button is asked about: a tap runs its command each time.
+        assert!(!bench.seq.has_run(&shell("a"), bench.now));
+        bench.pass(MS(1));
+        assert!(!has_run(&mut bench, "a"), "another press");
+        // One that never went to the TV has not run.
+        bench.submit(3, shell("c"));
+        bench.result(Err(CommandError::AdbNotConnected));
+        assert!(!has_run(&mut bench, "c"));
+    }
+
+    /// The SDK ends a hold without a sign of the button in time, or for another command of the TV,
+    /// although the button is still held.
+    #[test]
+    fn a_held_button_that_goes_on_after_its_hold_ended_is_the_same_press() {
+        fn holds(bench: &mut Bench, reply: u64, text: &str) -> bool {
+            let run = held_shell(text);
+            if bench.seq.has_run(&run, bench.now) {
+                return false;
+            }
+            bench.submit(reply, run);
+            bench.on_its_way();
+            bench.result(Ok(()));
+            true
+        }
+        fn interrupt(bench: &mut Bench, reply: u64) {
+            let effects = bench
+                .seq
+                .interrupt_entity(ReplyId(reply), &entity("remote"), bench.now);
+            bench.take(effects);
+        }
+        let mut bench = Bench::new();
+        let long = Duration::from_secs(3);
+        assert!(holds(&mut bench, 1, "a"));
+        // Again and again, however long it is held.
+        for reply in 2..=4 {
+            bench.pass(long);
+            interrupt(&mut bench, reply);
+            bench.pass(MS(999));
+            assert!(!holds(&mut bench, 0, "a"));
+        }
+        // What the commands of the TV take meanwhile does not count.
+        bench.pass(long);
+        interrupt(&mut bench, 5);
+        bench.submit(6, shell("b"));
+        bench.on_its_way();
+        bench.pass(long);
+        bench.result(Ok(()));
+        bench.pass(MS(999));
+        assert!(!holds(&mut bench, 0, "a"));
+        // Not soon enough, another button, and a real release: another press.
+        bench.pass(long);
+        interrupt(&mut bench, 7);
+        assert!(holds(&mut bench, 8, "c"));
+        bench.pass(long);
+        interrupt(&mut bench, 9);
+        bench.pass(MS(1000));
+        assert!(holds(&mut bench, 10, "c"));
+        bench.pass(long);
+        interrupt(&mut bench, 11);
+        bench.release(12, "remote");
+        assert!(holds(&mut bench, 13, "c"));
+        // A held button that sent nothing has not run.
+        bench.pass(long);
+        bench.submit(14, held_shell("d"));
+        bench.result(Err(CommandError::AdbNotConnected));
+        interrupt(&mut bench, 15);
+        assert!(holds(&mut bench, 16, "d"));
     }
 
     #[test]
@@ -1775,7 +2101,9 @@ mod tests {
                         let effects = self.seq.tick(self.now);
                         self.take(effects)?;
                     }
-                    Event::Abandon(run) => self.seq.abandoned(ReplyId(run as u64)),
+                    Event::Abandon(run) => {
+                        let _ = self.seq.abandoned(ReplyId(run as u64));
+                    }
                     Event::End => {
                         if let Some(active) = &self.seq.active {
                             // The keys of the active run: the run's key, also for a cut run

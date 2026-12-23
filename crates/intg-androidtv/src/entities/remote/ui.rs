@@ -21,18 +21,20 @@ const LONG_NAMES: [&str; 3] = ["CURSOR_ENTER_LONG", "HOME_LONG", "BACK_LONG"];
 /// The simple commands of the remote entity of a TV with `profile`: the names of the built-in
 /// mapping in upper case without `ON`, `OFF` and `TOGGLE` (with `DIGIT_0` to `DIGIT_9`), the long
 /// presses `CURSOR_ENTER_LONG`, `HOME_LONG` and `BACK_LONG`, then the simple commands of the
-/// profile, without duplicates.
+/// profile, without duplicates. A command that the profile runs over ADB is offered only for a TV
+/// with ADB, as `adb` says.
 #[must_use]
-pub fn simple_commands(profile: &Profile) -> Vec<String> {
+pub fn simple_commands(profile: &Profile, adb: bool) -> Vec<String> {
     let built_in = BUILT_IN_NAMES
         .iter()
         .filter(|name| !ENTITY_COMMANDS.contains(name))
         .map(|name| name.to_ascii_uppercase());
     let long = LONG_NAMES.iter().map(|name| (*name).to_owned());
-    let profile = profile.simple_commands().iter().cloned();
+    let of_profile = profile.simple_commands().iter().cloned();
     let mut commands: Vec<String> = Vec::new();
-    for name in built_in.chain(long).chain(profile) {
-        if !commands.contains(&name) {
+    for name in built_in.chain(long).chain(of_profile) {
+        let offered = adb || profile.adb_command(&name).is_none();
+        if offered && !commands.contains(&name) {
             commands.push(name);
         }
     }

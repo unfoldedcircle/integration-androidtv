@@ -18,7 +18,7 @@
       "unreachable": "ADB does not answer at port {port} of the TV. Turn on network debugging on the TV and check the port. After a restart, a TV can take several minutes."
     },
     "setup": {
-      "note": "With ADB (network debugging), the inputs and the installed apps of {name} become sources.\n\nEvery device in the network that the TV once allowed can control the TV completely. The connection is not encrypted. The integration gets a key for the TV. Anyone who has this key, for example from a backup of the integration, can control the TV completely.",
+      "note": "With ADB (network debugging), the inputs and the installed apps of {name} become sources.\n\nEvery device in the network that the TV once allowed can control the TV completely. The connection is not encrypted. The integration gets a key for the TV. Anyone who has this key, for example from a backup of the integration, can control the TV completely. Buttons of the Remote can run any shell command on the TV.",
       "port": "ADB port of the TV",
       "prepare": "Turn on the developer options: in the TV's settings, open the information about the device and select the entry for the build seven times. Then turn on network debugging in the developer options. Many TVs call it USB debugging. The guide of this integration tells more.",
       "prepare_label": "On the TV first",

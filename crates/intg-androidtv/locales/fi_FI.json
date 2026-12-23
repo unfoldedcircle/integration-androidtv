@@ -18,7 +18,7 @@
       "unreachable": "ADB ei vastaa television portissa {port}. Ota verkkovianetsintä käyttöön televisiossa ja tarkista portti. Uudelleenkäynnistyksen jälkeen televisiolta voi kestää useita minuutteja."
     },
     "setup": {
-      "note": "ADB:n (verkkovianetsinnän) avulla laitteen {name} tuloista ja asennetuista sovelluksista tulee lähteitä.\n\nJokainen verkon laite, jonka televisio on kerran sallinut, voi ohjata televisiota täysin. Yhteyttä ei ole salattu. Integraatio saa televisiota varten avaimen. Jokainen, jolla on tämä avain, esimerkiksi integraation varmuuskopiosta, voi ohjata televisiota täysin.",
+      "note": "ADB:n (verkkovianetsinnän) avulla laitteen {name} tuloista ja asennetuista sovelluksista tulee lähteitä.\n\nJokainen verkon laite, jonka televisio on kerran sallinut, voi ohjata televisiota täysin. Yhteyttä ei ole salattu. Integraatio saa televisiota varten avaimen. Jokainen, jolla on tämä avain, esimerkiksi integraation varmuuskopiosta, voi ohjata televisiota täysin. Remoten painikkeet voivat suorittaa televisiossa minkä tahansa komentotulkin komennon.",
       "port": "Television ADB-portti",
       "prepare": "Ota kehittäjäasetukset käyttöön: avaa television asetuksissa laitteen tiedot ja valitse koontiversion kohta seitsemän kertaa. Ota sitten verkkovianetsintä käyttöön kehittäjäasetuksissa. Monissa televisioissa sen nimi on USB-vianetsintä. Tämän integraation ohje kertoo lisää.",
       "prepare_label": "Ensin televisiossa",

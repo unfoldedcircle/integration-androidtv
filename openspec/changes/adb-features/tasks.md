@@ -172,15 +172,15 @@ session, the two sources of the app in front, and Google Cast next to ADB.
 Needs phase 5. Suggested agent: Opus, high effort. **Review by a fresh agent**: the bounds, and what a
 command can do to the commands that wait behind it.
 
-- [ ] 7.1 `ADB:` names in `send_cmd` and `send_cmd_sequence`, checked before anything is sent, 5 of the
+- [x] 7.1 `ADB:` names in `send_cmd` and `send_cmd_sequence`, checked before anything is sent, 5 of the
   8 s each; held once; the answers of design D10; unit tests and tests with the test client for each row
   of its table
-- [ ] 7.2 The entry `adb` of a profile, offered only for a TV with ADB (design D10); unit tests: valid,
+- [x] 7.2 The entry `adb` of a profile, offered only for a TV with ADB (design D10); unit tests: valid,
   both kinds, too long, a name that is no command name; the shipped profiles load unchanged
-- [ ] 7.3 The log lines of design D10; a log test: a command that works, one that fails, one without an
+- [x] 7.3 The log lines of design D10; a log test: a command that works, one that fails, one without an
   answer and a refused one, at info and at debug; the output of one that works is not in the log
-- [ ] 7.4 The sentence about commands on the first page of the setup, in 15 languages (design D11)
-- [ ] 7.5 `docs/command_mapping.md`: `ADB:` with examples that change nothing for good, the bounds, the
+- [x] 7.4 The sentence about commands on the first page of the setup, in 15 languages (design D11)
+- [x] 7.5 `docs/command_mapping.md`: `ADB:` with examples that change nothing for good, the bounds, the
   profile entry, and that commands are in the log (no passwords); `docs/settings.md`; `CHANGELOG.md`
 
 ## 8. Device checks (maintainers)
@@ -212,7 +212,8 @@ Remote 3 (name it) and the preview archive of PR 3 for 8.1 to 8.5, of PR 4 for t
   and with the lists, images and media of that TV
 - [ ] 8.10 With the archive of PR 5: `ADB:settings get global device_name` on a button, once held;
   the debug log holds the command and not the answer. `ADB:setings` (a typing error): the log at
-  info says what failed
+  info says what failed. Hold a physical button and one on the activity screen: how often does the
+  log say that the command ran?
 
 ## 9. Device checks (testers with TV sets, #292)
 

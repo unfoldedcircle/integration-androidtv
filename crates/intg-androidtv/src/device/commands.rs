@@ -72,6 +72,11 @@ pub enum Command {
     /// the entity's run, such as the repetitions of a `send_cmd` answered at its start. Answered
     /// at once, also when nothing runs.
     Release(EntityId),
+    /// As [`Command::Release`], but the button may still be held: the SDK ended the hold because no
+    /// sign of the button came in time, or because of another command of the TV. The shell command
+    /// of the button is not run again when the button goes on (design D10 of the change
+    /// adb-features).
+    Interrupted(EntityId),
     /// Seek the media Google Cast reports to this position in seconds (design D4 of the change
     /// cast-media-info).
     Seek(u32),
@@ -107,8 +112,8 @@ pub enum Command {
     },
 }
 
-/// A command over ADB (design D6 of the change adb-features). The source list of a TV with ADB
-/// sends them (phase 4 of that change); the user's own commands are a further kind (phase 7).
+/// A command over ADB (design D6 of the change adb-features): what the source list of a TV with ADB
+/// asks for, and the user's own shell commands (design D10).
 ///
 /// The fallback is used only while ADB is not connected, decided when the command is sent. Once it
 /// was sent over ADB there is no second way: the TV may have done it.
@@ -135,6 +140,9 @@ pub enum AdbCommand {
         /// The key pressed instead; `None` for an input without one.
         fallback: Option<KeyCode>,
     },
+    /// Run this command of the user in the TV's shell, as it was written; checked by
+    /// [`shell::step`](crate::adb::shell::step). It has no fallback.
+    Shell(String),
 }
 
 impl AdbCommand {
@@ -148,6 +156,7 @@ impl AdbCommand {
                 key,
                 direction: Direction::Short,
             }),
+            AdbCommand::Shell(_) => None,
         }
     }
 }
@@ -185,6 +194,7 @@ impl Command {
             | Command::Run(_)
             | Command::Hold(_)
             | Command::Release(_)
+            | Command::Interrupted(_)
             | Command::Voice { .. } => Route::Remote,
             Command::Seek(_) => Route::Cast,
             Command::SetVolume(_) => Route::CastVolume,
@@ -292,6 +302,17 @@ pub enum Step {
     Check,
 }
 
+impl Step {
+    /// The text of the user's shell command the step runs.
+    #[must_use]
+    pub fn shell(&self) -> Option<&str> {
+        match self {
+            Step::Send(Command::Adb(AdbCommand::Shell(text))) => Some(text),
+            _ => None,
+        }
+    }
+}
+
 /// When a [`Run`] is answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -302,6 +323,11 @@ pub enum AnswerWhen {
     /// API's repeat mode for a `send_cmd` with a `repeat` over 2 (design D6 of the change
     /// remote-entity). A later failure ends the run without an answer.
     Started,
+    /// As soon as its first step is on its way to the TV, without waiting for the TV to answer it,
+    /// or at once if the run has to wait behind another one: a held button with a shell command
+    /// (design D10 of the change adb-features), whose answer can take longer than the Remote's
+    /// next message about the button. A step that cannot be sent is still answered with its error.
+    Accepted,
 }
 
 /// The identifier of an entity, such as `remote.0123456789ab`.
@@ -362,6 +388,12 @@ pub enum CommandError {
     /// ADB failed the command; the kind tells why. Without an answer in time the TV may have done
     /// it.
     Adb(AdbErrorKind),
+    /// The user's shell command ended with this exit code, or without one (design D10 of the change
+    /// adb-features).
+    AdbExit(Option<u8>),
+    /// The user's shell command wrote more than [`MAX_OUTPUT`](crate::adb::shell::MAX_OUTPUT) and
+    /// was ended.
+    AdbOutput,
 }
 
 impl fmt::Display for CommandError {
@@ -387,6 +419,15 @@ impl fmt::Display for CommandError {
             CommandError::AdbNotConnected => f.write_str("ADB of the TV is not connected"),
             CommandError::AdbNotStarted => f.write_str("the TV did not start the app or the input"),
             CommandError::Adb(kind) => write!(f, "the ADB command failed: {kind:?}"),
+            CommandError::AdbExit(Some(code)) => {
+                write!(f, "the shell command ended with the exit code {code}")
+            }
+            CommandError::AdbExit(None) => {
+                f.write_str("the shell command ended without an exit code")
+            }
+            CommandError::AdbOutput => {
+                f.write_str("the shell command wrote more than 256 KiB and was ended")
+            }
         }
     }
 }
@@ -401,7 +442,8 @@ impl From<CommandError> for entity::CommandError {
     /// SHIELD launch (design D5 of the change shield-apps): 404 for an app the SHIELD does not
     /// have, 408 without an answer in time. An ADB command (design D6 of the change adb-features):
     /// 404 for an app or an input the TV did not start, 408 without an answer in time, 503 when
-    /// the connection ended meanwhile, 500 when the TV or the client refused it.
+    /// the connection ended meanwhile, 500 when the TV or the client refused it, and for a shell
+    /// command of the user that failed (its design D10).
     fn from(error: CommandError) -> Self {
         let text = error.to_string();
         match error {
@@ -422,7 +464,9 @@ impl From<CommandError> for entity::CommandError {
             CommandError::Cast(
                 CastErrorKind::Refused | CastErrorKind::Timeout | CastErrorKind::NoMediaSession,
             )
-            | CommandError::LaunchRefused(_) => entity::CommandError::Failed(text),
+            | CommandError::LaunchRefused(_)
+            | CommandError::AdbExit(_)
+            | CommandError::AdbOutput => entity::CommandError::Failed(text),
             _ => entity::CommandError::ServiceUnavailable(text),
         }
     }
@@ -791,6 +835,11 @@ mod tests {
         assert_eq!(status(CommandError::ShieldNotConnected), 503);
         assert_eq!(status(CommandError::AdbNotConnected), 503);
         assert_eq!(status(CommandError::AdbNotStarted), 404);
+        assert_eq!(status(CommandError::AdbExit(Some(127))), 500);
+        assert_eq!(status(CommandError::AdbExit(None)), 500);
+        assert_eq!(status(CommandError::AdbOutput), 500);
+        let text = CommandError::AdbExit(Some(127)).to_string();
+        assert!(text.contains("127"), "{text}");
     }
 
     /// Design D6 of the change adb-features: "timeout" without an answer, "service unavailable"
@@ -889,6 +938,10 @@ mod tests {
                     port: None,
                     fallback: None,
                 }),
+                Route::Adb,
+            ),
+            (
+                Command::Adb(AdbCommand::Shell("input keyevent 26".to_owned())),
                 Route::Adb,
             ),
         ] {

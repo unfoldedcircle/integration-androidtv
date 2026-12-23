@@ -133,6 +133,9 @@ TV, and the remote control does not depend on it: without ADB, or while ADB does
 - **The picture of the app in front**, while nothing with a picture plays, is the one the TV shows for the app: its
   banner, or its icon. The pictures are loaded from the TV once, kept by the driver, and deleted with the app or when you
   turn ADB off. They need no internet.
+- **Your own shell commands** on buttons, in macros and in activities: a command of the remote entity such as
+  `ADB:settings get global device_name` is run on the TV. See
+  [Shell commands of your own](command_mapping.md#shell-commands-of-your-own) for examples, the bounds and the log.
 - Buttons and activities made before keep working, for example `HDMI 2` or the name of a built-in app. While ADB is not
   connected, an app opens by its link and an input by its key, as without ADB.
 
@@ -142,6 +145,8 @@ TV, and the remote control does not depend on it: without ADB, or while ADB does
 
 - Every device in the network that the TV once allowed can control the TV completely: install and remove apps, change
   settings, see the screen.
+- Buttons, macros and activities of the Remote can run any command on the TV. The driver runs only the commands that you
+  put there, as you wrote them. Their text is in the log of the driver: do not put a password into one.
 - The connection is not encrypted, and the driver cannot check that it talks to the right TV.
 - The driver makes a key for each TV. The key is stored with the TV and is in the backups of the driver: keep them
   private.

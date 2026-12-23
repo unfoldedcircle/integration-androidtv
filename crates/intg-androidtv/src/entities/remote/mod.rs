@@ -28,6 +28,7 @@ use super::media_player::EntityConfig;
 use super::plan::plan as plan_command;
 use super::resolve::resolve;
 use super::state::{PlayerState, State};
+use crate::adb::shell::{self, LastRefused};
 use crate::device::commands::{Command, DeviceCommands, EntityId, Step};
 
 /// The identifier of the remote entity of the TV `tv` (design D1).
@@ -48,7 +49,7 @@ pub fn definition(tv: &str, name: Text, config: &EntityConfig) -> Entity<Remote>
             RemoteFeature::Toggle,
         ])
         .with_press_and_hold()
-        .with_simple_commands(ui::simple_commands(&config.profile))
+        .with_simple_commands(ui::simple_commands(&config.profile, config.adb))
         .with_button_mapping(ui::button_mapping())
         .with_user_interface(ui::user_interface())
 }
@@ -121,11 +122,12 @@ pub struct RemoteHandler {
     pub(crate) commands: DeviceCommands,
     pub(crate) config: watch::Receiver<Arc<EntityConfig>>,
     pub(crate) state: watch::Receiver<PlayerState>,
+    pub(crate) refused: LastRefused,
 }
 
 impl RemoteHandler {
     /// The command for the device task, or why there is none.
-    fn planned(&self, command: RemoteCommand) -> Result<Command, CommandError> {
+    fn planned(&self, command: RemoteCommand) -> Result<Command, NotPlanned> {
         let config = self.config.borrow().clone();
         let state = self.state.borrow().clone();
         let tv = Tv {
@@ -136,10 +138,21 @@ impl RemoteHandler {
                 .options
                 .cast_volume
                 .then(|| config.options.volume_step()),
+            adb: config.adb,
         };
-        let refused = |refused: Refused| {
-            info!(tv = %self.id, %refused, "a remote command is refused");
-            CommandError::BadRequest(refused.to_string())
+        let refused = |names: &[String], refused: Refused| {
+            let texts: Vec<&str> = shell_commands(&config, names).collect();
+            let again = !texts.is_empty() && self.refused.again(names);
+            if again {
+                debug!(tv = %self.id, commands = ?texts, %refused, "a remote command is refused again");
+            } else {
+                info!(tv = %self.id, %refused, "a remote command is refused");
+                shell::log_not_run(&self.id, texts, &refused);
+            }
+            NotPlanned {
+                error: CommandError::BadRequest(refused.to_string()),
+                again,
+            }
         };
         match command {
             RemoteCommand::On | RemoteCommand::Off | RemoteCommand::Toggle => {
@@ -164,7 +177,8 @@ impl RemoteHandler {
                     delay,
                     hold,
                 };
-                let run = plan_send(&request, tv, &self.entity).map_err(refused)?;
+                let run = plan_send(&request, tv, &self.entity)
+                    .map_err(|reason| refused(&names, reason))?;
                 log_planned(&self.id, &names, repeat, delay, hold, run.steps());
                 Ok(Command::Run(run))
             }
@@ -182,12 +196,15 @@ impl RemoteHandler {
                     delay,
                     hold,
                 };
-                let run = plan_send(&request, tv, &self.entity).map_err(refused)?;
+                let run = plan_send(&request, tv, &self.entity)
+                    .map_err(|reason| refused(&sequence, reason))?;
                 log_planned(&self.id, &sequence, repeat, delay, hold, run.steps());
                 Ok(Command::Run(run))
             }
             RemoteCommand::Hold { command, .. } => {
-                match plan_hold(&command, tv, &self.entity).map_err(refused)? {
+                let held = plan_hold(&command, tv, &self.entity)
+                    .map_err(|reason| refused(std::slice::from_ref(&command), reason))?;
+                match held {
                     Held::Key(run) => {
                         debug!(tv = %self.id, command = ?command, "a held button");
                         Ok(Command::Hold(run))
@@ -202,15 +219,47 @@ impl RemoteHandler {
                 command, reason, ..
             } => {
                 debug!(tv = %self.id, command = ?command, reason = reason_name(reason), "released");
-                Ok(Command::Release(self.entity.clone()))
+                let entity = self.entity.clone();
+                Ok(match reason {
+                    // The button may still be held.
+                    ReleaseReason::KeepAliveTimeout | ReleaseReason::Replaced => {
+                        Command::Interrupted(entity)
+                    }
+                    _ => Command::Release(entity),
+                })
             }
             RemoteCommand::Stop { command, .. } => {
                 debug!(tv = %self.id, command = ?command, "stop");
                 Ok(Command::Release(self.entity.clone()))
             }
-            other => Err(CommandError::NotImplemented(other.name().to_owned())),
+            other => Err(CommandError::NotImplemented(other.name().to_owned()).into()),
         }
     }
+}
+
+/// Why there is no command for the device task.
+struct NotPlanned {
+    error: CommandError,
+    /// The same shell command was refused just before: it is told in the log at debug only.
+    again: bool,
+}
+
+impl From<CommandError> for NotPlanned {
+    fn from(error: CommandError) -> Self {
+        Self {
+            error,
+            again: false,
+        }
+    }
+}
+
+/// The shell commands of the user among the names of a command.
+fn shell_commands<'a>(
+    config: &'a EntityConfig,
+    names: &'a [String],
+) -> impl Iterator<Item = &'a str> {
+    let text = |name: &'a String| shell::of_name(&config.profile, name);
+    names.iter().filter_map(text)
 }
 
 /// The name of a release reason for the log.
@@ -250,12 +299,15 @@ impl CommandHandler<Remote> for RemoteHandler {
     ) -> Result<(), CommandError> {
         let name = command.name();
         let result = match self.planned(command) {
-            Ok(command) => self
-                .commands
-                .send(command)
+            Ok(command) => shell::send(&self.id, &self.commands, command)
                 .await
                 .map_err(CommandError::from),
-            Err(refused) => Err(refused),
+            Err(refused) if refused.again => {
+                let status = refused.error.status();
+                debug!(tv = %self.id, command = name, status, "remote command");
+                return Err(refused.error);
+            }
+            Err(refused) => Err(refused.error),
         };
         let status = result.as_ref().map_or_else(CommandError::status, |()| 200);
         info!(tv = %self.id, command = name, status, "remote command");
@@ -329,6 +381,7 @@ mod tests {
             commands,
             config,
             state,
+            refused: LastRefused::default(),
         };
         (handler, queues)
     }
@@ -434,7 +487,25 @@ mod tests {
     }
 
     fn simple_commands_of(profile: &Profile) -> Vec<String> {
-        ui::simple_commands(profile)
+        ui::simple_commands(profile, false)
+    }
+
+    /// Requirement "An ADB command of a profile needs ADB" of `command-mapping`.
+    #[test]
+    fn a_command_over_adb_is_offered_only_with_adb() {
+        let json = br#"{"manufacturer": "Acme", "simple_commands": ["APPS", "AUDIO_TV"],
+            "command_map": {"AUDIO_TV": {"adb": "settings put global example 0"},
+                "MENU": {"adb": "input keyevent 82"}}}"#;
+        let profile = parse("acme.json", json).expect("a profile").profile;
+        let with = ui::simple_commands(&profile, true);
+        let without = ui::simple_commands(&profile, false);
+        for name in ["APPS", "AUDIO_TV", "MENU"] {
+            assert!(with.contains(&name.to_owned()), "{name}");
+        }
+        assert!(without.contains(&"APPS".to_owned()));
+        for name in ["AUDIO_TV", "MENU"] {
+            assert!(!without.contains(&name.to_owned()), "{name}");
+        }
     }
 
     #[test]
@@ -636,19 +707,21 @@ mod tests {
     async fn every_release_and_a_stop_end_the_entity_hold() {
         use ucr_integration::entity::EntityKind;
         let release = Command::Release(EntityId(entity_id(TV)));
-        for reason in [
-            ReleaseReason::Released,
-            ReleaseReason::KeepAliveTimeout,
-            ReleaseReason::RemoteGone,
-            ReleaseReason::Replaced,
-            ReleaseReason::Removed,
-            ReleaseReason::Shutdown,
+        // The button may still be held.
+        let interrupted = Command::Interrupted(EntityId(entity_id(TV)));
+        for (reason, expected) in [
+            (ReleaseReason::Released, &release),
+            (ReleaseReason::KeepAliveTimeout, &interrupted),
+            (ReleaseReason::RemoteGone, &release),
+            (ReleaseReason::Replaced, &interrupted),
+            (ReleaseReason::Removed, &release),
+            (ReleaseReason::Shutdown, &release),
         ] {
             let released =
                 Remote::held("CURSOR_ENTER".to_owned(), Some(reason)).expect("a release");
             let (result, sent) = command(released, Ok(())).await;
             assert_eq!(result, Ok(()), "{reason:?}");
-            assert_eq!(sent, std::slice::from_ref(&release), "{reason:?}");
+            assert_eq!(sent, std::slice::from_ref(expected), "{reason:?}");
         }
         let (result, sent) = command(parsed("stop_send", json!({})), Ok(())).await;
         assert_eq!(result, Ok(()));

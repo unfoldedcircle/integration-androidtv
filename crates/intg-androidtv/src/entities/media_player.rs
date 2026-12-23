@@ -25,6 +25,7 @@ use super::resolve::resolve;
 use super::state::PlayerState;
 use super::voice::Granted;
 use crate::adb::front::Now;
+use crate::adb::shell;
 use crate::adb::sources::Lists;
 use crate::apps::{Apps, Kind};
 use crate::device::commands::{Command, DeviceCommands, Run, Step};
@@ -69,7 +70,8 @@ pub struct EntityConfig {
     pub options: Options,
     /// How long a `LONG` action holds its key: the TV's long-press duration.
     pub long_press: Duration,
-    /// Whether ADB is set up for the TV.
+    /// Whether the TV has ADB: it then has more features (design D8 of the change adb-features) and
+    /// can run shell commands (D10).
     pub adb: bool,
 }
 
@@ -120,11 +122,11 @@ pub fn definition(id: &str, config: &EntityConfig) -> Entity<MediaPlayer> {
     let entity = MediaPlayer::entity(id, config.name.clone())
         .with_device_class(MediaPlayerDeviceClass::Tv)
         .with_features(features_of(config));
-    let simple = config.profile.simple_commands();
+    let simple: Vec<&String> = config.profile.offered_commands(config.adb).collect();
     if simple.is_empty() {
         entity
     } else {
-        entity.with_simple_commands(simple.iter().cloned())
+        entity.with_simple_commands(simple.into_iter().cloned())
     }
 }
 
@@ -181,6 +183,13 @@ impl MediaPlayerHandler {
             }
             _ => {
                 let config = self.config.borrow().clone();
+                if let Some(text) = config.profile.adb_command(&name) {
+                    let step = shell::step(text, config.adb).map_err(|refused| {
+                        shell::log_not_run(&self.id, [text], &refused);
+                        CommandError::BadRequest(refused.to_string())
+                    })?;
+                    return Ok(Command::Run(Run::new(vec![step])));
+                }
                 let resolved = resolve(&config.profile, &name)
                     .ok_or_else(|| CommandError::BadRequest(format!("unknown command {name}")))?;
                 let state = self.state.borrow().clone();
@@ -202,7 +211,9 @@ impl CommandHandler<MediaPlayer> for MediaPlayerHandler {
     ) -> Result<(), CommandError> {
         let name = command.name();
         let result = match self.run(command) {
-            Ok(run) => self.commands.send(run).await.map_err(CommandError::from),
+            Ok(run) => shell::send(&self.id, &self.commands, run)
+                .await
+                .map_err(CommandError::from),
             Err(refused) => Err(refused),
         };
         let status = result.as_ref().map_or_else(CommandError::status, |()| 200);

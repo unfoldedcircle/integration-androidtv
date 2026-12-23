@@ -2,7 +2,10 @@
 //! remote-entity): a `send_cmd`, a `send_cmd_sequence` or a held button becomes a run of the
 //! sequencer, checked completely before anything is sent. Pure.
 //!
-//! A name is resolved in the order of the spec: the profile's entry of exactly that name; a
+//! A name that starts with `ADB:` is a shell command of the user for a TV with ADB, and so is one
+//! the profile maps to such a command (design D10 of the change adb-features).
+//!
+//! Any other name is resolved in the order of the spec: the profile's entry of exactly that name; a
 //! media-player command of that name in any case, as that command; a name ending in `_LONG` whose
 //! rest is one short key press, as a long press of the TV's long-press duration; a `KEYCODE_`
 //! name; a key code number. The media player's resolution and planning ([`super::super::resolve`],
@@ -16,7 +19,9 @@ use std::time::Duration;
 
 use androidtv_remote::keycode::{Direction, KeyCode};
 
-use crate::device::commands::{AnswerWhen, Command, EntityId, Run, SameKey, Step};
+use crate::adb::shell;
+use crate::device::commands::{AdbCommand, AnswerWhen, Command, EntityId, Run, SameKey, Step};
+use crate::device::task::ADB_COMMAND_LIMIT;
 use crate::entities::plan::{plan, plan_for};
 use crate::entities::resolve::{BUILT_IN_NAMES, Resolved, resolve};
 use crate::entities::state::PlayerState;
@@ -46,6 +51,8 @@ pub struct Tv<'a> {
     /// The TV's volume step in percent while "Google Cast volume" is enabled, `None` without it
     /// (design D5 of the change cast-media-info): a volume command then goes through Google Cast.
     pub cast_volume: Option<u8>,
+    /// Whether the TV has ADB, so that it can run shell commands.
+    pub adb: bool,
 }
 
 /// What a command of the remote entity asks for.
@@ -72,8 +79,10 @@ pub enum Refused {
     TooManyNames(usize),
     /// More than [`MOST_PRESSES`] key presses.
     TooManyPresses(usize),
-    /// Holds and pauses of more than [`MOST_WAITED`].
+    /// Holds, pauses and shell commands of more than [`MOST_WAITED`].
     TooLong(Duration),
+    /// A shell command that is not run.
+    Shell(shell::Refused),
 }
 
 impl fmt::Display for Refused {
@@ -91,10 +100,13 @@ impl fmt::Display for Refused {
             ),
             Refused::TooLong(waited) => write!(
                 f,
-                "the holds and pauses of a command add up to at most {} s, not {:.1} s",
+                "the holds and pauses of a command, and {} s for each shell command, add up to at \
+                 most {} s, not {:.1} s",
+                ADB_COMMAND_LIMIT.as_secs(),
                 MOST_WAITED.as_secs(),
                 waited.as_secs_f64()
             ),
+            Refused::Shell(refused) => refused.fmt(f),
         }
     }
 }
@@ -162,6 +174,9 @@ fn holdable(resolved: Resolved, steps: &[Step]) -> Option<KeyCode> {
 
 /// The steps of one name, held for `hold` if it is one short key press.
 fn steps_of(name: &str, hold: Duration, tv: Tv<'_>) -> Result<Vec<Step>, Refused> {
+    if let Some(text) = shell::of_name(tv.profile, name) {
+        return Ok(vec![shell::step(text, tv.adb).map_err(Refused::Shell)?]);
+    }
     let unknown = || Refused::Unknown(name.to_owned());
     match resolve_name(tv.profile, name).ok_or_else(unknown)? {
         Named::Command(resolved) => {
@@ -211,7 +226,10 @@ pub fn plan_send(request: &Request<'_>, tv: Tv<'_>, entity: &EntityId) -> Result
         if request.repeat > ANSWERED_AT_START_OVER {
             run = run.answered(AnswerWhen::Started);
         }
-        if let Some(name) = request.names.first() {
+        // The same shell command again is run again: none is dropped and answered "ok".
+        if let Some(name) = request.names.first()
+            && shell::of_name(tv.profile, name).is_none()
+        {
             run = run.replaced_by(SameKey {
                 command: name.clone(),
                 hold: request.hold,
@@ -234,6 +252,7 @@ fn check(steps: &[Step]) -> Result<(), Refused> {
         .iter()
         .map(|step| match step {
             Step::Wait(wait) => *wait,
+            Step::Send(Command::Adb(AdbCommand::Shell(_))) => ADB_COMMAND_LIMIT,
             _ => Duration::ZERO,
         })
         .sum();
@@ -260,6 +279,12 @@ pub enum Held {
 ///
 /// [`Refused`] for a name that does not resolve.
 pub fn plan_hold(name: &str, tv: Tv<'_>, entity: &EntityId) -> Result<Held, Refused> {
+    if shell::of_name(tv.profile, name).is_some() {
+        // Answered before the TV is done with it: the SDK ends the hold of a Remote that waits for
+        // the answer, and the rest of the same press would run it again.
+        let steps = steps_of(name, Duration::ZERO, tv)?;
+        return Ok(Held::Once(Run::new(steps).answered(AnswerWhen::Accepted)));
+    }
     let unknown = || Refused::Unknown(name.to_owned());
     let held = match resolve_name(tv.profile, name).ok_or_else(unknown)? {
         Named::Command(resolved) => holdable(
@@ -349,6 +374,7 @@ mod tests {
             state: &state,
             long_press,
             cast_volume: None,
+            adb: false,
         };
         let request = Request {
             names: &names,
@@ -709,6 +735,7 @@ mod tests {
             state: &state,
             long_press: LONG_PRESS_DEFAULT,
             cast_volume: None,
+            adb: false,
         };
         assert_eq!(
             plan_hold("CURSOR_ENTER", tv, &entity()),
@@ -748,6 +775,7 @@ mod tests {
             state: &state,
             long_press: LONG_PRESS_DEFAULT,
             cast_volume: Some(5),
+            adb: false,
         };
         let volume = |change, name| {
             Step::Send(Command::Volume {
@@ -794,5 +822,126 @@ mod tests {
             plan_hold("VOLUME_UP", keys, &entity()),
             Ok(Held::Key(_))
         ));
+    }
+
+    // The user's own shell commands (design D10 of the change adb-features).
+
+    const REBOOT: &str = "ADB:reboot";
+
+    /// A profile that maps `AUDIO_TV` to a shell command, and `HOME` to a double click.
+    fn with_adb_entry() -> Profile {
+        let json = br#"{"manufacturer": "Acme", "simple_commands": ["AUDIO_TV"], "command_map": {
+            "AUDIO_TV": {"adb": "settings put global example 0"},
+            "HOME": {"keycode": "HOME", "action": "DOUBLE_CLICK"}}}"#;
+        parse("acme.json", json).expect("a profile").profile
+    }
+
+    fn shell_step(text: &str) -> Step {
+        Step::Send(Command::Adb(AdbCommand::Shell(text.to_owned())))
+    }
+
+    /// Plans `names` for a TV with [`with_adb_entry`] and with ADB if `adb` says so.
+    fn with_adb(names: &[&str], single: bool, repeat: u32, adb: bool) -> Result<Run, Refused> {
+        let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        let (state, profile) = (state(), with_adb_entry());
+        let tv = Tv {
+            profile: &profile,
+            state: &state,
+            long_press: LONG_PRESS_DEFAULT,
+            cast_volume: None,
+            adb,
+        };
+        let request = Request {
+            names: &names,
+            single,
+            repeat,
+            delay: None,
+            hold: MS(500),
+        };
+        plan_send(&request, tv, &entity())
+    }
+
+    /// Scenarios "A command from a button" and "Without ADB".
+    #[test]
+    fn a_shell_command_is_one_step_with_its_text_as_written() {
+        for (name, text) in [
+            ("ADB:input keyevent 26", "input keyevent 26"),
+            ("adb: ls;  echo 'x' ", " ls;  echo 'x' "),
+            // Of the profile, by its exact name.
+            ("AUDIO_TV", "settings put global example 0"),
+        ] {
+            let run = with_adb(&[name], true, 1, true).expect("planned");
+            assert_eq!(run.steps(), [shell_step(text)], "{name}");
+            assert_eq!(run.answer(), AnswerWhen::Done);
+            // The same command again is run again.
+            assert_eq!(run.same(), None);
+            let refused = Err(Refused::Shell(shell::Refused::NoAdb));
+            assert_eq!(with_adb(&[name], true, 1, false), refused, "{name}");
+        }
+        assert_eq!(
+            with_adb(&["audio_tv"], true, 1, true),
+            Err(Refused::Unknown("audio_tv".to_owned()))
+        );
+    }
+
+    /// Requirement "Shell commands are bounded".
+    #[test]
+    fn a_shell_command_out_of_bounds_refuses_the_whole_sequence() {
+        let longest = format!("ADB:{}", "x".repeat(1000));
+        assert!(with_adb(&[&longest], true, 1, true).is_ok());
+        let long = format!("{longest}x");
+        for (name, why) in [
+            ("ADB:", shell::Refused::Empty),
+            ("ADB:  ", shell::Refused::Empty),
+            (long.as_str(), shell::Refused::TooLong(1001)),
+            ("ADB:a\0b", shell::Refused::Nul),
+        ] {
+            let refused = Err(Refused::Shell(why));
+            assert_eq!(with_adb(&["BACK", name], false, 1, true), refused);
+        }
+    }
+
+    /// Scenarios "Two in one sequence" and "One with key presses".
+    #[test]
+    fn a_shell_command_counts_as_five_seconds() {
+        let sequence = with_adb(&["BACK", REBOOT], false, 1, true).expect("planned");
+        let [first, .., last] = sequence.steps() else {
+            panic!("{sequence:?}");
+        };
+        assert!(first.shell().is_none(), "{first:?}");
+        assert_eq!(last, &shell_step("reboot"));
+        let two = with_adb(&[REBOOT, "AUDIO_TV"], false, 1, true);
+        assert_eq!(two, Err(Refused::TooLong(MS(10_200))));
+        let text = two.expect_err("refused").to_string();
+        assert!(text.contains("5 s for each shell command"), "{text}");
+        let repeated = with_adb(&[REBOOT], true, 2, true);
+        assert_eq!(repeated, Err(Refused::TooLong(MS(10_200))));
+    }
+
+    /// Scenario "Held".
+    #[test]
+    fn a_held_shell_command_is_one_run_that_is_answered_when_it_is_sent() {
+        let (state, profile) = (state(), with_adb_entry());
+        let tv = Tv {
+            profile: &profile,
+            state: &state,
+            long_press: LONG_PRESS_DEFAULT,
+            cast_volume: None,
+            adb: true,
+        };
+        for (name, text) in [
+            (REBOOT, "reboot"),
+            ("AUDIO_TV", "settings put global example 0"),
+        ] {
+            let Ok(Held::Once(run)) = plan_hold(name, tv, &entity()) else {
+                panic!("once: {name}");
+            };
+            assert_eq!(run.steps(), [shell_step(text)]);
+            assert_eq!(run.answer(), AnswerWhen::Accepted);
+            assert_eq!(run.entity(), None, "not cut short by the release");
+        }
+        let without = Tv { adb: false, ..tv };
+        let refused = Err(Refused::Shell(shell::Refused::NoAdb));
+        assert_eq!(plan_hold(REBOOT, without, &entity()), refused);
     }
 }

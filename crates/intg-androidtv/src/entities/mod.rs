@@ -44,6 +44,7 @@ use self::remote::RemoteHandler;
 use self::state::PlayerState;
 use self::voice::plan::Offered;
 use self::voice::{Granted, VoiceSessions};
+use crate::adb::shell::LastRefused;
 use crate::apps::Apps;
 use crate::device::commands::{DeviceCommands, EntityId};
 use crate::device::view::DeviceHooks;
@@ -336,6 +337,7 @@ impl DeviceHooks for MediaPlayers {
             commands: commands.clone(),
             config: config_rx.clone(),
             state: state_rx.clone(),
+            refused: LastRefused::default(),
         };
         let handler = MediaPlayerHandler {
             id: id.clone(),

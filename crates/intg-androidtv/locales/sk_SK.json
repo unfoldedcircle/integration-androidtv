@@ -18,7 +18,7 @@
       "unreachable": "ADB neodpovedá na porte {port} televízora. Zapnite na televízore ladenie cez sieť a skontrolujte port. Po reštarte to môže televízoru trvať niekoľko minút."
     },
     "setup": {
-      "note": "Vďaka ADB (ladeniu cez sieť) sa vstupy a nainštalované aplikácie zariadenia {name} stanú zdrojmi.\n\nKaždé zariadenie v sieti, ktoré bolo raz na televízore povolené, môže televízor úplne ovládať. Pripojenie nie je šifrované. Integrácia dostane kľúč k televízoru. Každý, kto má tento kľúč, napríklad zo zálohy integrácie, môže televízor úplne ovládať.",
+      "note": "Vďaka ADB (ladeniu cez sieť) sa vstupy a nainštalované aplikácie zariadenia {name} stanú zdrojmi.\n\nKaždé zariadenie v sieti, ktoré bolo raz na televízore povolené, môže televízor úplne ovládať. Pripojenie nie je šifrované. Integrácia dostane kľúč k televízoru. Každý, kto má tento kľúč, napríklad zo zálohy integrácie, môže televízor úplne ovládať. Tlačidlá zariadenia Remote môžu na televízore spustiť ľubovoľný príkaz shellu.",
       "port": "Port ADB televízora",
       "prepare": "Zapnite možnosti pre vývojárov: v nastaveniach televízora otvorte informácie o zariadení a sedemkrát vyberte položku s číslom zostavy. Potom v možnostiach pre vývojárov zapnite ladenie cez sieť. Na mnohých televízoroch sa volá ladenie cez USB. Viac sa dočítate v príručke tejto integrácie.",
       "prepare_label": "Najprv na televízore",

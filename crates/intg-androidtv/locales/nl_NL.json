@@ -18,7 +18,7 @@
       "unreachable": "ADB antwoordt niet op poort {port} van de tv. Zet netwerkfoutopsporing aan op de tv en controleer de poort. Na een herstart kan het bij een tv enkele minuten duren."
     },
     "setup": {
-      "note": "Met ADB (netwerkfoutopsporing) worden de ingangen en de geïnstalleerde apps van {name} bronnen.\n\nElk apparaat in het netwerk dat op de tv ooit is toegestaan, kan de tv volledig bedienen. De verbinding is niet versleuteld. De integratie krijgt een sleutel voor de tv. Wie deze sleutel heeft, bijvoorbeeld uit een back-up van de integratie, kan de tv volledig bedienen.",
+      "note": "Met ADB (netwerkfoutopsporing) worden de ingangen en de geïnstalleerde apps van {name} bronnen.\n\nElk apparaat in het netwerk dat op de tv ooit is toegestaan, kan de tv volledig bedienen. De verbinding is niet versleuteld. De integratie krijgt een sleutel voor de tv. Wie deze sleutel heeft, bijvoorbeeld uit een back-up van de integratie, kan de tv volledig bedienen. Knoppen van de Remote kunnen elke shell-opdracht op de tv uitvoeren.",
       "port": "ADB-poort van de tv",
       "prepare": "Zet de ontwikkelaarsopties aan: open in de instellingen van de tv de informatie over het apparaat en selecteer het item voor de build zeven keer. Zet daarna netwerkfoutopsporing aan in de ontwikkelaarsopties. Op veel tv's heet het USB-foutopsporing. In de handleiding van deze integratie staat meer.",
       "prepare_label": "Eerst op de tv",
