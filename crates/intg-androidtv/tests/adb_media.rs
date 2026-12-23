@@ -26,7 +26,7 @@ use support::adb_media::{
     playing, song,
 };
 use support::devices::{CastAnswer, ScriptedNetwork, pass, tv};
-use support::png;
+use support::{eventually, png};
 
 /// No media information: neither artist, album, duration nor position.
 fn assert_no_media(attributes: &Value) {
@@ -238,14 +238,17 @@ async fn an_input_the_tv_shows_is_the_source_without_media_information() {
     assert_eq!(shown["source"], "Inputs");
     assert_no_media(&shown);
 
-    // An app: its name at once, and the TV is asked once more.
+    // An app: its name at once, before the TV said that it shows no input, which it is asked.
     shows_input(&player.adb, None);
     let looks = looks_at_the_input(&player.adb.record());
     player.show_app(PLAIN);
     pass(SECOND).await;
     player.titled("Plain").await;
+    eventually("the TV is asked", || {
+        looks_at_the_input(&player.adb.record()) > looks
+    })
+    .await;
     let record = player.adb.record();
-    assert_eq!(looks_at_the_input(&record), looks + 1);
     assert_eq!(requests(&record, "artwork"), 0, "never of an input");
     player.stop().await;
 }

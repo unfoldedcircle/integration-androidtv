@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adb_client::core::query::input_labels;
+use adb_client::helper::ANSWER_TIME;
 use fake_tv::adb::helper::{
     HelperCapability, HelperChange, HelperConfig, HelperFault, HelperImage, HelperMissing,
     HelperPlayback, HelperSession,
@@ -423,6 +424,37 @@ async fn the_input_app_is_in_front_a_moment_before_its_input() {
     pass_connected(MINUTE).await;
     settle().await;
     assert_eq!(looks_at_the_input(&tv.adb.record()), 4);
+    tv.assert_no_violation();
+}
+
+/// Review finding 1, as it was found: the helper does not answer the request for the cover within
+/// the 15 s the crate gives it, and the crate ends it. The next one is started, and gives the
+/// cover.
+#[tokio::test]
+async fn a_helper_that_does_not_answer_for_a_cover_is_ended_and_started_again() {
+    let tv = tv_set(playing(MUSIC, vec![song("One", None)]), None).await;
+    tv.wait_now("the song", |now| title(now) == Some("One"))
+        .await;
+    settle().await;
+
+    tv.adb.set_helper_fault(Some(HelperFault::NoAnswers));
+    tv.adb.change_helper(song("One", Some(RED)));
+    let asked = |tv: &Tv| requests(&tv.adb.record(), "artwork");
+    tv.wait_for("the cover is asked for", |record| {
+        requests(record, "artwork") == 1
+    })
+    .await;
+    let limit = ANSWER_TIME + 2 * SECOND;
+    pass_until(limit, "the end", || tv.adb.record().helpers_running() == 0).await;
+    tv.adb.set_helper_fault(None);
+    eventually("nothing is told", || *tv.now() == Now::default()).await;
+    assert_eq!(asked(&tv), 1, "the helper that ended is not asked again");
+
+    pass(5 * SECOND).await;
+    tv.wait_runs(2).await;
+    let now = tv.wait_now("the cover", |now| now.art.is_some()).await;
+    assert_eq!((title(&now), cover(&now)), (Some("One"), Some(png(RED))));
+    assert_eq!(asked(&tv), 2);
     tv.assert_no_violation();
 }
 
