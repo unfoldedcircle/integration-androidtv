@@ -6,8 +6,9 @@
 //!   ([`Front`]). A TV that is not in use names no app. A home screen is published only once it was
 //!   in front for [`HOME_HOLD`]: around a wake-up and the end of the screensaver an activity of the
 //!   launcher is in front for about a second. It also says when the TV is asked for the input it
-//!   shows: when an app comes to the front, [`AFTER_SWITCH`] after the driver switched an input, and
-//!   every [`INPUT_INTERVAL`] while an input is shown; never for a TV without inputs.
+//!   shows: when an app comes to the front, [`AFTER_SWITCH`] after the driver switched an input,
+//!   every [`INPUT_INTERVAL`] while an input is shown, and once more [`ASK_AGAIN`] after a "none"
+//!   or a question without an answer; never for a TV without inputs.
 //! - [`Newest`] is the entity's part: the last change of either source is the app in front. A
 //!   source that repeats what it told before changes nothing.
 //!
@@ -30,6 +31,14 @@ pub const INPUT_INTERVAL: Duration = Duration::from_secs(10);
 /// How long after the driver switched an input the TV is asked which one it shows: it needs a
 /// moment to show it.
 pub const AFTER_SWITCH: Duration = Duration::from_secs(1);
+
+/// How long after a first "none", or a question without an answer, the TV is asked once more which
+/// input it shows: the TV's input app can be in front a moment before the TV has its input.
+pub const ASK_AGAIN: Duration = Duration::from_secs(3);
+
+/// How long an input counts as told just now: the helper tells the app in front up to a second
+/// late, so the TV can tell an input before its input app is told to be in front.
+pub const FRESH: Duration = Duration::from_secs(3);
 
 /// The app in front as the helper tells it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -70,16 +79,23 @@ pub struct Told {
     held: Option<(String, Instant)>,
     /// Whether the TV has inputs in its list: only such a TV is asked.
     has_inputs: bool,
-    /// The input the TV said it shows.
-    shown: Option<String>,
+    /// The input the TV said it shows, and when it told this one first.
+    shown: Option<(String, Instant)>,
     /// Whether `shown` was told while the app in front now was in front.
     confirmed: bool,
     /// Whether the TV is to be asked which input it shows.
     wanted: bool,
     /// Whether it is being asked.
     asking: bool,
-    /// When it is asked the next time.
+    /// Whether it was asked before the app in front changed, or before a home screen came that is
+    /// held back: that answer is not used.
+    stale: bool,
+    /// Whether a "none" or a question without an answer is asked about once more.
+    again: bool,
+    /// When it is asked the next time for the app in front: while it shows an input, or once more.
     next: Option<Instant>,
+    /// When it is asked because the driver switched an input, whatever app is in front then.
+    after_switch: Option<Instant>,
 }
 
 impl Told {
@@ -92,7 +108,7 @@ impl Told {
     /// The input the TV shows, as far as it told.
     #[must_use]
     pub fn input(&self) -> Option<&str> {
-        self.shown.as_deref()
+        self.shown.as_ref().map(|(input, _)| input.as_str())
     }
 
     /// The app whose media may be shown: one in front of a TV in use that is neither home screen
@@ -109,29 +125,38 @@ impl Told {
     /// use. Whether what is published changed.
     pub fn foreground(&mut self, app: Option<(&str, Kind)>, in_use: bool, now: Instant) -> bool {
         if !in_use {
-            return self.publish(Front::Standby, None);
+            return self.publish(Front::Standby, None, now);
         }
         let Some((package, kind)) = app else {
-            return self.publish(Front::Unknown, None);
+            return self.publish(Front::Unknown, None, now);
         };
         if matches!(&self.front, Front::App(front) if front == package) {
-            // Back before a home screen in between was published.
-            self.held = None;
+            // Back before a home screen in between was published: the TV was not asked
+            // meanwhile, and is now.
+            if self.held.take().is_some() && self.kind == Some(Kind::App) {
+                self.ask(true);
+            }
             return false;
         }
         if kind == Kind::Home {
             if !matches!(&self.held, Some((held, _)) if held == package) {
                 self.held = Some((package.to_owned(), now + HOME_HOLD));
+                // What the TV is being asked now, it may answer for the home screen.
+                self.stale = self.asking;
             }
             return false;
         }
-        self.publish(Front::App(package.to_owned()), Some(kind))
+        self.publish(Front::App(package.to_owned()), Some(kind), now)
     }
 
     /// The helper ended: nothing is told any more.
     pub fn ended(&mut self) -> bool {
         self.asking = false;
-        self.publish(Front::Unknown, None)
+        self.after_switch = None;
+        let changed = self.front != Front::Unknown;
+        (self.front, self.kind, self.held) = (Front::Unknown, None, None);
+        self.forget_input();
+        changed
     }
 
     /// Whether the TV has inputs in its list. One that has none is never asked.
@@ -141,51 +166,58 @@ impl Told {
         }
         self.has_inputs = has_inputs;
         if has_inputs {
-            self.wanted = self.kind == Some(Kind::App);
+            self.ask(self.kind == Some(Kind::App));
         } else {
-            (self.shown, self.wanted, self.next) = (None, false, None);
+            self.forget_input();
+            self.after_switch = None;
         }
     }
 
     /// The next time [`tick`](Self::tick) has something to do.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
-        let held = self.held.as_ref().map(|(_, at)| *at);
-        match (held, self.next) {
-            (Some(held), Some(next)) => Some(held.min(next)),
-            (held, next) => held.or(next),
-        }
+        let times = [
+            self.held.as_ref().map(|(_, at)| *at),
+            self.next,
+            self.after_switch,
+        ];
+        times.into_iter().flatten().min()
     }
 
     /// The time passed. Whether what is published changed.
     pub fn tick(&mut self, now: Instant) -> bool {
-        if self.next.is_some_and(|next| next <= now) {
-            self.next = None;
+        if self.next.take_if(|next| *next <= now).is_some() {
             self.wanted = self.has_inputs;
         }
+        if self.after_switch.take_if(|at| *at <= now).is_some() {
+            self.ask(true);
+        }
         match self.held.take_if(|(_, at)| *at <= now) {
-            Some((package, _)) => self.publish(Front::App(package), Some(Kind::Home)),
+            Some((package, _)) => self.publish(Front::App(package), Some(Kind::Home), now),
             None => false,
         }
     }
 
-    /// The driver asked the TV to show an input: which one it shows is asked in a moment.
+    /// The driver asked the TV to show an input: which one it shows is asked in a moment, also
+    /// when another app comes to the front before.
     pub fn switched(&mut self, now: Instant) {
         if self.has_inputs {
-            self.next = Some(now + AFTER_SWITCH);
+            self.after_switch = Some(now + AFTER_SWITCH);
         }
     }
 
     /// Whether the TV is to be asked now which input it shows: something asks for it, an app is in
-    /// front, and it is not being asked.
+    /// front, and it is not being asked. Not while a home screen is held back: the TV would answer
+    /// for the home screen, and the input would not be shown for that moment.
     #[must_use]
     pub fn asks(&self) -> bool {
-        self.has_inputs && self.wanted && !self.asking && self.kind == Some(Kind::App)
+        let app_in_front = self.kind == Some(Kind::App) && self.held.is_none();
+        self.has_inputs && self.wanted && !self.asking && app_in_front
     }
 
     /// The TV is being asked.
     pub fn asked(&mut self) {
-        self.asking = true;
+        (self.asking, self.stale) = (true, false);
         self.wanted = false;
     }
 
@@ -196,50 +228,84 @@ impl Told {
         }
     }
 
-    /// The TV answered: the input it shows, `None` for none. Whether what is published changed.
-    pub fn answered(&mut self, shown: Option<String>, now: Instant) -> bool {
+    /// The question ended. Whether its answer is used: not one that was asked before the app in
+    /// front changed, which is asked anew.
+    fn is_answer_used(&mut self) -> bool {
         self.asking = false;
-        if self.kind != Some(Kind::App) || !self.has_inputs {
+        !std::mem::take(&mut self.stale) && self.kind == Some(Kind::App) && self.has_inputs
+    }
+
+    /// The TV answered: the input it shows, `None` for none. Whether what is published changed.
+    /// A "none" is asked about once more, [`ASK_AGAIN`] later.
+    pub fn answered(&mut self, shown: Option<String>, now: Instant) -> bool {
+        if !self.is_answer_used() {
             return false;
         }
         self.confirmed = true;
-        self.next = shown.is_some().then(|| now + INPUT_INTERVAL);
-        let changed = self.shown != shown;
-        self.shown = shown;
+        let changed = self.input() != shown.as_deref();
+        match shown {
+            Some(input) => {
+                self.next = Some(now + INPUT_INTERVAL);
+                // When it shows none later, that is asked about once more as well.
+                self.again = true;
+                if changed {
+                    self.shown = Some((input, now));
+                }
+            }
+            None => {
+                self.shown = None;
+                self.next = std::mem::take(&mut self.again).then(|| now + ASK_AGAIN);
+            }
+        }
         changed
     }
 
     /// The TV did not answer. An input it told for this app stays, and it is asked again later;
-    /// one of the app before is not shown any longer. Whether what is published changed.
+    /// one of the app before is not shown any longer, and it is asked once more, [`ASK_AGAIN`]
+    /// later. Whether what is published changed.
     pub fn unanswered(&mut self, now: Instant) -> bool {
-        self.asking = false;
-        if self.shown.is_none() {
+        if !self.is_answer_used() {
             return false;
         }
-        if self.confirmed {
+        if self.shown.is_some() && self.confirmed {
             self.next = Some(now + INPUT_INTERVAL);
             return false;
         }
-        self.shown = None;
-        true
+        self.next = std::mem::take(&mut self.again).then(|| now + ASK_AGAIN);
+        self.shown.take().is_some()
     }
 
-    /// Publishes the app in front. Another app that can show an input is asked about; an input
-    /// that was shown stays until the TV answered, so that it does not disappear for a moment
-    /// when the TV's input app comes to the front after the input. Whether something changed.
-    fn publish(&mut self, front: Front, kind: Option<Kind>) -> bool {
+    /// The TV is to be asked which input it shows, if `wanted`, and once more after a "none".
+    fn ask(&mut self, wanted: bool) {
+        self.wanted = wanted && self.has_inputs;
+        self.again = self.wanted;
+    }
+
+    /// Nothing is known and nothing is asked about the input for the app in front.
+    fn forget_input(&mut self) {
+        (self.shown, self.confirmed) = (None, false);
+        (self.wanted, self.again, self.next) = (false, false, None);
+    }
+
+    /// Publishes the app in front. Another app that can show an input is asked about. An input the
+    /// TV told is that of the app before and is not shown any longer, unless it told it less than
+    /// [`FRESH`] ago: then the TV's input app comes to the front after its input, and the name
+    /// stays until the TV answered for this app. Whether something changed.
+    fn publish(&mut self, front: Front, kind: Option<Kind>, now: Instant) -> bool {
         self.held = None;
         if self.front == front {
             return false;
         }
         self.front = front;
         self.kind = kind;
-        self.next = None;
-        self.confirmed = false;
+        self.stale = self.asking;
+        let fresh = self
+            .shown
+            .take_if(|(_, since)| now.saturating_duration_since(*since) <= FRESH);
+        self.forget_input();
         if kind == Some(Kind::App) {
-            self.wanted = self.has_inputs;
-        } else {
-            (self.shown, self.wanted) = (None, false);
+            self.shown = fresh;
+            self.ask(true);
         }
         true
     }
@@ -608,15 +674,198 @@ mod tests {
         told.asked();
         assert!(!told.answered(Some("other".to_owned()), secs(20)));
 
-        // An app comes: the input is not shown any more once the TV said so, and it is not asked
-        // again while none is shown.
-        assert!(told.foreground(Some((NETFLIX, Kind::App)), true, secs(21)));
-        assert_eq!(told.input(), Some("other"), "until the TV answered");
+        // An app comes: the input was that of the app before, and is not shown any more. The TV is
+        // asked, once more after its first "none", and then not while none is shown.
+        assert!(told.foreground(Some((NETFLIX, Kind::App)), true, secs(25)));
+        assert_eq!((told.input(), told.playing()), (None, Some(NETFLIX)));
         assert!(told.asks());
         told.asked();
-        assert!(told.answered(None, secs(21)));
-        assert_eq!((told.input(), told.playing()), (None, Some(NETFLIX)));
+        assert!(!told.answered(None, secs(25)));
+        assert_eq!(told.deadline(), Some(secs(25) + ASK_AGAIN));
+        told.tick(secs(25) + ASK_AGAIN);
+        assert!(told.asks());
+        told.asked();
+        assert!(!told.answered(None, secs(29)));
         assert_eq!(told.deadline(), None);
+        assert!(!told.asks());
+    }
+
+    /// Review finding: an app opened from an input. The Remote got the app, then the name of the
+    /// input, then the app. An input is shown only once the TV told it for the app in front, or
+    /// just before that app was told.
+    #[test]
+    fn an_app_opened_from_an_input_shows_no_input() {
+        let start = Instant::now();
+        let secs = |s: u64| start + Duration::from_secs(s);
+        let mut told = tv_set(TV_APP, start);
+        told.asked();
+        told.answered(Some(HDMI_1.to_owned()), start);
+        told.tick(secs(10));
+        told.asked();
+        told.answered(Some(HDMI_1.to_owned()), secs(10));
+        assert!(told.foreground(Some((NETFLIX, Kind::App)), true, secs(11)));
+        assert_eq!(told.input(), None, "it was the input of the app before");
+        assert_eq!(told.playing(), Some(NETFLIX));
+        assert!(told.asks());
+
+        // The TV was being asked when the app came: that answer is of the moment before, and the
+        // TV is asked anew.
+        let mut told = tv_set(TV_APP, start);
+        told.asked();
+        told.answered(Some(HDMI_1.to_owned()), start);
+        told.tick(secs(10));
+        told.asked();
+        told.foreground(Some((NETFLIX, Kind::App)), true, secs(10));
+        assert!(!told.asks(), "one question at a time");
+        assert!(!told.answered(Some(HDMI_1.to_owned()), secs(10)));
+        assert_eq!(told.input(), None);
+        assert!(told.asks());
+        told.asked();
+        assert!(!told.answered(None, secs(10)));
+    }
+
+    /// What the deviation of phase 6 wanted: the driver switches from an app to an input. The TV
+    /// tells the input a second later, and the helper tells the TV's input app after that. The
+    /// name of the input does not go away in between.
+    #[test]
+    fn an_input_told_just_before_its_app_is_in_front_stays() {
+        let start = Instant::now();
+        let millis = |ms: u64| start + Duration::from_millis(ms);
+        let mut told = tv_set(NETFLIX, start);
+        told.asked();
+        told.answered(None, start);
+        told.switched(millis(5000));
+        told.tick(millis(6000));
+        assert!(told.asks());
+        told.asked();
+        assert!(told.answered(Some(HDMI_1.to_owned()), millis(6200)));
+        assert!(told.foreground(Some((TV_APP, Kind::App)), true, millis(6900)));
+        assert_eq!(told.input(), Some(HDMI_1), "told just now");
+        assert!(told.asks());
+        told.asked();
+        assert!(!told.answered(Some(HDMI_1.to_owned()), millis(7100)));
+        assert_eq!(told.input(), Some(HDMI_1));
+        // The TV does not answer for the app in front: it was the input of the app before.
+        let mut told = tv_set(NETFLIX, start);
+        told.asked();
+        told.answered(Some(HDMI_1.to_owned()), start);
+        told.foreground(Some((TV_APP, Kind::App)), true, millis(500));
+        told.asked();
+        assert!(told.unanswered(millis(600)));
+        assert_eq!(told.input(), None);
+    }
+
+    /// Review finding: "none" and a failure were final for the app in front. The TV's input app
+    /// can be in front a moment before the TV has its input: the TV is asked once more, and an
+    /// ordinary app costs two questions and no more.
+    #[test]
+    fn a_first_none_or_failure_is_asked_about_once_more() {
+        let start = Instant::now();
+        for fails in [false, true] {
+            let mut told = tv_set(TV_APP, start);
+            assert!(told.asks());
+            told.asked();
+            if fails {
+                assert!(!told.unanswered(start));
+            } else {
+                assert!(!told.answered(None, start));
+            }
+            assert!(!told.asks());
+            assert_eq!(told.deadline(), Some(start + ASK_AGAIN), "{fails}");
+            assert!(!told.tick(start + ASK_AGAIN));
+            assert!(told.asks(), "{fails}");
+            told.asked();
+            // The second "none" or failure is final.
+            let again = start + ASK_AGAIN;
+            if fails {
+                told.unanswered(again);
+            } else {
+                told.answered(None, again);
+            }
+            assert_eq!(told.deadline(), None, "{fails}");
+            assert!(!told.asks(), "{fails}");
+        }
+        // The second question finds the input.
+        let mut told = tv_set(TV_APP, start);
+        told.asked();
+        told.answered(None, start);
+        told.tick(start + ASK_AGAIN);
+        told.asked();
+        assert!(told.answered(Some(HDMI_1.to_owned()), start + ASK_AGAIN));
+        assert_eq!(told.deadline(), Some(start + ASK_AGAIN + INPUT_INTERVAL));
+    }
+
+    /// Review finding: the driver switched an input from the home screen or an app, and the TV's
+    /// input app came to the front before the second was over: the question after the switch was
+    /// dropped.
+    #[test]
+    fn the_question_after_a_switch_outlives_another_app_in_front() {
+        let start = Instant::now();
+        let millis = |ms: u64| start + Duration::from_millis(ms);
+        let mut told = tv_set(NETFLIX, start);
+        // Both questions about the app that is in front.
+        told.asked();
+        told.answered(None, start);
+        told.tick(start + ASK_AGAIN);
+        told.asked();
+        told.answered(None, start + ASK_AGAIN);
+        assert_eq!(told.deadline(), None);
+
+        told.switched(millis(10_000));
+        assert!(told.foreground(Some((TV_APP, Kind::App)), true, millis(10_300)));
+        assert!(told.asks());
+        told.asked();
+        // The TV does not have its input yet.
+        assert!(!told.answered(None, millis(10_400)));
+        assert_eq!(
+            told.deadline(),
+            Some(millis(11_000)),
+            "a second after the switch"
+        );
+        told.tick(millis(11_000));
+        assert!(told.asks());
+        told.asked();
+        assert!(told.answered(Some(HDMI_1.to_owned()), millis(11_200)));
+    }
+
+    /// Review finding: the launcher is in front for less than two seconds, as at the end of a
+    /// screensaver, and the TV, asked at that moment, shows no input: that was final for the TV's
+    /// input app. The TV is not asked while a home screen is held back, an answer to a question
+    /// from before is not used, and when the TV's input app is back, the TV is asked.
+    #[test]
+    fn an_app_that_returns_before_the_home_screen_is_shown_is_asked_about() {
+        let start = Instant::now();
+        let millis = |ms: u64| start + Duration::from_millis(ms);
+        let mut told = tv_set(TV_APP, start);
+        told.asked();
+        told.answered(Some(HDMI_1.to_owned()), start);
+        assert!(!told.foreground(Some((HOME, Kind::Home)), true, millis(9500)));
+        told.tick(millis(10_000));
+        assert!(!told.asks(), "the TV would answer for the home screen");
+        assert_eq!(told.input(), Some(HDMI_1));
+        assert!(!told.foreground(Some((TV_APP, Kind::App)), true, millis(11_000)));
+        assert_eq!(*told.front(), Front::App(TV_APP.to_owned()));
+        assert!(told.asks(), "the app is back");
+        told.asked();
+        assert!(!told.answered(Some(HDMI_1.to_owned()), millis(11_200)));
+        assert_eq!(told.deadline(), Some(millis(11_200) + INPUT_INTERVAL));
+
+        // The home screen comes while the TV is being asked: it answers "none" for it.
+        told.tick(millis(21_200));
+        told.asked();
+        assert!(!told.foreground(Some((HOME, Kind::Home)), true, millis(21_250)));
+        assert!(!told.answered(None, millis(21_300)), "not used");
+        assert_eq!(told.input(), Some(HDMI_1));
+        assert!(!told.asks());
+        assert!(!told.foreground(Some((TV_APP, Kind::App)), true, millis(22_000)));
+        assert!(told.asks());
+        told.asked();
+        assert!(!told.answered(Some(HDMI_1.to_owned()), millis(22_100)));
+
+        // The home screen stays: no input is shown, and the TV is not asked.
+        assert!(!told.foreground(Some((HOME, Kind::Home)), true, millis(30_000)));
+        assert!(told.tick(millis(32_000)));
+        assert_eq!((told.input(), told.deadline()), (None, None));
         assert!(!told.asks());
     }
 
@@ -693,6 +942,10 @@ mod tests {
         let mut told = tv_set(TV_APP, start);
         told.asked();
         assert!(!told.unanswered(start), "nothing was shown");
+        assert_eq!(told.deadline(), Some(start + ASK_AGAIN), "asked once more");
+        told.tick(start + ASK_AGAIN);
+        told.asked();
+        assert!(!told.unanswered(start + ASK_AGAIN));
         assert_eq!(told.deadline(), None);
         assert!(!told.asks());
 
@@ -706,10 +959,10 @@ mod tests {
         assert_eq!(told.input(), Some(HDMI_1));
         assert_eq!(told.deadline(), Some(start + INPUT_INTERVAL * 2));
 
-        told.foreground(Some((NETFLIX, Kind::App)), true, start);
+        told.foreground(Some((NETFLIX, Kind::App)), true, start + INPUT_INTERVAL * 2);
+        assert_eq!(told.input(), None, "it was the input of another app");
         told.asked();
-        assert!(told.unanswered(start), "it was the input of another app");
-        assert_eq!(told.input(), None);
+        assert!(!told.unanswered(start + INPUT_INTERVAL * 2));
 
         let mut told = tv_set(TV_APP, start);
         told.asked();

@@ -16,7 +16,7 @@ use fake_tv::adb::helper::{
     HelperPlayback, HelperSession,
 };
 use fake_tv::adb::{AdbConfig, AdbRecord, Script};
-use intg_androidtv::adb::front::{AFTER_SWITCH, Front, HOME_HOLD, INPUT_INTERVAL, Now};
+use intg_androidtv::adb::front::{AFTER_SWITCH, ASK_AGAIN, Front, HOME_HOLD, INPUT_INTERVAL, Now};
 use intg_androidtv::adb::media::Playing;
 use support::adb::{
     ALL_ANSWERS, HOME, asked, front_of, has_inputs, helper, input_id, looks_at_the_input,
@@ -81,6 +81,21 @@ fn follow(tv: &Tv) -> Arc<Mutex<Vec<Arc<Now>>>> {
     seen
 }
 
+/// The TV is asked twice which input it shows for an app that shows none: when the app comes to the
+/// front, and once more a moment later. Waits until it was asked `looks` times in all, the second
+/// of the two included.
+async fn looked_twice(tv: &Tv, looks: usize) {
+    tv.wait_for("the look", |record| looks_at_the_input(record) >= looks - 1)
+        .await;
+    settle().await;
+    pass(ASK_AGAIN).await;
+    tv.wait_for("the second look", |record| {
+        looks_at_the_input(record) == looks
+    })
+    .await;
+    settle().await;
+}
+
 fn cover(now: &Now) -> Option<Vec<u8>> {
     now.art.as_ref().map(|art| art.image().bytes.to_vec())
 }
@@ -110,6 +125,7 @@ async fn a_song_is_shown_with_its_cover_and_the_next_one_replaces_it() {
     let (position, _) = media.position.expect("a position");
     assert!(position < 30, "it began to play just now: {position}");
     assert_eq!(cover(&now), Some(png(RED)));
+    looked_twice(&tv, 2).await;
 
     // A minute of the song: the position is not told again, and the TV is asked nothing.
     let seen = follow(&tv);
@@ -122,7 +138,7 @@ async fn a_song_is_shown_with_its_cover_and_the_next_one_replaces_it() {
     assert_eq!(record.streams.len(), streams);
     assert_eq!(
         (requests(&record, "artwork"), looks_at_the_input(&record)),
-        (1, 1)
+        (1, 2)
     );
 
     tv.adb.change_helper(song("Two", Some(BLUE)));
@@ -172,6 +188,7 @@ async fn what_plays_is_what_the_app_in_front_plays() {
     let tv = tv_set(playing(MUSIC, vec![film, song("One", None)]), None).await;
     let now = tv.wait_now("the song", |now| now.media.is_some()).await;
     assert_eq!((title(&now), cover(&now)), (Some("One"), None));
+    looked_twice(&tv, 2).await;
 
     tv.adb.change_helper(front_of(VIDEO));
     pass(SECOND).await;
@@ -180,6 +197,7 @@ async fn what_plays_is_what_the_app_in_front_plays() {
         .await;
     assert_eq!(now.front, Front::App(VIDEO.to_owned()));
     assert_eq!(now.media.as_ref().map(|m| m.artist.clone()), Some(None));
+    looked_twice(&tv, 4).await;
 
     tv.adb.change_helper(front_of(HOME));
     pass(SECOND + HOME_HOLD).await;
@@ -188,7 +206,11 @@ async fn what_plays_is_what_the_app_in_front_plays() {
         .wait_now("the home screen", |now| now.front == home)
         .await;
     assert_eq!(now.media, None);
-    assert_eq!(looks_at_the_input(&tv.adb.record()), 2, "once per app");
+    assert_eq!(
+        looks_at_the_input(&tv.adb.record()),
+        4,
+        "twice per app, and not for the home screen"
+    );
     assert_eq!(requests(&tv.adb.record(), "artwork"), 0);
     tv.assert_no_violation();
 }
@@ -222,7 +244,7 @@ async fn an_input_changed_on_the_tv_is_noticed() {
     let looks = looks_at_the_input(&tv.adb.record());
     assert!((7..=9).contains(&looks), "every ten seconds: {looks}");
 
-    // An app: no input, and what it plays.
+    // An app: no input, and what it plays. The TV is asked when the app comes, and once more.
     shows_input(&tv.adb, None);
     tv.adb.change_helper(front_of(MUSIC));
     pass(SECOND).await;
@@ -230,6 +252,7 @@ async fn an_input_changed_on_the_tv_is_noticed() {
         .wait_now("the song", |now| title(now) == Some("One"))
         .await;
     assert_eq!(now.input, None);
+    looked_twice(&tv, looks + 2).await;
     let looks = looks_at_the_input(&tv.adb.record());
     pass_connected(MINUTE).await;
     settle().await;
@@ -257,9 +280,7 @@ async fn the_input_of_a_connected_device_is_the_one_of_its_port() {
 #[tokio::test]
 async fn an_input_the_driver_switched_is_looked_at() {
     let tv = tv_set(playing(TV_APP, Vec::new()), None).await;
-    let looked = |looks| move |record: &AdbRecord| looks_at_the_input(record) == looks;
-    tv.wait_for("the first look", looked(1)).await;
-    settle().await;
+    looked_twice(&tv, 2).await;
     assert_eq!(tv.now().input, None);
 
     shows_input(&tv.adb, Some(&input_id(2)));
@@ -268,7 +289,7 @@ async fn an_input_the_driver_switched_is_looked_at() {
     pass(AFTER_SWITCH).await;
     let hdmi_1 = Some(input_id(2));
     tv.wait_now("HDMI 1", |now| now.input == hdmi_1).await;
-    assert_eq!(looks_at_the_input(&tv.adb.record()), 2);
+    assert_eq!(looks_at_the_input(&tv.adb.record()), 3);
 }
 
 /// Design "Bounds": the question for the shown input does not run beside a reading of the lists,
@@ -276,8 +297,7 @@ async fn an_input_the_driver_switched_is_looked_at() {
 #[tokio::test]
 async fn the_shown_input_is_not_asked_for_beside_a_reading() {
     let tv = tv_set(playing(TV_APP, Vec::new()), None).await;
-    let looked = |looks| move |record: &AdbRecord| looks_at_the_input(record) == looks;
-    tv.wait_for("the first look", looked(1)).await;
+    looked_twice(&tv, 2).await;
 
     // A reading whose question to the shell stays open for the ten seconds the crate gives it.
     tv.adb
@@ -290,13 +310,13 @@ async fn the_shown_input_is_not_asked_for_beside_a_reading() {
     settle().await;
     pass(AFTER_SWITCH * 3).await;
     settle().await;
-    assert_eq!(looks_at_the_input(&tv.adb.record()), 1, "not meanwhile");
+    assert_eq!(looks_at_the_input(&tv.adb.record()), 2, "not meanwhile");
     assert_eq!(tv.now().input, None);
 
     pass(10 * SECOND).await;
     let hdmi_1 = Some(input_id(2));
     tv.wait_now("HDMI 1", |now| now.input == hdmi_1).await;
-    assert_eq!(looks_at_the_input(&tv.adb.record()), 2);
+    assert_eq!(looks_at_the_input(&tv.adb.record()), 3);
     tv.assert_no_violation();
 }
 
@@ -374,5 +394,32 @@ async fn a_helper_that_ends_while_a_cover_is_asked_for_is_started_again() {
     let now = tv.wait_now("the cover", |now| now.art.is_some()).await;
     assert_eq!((title(&now), cover(&now)), (Some("One"), Some(png(RED))));
     assert_eq!(requests(&tv.adb.record(), "artwork"), 2);
+    tv.assert_no_violation();
+}
+
+/// Review finding 2: the TV's input app is in front a moment before the TV has its input. The
+/// first "none" was final; the TV is asked once more, and no more than that for an app.
+#[tokio::test]
+async fn the_input_app_is_in_front_a_moment_before_its_input() {
+    let tv = tv_set(playing(TV_APP, Vec::new()), None).await;
+    let looked = |looks| move |record: &AdbRecord| looks_at_the_input(record) == looks;
+    tv.wait_for("the first look", looked(1)).await;
+    settle().await;
+    assert_eq!(tv.now().input, None);
+
+    shows_input(&tv.adb, Some(&input_id(3)));
+    pass(ASK_AGAIN).await;
+    let hdmi_2 = Some(input_id(3));
+    tv.wait_now("HDMI 2", |now| now.input == hdmi_2).await;
+    assert_eq!(looks_at_the_input(&tv.adb.record()), 2);
+
+    // An ordinary app: the TV is asked twice, and then not while the app stays.
+    shows_input(&tv.adb, None);
+    tv.adb.change_helper(front_of(MUSIC));
+    pass(SECOND).await;
+    tv.wait_now("no input", |now| now.input.is_none()).await;
+    pass_connected(MINUTE).await;
+    settle().await;
+    assert_eq!(looks_at_the_input(&tv.adb.record()), 4);
     tv.assert_no_violation();
 }

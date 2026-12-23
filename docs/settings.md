@@ -124,7 +124,9 @@ TV, and the remote control does not depend on it: without ADB, or while ADB does
     otherwise what ADB tells is shown. The two are never mixed.
   - The picture of what plays comes from the TV itself. Not every app gives one.
 - **The input the TV shows** is the source and the title of the media player while the TV shows one of the inputs of its
-  source list. If you switch the input with the remote of the TV, the Remote follows within about 10 seconds.
+  source list. The TV does not tell when its input changes, so the driver asks it: when another app comes to the front,
+  after the Remote selected an input, and every 10 seconds while an input is shown. If you switch from one input to
+  another with the remote of the TV, the Remote follows within about 10 seconds.
 - **The picture of the app in front**, while nothing with a picture plays, is the one the TV shows for the app: its
   banner, or its icon. The pictures are loaded from the TV once, kept by the driver, and deleted with the app or when you
   turn ADB off. They need no internet.

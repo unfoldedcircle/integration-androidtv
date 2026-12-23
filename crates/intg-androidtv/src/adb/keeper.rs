@@ -84,9 +84,12 @@ struct Wish {
 /// left open is asked of the next one. [`Lists::after`] says what stays when an answer is missing.
 ///
 /// **Now** follows the events of the helper, which are taken all the time ([`front`](super::front),
-/// [`media`](super::media)). The one thing asked on a timer is the input the TV shows, every
-/// [`INPUT_INTERVAL`](super::front::INPUT_INTERVAL) while it shows one, and never beside a reading:
-/// the connection then has the helper, one question of the shell and one command of the user.
+/// [`media`](super::media)). The one thing asked on a timer is the input the TV shows: every
+/// [`INPUT_INTERVAL`](super::front::INPUT_INTERVAL) while it shows one, once more
+/// [`ASK_AGAIN`](super::front::ASK_AGAIN) after an app that came to the front showed none, and
+/// [`AFTER_SWITCH`](super::front::AFTER_SWITCH) after the driver switched an input. Never beside a
+/// reading: the connection then has the helper, one question of the shell and one command of the
+/// user.
 ///
 /// **Images** (design D8, D9) are asked of the helper one at a time: the artwork of the session that
 /// is shown, of which the last one is held, and after each reading the image of every app that has

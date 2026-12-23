@@ -552,6 +552,7 @@ languages are first translations, listed in the pull request for review.
 | An own command | 1000 characters, 256 KiB output, 5 of the 8 s of a command | D10 |
 | A home screen only the helper tells | 2 s | applied |
 | The input shown is asked for | every 10 s while an input is shown, one query at a time | the next one is left out |
+| The input shown, for an app that shows none | when the app comes to the front and once more 3 s later; 1 s after a switch by the driver | not asked while the app stays in front |
 | A position that does not follow | 5 s | reported at once |
 | The dialog on the TV | 120 s, 3 offers | the action ends without a change |
 | Removal of the helper's file | 5 s, 4 jobs at a time with the SHIELD's | the file stays on the TV |
@@ -863,9 +864,24 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
     (Bounds: four streams).
   - The identifier is turned into that of the port's input in the keeper (`Inputs::port_input`), since the
     view has only the list.
-  - When another app comes to the front, the input told before stays until the TV answered: the TV's input
-    app comes to the front after the input is shown, and the name would disappear for a moment. If the TV
-    does not answer then, it is no longer shown.
+  - When another app comes to the front, the input told before is no longer shown: it was the input of the
+    app before, and an app opened from an input showed the app, then the name of the input, then the app
+    (found by the review of phase 6). Only an input the TV told less than 3 s before stays until the TV
+    answered for the app in front: after a switch by the driver the TV tells the input before the helper
+    tells the TV's input app, and the name would disappear for a moment. The answer to a question from
+    before the change is not used; the TV is asked anew.
+  - A first "none", and a question without an answer, are asked about once more 3 s later; the second one
+    is final while the app stays in front (found by the review). The TV's input app can be in front a moment
+    before the TV has its input. So an app that shows no input costs two questions when it comes to the
+    front, and none after that.
+  - The question 1 s after a switch has a time of its own: another app that comes to the front meanwhile,
+    as the TV's input app does after a switch from the home screen, no longer drops it (found by the review).
+  - While a home screen is held back for its 2 s, the TV is not asked, and the answer to a question from
+    before is not used: it would say "none" for the home screen. An app that is back before the 2 s are
+    over is asked about (found by the review: its input was not shown again).
+  - Not seen: an input the TV begins to show more than about 3 s after its input app came to the front,
+    while that app stays in front and the driver switches nothing. It is seen with the next change of the
+    app in front or the next switch.
   - An input that is not offered (the user hid it) shows the app, with no media information.
 - **What is held of the sessions** (D8): the session and the last position reported
   (`adb::media::Sessions`). The keeper applies the rule of the 5 s, so that a repeated state ends there and
