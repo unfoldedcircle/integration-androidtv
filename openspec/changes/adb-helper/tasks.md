@@ -236,7 +236,8 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   With 0.10.1, the same day: Philips: HDMI 1 to 4 by the TV app, the keys do nothing. Hisense U7
   (manufacturer `HVCL`): the address from HDMI, from an app and with a CEC device on the port, the
   check afterwards is right, the keys do nothing. Sony: the key, the TV app and the address each
-  switch; the two activities were tried only while the TV app was in front already.)*
+  switch; the two activities were tried only while the TV app was in front already. 2026-12-23: the
+  TV app switches to HDMI 3 from the home screen and from YouTube, too, so it is the first way.)*
 - [ ] 8.6 `launch <package>` with and without `--activity` on every device: the app opens, also
   from an input and from the screensaver. An app that Android archived (`apps` lists it with
   `com.google.android.archive.ReactivateActivity`) is installed again when it is opened

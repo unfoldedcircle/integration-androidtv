@@ -30,7 +30,7 @@ it needs from the crate `adb-client`, checked on TVs with `atv-probe` first.
 - **Switching**: an input is shown by its identifier (the passthrough address of Android's TV
   input framework), and an app is opened by its package and activity. The command lines are
   built by typed functions. TVs of Philips and Sony get a way of their own to show an input, with
-  the plain address after it: the TV's own TV app, and on Sony the key of HDMI 1 to 4.
+  the plain address after it: the TV's own TV app, and on Sony then the key of HDMI 1 to 4.
 - **A helper program on the TV** (`tools/adb-helper/`, Java, one dex file of some tens of KiB):
   started over ADB as one long-running command, it answers requests and pushes changes as lines
   of text.

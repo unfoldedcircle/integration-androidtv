@@ -266,7 +266,11 @@ fn methods(
                 _ => "a TV without a way of its own that we know",
             };
             say!(out, "this is {whose} ({tv}); methods: {}", names.join(", "));
-            if matches!(methods[..], [InputMethod::Key(_), _, ..]) {
+            let before_the_last = methods.split_last().map_or(&[][..], |(_, before)| before);
+            if before_the_last
+                .iter()
+                .any(|method| matches!(method, InputMethod::Key(_)))
+            {
                 say!(
                     out,
                     "a TV does not say whether it took a key, so nothing is tried after `key`"
@@ -591,25 +595,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sony_tv_gets_the_key_and_nothing_after_it() {
+    async fn a_sony_tv_gets_its_tv_app_then_the_key_and_nothing_after_it() {
         let key = "input keyevent KEYCODE_TV_INPUT_HDMI_3";
+        let app = with_app(&format!("{SONY_SERVICE}/HW4"), TvApp::Sony);
         let setup = tv(SONY, fixture!("inputs-sony-input"), &[]).await;
+        setup.adb.set_command(&app, Script::output(STARTING));
         setup.adb.set_command(key, Script::output(""));
+        let (result, printed) = input_of(&setup, "HDMI 3", Method::Auto).await;
+        result.expect("the TV took the command");
+        assert_lines(&printed, &["`tv-app`: ", "method used: tv-app\n"]);
+        assert_eq!(sent(&setup), [app.as_str()]);
+        // A TV without the app.
+        setup
+            .adb
+            .set_command(&app, Script::answer(STARTING, NO_ACTIVITY, 1));
         let (result, printed) = input_of(&setup, "HDMI 3", Method::Auto).await;
         result.expect("the key was given");
         assert_lines(
             &printed,
             &[
-                "this is a Sony TV (manufacturer Sony, model BRAVIA 4K VH2); methods: key, \
-                 tv-app, address\n",
+                "this is a Sony TV (manufacturer Sony, model BRAVIA 4K VH2); methods: \
+                 tv-app, key, address\n",
                 "nothing is tried after `key`",
+                "the TV started nothing, after ",
                 &format!("`key`: the key of HDMI 3\n$ {key}\n---\n"),
                 "the TV was given the key after ",
                 &format!("the TV shows: HDMI 3 ({SONY_SERVICE}/HW4): the input you asked for\n"),
                 "method used: key\n",
             ],
         );
-        assert_eq!(sent(&setup), [key]);
+        assert_eq!(sent(&setup), [&app, &app, key]);
         // An input without a key.
         let command = with_app(&format!("{SONY_SERVICE}/HW6"), TvApp::Sony);
         setup.adb.set_command(&command, Script::output(STARTING));
@@ -619,7 +634,7 @@ mod tests {
             &printed,
             &["input: composite (", "methods: tv-app, address\n"],
         );
-        assert_eq!(sent(&setup), [key, &command]);
+        assert_eq!(sent(&setup)[3..], [command]);
     }
 
     #[tokio::test]

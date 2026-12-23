@@ -275,9 +275,9 @@ name because another one got or lost the same (4 and 5).
 
 - The activity is known from the list, so the TV gets one command, not two (`adb-helper` D7).
 - **The ways to show an input** are those of `adb-client` (`adb-helper` D7): a Philips TV by its TV app
-  and then the address of the input; a Sony TV by the key of the HDMI port, or for another input by its
-  TV app and then the address; every other TV by the address alone. The next way is tried only when the TV
-  said that it started nothing.
+  and then the address of the input; a Sony TV by its TV app and then the key of the HDMI port, or
+  for another input the address; every other TV by the address alone. The next way is tried only when the
+  TV said that it started nothing.
 - **What the TV is** comes from the stored record: the manufacturer and the model that the Android TV
   Remote connection told (`Tv::manufacturer`, `Tv::model`), stored by the setup, or at the next connection
   while there is no manufacturer. Without a model it is the one that the ADB connection told when it was
