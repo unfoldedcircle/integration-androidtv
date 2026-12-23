@@ -13,7 +13,7 @@ yet.
 | ADB adds to a TV and takes nothing away | ADR 0011 items 1 and 2; decision 2 | new (design D2, D6) |
 | The source list of a TV with ADB holds its inputs and its apps | decision 4; #49, #292; `adb-helper` device checks (18 and 24 apps with names) | new (design D5); device checks 8.2, 9.1 |
 | Which inputs are offered | `adb-helper` D5 and its notes (three sources for one input); the reports of Hisense, Sony and Philips in #292 | new (design D5); device check 9.3 |
-| The name of an input | `adb-helper` notes ("An input as a source"); the user's labels of a TV set are not seen on a device yet (`adb-helper` 8.9) | new (design D5); device check 9.1 |
+| The name of an input | `adb-helper` notes ("An input as a source"); the user's labels were seen on a Sony TV (`adb-helper` 8.9) | new (design D5); device check 9.1 |
 | Each name of the source list with ADB is unique | `shield-apps` "Each name of a SHIELD's source list is unique" | new, the same rule (design D5) |
 | The lists are read at every ADB connection and kept | `adb-helper` (the helper does not report an installation); `shield-apps` D4 (the kept list) | new (design D3, D5) |
 | A missing answer takes nothing from the lists | `adb-helper` D5 (three sources for one input); that a TV names no input after its start is assumed | new (design D3, D5) |

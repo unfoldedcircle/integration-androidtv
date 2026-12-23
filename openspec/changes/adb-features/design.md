@@ -206,9 +206,9 @@ apps. The driver does not use this:
 - the apps have no names: a list of package names is worse than the built-in list.
 
 Such a TV keeps the built-in list of apps, gets its inputs in front of it (D5) from the shell's
-query, and runs the user's commands. No device is known that needs this: the helper ran on both
-devices it was tried on, and has not been tried on a TV set. If a report shows a TV set without the
-helper, polling can be added in `adb/keeper.rs` as a change of its own.
+query, and runs the user's commands. No device is known that needs this: the helper ran on all
+five devices it was tried on, three of them TV sets (`adb-helper`, device check 8.7). If a report shows a
+TV set without the helper, polling can be added in `adb/keeper.rs` as a change of its own.
 
 ### D5 The source list: the inputs, then the apps
 

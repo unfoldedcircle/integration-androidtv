@@ -634,7 +634,8 @@ crate. These change what is seen from outside:
   to `adbkey.pub`. It is a public key only: the test takes its modulus and compares all 524
   bytes. A second test key with its private part has a public form calculated outside the crate
   with Python integers. `tests/data/README.md` names the origin of each file. A comparison with
-  a key pair the `adb` program wrote is left to device check 8.2, where a TV accepts the form.
+  a key pair the `adb` program wrote was left to device check 8.2: a Hisense accepts one (#292,
+  2026-12-22).
 - **The signature is blinded (D4, task 2.3).** `rsa` 0.10 calculates with integers of constant
   time, and without a source of random numbers it signs unblinded. Its own default is to blind
   every private key operation (the base, the exponents and the primes of both halves), and its

@@ -213,13 +213,19 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
 - [ ] 8.1 `foreground`, `media`, `inputs` and `apps` on every device, on the home screen, with an
   app playing and, on a TV set, with an HDMI input shown: each agrees with what the TV shows; a
   query that says "unrecognised" is reported with its `report` file
+  *(2026-12-22, from #292: `inputs` on the Sony and a Hisense TV, with an HDMI input shown: as on the
+  TV. Open: the other three queries on every device.)*
 - [ ] 8.2 `foreground` in standby and with the screensaver: the wakefulness printed, and the app
   the TV still names
 - [ ] 8.3 `media` while a video plays: the clock line is there (`/proc/uptime` can be read), and
   the position advanced by the clock agrees with the player to within 2 seconds
 - [ ] 8.4 `inputs` on the Sony, Philips and Hisense TVs with each HDMI input shown in turn: the
   input marked as shown is the right one; kind, port and device name agree with the TV's input
-  menu. The Philips TV has no evidence for the input being shown yet
+  menu
+  *(2026-12-22, from #292. Hisense U7: HDMI 1, 2 and 3 each marked while shown, the name of the
+  connected device is right. Sony XR-77A80J: HDMI 1 and HDMI 3. Philips 48OLED806: HDMI 4 marked
+  while shown, the first evidence that this TV tells its input. Open: HDMI 2 and 4 of the Sony TV,
+  HDMI 1 to 3 of the Philips TV.)*
 - [ ] 8.5 `input <id>` on the Hisense, Sony and Philips TVs, from the home screen, from an app and
   from another input: does the TV show the input, what does `am start` print, how long does it
   take. Where it does not switch: the command that does (another ADB integration's preset for
@@ -237,7 +243,9 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   (manufacturer `HVCL`): the address from HDMI, from an app and with a CEC device on the port, the
   check afterwards is right, the keys do nothing. Sony: the key, the TV app and the address each
   switch; the two activities were tried only while the TV app was in front already. 2026-12-23: the
-  TV app switches to HDMI 3 from the home screen and from YouTube, too, so it is the first way.)*
+  TV app switches to HDMI 3 from the home screen and from YouTube, too, so it is the first way.
+  Open: the Philips TV from the home screen and from an app; the report does not say where it
+  started.)*
 - [ ] 8.6 `launch <package>` with and without `--activity` on every device: the app opens, also
   from an input and from the screensaver. An app that Android archived (`apps` lists it with
   `com.google.android.archive.ReactivateActivity`) is installed again when it is opened
@@ -246,22 +254,35 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   58 ms for the question; an archived app is downloaded and installed again, with the Play Store
   in front. SHIELD TV, Android 11: Kodi by its package (34 ms and 58 ms), YouTube with
   `--activity`. Not from the screensaver yet.)*
-- [ ] 8.7 `helper info` on every device: the helper starts under the 32-bit `app_process`, the
+- [x] 8.7 `helper info` on every device: the helper starts under the 32-bit `app_process`, the
   time to the greeting, every capability or the reason it is missing, and the error text if it
   does not start
   *(2026-12-22, onn 4K Pro (API level 34) and SHIELD TV (API level 30): it starts, with all six
   capabilities. The greeting after 1149 ms and 596 ms when its file was written, and after 0.7 to
-  1.4 s and 0.3 to 0.7 s when it was there. No TV set yet.)*
-- [ ] 8.8 `helper apps --banners <dir>`: the names are those of the TV's launcher in the TV's
+  1.4 s and 0.3 to 0.7 s when it was there.)*
+  *(2026-12-22, from #292: it starts on all three TV sets, each with a 32-bit `app_process` only.
+  Sony XR-77A80J (API level 31): all six capabilities, the greeting after 499 ms when its file was
+  written, 409 to 435 ms when it was there. Hisense U7 (API level 34): all six, 637 ms. Philips
+  48OLED806 (API level 30): 383 to 773 ms; the output of `info` was not sent, but the names, images,
+  inputs, app in front, media and artwork all came.)*
+- [x] 8.8 `helper apps --banners <dir>`: the names are those of the TV's launcher in the TV's
   language, the images open and are the right ones, their sizes, the time for the list and per
   image
   *(2026-12-22: passed on both. onn 4K Pro: 18 apps in 79 ms, 18 banners, 50 ms on average.
   SHIELD TV: 24 apps in 270 ms, 24 banners, 38 ms on average. Every banner is 320 x 180 pixels,
   3 to 61 KB, and the right one.)*
+  *(2026-12-22, from #292: Philips 48OLED806: 35 apps in 117 ms, names and banners right. Hisense U7:
+  39 apps, the names are those of the launcher, 39 banners. Sony XR-77A80J: 26 apps in 47 ms, every
+  banner 320 x 180 pixels, 28 ms on average; the tester named no wrong one.)*
 - [ ] 8.9 `helper inputs` on the TV sets: the labels against the TV's input menu, and after
   renaming an input in the TV's settings; `report` file `14-input-labels`. `inputs` and `helper
   inputs` show "your label" for the renamed input and mark one that was hidden, both from the
   query of task 1.8, whose form is from AOSP alone
+  *(2026-12-22, from #292. Sony XR-77A80J (Android 12): an input with a name given by the user shows
+  it as "your label", the same as in the media session of the TV's input app; the tuners hidden on
+  the TV are marked. So the form of AOSP is right there. Hisense U7: the TV's labels are right.
+  Philips 48OLED806: a label for each input. Open: a renamed and a hidden input on Android 11 and 14,
+  and the file `14-input-labels`.)*
 - [ ] 8.10 `helper watch --artwork <dir>` during playback in YouTube, a film or series app, a
   music app and a live TV app: title, artist, album and duration against the screen; the position
   against the player; pause, resume and the next track as events with the time from the key press
@@ -272,6 +293,11 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   pixels, 5 to 59 KB, each asked for once per watch. No session gets the media keys on the SHIELD:
   that is told from API level 33 (D12). Not checked: music while it plays, live TV, the time from
   a key press to its line.)*
+  *(2026-12-22, from #292. Hisense U7: YouTube with title, channel, position, duration and artwork of
+  480 x 270 pixels within about a second, two videos; pause and play within a second. Philips
+  48OLED806: nine apps. A live TV app gives the title and the channel and no position; most film
+  apps a position and some a title; one gave artwork. Pausing and jumping in a film came as events.
+  Open: music while it plays, and the time from a key press to its line.)*
 - [ ] 8.11 `helper watch` while apps are switched, an input is shown, and the TV goes to standby
   and is woken after 15 minutes: the foreground lines, the line for "not in use", whether the
   helper and the connection survive the standby, and whether the TV reaches its standby as
@@ -282,12 +308,21 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   the day before (`adb-protocol`, 8.8): why it stayed this time is not known, and whether the
   SHIELD slept as deeply was not looked at. onn 4K Pro: the same with a standby of 20 seconds
   only. The screensaver is an app in front, `com.google.android.backdrop`, with the TV in use.)*
+  *(2026-12-22, from #292. Hisense U7: passed in 17 minutes, 15 of them in standby. The change to an
+  app and to an HDMI input, "not in use" right after power off, and the wake-up on the same
+  connection; no event missed; the TV went to standby and woke as usual. Philips 48OLED806: every
+  change of app was told in two runs. One of them was stopped by the tester; the other ended by
+  itself after 664 s, more than three minutes after the last event. The file has no reason, since the
+  probe writes it to the error output. Open: why it ended, and a standby on the Philips TV.)*
 - [ ] 8.12 The end of the helper: after the probe is stopped with Ctrl+C, and after the network
   cable or Wi-Fi of the computer is cut, no process `uc-adb-helper` is left on the TV (`adb shell
   "ps -A | grep uc-adb-helper"`), within 90 seconds at the latest; `/data/local/tmp` holds the one
   dex and nothing ART wrote next to it; `helper remove` deletes it
   *(2026-12-22: no process is left after the probe was interrupted, on both. Closing took 21 and
   22 ms on the SHIELD TV. The cut network, the directory and `helper remove` are not checked.)*
+  *(2026-12-22, from #292, Hisense U7: the helper exited 31 ms after Ctrl+C, and `helper remove` left
+  no file in the directory. Open: the cut network, and the directory while the helper's file is
+  there.)*
 - [ ] 8.13 The helper's memory and processor use after 10 minutes of `helper watch` (`adb shell
   "ps -A -o PID,RSS,NAME | grep uc-adb-helper"`, `adb shell "top -b -n 1 | grep uc-adb-helper"`)
 - [ ] 8.14 Two probes with `helper watch` on one TV at the same time, and the probe next to

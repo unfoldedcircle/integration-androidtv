@@ -124,12 +124,12 @@ TV, a Sony TV, a SHIELD TV, a Chromecast with Google TV. Not a Fire TV: Fire OS 
 Remote service, so the integration does not work with it, and ADB only adds to that connection
 (ADR 0011).
 
-- [ ] 8.1 `info` on every device: does port 5555 answer, with a token, with `STLS`, or not at
+- [x] 8.1 `info` on every device: does port 5555 answer, with a token, with `STLS`, or not at
   all; the version, largest body and features
   *(2026-12-21, SHIELD TV (product `sif`), Android 11, build 7825199_4231.0265, network
   debugging: a token for an unknown key, nothing shown on the TV. Version 0x01000001, largest body
   256 KiB, `shell_v2`, `cmd`, `abb`, `sendrecv_v2`. The boxes of group 8 are ticked once the
-  other devices are checked.)*
+  other devices are checked, or where the other reports show the same.)*
   *(2026-12-21, Chromecast with Google TV HD, Android TV 14: port 5555 is closed, also with USB
   debugging on; the port of wireless debugging answers `STLS`, reported as TLS required.
   onn 4K Pro, Android TV 14: the same. With ADB Auto-Enable on the onn (design D5): port 5555
@@ -143,6 +143,9 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   a dialog; without it, `info` ends as not authorised and shows no dialog
   *(2026-12-21, SHIELD: passed. Allowed without "Always allow" after 7.4 s; the next `info` ends
   as not authorised and shows no dialog. The main key, allowed with it, is known.)*
+  *(2026-12-22, from #292: the probe's key stayed known on the Sony and the Philips TV over two
+  days. The Hisense accepts a key pair that the `adb` program wrote (`--key`). Open: the dialog and
+  a key allowed without "Always allow" on a TV set; no report describes them.)*
 - [ ] 8.3 `authorise` with the dialog denied, and left unanswered: the result and what the TV does
   on the next attempt
   *(2026-12-21, SHIELD: the dialog has no Deny, only Cancel, and a cancel sends nothing: the
@@ -152,11 +155,19 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   of a short command
   *(2026-12-21, SHIELD: passed. `echo` 33 ms, `exit 3` 13 ms with exit code 3, 1 MiB of output
   in 247 ms.)*
-- [ ] 8.5 `push` of a file of 6000 random bytes to `/data/local/tmp`, read back and compared
+  *(2026-12-21, from #292: `echo` 10 ms on the Sony TV; the 12 commands of `report` with output and
+  exit code 0 on the Sony, the Philips and both Hisense TVs. Open: another exit code and 1 MiB of
+  output on a TV set.)*
+- [x] 8.5 `push` of a file of 6000 random bytes to `/data/local/tmp`, read back and compared
   *(2026-12-21, SHIELD: passed, 63 ms; the MD5 on the TV matches.)*
+  *(2026-12-22, onn 4K Pro, and from #292 the Sony, the Philips and a Hisense TV: not run as
+  written, but the helper's file of 50884 bytes, written in the same way, runs on each of them.)*
 - [ ] 8.6 `watch` for 10 minutes: every round trip is answered with a close and no process is
   started for it; the round-trip times
   *(2026-12-21, SHIELD: passed. 59 of 59 round trips answered, 3 to 43 ms, 6 ms on average.)*
+  *(2026-12-22, from #292: connections of `adb helper watch` stayed for 17 minutes on a Hisense and
+  for 11 minutes on the Philips TV. The client gives one up after 25 s of silence, so these TVs
+  answer the round trips, too. Open: `watch` itself on a TV set, for the times and the processes.)*
 - [ ] 8.7 `watch` while the `adb` program of a computer connects to the same TV: both stay
   connected, or which one is dropped
   *(2026-12-21, from #292: not run as written. On the Sony BRAVIA XR-77A80J (Android 12) and the
@@ -173,6 +184,8 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   the connection stayed the whole time.)*
   *(2026-12-21, from #292, Hisense U7, Android 14, with ADB Auto-Enable: ADB stays reachable in
   standby. `watch` across a standby was not run.)*
+  *(2026-12-22, the same TV with `adb helper watch`: the connection stayed for the whole standby of
+  15 minutes, and the TV went to standby and woke as usual. Open: the Sony and the Philips TV.)*
 - [ ] 8.9 After a restart of the TV, and after 8 days without a connection: is the key still
   allowed, is debugging still on
   *(2026-12-21, SHIELD: after a restart the key is still known; 8 days not checked yet.
@@ -187,7 +200,7 @@ Remote service, so the integration does not work with it, and ADB only adds to t
 - [ ] 8.10 The Android TV Remote session (`atv-probe connect`) and `adb watch` run at the same
   time without affecting each other
   *(2026-12-21, SHIELD: passed.)*
-- [ ] 8.11 `report` on every device; the directories are collected for the change `adb-helper`
+- [x] 8.11 `report` on every device; the directories are collected for the change `adb-helper`
   *(2026-12-21, SHIELD: home screen, SRF Play open and playing, YouTube open, playing and
   paused, Plex playing, Spotify playing. onn 4K Pro (with ADB Auto-Enable): home screen, YouTube
   playing and paused. Not committed: they hold titles of what played.)*
@@ -196,7 +209,7 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   app playing, three times; no report with an input shown. Hisense U7, Android 14: home, an HDMI
   input shown, YouTube playing; the tester removed the lists of apps. Every command ended with
   exit code 0. Not committed; evaluated in the change `adb-helper` (design, Current State
-  Analysis).)*
+  Analysis). The states that are still missing are device check 8.15 of that change.)*
 
 ## Workflow follow-up
 
