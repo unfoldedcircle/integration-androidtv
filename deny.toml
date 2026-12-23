@@ -6,7 +6,7 @@
 # The graph that is built: the driver for the Remote, and the hosts atv-probe is built for. Only
 # the features that are enabled, so an optional dependency nothing activates is not counted
 # (ADR 0006).
-targets = ["aarch64-unknown-linux-musl", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 all-features = false
 
 [licenses]

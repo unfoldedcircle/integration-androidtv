@@ -68,7 +68,7 @@ With that out of the way, here's the process of creating a pull request and maki
    with its licence in the pull request.
     ```shell
     cargo deny --locked check licenses sources bans
-    cargo about generate --locked --target aarch64-unknown-linux-musl \
+    cargo about generate --locked --target aarch64-unknown-linux-gnu \
         -m crates/intg-androidtv/Cargo.toml -o THIRD-PARTY-LICENSES.md about.hbs
     ```
    - `cargo deny` refuses a licence that is not in `deny.toml`: check that the licence allows
