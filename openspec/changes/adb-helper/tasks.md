@@ -340,9 +340,9 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   of them in standby. "Not in use" came with the standby and "in use" with the wake-up, on the same
   connection, and no event was missed. All 116 round trips took 1 to 11 ms. The live TV app was in
   front again 5 s after the wake-up; the changes to two more apps and their playback were told. In
-  standby the TV names its launcher as the app in front. Open: whether this TV goes to standby and
-  wakes as without the helper, which the tester was asked, and a standby of an hour or more
-  (`adb-features`, 8.7).)*
+  standby the TV names its launcher as the app in front. The tester was asked to tell if the TV went
+  off or on in another way than usual and named nothing, so it is taken to be as usual. A standby of
+  an hour or more is left to `adb-features`, 8.7.)*
 - [ ] 8.12 The end of the helper: after the probe is stopped with Ctrl+C, and after the network
   cable or Wi-Fi of the computer is cut, no process `uc-adb-helper` is left on the TV (`adb shell
   "ps -A | grep uc-adb-helper"`), within 90 seconds at the latest; `/data/local/tmp` holds the one
