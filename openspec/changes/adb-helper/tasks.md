@@ -329,8 +329,13 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   came from the TV for 25 s, 15.5 minutes after the last event. After a standstill the client
   could say so by chance while data of the TV waited (`adb-protocol`, Deviations, corrected);
   whether the TV, the network or the computer paused here is not known. The probe tells now when
-  it stood still itself. Open: a run of 30 minutes with a computer that does not sleep, and the
-  standby of this TV.)*
+  it stood still itself.)*
+  *(2026-12-24, from #292, Philips 48OLED806 with 0.10.3 from a PC: it ran the 30 minutes to
+  the end. The change of app and the app's player were told, no event was missed, and the
+  connection stayed through 22 minutes of an episode without an event. All 120 round trips took 1 to 22 ms, 3 ms on average, and the probe
+  did not stand still. The tester says that the notebook of the runs before is set to save power
+  and may have slept, which fits both ends but is not proven: the PC may also have another way into
+  the network. Nothing speaks for a limit longer than 25 s. Open: the standby of this TV.)*
 - [ ] 8.12 The end of the helper: after the probe is stopped with Ctrl+C, and after the network
   cable or Wi-Fi of the computer is cut, no process `uc-adb-helper` is left on the TV (`adb shell
   "ps -A | grep uc-adb-helper"`), within 90 seconds at the latest; `/data/local/tmp` holds the one
