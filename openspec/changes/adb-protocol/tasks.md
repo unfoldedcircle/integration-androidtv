@@ -168,6 +168,8 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   *(2026-12-22, from #292: connections of `adb helper watch` stayed for 17 minutes on a Hisense and
   for 11 minutes on the Philips TV. The client gives one up after 25 s of silence, so these TVs
   answer the round trips, too. Open: `watch` itself on a TV set, for the times and the processes.)*
+  *(2026-12-24, from #292, Philips 48OLED806, `adb helper watch` for 30 minutes: 120 round trips, 1
+  to 22 ms, 3 ms on average. Open: that no process is started for them on a TV set.)*
 - [ ] 8.7 `watch` while the `adb` program of a computer connects to the same TV: both stay
   connected, or which one is dropped
   *(2026-12-21, from #292: not run as written. On the Sony BRAVIA XR-77A80J (Android 12) and the
