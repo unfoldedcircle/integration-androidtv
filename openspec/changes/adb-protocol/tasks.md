@@ -187,7 +187,9 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   *(2026-12-21, from #292, Hisense U7, Android 14, with ADB Auto-Enable: ADB stays reachable in
   standby. `watch` across a standby was not run.)*
   *(2026-12-22, the same TV with `adb helper watch`: the connection stayed for the whole standby of
-  15 minutes, and the TV went to standby and woke as usual. Open: the Sony and the Philips TV.)*
+  15 minutes, and the TV went to standby and woke as usual.)*
+  *(2026-12-24, from #292, Philips 48OLED806 on Ethernet with `adb helper watch`: the connection
+  stayed for the whole standby of 19 minutes. Open: the Sony TV.)*
 - [ ] 8.9 After a restart of the TV, and after 8 days without a connection: is the key still
   allowed, is debugging still on
   *(2026-12-21, SHIELD: after a restart the key is still known; 8 days not checked yet.
