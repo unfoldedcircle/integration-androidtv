@@ -335,8 +335,14 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   stayed through 22 minutes of an episode without an event. All 120 round trips took 1 to 22 ms, 3
   ms on average, and the probe did not stand still. The tester says that the notebook of the runs
   before is set to save power and may have slept, which fits both ends but is not proven: the PC may
-  also have another way into the network. Nothing speaks for a limit longer than 25 s. Open: the
-  standby of this TV.)*
+  also have another way into the network. Nothing speaks for a limit longer than 25 s.)*
+  *(2026-12-24, the same TV, probe and PC, the TV connected by Ethernet: 30 minutes to the end, 19
+  of them in standby. "Not in use" came with the standby and "in use" with the wake-up, on the same
+  connection, and no event was missed. All 116 round trips took 1 to 11 ms. The live TV app was in
+  front again 5 s after the wake-up; the changes to two more apps and their playback were told. In
+  standby the TV names its launcher as the app in front. The tester was asked to tell if the TV went
+  off or on in another way than usual and named nothing, so it is taken to be as usual. A standby of
+  an hour or more is left to `adb-features`, 8.7.)*
 - [ ] 8.12 The end of the helper: after the probe is stopped with Ctrl+C, and after the network
   cable or Wi-Fi of the computer is cut, no process `uc-adb-helper` is left on the TV (`adb shell
   "ps -A | grep uc-adb-helper"`), within 90 seconds at the latest; `/data/local/tmp` holds the one
