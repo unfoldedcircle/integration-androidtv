@@ -108,6 +108,9 @@ async def on_subscribe_entities(entity_ids) -> None:
                 state = MediaState.UNAVAILABLE  # device is not connected
             else:
                 state = MediaState.ON if atv.is_on else MediaState.OFF
+                if atv.is_on and entity_id == device_id:
+                    # media-player: media might be playing, and no update follows if the device is already connected
+                    state = atv.current_state
 
             # Even though it's a MediaPlayer state enum, the states are valid for all our entity types
             api.configured_entities.update_attributes(entity_id, {MediaAttr.STATE: state})

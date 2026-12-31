@@ -18,6 +18,13 @@ def is_standby_app(app_id: str) -> bool:
     return app_id in ["com.google.android.backdrop", "com.google.android.apps.tv.dreamx"]
 
 
+def get_app_name(app_id: str) -> str | None:
+    """Return the name of an app from the static mappings, None if it isn't known."""
+    if app_id in IdMappings:
+        return IdMappings[app_id]
+    return next((name for query, name in NameMatching.items() if query in app_id), None)
+
+
 # Application launch links
 # pylint: disable=C0103
 Apps = {
