@@ -71,14 +71,12 @@ jobs:
           git fetch origin +refs/tags/*:refs/tags/*
           echo "VERSION=$(git describe --match "v[0-9]*" --tags HEAD --always)" >> $GITHUB_ENV
 
-      - name: Verify driver.json version for release build
-        if: contains(github.ref, 'tags/v')
+      # Release pull requests must use the branch name release/vx.y.z
+      - name: Verify version and changelog for release build
+        if: contains(github.ref, 'tags/v') || startsWith(github.head_ref, 'release/v')
         run: |
-          DRIVER_VERSION="v$(jq .version -r driver.json)"
-          if [ "${{ env.VERSION }}" != "$DRIVER_VERSION" ]; then
-            echo "Version in driver.json ($DRIVER_VERSION) doesn't match git version tag (${{ env.VERSION }})!"
-            exit 1
-          fi
+          RELEASE="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          python3 tools/release.py check "${RELEASE##*v}"
 
       - name: Prepare
         run: |
@@ -91,7 +89,14 @@ jobs:
             bash -c \
             "cd /workspace && \
               python -m pip install -r requirements.txt && \
+              python tools/licenses.py && \
               pyinstaller --clean --onedir --name intg-androidtv src/driver.py"
+
+      # The license file in the repository is updated for a release. The build above created it again with the packages of
+      # this build for the archive.
+      - name: Verify third-party licenses for release build
+        if: contains(github.ref, 'tags/v') || startsWith(github.head_ref, 'release/v')
+        run: python3 tools/release.py licenses
 
       - name: Add version
         run: |
@@ -108,7 +113,7 @@ jobs:
           # patch metadata to not conflict with pre-installed driver
           jq '.driver_id = "androidtv_custom" | .name.en = "Android TV custom"' driver.json > artifacts/driver.json          
           cp -r config artifacts/
-          cp LICENSE artifacts/
+          cp LICENSE THIRD-PARTY-LICENSES.md artifacts/
           echo "ARTIFACT_NAME=uc-intg-${{ env.INTG_NAME }}-${{ env.VERSION }}-aarch64" >> $GITHUB_ENV
           
       - name: Create upload artifact
@@ -223,11 +228,17 @@ jobs:
         run: |
           for filename in *.tar.gz; do echo "sha256  `sha256sum $filename`" >> ${{ env.HASH_FILENAME }}; done;
 
+      - name: Create release notes from changelog
+        if: "contains(github.ref, 'tags/v')"
+        run: python3 main/tools/release.py notes "${GITHUB_REF_NAME#v}" > release-notes.md
+
+      # The list of pull requests is appended to the release notes
       - name: Create Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         if: "contains(github.ref, 'tags/v')"
         with:
           prerelease: false
+          body_path: release-notes.md
           generate_release_notes: true
           files: |
             *.tar.gz
