@@ -652,6 +652,8 @@ fn simulated(tv: &SimulatedTv) -> Tv {
     let mut record = Tv::new(tv.device_id());
     record.set_address(tv.address());
     record.set_identity(Some(identity()));
+    // Known, so that its first connection does not connect once more.
+    record.set_supports_voice(true);
     record
 }
 

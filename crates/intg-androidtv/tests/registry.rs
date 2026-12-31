@@ -315,6 +315,8 @@ async fn slow_tv(simulated: &SimulatedTv, connect_wait_ms: u16) -> Running {
     record.set_address(simulated.address());
     record.set_identity(Some(identity()));
     record.options_mut().set_connect_wait_ms(connect_wait_ms);
+    // Known, so that its first connection does not connect once more.
+    record.set_supports_voice(true);
     let (remote_port, pairing_port) = (simulated.remote_port(), simulated.pairing_port());
     Running::start(vec![record], |driver| {
         Slow::new(TvNetwork::new(driver.handle.discovery()).with_ports(remote_port, pairing_port))
@@ -508,5 +510,43 @@ async fn a_restored_wait_applies_to_the_next_waking_key_press_without_a_restart(
     tokio::time::timeout(SOON, simulated.wait_for(|r| r.keys.len() == 1))
         .await
         .expect("the key arrives");
+    running.stop().await;
+}
+
+/// Spec `device-pairing` "A key press while voice support is added": the connection that finds the voice support is replaced by one that asks for voice. The key press that
+/// woke the Remote reaches the TV on the second one.
+#[tokio::test]
+async fn a_waking_key_press_is_not_lost_when_the_connection_adds_voice_support() {
+    let simulated = SimulatedTv::start(TvConfig::default()).await;
+    let id = simulated.device_id();
+    let mut record = Tv::new(id.clone());
+    record.set_address(simulated.address());
+    record.set_identity(Some(identity()));
+    record.options_mut().set_connect_wait_ms(3000);
+    record.set_supports_voice(true);
+    let ports = (simulated.remote_port(), simulated.pairing_port());
+    let running = Running::start(vec![record], |driver| {
+        TvNetwork::new(driver.handle.discovery()).with_ports(ports.0, ports.1)
+    })
+    .await;
+    let mut remote = patient(&running, &[&id]).await;
+    wait_connected(&running, &id, 1).await;
+    standby(&mut remote, &simulated).await;
+
+    // As a TV restored from a backup of a driver without voice.
+    let devices = running.store.devices();
+    let without = |tv: &mut Tv| tv.set_supports_voice(false);
+    devices.update(&id, without).await.expect("stored");
+    wait_updated(&running, &id).await;
+    let (code, waited) = waking_press(&mut remote, &id).await;
+    assert_eq!(code, 200, "after {waited:?}");
+    let record = tokio::time::timeout(SOON, simulated.wait_for(|r| r.keys.len() == 1))
+        .await
+        .expect("the key arrives");
+    assert_eq!(
+        record.sessions, 3,
+        "one before, and two after the standby: {record:?}"
+    );
+    assert!(running.store.get(&id).expect("stored").supports_voice());
     running.stop().await;
 }
