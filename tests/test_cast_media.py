@@ -27,13 +27,14 @@ HOME = "com.google.android.apps.tv.launcherx"
 INTERVAL = 0.01
 
 
-def media_status(player_state, position=100.0, rate=1.0, title="Clip"):
+def media_status(player_state, position=100.0, rate=1.0, title="Clip", duration=600.5):
     """Create a media status. As in pychromecast, ended media still has its information."""
     return SimpleNamespace(
         player_state=player_state,
         current_time=position,
+        adjusted_current_time=position,
         playback_rate=rate,
-        duration=600.5,
+        duration=duration,
         title=title,
         artist="Channel",
         album_name="Series",
@@ -84,6 +85,10 @@ class CastMediaTest(unittest.IsolatedAsyncioTestCase):
         """Receive a media status."""
         await self.device._handle_new_media_status(media_status(*args, **kwargs))
 
+    async def session(self, name, session_id):
+        """Receive a cast status."""
+        await self.device._handle_new_cast_status(SimpleNamespace(display_name=name, session_id=session_id))
+
     async def app(self, package):
         """Bring an app to the front."""
         self.device._atv.current_app = package
@@ -101,11 +106,11 @@ class CastMediaTest(unittest.IsolatedAsyncioTestCase):
     # --- loading after a seek (#324)
 
     async def test_loading_after_a_seek_is_buffering(self):
-        await self.cast("PLAYING", 600)
-        await self.cast("PLAYING", 3081, rate=0)
+        await self.cast("PLAYING", 600, duration=5041)
+        await self.cast("PLAYING", 3081, rate=0, duration=5041)
         self.assertEqual(States.BUFFERING, self.shown[Attributes.STATE])
         self.assertEqual(3081, self.shown[Attributes.MEDIA_POSITION])
-        await self.cast("PLAYING", 3081.034, rate=1)
+        await self.cast("PLAYING", 3081.034, rate=1, duration=5041)
         self.assertEqual(States.PLAYING, self.shown[Attributes.STATE])
         # same position, but the Remote has to count from now on
         self.assertEqual(3081, self.changes[-1][Attributes.MEDIA_POSITION])
@@ -195,6 +200,147 @@ class CastMediaTest(unittest.IsolatedAsyncioTestCase):
         await self.app(YOUTUBE)
         await asyncio.sleep(INTERVAL * 5)
         self.requests.assert_called()
+
+    async def test_switching_to_another_app_removes_the_media(self):
+        # original report of #149, see also #76
+        await self.session("YouTube", "s1")
+        await self.cast("PLAYING")
+        await asyncio.sleep(INTERVAL * 3)
+        await self.app(NETFLIX)
+        self.assertEqual(States.PLAYING, self.shown[Attributes.STATE])
+        self.assert_no_media("Netflix")
+        # whatever the background app reports
+        for status in (("PLAYING", 200), ("PAUSED", 201), ("IDLE", 0), ("PLAYING", 5)):
+            await self.cast(*status)
+            self.assertEqual(States.PLAYING, self.shown[Attributes.STATE], status)
+            self.assert_no_media("Netflix")
+
+    async def test_media_returns_with_its_app(self):
+        await self.cast("PLAYING", 100)
+        await asyncio.sleep(INTERVAL * 3)
+        for other in (NETFLIX, HOME):
+            await self.app(other)
+            self.assertNotEqual("Clip", self.shown[Attributes.MEDIA_TITLE])
+            self.device._cast_media_status.adjusted_current_time += 50
+            await self.app(YOUTUBE)
+            self.assertEqual("Clip", self.shown[Attributes.MEDIA_TITLE])
+            self.assertEqual("Channel", self.shown[Attributes.MEDIA_ARTIST])
+            self.assertEqual("http://192.0.2.1/clip.jpg", self.shown[Attributes.MEDIA_IMAGE_URL])
+            self.assertEqual(600, self.shown[Attributes.MEDIA_DURATION])
+            self.assertEqual(States.PLAYING, self.shown[Attributes.STATE])
+        self.assertEqual(200, self.shown[Attributes.MEDIA_POSITION])
+
+    async def test_another_app_after_a_reconnect(self):
+        await self.cast("PLAYING")
+        self.device._atv.current_app = NETFLIX
+        await self.device._handle_is_on_updated(True)
+        self.assertEqual(States.ON, self.shown[Attributes.STATE])
+        self.assert_no_media("Netflix")
+
+    async def test_new_media_in_the_next_app(self):
+        await self.session("YouTube", "s1")
+        await self.cast("PLAYING")
+        await asyncio.sleep(INTERVAL * 3)
+        await self.app(NETFLIX)
+        await self.cast("UNKNOWN")
+        await self.session("Netflix", "s2")
+        await self.cast("PLAYING", 7, title="Film")
+        self.assertEqual("Film", self.shown[Attributes.MEDIA_TITLE])
+        self.assertEqual(7, self.shown[Attributes.MEDIA_POSITION])
+
+    async def test_name_of_a_background_session_is_not_shown(self):
+        await self.session("YouTube", "s1")
+        await asyncio.sleep(INTERVAL * 3)
+        await self.app(NETFLIX)
+        await self.session("YouTube", "s1")
+        self.assertEqual("Netflix", self.shown[Attributes.MEDIA_TITLE])
+        await self.session("Other", "s2")
+        self.assertEqual("Other", self.shown[Attributes.MEDIA_TITLE])
+
+    async def test_session_that_already_ran_in_the_background(self):
+        self.device._atv.current_app = NETFLIX
+        await self.session("YouTube", "s1")
+        await self.cast("PAUSED")
+        await asyncio.sleep(INTERVAL * 3)
+        await self.app(YOUTUBE)
+        self.assertEqual(States.PAUSED, self.shown[Attributes.STATE])
+        self.assertEqual("Clip", self.shown[Attributes.MEDIA_TITLE])
+        await self.app(NETFLIX)
+        self.assert_no_media("Netflix")
+
+    async def test_keyboard_of_the_tv_is_not_another_app(self):
+        await self.app(YOUTUBE)
+        await self.app(tv.PLACEHOLDER_APP)
+        await self.cast("PLAYING")
+        self.assertEqual("Clip", self.shown[Attributes.MEDIA_TITLE])
+        self.changes.clear()
+        await self.app(tv.PLACEHOLDER_APP)
+        self.assertEqual([], self.changes)
+
+    async def test_unknown_app_does_not_hide_media(self):
+        await self.session("YouTube", "s1")
+        await self.cast("PLAYING", 100)
+        await asyncio.sleep(INTERVAL * 3)
+        # a new connection doesn't know the app yet, and some TVs don't report it again
+        self.device._atv.current_app = ""
+        await self.device._handle_is_on_updated(True)
+        self.assertEqual(States.PLAYING, self.shown[Attributes.STATE])
+        await self.app("")
+        await self.cast("PLAYING", 200)
+        self.assertEqual("Clip", self.shown[Attributes.MEDIA_TITLE])
+        self.assertEqual(200, self.shown[Attributes.MEDIA_POSITION])
+        await self.app(NETFLIX)
+        self.assert_no_media("Netflix")
+
+    async def test_cast_from_a_phone_with_a_slow_unknown_app(self):
+        await self.app(NETFLIX)
+        await self.session("Default Media Receiver", "s1")
+        await asyncio.sleep(INTERVAL * 3)
+        await self.app("com.example.receiver")
+        await self.cast("PLAYING")
+        self.assertEqual("Clip", self.shown[Attributes.MEDIA_TITLE])
+        await asyncio.sleep(INTERVAL * 3)
+        # only once: the next media in the background doesn't belong to the app in front
+        await self.app(NETFLIX)
+        await self.cast("IDLE")
+        await self.cast("PLAYING")
+        self.assert_no_media("Netflix")
+
+    async def test_media_stopped_in_the_background(self):
+        await self.cast("PLAYING", 100)
+        await asyncio.sleep(INTERVAL * 3)
+        await self.app(HOME)
+        # still playing as far as known
+        self.device._cast_media_status.adjusted_current_time = 400
+        await self.app(YOUTUBE)
+        self.assertEqual(400, self.shown[Attributes.MEDIA_POSITION])
+        await self.cast("PLAYING", 101)
+        self.assertEqual(101, self.shown[Attributes.MEDIA_POSITION])
+
+    async def test_live_stream_without_a_duration(self):
+        for duration in (-1, None):
+            await self.cast("PLAYING", 100, duration=duration)
+            self.assertEqual(100, self.shown[Attributes.MEDIA_POSITION])
+
+    async def test_media_starts_while_the_app_is_looked_up(self):
+        await self.cast("PAUSED")
+        await asyncio.sleep(INTERVAL * 3)
+        lookup = self.device._apply_current_app_metadata
+
+        async def slow(package):
+            await asyncio.sleep(INTERVAL)
+            return await lookup(package)
+
+        self.device._apply_current_app_metadata = slow
+
+        async def start_media():
+            await asyncio.sleep(INTERVAL / 2)
+            await self.session("Other", "s2")
+            await self.cast("PLAYING", title="Song")
+
+        await asyncio.gather(self.app(NETFLIX), start_media())
+        self.assertEqual("Song", self.shown[Attributes.MEDIA_TITLE])
+        self.assertEqual("Channel", self.shown[Attributes.MEDIA_ARTIST])
 
     async def test_app_opened_later_is_not_the_media_app(self):
         self.device._atv.current_app = HOME

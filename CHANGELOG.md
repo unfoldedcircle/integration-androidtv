@@ -10,6 +10,7 @@ _Changes in the next release_
 
 ### Fixed
 - Media position is no longer ahead of the TV after seeking in YouTube, and continues when the Remote wakes up while a video is playing ([#324](https://github.com/unfoldedcircle/integration-androidtv/issues/324)).
+- Media information of the last app is no longer shown after switching to another app, and returns with its app ([#149](https://github.com/unfoldedcircle/integration-androidtv/issues/149), [#76](https://github.com/unfoldedcircle/integration-androidtv/issues/76)).
 - A video that was left with the back button is no longer shown as playing. The running app is asked for its Google Cast media status every 5 seconds while media is playing or paused ([#149](https://github.com/unfoldedcircle/integration-androidtv/issues/149)).
 
 ### Changed
