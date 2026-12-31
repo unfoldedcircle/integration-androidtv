@@ -121,7 +121,7 @@ pub async fn inputs(requests: &Requests) -> Result<Inputs, QueryError> {
 /// account the TV shows. The TV's own labels are told by the helper only
 /// ([`Helper::inputs`](crate::helper::Helper::inputs)), which cannot read these.
 ///
-/// The form of the settings it reads is from Android's source and not checked on a TV yet.
+/// The form of the settings it reads is from Android's source, and was seen on Sony TVs.
 ///
 /// # Errors
 ///

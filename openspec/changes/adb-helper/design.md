@@ -1659,8 +1659,8 @@ user's labels of inputs (task 1.8).
     `media/java/android/media/tv/TvInputInfo.java`, the same text on all three. Entries are joined
     by `:`, an identifier and its label by `,`, each encoded by `Uri.encode`, which leaves letters,
     digits and `_-!.~'()*` as they are. `settings get` prints `null` for a setting that was never
-    written and reads the user account the TV shows. **No TV was seen to print it**, and a
-    vendor's settings app may keep the labels elsewhere: device check 8.9.
+    written and reads the user account the TV shows. Two Sony TVs with Android 12 print this form;
+    another vendor's settings app may keep the labels elsewhere: device check 8.9.
   - *Unrecognised* is also an output in which only one of the two can be read: else a caller
     would show "nothing hidden" for a setting that failed. An identifier has to begin with
     `<package>/`, which tells an entry from an error text on a TV without `shell_v2`.
