@@ -16,8 +16,9 @@
 //!
 //! AOSP's `TvInputInfo.TvInputSettings` writes the settings: the entries are joined by `:`, an
 //! identifier and its label by `,`, and both are encoded by `Uri.encode`, so neither separator is
-//! in them. A setting that was never written is `null`. **Not checked on a TV yet**, and a
-//! vendor's settings app may keep the labels elsewhere.
+//! in them. A setting that was never written is `null`. Two Sony TVs with Android 12 keep them in
+//! this form (device check 8.9); no other TV was checked, and a vendor's settings app may keep the
+//! labels elsewhere.
 
 use std::fmt;
 

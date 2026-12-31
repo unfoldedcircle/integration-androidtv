@@ -146,6 +146,9 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   *(2026-12-22, from #292: the probe's key stayed known on the Sony and the Philips TV over two
   days. The Hisense accepts a key pair that the `adb` program wrote (`--key`). Open: the dialog and
   a key allowed without "Always allow" on a TV set; no report describes them.)*
+  *(2026-12-26, from #292, Sony BRAVIA VH1, Android 12, USB debugging alone: an unknown key ends as not
+  authorised, `authorise` is confirmed after 5.5 s, and a later `info` knows the key. Open: a key allowed
+  without "Always allow" on a TV set.)*
 - [ ] 8.3 `authorise` with the dialog denied, and left unanswered: the result and what the TV does
   on the next attempt
   *(2026-12-21, SHIELD: the dialog has no Deny, only Cancel, and a cancel sends nothing: the
@@ -157,6 +160,8 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   in 247 ms.)*
   *(2026-12-21, from #292: `echo` 10 ms on the Sony TV; the 12 commands of `report` with output and
   exit code 0 on the Sony, the Philips and both Hisense TVs. Open: another exit code and 1 MiB of
+  output on a TV set.)*
+  *(2026-12-26, from #292, Sony BRAVIA VH1: `echo` 19 ms, `exit 3` 16 ms with exit code 3. Open: 1 MiB of
   output on a TV set.)*
 - [x] 8.5 `push` of a file of 6000 random bytes to `/data/local/tmp`, read back and compared
   *(2026-12-21, SHIELD: passed, 63 ms; the MD5 on the TV matches.)*
@@ -175,7 +180,7 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   *(2026-12-21, from #292: not run as written. On the Sony BRAVIA XR-77A80J (Android 12) and the
   Philips 48OLED806 (Android 11) other ADB clients of the testers were connected while the probe
   ran its commands: several clients work at the same time.)*
-- [ ] 8.8 `watch` while the TV goes to standby and is woken after 15 minutes: when the connection
+- [x] 8.8 `watch` while the TV goes to standby and is woken after 15 minutes: when the connection
   ends, how, and whether the TV reaches its standby as without ADB (power use or network
   presence)
   *(2026-12-21, SHIELD: ADB stays up in standby; round trips are answered and a second
@@ -190,6 +195,12 @@ Remote service, so the integration does not work with it, and ADB only adds to t
   15 minutes, and the TV went to standby and woke as usual.)*
   *(2026-12-24, from #292, Philips 48OLED806 on Ethernet with `adb helper watch`: the connection
   stayed for the whole standby of 19 minutes. Open: the Sony TV.)*
+  *(2026-12-26, from #292, Sony BRAVIA VH1, Android 12, `adb watch` for 30 minutes: the connection stayed
+  for the whole standby of 16 minutes and the wake-up. All 179 round trips were answered, in 3 to 153 ms;
+  the 95 in standby took 14 ms on average and 119 ms at most. The TV went off, stayed off and started as
+  usual. Its processor did not sleep in standby; a wake lock `HomeKit`, held since the TV started, is the
+  likely reason, and not ADB. No device was compared with a standby without ADB: that, and a standby of an
+  hour, are `adb-features`, 8.7.)*
 - [ ] 8.9 After a restart of the TV, and after 8 days without a connection: is the key still
   allowed, is debugging still on
   *(2026-12-21, SHIELD: after a restart the key is still known; 8 days not checked yet.

@@ -62,7 +62,7 @@ device, and every package that is not part of the TV's own software or of Androi
   helper cannot read (design, Phase 3): one command that prints both secure settings, the parser
   of the form AOSP writes them in, `input_labels` on `Requests`; at most 64 entries each; an
   invented fixture, unit tests per scenario of the requirement, the property tests of 1.6, the
-  tests of 1.7 and of the log (5.5). The form is not checked on a TV: device check 8.9
+  tests of 1.7 and of the log (5.5). The form is right on a Sony TV with Android 12: device check 8.9
 
 ## 2. Showing an input, opening an app (`src/core/launch.rs`, `src/launch.rs`)
 
@@ -215,6 +215,9 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   query that says "unrecognised" is reported with its `report` file
   *(2026-12-22, from #292: `inputs` on the Sony and a Hisense TV, with an HDMI input shown: as on the
   TV. Open: the other three queries on every device.)*
+  *(2026-12-26, from #292, Sony BRAVIA VH1, Android 12: all four are recognised. `foreground` with the TV's
+  settings in front, `media` with YouTube playing, 13 `inputs`, 19 activities in `apps`. The tester did not
+  say for each whether it agrees with the TV.)*
 - [ ] 8.2 `foreground` in standby and with the screensaver: the wakefulness printed, and the app
   the TV still names
 - [ ] 8.3 `media` while a video plays: the clock line is there (`/proc/uptime` can be read), and
@@ -246,6 +249,10 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   TV app switches to HDMI 3 from the home screen and from YouTube, too, so it is the first way.
   Open: the Philips TV from the home screen and from an app; the report does not say where it
   started.)*
+  *(2026-12-26, from #292, Sony BRAVIA VH1 with 0.10.3: `input "HDMI 2"` by the TV app. `am start` took 58
+  ms and printed "Warning: Activity not started, its current task has been brought to the front", which
+  counts as a success; the picture came after about a second, and the check afterwards is right. The key and
+  the address were not tried.)*
 - [ ] 8.6 `launch <package>` with and without `--activity` on every device: the app opens, also
   from an input and from the screensaver. An app that Android archived (`apps` lists it with
   `com.google.android.archive.ReactivateActivity`) is installed again when it is opened
@@ -254,6 +261,8 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   58 ms for the question; an archived app is downloaded and installed again, with the Play Store
   in front. SHIELD TV, Android 11: Kodi by its package (34 ms and 58 ms), YouTube with
   `--activity`. Not from the screensaver yet.)*
+  *(2026-12-26, from #292, Sony BRAVIA VH1: YouTube by its package while HDMI 2 was shown: taken after 68
+  ms, in front after 2 s.)*
 - [x] 8.7 `helper info` on every device: the helper starts under the 32-bit `app_process`, the
   time to the greeting, every capability or the reason it is missing, and the error text if it
   does not start
@@ -265,6 +274,8 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   written, 409 to 435 ms when it was there. Hisense U7 (API level 34): all six, 637 ms. Philips
   48OLED806 (API level 30): 383 to 773 ms; the output of `info` was not sent, but the names, images,
   inputs, app in front, media and artwork all came.)*
+  *(2026-12-26, from #292, Sony BRAVIA VH1 (API level 31): all six capabilities, the greeting after 778 ms
+  when its file was written, 438 to 491 ms when it was there.)*
 - [x] 8.8 `helper apps --banners <dir>`: the names are those of the TV's launcher in the TV's
   language, the images open and are the right ones, their sizes, the time for the list and per
   image
@@ -274,6 +285,9 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   *(2026-12-22, from #292: Philips 48OLED806: 35 apps in 117 ms, names and banners right. Hisense U7:
   39 apps, the names are those of the launcher, 39 banners. Sony XR-77A80J: 26 apps in 47 ms, every
   banner 320 x 180 pixels, 28 ms on average; the tester named no wrong one.)*
+  *(2026-12-26, from #292, Sony BRAVIA VH1: 19 apps in 127 ms with names in the TV's language, 51 ms per
+  image on average, none failed. Two are activities of one app with one name and one image; the driver
+  lists that app once. The images were not compared with the launcher.)*
 - [ ] 8.9 `helper inputs` on the TV sets: the labels against the TV's input menu, and after
   renaming an input in the TV's settings; `report` file `14-input-labels`. `inputs` and `helper
   inputs` show "your label" for the renamed input and mark one that was hidden, both from the
@@ -283,6 +297,9 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   the TV are marked. So the form of AOSP is right there. Hisense U7: the TV's labels are right.
   Philips 48OLED806: a label for each input. Open: a renamed and a hidden input on Android 11 and 14,
   and the file `14-input-labels`.)*
+  *(2026-12-26, from #292, Sony BRAVIA VH1, Android 12: the file `14-input-labels` with 4 labels and 7 hidden
+  inputs has the form of AOSP, a space as `%20` included; the parser reads the sample the tester gave. An
+  input can have a label and be hidden. Open: a renamed and a hidden input on Android 11 and 14.)*
 - [ ] 8.10 `helper watch --artwork <dir>` during playback in YouTube, a film or series app, a
   music app and a live TV app: title, artist, album and duration against the screen; the position
   against the player; pause, resume and the next track as events with the time from the key press
@@ -298,6 +315,12 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   48OLED806: nine apps. A live TV app gives the title and the channel and no position; most film
   apps a position and some a title; one gave artwork. Pausing and jumping in a film came as events.
   Open: music while it plays, and the time from a key press to its line.)*
+  *(2026-12-26, from #292, Sony BRAVIA VH1, YouTube: title, artist, duration, position and artwork of 480 x
+  270 pixels, each saved once. Pause and play each came as two lines with the same content, 0.2 to 0.4 s
+  apart, with the TV's remote and with a Remote 3; the driver sends nothing for the second one. At the next
+  video YouTube ends its session: a new one came 0.04 s later, at speed 0 and without a title, which followed
+  with the artwork 0.8 s after that. The driver has to bridge this (`adb-features`, D8). Open: as
+  before.)*
 - [ ] 8.11 `helper watch` while apps are switched, an input is shown, and the TV goes to standby
   and is woken after 15 minutes: the foreground lines, the line for "not in use", whether the
   helper and the connection survive the standby, and whether the TV reaches its standby as
@@ -352,6 +375,8 @@ Name the model, the Android version and how debugging was turned on. Wanted: the
   *(2026-12-22, from #292, Hisense U7: the helper exited 31 ms after Ctrl+C, and `helper remove` left
   no file in the directory. Open: the cut network, and the directory while the helper's file is
   there.)*
+  *(2026-12-26, from #292, Sony BRAVIA VH1: after the timed end of `watch` no process is left and the
+  directory holds only the helper's file; `helper remove` left it empty. Open: the cut network.)*
 - [ ] 8.13 The helper's memory and processor use after 10 minutes of `helper watch` (`adb shell
   "ps -A -o PID,RSS,NAME | grep uc-adb-helper"`, `adb shell "top -b -n 1 | grep uc-adb-helper"`)
 - [ ] 8.14 Two probes with `helper watch` on one TV at the same time, and the probe next to
