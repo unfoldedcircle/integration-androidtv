@@ -12,6 +12,7 @@
 //!   the state or the duration changes, or when it does not follow from the one reported last
 //!   ([`jumped`], the rule of Google Cast). A state an app repeats ends here.
 //! - **The artwork** ([`Covers`]): the last image that was loaded, and what the TV did not give.
+//! - **Between two titles** ([`Bridge`]) what was shown stays for a moment.
 //!
 //! Titles, artists and albums are never logged; the `Debug` output of [`Media`] leaves them out.
 //!
@@ -31,6 +32,10 @@ pub const MAX_SESSIONS: usize = 8;
 /// How far, in seconds, a position may be from the one that follows from the last report before
 /// it is reported at once.
 pub const POSITION_JUMP: f64 = 5.0;
+
+/// How long what is shown stays when its app tells no title any more. YouTube on a Sony TV ends its
+/// session at the next video, and has the title of the new one 0.85 s later.
+pub const TITLE_GAP: Duration = Duration::from_secs(2);
 
 /// Whether the position `position` does not follow from the position `last` that was reported
 /// `since` ago: it is more than [`POSITION_JUMP`] away from where the Remote is by now, which
@@ -167,9 +172,9 @@ impl fmt::Debug for Art {
 #[derive(Debug, Default)]
 pub struct Covers {
     held: Option<Art>,
-    /// The session whose shown media had the held image last: only there it stays while the next
-    /// one comes.
-    stays: Option<SessionId>,
+    /// The app whose shown media had the held image last: only there it stays while the next one
+    /// comes, also that of another session, as at the next video of an app that starts one for it.
+    stays: Option<String>,
     /// The image the TV did not give last, and the session it was asked for.
     refused: Option<(SessionId, ImageHash)>,
 }
@@ -187,29 +192,26 @@ impl Covers {
     }
 
     /// The image that is shown for `media`: the one it names, or while that one is `coming` the
-    /// one before of the same session, so that the image of the app does not show between two
-    /// songs.
+    /// one before of the same app, so that the image of the app does not show between two songs.
     #[must_use]
     pub fn of(&self, media: &Media, coming: bool) -> Option<Art> {
         let wanted = media.artwork?.hash;
         let art = self.held.as_ref()?;
-        let stays = coming && self.stays == Some(media.session);
+        let stays = coming && self.stays.as_deref() == Some(media.package.as_str());
         (art.hash() == wanted || stays).then(|| art.clone())
     }
 
     /// `media` is shown now, with an image that is `coming` or not. The held image stays for the
-    /// next song only while this session goes from one image to the next: not after a song without
-    /// one.
+    /// next song only while the app goes from one image to the next: not after a song without one.
     pub fn follow(&mut self, media: Option<&Media>, coming: bool) {
         self.stays = media
             .filter(|media| self.of(media, coming).is_some())
-            .map(|media| media.session);
+            .map(|media| media.package.clone());
     }
 
-    /// The TV gave the image of `session`: it is held in place of the one before.
-    pub fn loaded(&mut self, session: SessionId, image: Image) {
+    /// The TV gave an image: it is held in place of the one before.
+    pub fn loaded(&mut self, image: Image) {
         self.held = Some(Art::new(image));
-        self.stays = Some(session);
         self.refused = None;
     }
 
@@ -226,6 +228,55 @@ impl Covers {
     }
 
     /// Forgets everything: the helper ended.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Keeps what was shown last while the app in front has no title, or no playback that is shown, for a
+/// moment, at most [`TITLE_GAP`]: the next video of an app that ends its session for it. Without it the name and
+/// the image of the app would show between two videos.
+///
+/// It stays as it was, its state and position included. The price: when playback ends and the app
+/// stays in front, the entity shows that so much later.
+#[derive(Debug, Default)]
+pub struct Bridge {
+    /// What was shown last with a title.
+    last: Option<Media>,
+    /// Until when it stays, once the title is gone.
+    until: Option<Instant>,
+}
+
+impl Bridge {
+    /// What is shown at `now` while the app `app` is in front, whose sessions give `shown`
+    /// ([`Sessions::shown`]). Another app, the home screen, an input and a standby (`app` is
+    /// another one or `None`) end what stayed at once.
+    pub fn over(&mut self, app: Option<&str>, shown: Option<Media>, now: Instant) -> Option<Media> {
+        if shown.as_ref().is_some_and(|media| media.title.is_some()) {
+            self.last.clone_from(&shown);
+            self.until = None;
+            return shown;
+        }
+        let of_app = self
+            .last
+            .as_ref()
+            .filter(|last| Some(last.package.as_str()) == app);
+        if let Some(last) = of_app
+            && now < *self.until.get_or_insert(now + TITLE_GAP)
+        {
+            return Some(last.clone());
+        }
+        self.clear();
+        shown
+    }
+
+    /// When what stays ends, if it does.
+    #[must_use]
+    pub fn deadline(&self) -> Option<Instant> {
+        self.until
+    }
+
+    /// Forgets what was shown: the helper ended.
     pub fn clear(&mut self) {
         *self = Self::default();
     }
@@ -994,7 +1045,7 @@ mod tests {
     }
 
     /// Design D8: the image the shown session names is asked for once and held; the one before
-    /// stays while the next one of the same session comes.
+    /// stays while the next one of the same app comes.
     #[test]
     fn the_cover_of_the_shown_session_is_asked_for_once_and_held() {
         let id = |id| SessionId::new(id).expect("an id");
@@ -1009,12 +1060,13 @@ mod tests {
             Some((id(1), ImageHash::of(b"one")))
         );
         assert_eq!(covers.of(&one, true), None);
-        covers.loaded(id(1), image(b"one"));
+        covers.loaded(image(b"one"));
         assert_eq!(covers.missing(Some(&one)), None);
         assert_eq!(
             covers.of(&one, false).map(|art| art.hash()),
             Some(ImageHash::of(b"one"))
         );
+        covers.follow(Some(&one), false);
         // The next song of the session: the cover before, until the new one is there or refused.
         let two = with_cover(1, b"two");
         assert_eq!(
@@ -1026,12 +1078,99 @@ mod tests {
             Some(ImageHash::of(b"one"))
         );
         assert_eq!(covers.of(&two, false), None);
-        // Another session with another cover: not the one of the session before.
-        assert_eq!(covers.of(&with_cover(2, b"two"), true), None);
+        // The same with the next session of the app, but not of another app.
+        let mut other = with_cover(2, b"two");
+        assert_eq!(
+            covers.of(&other, true).map(|art| art.hash()),
+            Some(ImageHash::of(b"one"))
+        );
+        other.package = YOUTUBE.to_owned();
+        assert_eq!(covers.of(&other, true), None);
         // Another session with the cover that is held needs nothing.
         assert_eq!(covers.missing(Some(&with_cover(2, b"one"))), None);
         covers.clear();
         assert_eq!(covers.of(&one, false), None);
+    }
+
+    /// #292, a Sony TV: at the next video YouTube ends its session, and the title of the new one
+    /// comes 0.85 s after the old one went idle. What was shown stays until then.
+    #[test]
+    fn the_next_video_in_a_new_session_replaces_the_one_before() {
+        let mut clock = Clock::new();
+        let (mut sessions, mut bridge) = (Sessions::default(), Bridge::default());
+        let mut shown = |sessions: &mut Sessions, clock: &Clock| {
+            let shown = sessions.shown(Some(YOUTUBE));
+            bridge.over(Some(YOUTUBE), shown, clock.arrived().instant)
+        };
+        let first = song(1, YOUTUBE);
+        sessions.told(playing(first.clone(), 60_000, &clock), clock.arrived());
+        let before = shown(&mut sessions, &clock);
+        assert_eq!(before.as_ref().map(|m| m.session), Some(first.id));
+
+        clock.pass(26_110);
+        let idle = at(first.clone(), PlaybackState::Idle, 0, 0.0, &clock);
+        sessions.told(idle, clock.arrived());
+        assert_eq!(shown(&mut sessions, &clock), before, "idle");
+        clock.pass(10);
+        sessions.gone(first.id);
+        assert_eq!(shown(&mut sessions, &clock), before, "gone");
+        clock.pass(40);
+        let mut next = session(2, YOUTUBE);
+        let loads = at(next.clone(), PlaybackState::Playing, 0, 0.0, &clock);
+        sessions.told(loads, clock.arrived());
+        assert_eq!(shown(&mut sessions, &clock), before, "loading");
+        clock.pass(540);
+        next.duration = Some(Duration::from_secs(3000));
+        sessions.told(playing(next.clone(), 0, &clock), clock.arrived());
+        assert_eq!(shown(&mut sessions, &clock), before, "without a title");
+        clock.pass(260);
+        next.title = Some("Next".to_owned());
+        sessions.told(playing(next, 0, &clock), clock.arrived());
+        let after = shown(&mut sessions, &clock).expect("the next video");
+        assert_eq!(after.title.as_deref(), Some("Next"));
+        assert_eq!(after.position, Some((0, clock.arrived().wall)));
+        assert_eq!(bridge.deadline(), None);
+    }
+
+    /// What was shown stays for [`TITLE_GAP`] from the moment the title is gone, whatever comes
+    /// without a title meanwhile, and does not come back after it.
+    #[test]
+    fn what_was_shown_stays_for_two_seconds_at_most() {
+        let start = Instant::now();
+        let after = |millis| start + Duration::from_millis(millis);
+        let titled = with_cover(1, b"one");
+        let mut untitled = titled.clone();
+        untitled.title = None;
+        let mut bridge = Bridge::default();
+        // Nothing was shown yet.
+        assert_eq!(bridge.over(Some(MUSIC), None, start), None);
+        assert_eq!(bridge.deadline(), None);
+        let over = |bridge: &mut Bridge, shown: Option<&Media>, millis| {
+            bridge.over(Some(MUSIC), shown.cloned(), after(millis))
+        };
+        over(&mut bridge, Some(&titled), 0);
+        assert_eq!(over(&mut bridge, None, 5_000).as_ref(), Some(&titled));
+        assert_eq!(bridge.deadline(), Some(after(7_000)));
+        let still = over(&mut bridge, Some(&untitled), 6_999);
+        assert_eq!(still.as_ref(), Some(&titled));
+        let ended = over(&mut bridge, Some(&untitled), 7_000);
+        assert_eq!(ended.as_ref(), Some(&untitled));
+        assert_eq!(bridge.deadline(), None);
+        assert_eq!(over(&mut bridge, None, 7_001), None);
+    }
+
+    /// Only within one app: another app, and no app whose media may be shown, end it at once.
+    #[test]
+    fn what_was_shown_does_not_stay_when_its_app_is_left() {
+        let now = Instant::now();
+        let titled = with_cover(1, b"one");
+        for app in [Some(YOUTUBE), None] {
+            let mut bridge = Bridge::default();
+            bridge.over(Some(MUSIC), Some(titled.clone()), now);
+            assert!(bridge.over(Some(MUSIC), None, now).is_some());
+            assert_eq!(bridge.over(app, None, now), None, "{app:?}");
+            assert_eq!(bridge.over(Some(MUSIC), None, now), None, "not again");
+        }
     }
 
     /// Review finding: after a song whose cover the TV did not give, or that has none, the cover of
@@ -1043,7 +1182,7 @@ mod tests {
         without.artwork = None;
         for (between, refused) in [(without, false), (with_cover(1, b"two"), true)] {
             let mut covers = Covers::default();
-            covers.loaded(id, image(b"one"));
+            covers.loaded(image(b"one"));
             covers.follow(Some(&with_cover(1, b"one")), false);
             if refused {
                 covers.follow(Some(&between), true);
@@ -1084,7 +1223,7 @@ mod tests {
             Some((id(1), ImageHash::of(b"two")))
         );
         assert_eq!(covers.missing(Some(&one)), None, "not before that");
-        covers.loaded(id(1), image(b"two"));
+        covers.loaded(image(b"two"));
         assert_eq!(covers.missing(Some(&one)), Some((id(1), hash)));
         // Refused again, while the cover of the song before is held: neither is asked for.
         covers.refused(id(1), hash);

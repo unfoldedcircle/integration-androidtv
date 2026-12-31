@@ -355,6 +355,12 @@ the background is not shown, as with Google Cast today.
 A session without a title gives only the state: the title is the name of the app. Without an artist,
 the subtitle is not used as one: apps put many things there.
 
+**Between two titles.** What was shown last with a title stays as it was for up to 2 s when the app in
+front has no title any more, or no playback that is shown. YouTube ends its session at the next video, and on a Sony TV the title of
+the new one came 0.85 s after the old one went idle (#292): the name and the image of the app would show
+in between. Another app in front, the home screen, an input, a standby and the end of the helper end it at
+once. The price: when playback ends and the app stays in front, that shows up to 2 s later.
+
 **Google Cast first.** With the option for Google Cast, its session is shown when it is that of the
 app in front and has a title of its own; otherwise ADB's; otherwise what Cast shows today (the name of
 its app, the state). The two are never mixed, so the position, the seek and the artwork belong to the
@@ -553,6 +559,7 @@ languages are first translations, listed in the pull request for review.
 | A home screen only the helper tells | 2 s | applied |
 | The input shown is asked for | every 10 s while an input is shown, one query at a time | the next one is left out |
 | The input shown, for an app that shows none | when the app comes to the front and once more 3 s later; 1 s after a switch by the driver | not asked while the app stays in front |
+| What was shown, when its app has no title any more | 2 s | the state alone, or the app |
 | A position that does not follow | 5 s | reported at once |
 | A request to watch that the helper failed | again after 10 s, 3 times for one helper | not asked again until the helper is started again |
 | The dialog on the TV | 120 s, 3 offers | the action ends without a change |
@@ -893,7 +900,7 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   tells nothing is corrected with its next line.
 - **Artwork** (D8): the picture got a variant of its own (`Picture::Artwork` with the bytes) instead of
   `Media` holding either, so that the code and the tests of Google Cast stay as they are. While the next
-  image of the same session is loaded, the one before stays, so that the image of the app does not show
+  image of the same app is loaded, the one before stays, so that the image of the app does not show
   between two songs. An image the TV does not give is not asked for again while its session names it
   (`adb::media::Covers`): asking again because it was not given would never end. It is asked for with
   another session that names it, and when its session names it again after the TV gave another image; a
@@ -905,6 +912,12 @@ None. Both questions of the first draft were decided by the maintainers on 2026-
   comes the Android TV image alone, and not the image of the app: the SDK names a source by all its
   pictures, so the Remote would get a new address for the same artwork when the image of the app is kept
   while a song plays (found by the repeated runs under load).
+- **Between two titles** (D8; found by a tester's log in #292, after this phase). The media was gone and
+  came back at every next video of YouTube, which ends its session for it. `adb::media::Bridge` keeps what
+  was shown for up to 2 s, and the cover then stays until the one of the next session is loaded: that rule
+  is one of the app now and no longer of the session. No cover is asked for meanwhile, since its session
+  may be gone; the one that is shown stays then, too, also when the next one was on its way (found by the
+  review).
 - **`media_type`** is not set by ADB: the helper does not tell it. A TV with both options has the feature
   from Google Cast.
 - **`seek`** (D8, "Seek stays with Google Cast"; found by the review of phase 6). The command went to the

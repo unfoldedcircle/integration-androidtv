@@ -166,6 +166,8 @@ session, the two sources of the app in front, and Google Cast next to ADB.
   nothing, an image that is too large, turned off
 - [x] 6.6 The log test extended by a session with a title: neither title nor artist in the log
 - [x] 6.7 `CHANGELOG.md` and the guide: what plays, the images, Google Cast first
+- [x] 6.8 What was shown stays for up to 2 s between two titles (design D8; from #292, after the phase):
+  unit tests with the times of the log, a test with the simulated ADB device
 
 ## 7. The user's own commands (`src/entities/remote/`, `src/profiles.rs`, `src/device/`)
 
