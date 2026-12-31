@@ -520,7 +520,11 @@ user stands at the TV they chose a moment ago.
   the entities (D8 features). The remote connection is not opened again for it.
 - `merge`: the setup's member; the stored mark while the key is the same and the setup did not change
   it, as for the SHIELD.
-- `check_backup` loads the key and refuses a backup whose key does not load, without quoting it.
+- `check_backup` loads the key and refuses a backup whose key does not load, without quoting it. The whole
+  backup is refused, as for a pairing: a key that does not load says that the backup was damaged or edited.
+  The message has a text of its own (`restore.adb_key`), since the pairing of the TV is fine (decided by the
+  maintainers, 2026-12-31). *Alternative: restore without the ADB of that TV.* Rejected: the user would have
+  to be told that it is missing, for a very rare case.
 
 ### D14 Logging
 
@@ -535,7 +539,7 @@ with its text (D10).
 ### D15 Texts
 
 New keys in all 15 catalogs, named by their place: `menu.setup_adb`, `adb.*` (the pages and messages of
-D11), `settings.adb`, `device.adb*`, `attention.adb_not_authorised`. About 20 texts. "ADB", "Always
+D11), `settings.adb`, `device.adb*`, `attention.adb_not_authorised`, `restore.adb_key`. About 20 texts. "ADB", "Always
 allow from this computer" and "Allow USB debugging?" name what the TV shows; the last two are texts of
 Android, which exist in the language of the TV. German and French are written with care, the other
 languages are first translations, listed in the pull request for review.

@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "Laitteen {name} ({id}) ADB-avainta ei voi lukea varmuuskopiosta. Mitään ei palautettu. Käytä toista varmuuskopiota.",
     "identity": "Laitteen {name} ({id}) pariliitosta ei voi lukea varmuuskopiosta. Mitään ei palautettu."
   },
   "search": {

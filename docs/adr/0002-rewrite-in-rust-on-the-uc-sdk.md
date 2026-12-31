@@ -36,7 +36,9 @@ Rewrite the driver in **Rust** on **`ucr-integration`**, with **Tokio** as the o
 2. **The Android TV Remote v2 client is our own crate** in this repository's workspace, without a
    dependency on the SDK. No published Rust crate covers pairing, remote control and voice.
 3. **One task per device owns that device's state**; tasks communicate through channels. Shared
-   state behind locks and a re-created actor framework are not used.
+   state behind locks and a re-created actor framework are not used. A lock is allowed for private
+   bookkeeping of one object that is not device state and is never held across an `await`, such as the last
+   refused command of an entity, which only decides a log level.
 4. **The connection lifecycle is an explicit state machine**, carrying the invariants of spec 001.
    If a state machine crate is used, it is the one the SDK uses.
 5. **The SDK is a pinned revision** while it is unreleased. Where it does not fit, the SDK is

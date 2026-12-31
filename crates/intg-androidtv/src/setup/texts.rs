@@ -124,6 +124,8 @@ pub mod keys {
     pub const PAIR_READING_MESSAGE: &str = "pair.reading.message";
     /// The title of the page while the TV is read after the pairing.
     pub const PAIR_READING_TITLE: &str = "pair.reading.title";
+    /// A backup whose ADB key does not load: `{name}`, `{id}`.
+    pub const RESTORE_ADB_KEY: &str = "restore.adb_key";
     /// A backup whose pairing does not load: `{name}`, `{id}`.
     pub const RESTORE_IDENTITY: &str = "restore.identity";
     /// A TV found in the network: `{name}`, `{address}`.
@@ -319,6 +321,7 @@ pub mod keys {
         PAIR_PREPARING_TITLE,
         PAIR_READING_MESSAGE,
         PAIR_READING_TITLE,
+        RESTORE_ADB_KEY,
         RESTORE_IDENTITY,
         SEARCH_LABEL,
         SEARCH_NO_ANSWER,

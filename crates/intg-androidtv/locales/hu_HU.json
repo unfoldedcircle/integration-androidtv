@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "A(z) {name} ({id}) ADB-kulcsa nem olvasható a mentésben. Semmi sem lett visszaállítva. Használj másik mentést.",
     "identity": "A(z) {name} ({id}) párosítása nem olvasható a mentésben. Semmi sem lett visszaállítva."
   },
   "search": {

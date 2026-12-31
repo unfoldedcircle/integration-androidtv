@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "No se puede leer la clave ADB de {name} ({id}) en la copia de seguridad. No se ha restaurado nada. Usa otra copia de seguridad.",
     "identity": "No se puede leer el emparejamiento de {name} ({id}) en la copia de seguridad. No se ha restaurado nada."
   },
   "search": {

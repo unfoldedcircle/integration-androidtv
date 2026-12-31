@@ -38,7 +38,7 @@ use self::search::{Found, PairingNetwork, SetupNetwork};
 use self::texts::keys;
 use crate::adb::setup as adb;
 use crate::shield::setup::{Conversation, PAIR_SHIELD, is_shield};
-use crate::store::{Attention, Tv, check_backup};
+use crate::store::{Attention, BackupProblem, Tv, check_backup};
 
 /// The targets of the driver's own code, for the log level "debug for this driver only".
 pub const DRIVER_TARGETS: [&str; 5] = [
@@ -226,19 +226,25 @@ pub(crate) fn attention_key(attention: Attention) -> &'static str {
 }
 
 /// Checks the TVs of a backup before they replace the configured TVs (design D11): every
-/// stored pairing loads.
+/// stored pairing and every ADB key loads.
 ///
 /// # Errors
 ///
-/// `InvalidInput` that names the first TV whose pairing does not load, by its name and
-/// identifier and never with a value of the backup.
+/// `InvalidInput` that names the first TV whose pairing or ADB key does not load, by its name and
+/// identifier and never with a value of the backup, and says which of the two it is.
 pub fn check_restore(texts: &Catalog, tvs: &[Tv]) -> Result<(), SetupError> {
     check_backup(tvs).map_err(|refused| {
         warn!(error = %refused, "a backup is refused");
         let args = Args::new()
             .with("name", refused.name())
             .with("id", refused.id());
-        SetupError::invalid_input(texts.format(keys::RESTORE_IDENTITY, &args))
+        let key = match refused.problem() {
+            BackupProblem::AdbKeyDoesNotLoad => keys::RESTORE_ADB_KEY,
+            BackupProblem::IdentityDoesNotLoad | BackupProblem::ShieldIdentityDoesNotLoad => {
+                keys::RESTORE_IDENTITY
+            }
+        };
+        SetupError::invalid_input(texts.format(key, &args))
     })
 }
 
@@ -259,7 +265,7 @@ mod tests {
     use ucr_integration::setup::SetupErrorKind;
 
     use super::*;
-    use crate::store::StoredIdentity;
+    use crate::store::{Adb, StoredIdentity};
 
     fn paired(id: &str, name: &str) -> Tv {
         let generated = Identity::generate("test").expect("an identity");
@@ -364,7 +370,26 @@ mod tests {
             .unwrap_or_default();
         assert!(message.contains("Bedroom"), "{message}");
         assert!(message.contains("0A1B2C3D4E05"), "{message}");
+        assert!(message.contains("pairing"), "{message}");
         assert!(!message.contains("BEGIN"), "{message}");
         assert!(!message.contains("MIIEvQIBADANBg"), "{message}");
+    }
+
+    /// The pairing of the TV is fine: the message names the ADB key, and not a value of it.
+    #[test]
+    fn a_backup_with_a_broken_adb_key_is_refused_naming_the_key() {
+        let texts = texts::catalog().expect("a catalog");
+        let key = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----\n";
+        let mut broken = paired("0A1B2C3D4E05", "Bedroom");
+        broken.set_adb(Some(Adb::new(key.to_owned(), 5555)));
+        let error = check_restore(&texts, &[broken]).expect_err("refused");
+        assert_eq!(error.kind(), SetupErrorKind::InvalidInput);
+        assert_eq!(
+            error.message().and_then(|m| m.get("en")),
+            Some(
+                "The ADB key of Bedroom (0A1B2C3D4E05) in the backup cannot be read. \
+                 Nothing was restored. Use another backup."
+            )
+        );
     }
 }

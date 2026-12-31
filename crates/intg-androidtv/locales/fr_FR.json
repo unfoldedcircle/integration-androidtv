@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "La clé ADB de {name} ({id}) dans la sauvegarde est illisible. Rien n'a été restauré. Utilisez une autre sauvegarde.",
     "identity": "L'appairage de {name} ({id}) dans la sauvegarde est illisible. Rien n'a été restauré."
   },
   "search": {

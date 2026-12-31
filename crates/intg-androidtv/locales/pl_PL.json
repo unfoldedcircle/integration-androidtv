@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "Nie można odczytać klucza ADB urządzenia {name} ({id}) w kopii zapasowej. Niczego nie przywrócono. Użyj innej kopii zapasowej.",
     "identity": "Nie można odczytać parowania urządzenia {name} ({id}) w kopii zapasowej. Niczego nie przywrócono."
   },
   "search": {

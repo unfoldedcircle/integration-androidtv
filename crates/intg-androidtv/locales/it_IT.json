@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "Impossibile leggere la chiave ADB di {name} ({id}) nel backup. Non è stato ripristinato nulla. Usa un altro backup.",
     "identity": "Impossibile leggere l'associazione di {name} ({id}) nel backup. Non è stato ripristinato nulla."
   },
   "search": {

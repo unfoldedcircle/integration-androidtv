@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "ADB-nyckeln för {name} ({id}) i säkerhetskopian kan inte läsas. Ingenting återställdes. Använd en annan säkerhetskopia.",
     "identity": "Parkopplingen för {name} ({id}) i säkerhetskopian kan inte läsas. Ingenting återställdes."
   },
   "search": {

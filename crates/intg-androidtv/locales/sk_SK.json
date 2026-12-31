@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "Kľúč ADB zariadenia {name} ({id}) v zálohe nemožno prečítať. Nič sa neobnovilo. Použite inú zálohu.",
     "identity": "Párovanie zariadenia {name} ({id}) v zálohe nemožno prečítať. Nič sa neobnovilo."
   },
   "search": {
