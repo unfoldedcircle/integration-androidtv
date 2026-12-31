@@ -53,6 +53,29 @@ reported at intervals" SHALL apply only while playback goes on as expected.
 - **WHEN** Google Cast reports the position 610
 - **THEN** no position is reported
 
+### Requirement: Media that loads is shown as buffering
+
+When Google Cast reports that the player plays at speed 0, the entity SHALL show `BUFFERING`, since the
+Remote counts the position on while the state is `PLAYING`. When the speed is no longer 0, the driver
+SHALL report `PLAYING` and the position with the time it was valid.
+
+#### Scenario: A seek in YouTube
+
+- **GIVEN** a video plays
+- **WHEN** the user seeks, and Google Cast reports playing at speed 0 and two seconds later at speed 1
+- **THEN** the entity shows `BUFFERING` with the new position, and two seconds later `PLAYING` with the position valid then
+
+### Requirement: Media the user left is cleared
+
+When an app does not report that its media ended, the driver SHALL clear the media information within 10
+seconds after the user left the media, if the app says so when it is asked.
+
+#### Scenario: Back in YouTube
+
+- **GIVEN** the entity shows a video of YouTube
+- **WHEN** the user leaves the video with the back button and YouTube reports nothing
+- **THEN** after about 5 seconds the entity shows `ON` and `YouTube`, without artist, position and duration
+
 ### Requirement: A Google Cast connection that ends is cleared
 
 When the Google Cast connection to a TV ends and no immediate new attempt re-establishes it, the

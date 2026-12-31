@@ -14,10 +14,10 @@ use tracing::{debug, trace, warn};
 use super::follow::{AUDIBLE_DELAY, Follow, Join, Target};
 use super::requests::{Owner, Pending, RequestId, Requests};
 use crate::message::{self, Inbound};
-use crate::status::{MediaStatus, ReceiverStatus};
+use crate::status::{MediaStatus, PlayerState, ReceiverStatus};
 use crate::{
-    COMMAND_QUEUE, CONNECT_TIMEOUT, Error, NS_CONNECTION, NS_HEARTBEAT, NS_MEDIA, NS_RECEIVER,
-    PING_INTERVAL, PONG_TIMEOUT, RECEIVER, REQUEST_TIMEOUT, framing,
+    COMMAND_QUEUE, CONNECT_TIMEOUT, Error, MEDIA_INTERVAL, NS_CONNECTION, NS_HEARTBEAT, NS_MEDIA,
+    NS_RECEIVER, PING_INTERVAL, PONG_TIMEOUT, RECEIVER, REQUEST_TIMEOUT, framing,
 };
 
 /// The message types the machine sends and reads.
@@ -153,7 +153,8 @@ pub struct Media {
     pub transport: String,
     /// The session of the app it came from; a new session starts a new status.
     pub session: String,
-    /// When the last message of it was taken: the time its position was valid.
+    /// The time its position was valid: when the last message was taken that had a position, or that
+    /// changed whether and how fast the player plays.
     pub taken: Instant,
     /// The status, merged from the messages of this session.
     pub status: MediaStatus,
@@ -208,6 +209,9 @@ struct Step {
 /// - A PING goes out [`PING_INTERVAL`] after the last one. Once ready, the connection ends with
 ///   [`Error::NoHeartbeat`] when no PONG came for [`PONG_TIMEOUT`], counted from
 ///   [`Input::Connected`] until the first PONG.
+/// - While the player of the followed app has media ([`MediaStatus::is_active`]), the app is asked for
+///   its media status [`MEDIA_INTERVAL`] after its last one and after the last time it was asked. An
+///   answer without a media session ends the media.
 /// - A request fails with [`Error::Timeout`] after [`REQUEST_TIMEOUT`]; the connection stays.
 ///
 /// # End reasons
@@ -230,6 +234,8 @@ pub struct Machine {
     epoch: u64,
     last_ping: Instant,
     last_pong: Instant,
+    /// When the last media status was taken, or an app was asked for it.
+    media_seen: Instant,
     state: CastState,
 }
 
@@ -248,6 +254,7 @@ impl Machine {
             epoch: 0,
             last_ping: now,
             last_pong: now,
+            media_seen: now,
             state: CastState::default(),
         }
     }
@@ -294,8 +301,8 @@ impl Machine {
     }
 
     /// When the machine wants the next [`Input::Tick`]: the earliest of the connect limit
-    /// (until ready), the next PING, the PONG limit (once ready), each pending request and a
-    /// delayed join. `None` once the connection has ended.
+    /// (until ready), the next PING, the PONG limit (once ready), each pending request, a delayed
+    /// join and the next question for the media status. `None` once the connection has ended.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
         let mut deadline = match self.phase {
@@ -311,7 +318,19 @@ impl Machine {
         if let Some(join) = self.follow.as_ref().and_then(Follow::due) {
             deadline = deadline.min(join);
         }
+        if let Some(ask) = self.media_due() {
+            deadline = deadline.min(ask);
+        }
         Some(deadline)
+    }
+
+    /// When the followed app is asked for its media status again: while its player has media and no
+    /// answer is awaited.
+    fn media_due(&self) -> Option<Instant> {
+        let joined = matches!(self.follow.as_ref()?.join, Join::Open);
+        let media = self.state.media.as_ref()?;
+        let asks = joined && media.status.is_active() && !self.requests.has(Owner::Media);
+        asks.then(|| self.media_seen + MEDIA_INTERVAL)
     }
 
     /// The receiver and media status as known now.
@@ -358,7 +377,7 @@ impl Machine {
     }
 
     /// Acts on the time: the connect and PONG limits, the requests without an answer, the next
-    /// PING and a delayed join.
+    /// PING, a delayed join and the next question for the media status.
     fn expire(&mut self, now: Instant, step: &mut Step) {
         match self.phase {
             Phase::Opening | Phase::Connecting if now >= self.connect_deadline => {
@@ -401,6 +420,9 @@ impl Machine {
             .is_some_and(|at| now >= at)
         {
             self.join(now, step);
+        }
+        if self.media_due().is_some_and(|at| now >= at) {
+            self.request_media_status(now, step);
         }
     }
 
@@ -498,7 +520,8 @@ impl Machine {
                 debug!("a receiver status not from the receiver is dropped");
             }
         } else {
-            self.on_media_status(inbound, answered.map(|p| p.epoch), now, step);
+            let answered = answered.map(|p| (p.epoch, p.owner == Owner::Media));
+            self.on_media_status(inbound, answered, now, step);
         }
     }
 
@@ -540,11 +563,12 @@ impl Machine {
     }
 
     /// A media status: taken when it passes the gate of design D7, merged into the status of
-    /// the same session.
+    /// the same session. `answered` is the epoch of the request it answers, and whether that was a
+    /// question of the core for the media status.
     fn on_media_status(
         &mut self,
         inbound: &Inbound,
-        answered: Option<u64>,
+        answered: Option<(u64, bool)>,
         now: Instant,
         step: &mut Step,
     ) {
@@ -552,19 +576,42 @@ impl Machine {
             debug!("a media status without a followed app is dropped");
             return;
         };
-        if !follow.takes(&inbound.source, inbound.request_id, answered) {
+        let epoch = answered.map(|(epoch, _)| epoch);
+        if !follow.takes(&inbound.source, inbound.request_id, epoch) {
             debug!(
                 request_id = inbound.request_id,
                 "a media status from outside the followed app is dropped"
             );
             return;
         }
+        self.media_seen = now;
+        if answered.is_some_and(|(_, asked)| asked)
+            && MediaStatus::is_none(&inbound.payload)
+            && let Some(media) = &mut self.state.media
+        {
+            // The app was asked and has no media session: what it played is over, as if it said IDLE.
+            media.status = MediaStatus {
+                player_state: Some(PlayerState::Idle),
+                ..MediaStatus::default()
+            };
+            media.taken = now;
+            step.changed = true;
+            return;
+        }
         match &mut self.state.media {
             Some(media)
                 if media.transport == follow.transport && media.session == follow.session =>
             {
+                let before = (
+                    media.status.player_state.clone(),
+                    media.status.playback_rate,
+                );
                 media.status.merge(&inbound.payload);
-                media.taken = now;
+                let plays_on =
+                    before.0 == media.status.player_state && before.1 == media.status.playback_rate;
+                if MediaStatus::has_position(&inbound.payload) || !plays_on {
+                    media.taken = now;
+                }
             }
             media => {
                 let mut status = MediaStatus::default();
@@ -731,6 +778,7 @@ impl Machine {
             .follow
             .as_ref()
             .map(|f| (f.transport.clone(), f.epoch))?;
+        self.media_seen = now;
         let request_id = self.requests.open(NS_MEDIA, Owner::Media, epoch, now);
         let payload = json!({"type": GET_STATUS, "requestId": request_id});
         self.send(&transport, NS_MEDIA, &payload, step);
@@ -1665,6 +1713,124 @@ mod tests {
         assert_eq!(states(&out).len(), 1);
     }
 
+    /// The media GET_STATUS messages sent, each to its transport.
+    fn asked(out: &[Output]) -> Vec<u32> {
+        let ask = ("t1", NS_MEDIA, GET_STATUS);
+        let sent = sent(out).into_iter().filter(|m| m.short() == ask);
+        sent.map(|m| m.id()).collect()
+    }
+
+    /// The receiver is alive: a PONG at `now`.
+    fn pong(m: &mut Machine, now: Instant) {
+        m.handle(frame(RECEIVER, NS_HEARTBEAT, &json!({"type": PONG})), now);
+    }
+
+    /// #149: YouTube does not tell that the user left a video, and answers IDLE when it is asked. The
+    /// app is asked [`MEDIA_INTERVAL`] after its last status while its player has media.
+    #[test]
+    fn an_app_that_plays_is_asked_until_it_is_idle() {
+        let now = t0();
+        let mut m = following(now);
+        assert_eq!(m.deadline(), Some(now + MEDIA_INTERVAL));
+        let early = now + MEDIA_INTERVAL - ms(1);
+        assert!(asked(&m.handle(Input::Tick, early)).is_empty());
+        // A status the app sends by itself counts.
+        for (state, at) in [
+            ("PLAYING", secs(4)),
+            ("PAUSED", secs(8)),
+            ("BUFFERING", secs(12)),
+        ] {
+            let out = m.handle(frame("t1", NS_MEDIA, &media_status(0, 1, state)), now + at);
+            assert!(asked(&out).is_empty(), "{state}");
+            pong(&mut m, now + at);
+        }
+        let due = now + secs(12) + MEDIA_INTERVAL;
+        let out = m.handle(Input::Tick, due);
+        let [question] = asked(&out)[..] else {
+            panic!("one question: {out:?}");
+        };
+        assert!(
+            asked(&m.handle(Input::Tick, due + ms(1))).is_empty(),
+            "once"
+        );
+        // The answer: the user left the video.
+        let answer = media_status(question, 1, "IDLE");
+        let out = m.handle(frame("t1", NS_MEDIA, &answer), due + ms(50));
+        let media = states(&out).pop().and_then(|s| s.media).expect("media");
+        assert_eq!(media.status.player_state, Some(PlayerState::Idle));
+        for later in [secs(5), secs(10), secs(15)] {
+            pong(&mut m, due + later);
+            assert!(asked(&m.handle(Input::Tick, due + later)).is_empty());
+        }
+    }
+
+    /// An app without a media session answers with an empty status: its media is over. An empty
+    /// broadcast says nothing, as before.
+    #[test]
+    fn an_answer_without_a_media_session_ends_the_media() {
+        let now = t0();
+        let mut m = following(now);
+        let empty = |id: u32| json!({"type": MEDIA_STATUS, "requestId": id, "status": []});
+        m.handle(frame("t1", NS_MEDIA, &empty(0)), now + secs(1));
+        assert!(m.state().media.is_some());
+        let due = now + secs(1) + MEDIA_INTERVAL;
+        let question = asked(&m.handle(Input::Tick, due))[0];
+        let out = m.handle(frame("t1", NS_MEDIA, &empty(question)), due);
+        let media = states(&out).pop().and_then(|s| s.media).expect("media");
+        let idle = MediaStatus {
+            player_state: Some(PlayerState::Idle),
+            ..MediaStatus::default()
+        };
+        assert_eq!(media.status, idle);
+        pong(&mut m, due + secs(6));
+        assert!(asked(&m.handle(Input::Tick, due + secs(6))).is_empty());
+        // The app plays again.
+        let again = media_status(0, 2, "PLAYING");
+        m.handle(frame("t1", NS_MEDIA, &again), due + secs(7));
+        let media = m.state().media.as_ref();
+        assert!(media.is_some_and(|media| media.status.is_active()));
+    }
+
+    /// The position is valid from the message that had it, not from an answer without one. When the
+    /// player goes on or stops, the last position counts from then on.
+    #[test]
+    fn a_status_without_a_position_does_not_renew_it() {
+        let now = t0();
+        let mut m = following(now);
+        for (state, at, valid) in [
+            ("PLAYING", secs(4), now),
+            ("PAUSED", secs(5), now + secs(5)),
+            ("PAUSED", secs(6), now + secs(5)),
+            ("PLAYING", secs(9), now + secs(9)),
+        ] {
+            let entry = json!({"mediaSessionId": 1, "playerState": state});
+            let status = json!({"type": MEDIA_STATUS, "requestId": 0, "status": [entry]});
+            m.handle(frame("t1", NS_MEDIA, &status), now + at);
+            let taken = m.state().media.as_ref().map(|media| media.taken);
+            assert_eq!(taken, Some(valid), "{state} after {at:?}");
+        }
+    }
+
+    /// An app that refuses the question or does not answer is asked again, and never in a circle.
+    #[test]
+    fn an_app_that_does_not_answer_is_asked_again_later() {
+        let now = t0();
+        let mut m = following(now);
+        let first = now + MEDIA_INTERVAL;
+        let question = asked(&m.handle(Input::Tick, first))[0];
+        let refused = json!({"type": "INVALID_REQUEST", "requestId": question});
+        assert!(asked(&m.handle(frame("t1", NS_MEDIA, &refused), first)).is_empty());
+        let second = first + MEDIA_INTERVAL;
+        assert!(asked(&m.handle(Input::Tick, second - ms(1))).is_empty());
+        assert_eq!(asked(&m.handle(Input::Tick, second)).len(), 1);
+        // No answer: the next question comes when the time of this one is over.
+        let third = second + REQUEST_TIMEOUT;
+        pong(&mut m, third - ms(1));
+        assert!(asked(&m.handle(Input::Tick, third - ms(1))).is_empty());
+        assert_eq!(asked(&m.handle(Input::Tick, third)).len(), 1);
+        assert!(m.state().media.is_some(), "what was reported stays");
+    }
+
     #[test]
     fn a_refused_join_takes_broadcasts_at_once() {
         let now = t0();
@@ -2169,7 +2335,7 @@ mod tests {
         }
 
         /// Checks one message the machine sent against the allowed list of the spec.
-        fn check_sent(sent: &Sent, followed: Option<&str>) -> Result<(), TestCaseError> {
+        fn check_sent(sent: &Sent, followed: &[Option<String>]) -> Result<(), TestCaseError> {
             let kind = sent.kind();
             prop_assert!(
                 !FORBIDDEN.iter().any(|f| kind.starts_with(f)),
@@ -2181,7 +2347,7 @@ mod tests {
                 (NS_HEARTBEAT, PING | PONG) | (NS_RECEIVER, GET_STATUS | SET_VOLUME) => {
                     sent.destination == RECEIVER
                 }
-                (NS_MEDIA, GET_STATUS | SEEK) => Some(sent.destination.as_str()) == followed,
+                (NS_MEDIA, GET_STATUS | SEEK) => followed.contains(&Some(sent.destination.clone())),
                 _ => false,
             };
             prop_assert!(
@@ -2234,12 +2400,14 @@ mod tests {
                         Step::Request(request) => Input::Request(id, request),
                         other => input(other),
                     };
+                    let before = m.follow.as_ref().map(|f| f.transport.clone());
                     let outputs = m.handle(input, now);
 
-                    let followed = m.follow.as_ref().map(|f| f.transport.as_str());
+                    // The app before too: a question that is due is sent before the input is read.
+                    let followed = [before, m.follow.as_ref().map(|f| f.transport.clone())];
                     for message in sent(&outputs) {
                         prop_assert!(!ended_before, "sent after the end");
-                        check_sent(&message, followed)?;
+                        check_sent(&message, &followed)?;
                     }
                     let ends = outputs.iter().filter(|o| matches!(o, Output::End(_))).count();
                     prop_assert!(ends <= 1);

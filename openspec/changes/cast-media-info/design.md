@@ -163,8 +163,8 @@ integration-rust-sdk#180, open.
   and the order of the pictures are M7's too (its D2, D8).
 - Size rules for image servers: the SDK's (integration-rust-sdk#180). The driver adds no
   `SizeRule` of its own.
-- Polling Google Cast. The Remote counts the position on by itself (SDK `position`), and the
-  client asks for the status only when it joins an app.
+- Polling Google Cast for the position. The Remote counts it on by itself (SDK `position`). The
+  client asks an app that plays for its status only to learn that the media ended (Deviations).
 - The entity option `volume_steps` of the Integration API. The Python driver does not send it,
   and the step is a percentage the Remote does not need to know.
 - Changes to the client of M6a, except that `fake-tv` uses its public framing and message
@@ -410,7 +410,8 @@ The SDK sends `media_position_updated_at` with every position.
 
 **Playback state** of a shown session:
 
-- `PLAYING` → `PLAYING`, `PAUSED` → `PAUSED`, `BUFFERING` → `BUFFERING`;
+- `PLAYING` → `PLAYING`, `PAUSED` → `PAUSED`, `BUFFERING` → `BUFFERING`; `PLAYING` at speed 0 →
+  `BUFFERING`, as for ADB (`adb-features` D8);
 - `IDLE` and unknown → `ON`; `IDLE` also hides the session's media (title back to the app),
   until the session reports media again;
 - no player state → the state by app (M3c).
@@ -710,5 +711,12 @@ stay as they are.
   `refuse_connections` closes new connections before the handshake, for "the receiver closed and
   refusing new connections" of task 7.2. A status is sent to every sender with request number 0
   when the test changes it, and a media status only on connections that joined the app.
+- **Playing at speed 0 is buffering** (D9; #324, after this change). After a seek YouTube reports that it
+  plays at speed 0 for one to two seconds. The Remote counted on meanwhile and stayed ahead, since a
+  difference under 5 s is not corrected (D8). As a state of its own it is reported at once, with the
+  position, when it begins and when it ends.
+- **An app that plays is asked again every 5 s** (non-goal "Polling"; #149, after this change): YouTube
+  does not tell that the user left a video. The question and its rules are the client's (`cast-client`,
+  Deviations). An answer that changes nothing is not sent to the Remote.
 - **The app table:** `Apps::package_name` looks up a package exactly, for the title fallback of
   D6; `Apps::name` would also match a part of the name.

@@ -50,6 +50,7 @@ warnings` and `cargo test --locked` passing. A ported test carries the doc comme
 - [x] 3.6 Implement `Close` (CLOSE to every open virtual connection in the order opened, then `End(Closed)`) and `Ended`; verify with a test ported from `tests/test_socket_client.py`: `test_cleanup_closes_all_channels`.
 - [x] 3.7 Add the passive-only property test (design, Risks): arbitrary sequences of frames, requests, ticks and closes never panic, and every message the core sends is CONNECT, CLOSE, PING, PONG, GET_STATUS, SET_VOLUME to `receiver-0` or SEEK to the followed transport, never LAUNCH, LOAD, STOP or a queue type; verify it fails when the core is made to send a LAUNCH.
 - [x] 3.8 Add the remaining property tests: never more than 16 pending requests of the caller and 2 of the core, no deadline later than 20 s after the last PONG, a media status in the state always comes from the followed transport; verify with `cargo test --locked -p google-cast core`.
+- [x] 3.9 The followed app is asked for its media status every 5 s while its player has media, and `playbackRate` is read (Deviations; #149, #324, after the change); unit tests: asked until idle, not while it reports by itself, a refused and an unanswered question.
 
 ## 4. The TLS configuration without identity
 

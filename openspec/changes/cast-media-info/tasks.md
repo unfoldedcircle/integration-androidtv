@@ -114,6 +114,8 @@ Every phase ends with these passing:
   - unknown mute → mute (D-PV-3).
 
   Add `src/entities/cast.rs` to `tests/machine_has_no_io.rs`.
+- [x] 2.7 Playing at speed 0 is shown as buffering (Deviations; #324, after the change); the way through the
+  driver in `tests/cast.rs`, with a video the user left without a report (#149).
 
 ## 3. The machine
 

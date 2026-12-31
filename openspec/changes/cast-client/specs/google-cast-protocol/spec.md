@@ -154,6 +154,34 @@ changes, the media status of the app before SHALL be forgotten.
 - **WHEN** a media status broadcast of `t1` arrives before the answer
 - **THEN** it is ignored, and the answer is taken
 
+### Requirement: An app that plays is asked for its media status
+
+While the player of the followed app plays, is paused or loads, the client SHALL ask the app for its
+media status with GET_STATUS 5 seconds after its last media status. It SHALL NOT ask again while an
+answer is awaited, nor sooner than 5 seconds after the last question, and SHALL NOT ask an app whose
+player is idle.
+
+#### Scenario: A video that was left without a report
+
+- **GIVEN** an app that reported a playing video 5 seconds ago
+- **WHEN** the client asks for the media status and the app answers that its player is idle
+- **THEN** the client reports the idle player and does not ask again
+
+#### Scenario: No media session any more
+
+- **WHEN** the app answers the question with an empty status
+- **THEN** the client reports an idle player without media and does not ask again
+
+#### Scenario: An app that reports by itself
+
+- **WHEN** the app sends a media status every second
+- **THEN** the client does not ask
+
+#### Scenario: A refused question
+
+- **WHEN** the app refuses the question
+- **THEN** the media status stays as it was, and the client asks again after 5 seconds
+
 ### Requirement: A connection the receiver closes is acknowledged
 
 When the receiver sends CLOSE for a virtual connection, the client SHALL send CLOSE for it, forget

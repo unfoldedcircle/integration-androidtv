@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use androidtv_remote::keycode::Direction;
 use fake_tv::{CastApp, CastMedia, CastMetadata, CastVolume, SimulatedCast, SimulatedTv, TvConfig};
+use google_cast::MEDIA_INTERVAL;
 use intg_androidtv::apps::Apps;
 use intg_androidtv::device::network::TvNetwork;
 use intg_androidtv::device::registry::Devices;
@@ -89,6 +90,7 @@ fn video(state: &str, image: &str) -> CastMedia {
     CastMedia {
         player_state: state.to_owned(),
         current_time: Some(42.0),
+        playback_rate: Some(1.0),
         duration: Some(600.5),
         media_session_id: 1,
         metadata: Some(CastMetadata {
@@ -384,6 +386,52 @@ async fn a_pause_is_reported_with_its_position_at_once() {
     });
     let paused = casting.attributes_where(|a| a["state"] == "PAUSED").await;
     assert_eq!(paused["media_position"], 44);
+    casting.stop().await;
+}
+
+/// #324: after a seek YouTube plays at speed 0 until the video has loaded. The Remote counts on only
+/// while the state is `PLAYING`, so it waits as the TV does.
+#[tokio::test]
+async fn a_video_that_loads_after_a_seek_is_buffering() {
+    let mut casting = Casting::start(|_| {}, CastVolume::default()).await;
+    casting.cast().change_media(|media| {
+        media.current_time = Some(308.1);
+        media.playback_rate = Some(0.0);
+    });
+    let loads = casting
+        .attributes_where(|a| a["state"] == "BUFFERING")
+        .await;
+    assert_eq!(loads["media_position"], 308);
+    let since = loads["media_position_updated_at"].clone();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    casting
+        .cast()
+        .change_media(|media| media.playback_rate = Some(1.0));
+    let plays = casting.attributes_where(|a| a["state"] == "PLAYING").await;
+    assert_eq!(plays["media_position"], 308);
+    assert_ne!(
+        plays["media_position_updated_at"], since,
+        "counted from now on"
+    );
+    casting.stop().await;
+}
+
+/// #149: YouTube does not tell that the user left a video with the back button.
+#[tokio::test]
+async fn a_video_the_user_left_is_gone_without_a_report() {
+    let mut casting = Casting::start(|_| {}, CastVolume::default()).await;
+    casting
+        .cast()
+        .change_media_silently(|media| media.player_state = "IDLE".to_owned());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let before = casting.attributes_where(|_| true).await;
+    assert_eq!(before["media_title"], "Clip", "not told");
+    pass(MEDIA_INTERVAL).await;
+    let after = casting.attributes_where(|a| a["state"] == "ON").await;
+    assert_eq!(after["media_title"], "YouTube");
+    for cleared in ["media_artist", "media_album"] {
+        assert_eq!(after[cleared].as_str().unwrap_or_default(), "", "{cleared}");
+    }
     casting.stop().await;
 }
 
