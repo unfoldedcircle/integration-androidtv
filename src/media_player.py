@@ -108,6 +108,8 @@ class AndroidTVMediaPlayer(MediaPlayer):  # pylint: disable=too-few-public-metho
                 attributes = key_update_helper(attr, update[attr], attributes, self.attributes)
 
         if Attributes.MEDIA_POSITION in update:
+            # Always send the position, even if it's the last one sent: the Remote has been counting since then
+            attributes[Attributes.MEDIA_POSITION] = update[Attributes.MEDIA_POSITION]
             attributes[Attributes.MEDIA_POSITION_UPDATED_AT] = datetime.now(tz=UTC).isoformat()
 
         attributes = handle_entity_state_after_update(attributes, self.attributes)

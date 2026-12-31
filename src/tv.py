@@ -40,7 +40,7 @@ from pychromecast.controllers.media import (
     MediaStatus,
     MediaStatusListener,
 )
-from pychromecast.error import PyChromecastError
+from pychromecast.error import PyChromecastError, UnsupportedNamespace
 from pychromecast.socket_client import ConnectionStatus, ConnectionStatusListener
 from pyee.asyncio import AsyncIOEventEmitter
 from ucapi import media_player
@@ -70,6 +70,9 @@ BACKOFF_FACTOR: float = 1.5
 
 RECONNECT_DISCOVERY_DELAY = 30  # seconds before starting IP rediscovery (don't fight fast transient blips)
 RECONNECT_DISCOVERY_INTERVAL = 30  # seconds between IP rediscovery attempts
+
+MEDIA_STATUS_INTERVAL = 5  # seconds between Google Cast media status requests while media is playing or paused
+CAST_MEDIA_BINDING_GRACE = 3  # seconds after the start of Google Cast media in which its app may come to the front
 
 LONG_PRESS_DELAY: float = 0.8
 
@@ -235,6 +238,10 @@ class AndroidTv(CastStatusListener, MediaStatusListener, ConnectionStatusListene
         self._app_image_url: str = ""
         self._use_app_url = not device_config.use_chromecast
         self._player_state = media_player.States.ON
+        self._media_status_task: asyncio.Task | None = None
+        # The app the active Google Cast media belongs to, None if not known
+        self._cast_media_app: str | None = None
+        self._cast_media_started: float = 0
         self._muted = False
         self._connect_lock = Lock()
         self._tasks: set[asyncio.Task] = set()
@@ -394,6 +401,13 @@ class AndroidTv(CastStatusListener, MediaStatusListener, ConnectionStatusListene
     def player_state(self) -> media_player.States:
         """Return the media player state."""
         return self._player_state
+
+    @property
+    def current_state(self) -> media_player.States:
+        """Return the state of a TV that is on: the player state while the media app is in front, otherwise ON."""
+        if self._is_cast_media_app(self._atv.current_app or ""):
+            return self._player_state
+        return media_player.States.ON
 
     @property
     def attributes(self) -> dict[str, Any]:
@@ -620,6 +634,63 @@ class AndroidTv(CastStatusListener, MediaStatusListener, ConnectionStatusListene
 
         self._chromecast = await self._loop.run_in_executor(None, _blocking_connect)
 
+    def _start_media_status_requests(self) -> None:
+        """Request the media status periodically, unless it's already done."""
+        if self._media_status_task is None or self._media_status_task.done():
+            self._media_status_task = self._track(self._request_media_status_while_active())
+
+    async def _request_media_status_while_active(self) -> None:
+        """
+        Request the Google Cast media status while media is playing or paused and the TV is on.
+
+        Some apps like YouTube don't report that a video was left, they only answer it. The answer is received in
+        `new_media_status`. Only the app in front is asked: a video paused in the background must not be shown again.
+        """
+        while True:
+            await asyncio.sleep(MEDIA_STATUS_INTERVAL)
+            if self._player_state == media_player.States.ON or not self._atv.is_on:
+                return
+            if self._chromecast is None or not self._is_cast_media_app(self._atv.current_app or ""):
+                continue
+            try:
+                await asyncio.to_thread(self._send_media_status_request, self._chromecast)
+            except UnsupportedNamespace:
+                # The media app is no longer running
+                await self._handle_media_ended()
+            except Exception as ex:  # pylint: disable=broad-except
+                # Not only PyChromecastError: a connection being torn down raises others. Must not end the requests.
+                _LOG.debug("[%s] Cannot request the media status: %s", self.log_id, ex)
+
+    def _send_media_status_request(self, cast: Chromecast) -> None:
+        """Send a media status request. Blocking."""
+
+        def on_answer(sent: bool, answer: dict | None) -> None:
+            # Called in the pychromecast thread, after new_media_status
+            if sent and answer and answer.get("type") == "MEDIA_STATUS" and answer.get("status") == []:
+                # No media session. pychromecast ignores that and keeps the old status: reset it, which is also reported
+                # in new_media_status.
+                cast.media_controller.channel_disconnected()
+
+        # Don't use media_controller.update_status: it launches the default media receiver on the TV if the running app
+        # doesn't support media! This one raises UnsupportedNamespace instead.
+        cast.media_controller.send_message_nocheck({"type": "GET_STATUS"}, callback_function=on_answer)
+
+    def _is_cast_media_app(self, app: str) -> bool:
+        """Return True if the active Google Cast media belongs to the given app."""
+        return self._player_state != media_player.States.ON and self._cast_media_app == app
+
+    def _bind_cast_media(self, app: str) -> None:
+        """
+        Remember to which app Google Cast media belongs: the app in front when it starts.
+
+        Media cast from a phone might be reported before its app comes to the front.
+        """
+        if self._player_state == media_player.States.ON or apps.is_homescreen_app(app) or apps.is_standby_app(app):
+            return
+        # An empty name is a TV that didn't report its app yet
+        if self._cast_media_app == "" or time.monotonic() - self._cast_media_started <= CAST_MEDIA_BINDING_GRACE:
+            self._cast_media_app = app
+
     @staticmethod
     def _safe_cast_disconnect(cast) -> None:
         try:
@@ -804,13 +875,16 @@ class AndroidTv(CastStatusListener, MediaStatusListener, ConnectionStatusListene
 
     async def _handle_is_on_updated(self, is_on: bool):
         _LOG.info("[%s] is on: %s", self.log_id, is_on)
-        current_app = self._atv.current_app or ""
         if is_on:
+            # Report the position again with the next media status
+            self._last_update_position_time = 0
             await self._chromecast_connect()
-            update = await self._apply_current_app_metadata(current_app)
-            update[MediaAttr.STATE] = media_player.States.ON.value
+            update = await self._apply_current_app_metadata(self._atv.current_app or "")
+            # Also called after a reconnect, e.g. when the Remote wakes up. Media of an app might still be playing, and
+            # Google Cast only reports the state if it changed. The Remote doesn't count the position in state ON.
+            update[MediaAttr.STATE] = self.current_state
         else:
-            update = await self._apply_current_app_metadata(current_app)
+            update = await self._apply_current_app_metadata(self._atv.current_app or "")
             update[MediaAttr.STATE] = media_player.States.OFF.value
 
         self.events.emit(Events.UPDATE, self._identifier, update)
@@ -821,7 +895,11 @@ class AndroidTv(CastStatusListener, MediaStatusListener, ConnectionStatusListene
 
     async def _handle_current_app_updated(self, current_app: str):
         _LOG.debug("[%s] current_app: %s", self.log_id, current_app)
+        self._bind_cast_media(current_app)
         update = await self._apply_current_app_metadata(current_app)
+        if self._is_cast_media_app(current_app):
+            # Back in the app: its media might be paused, and Google Cast only reports the state if it changed
+            update[MediaAttr.STATE] = self._player_state
         self.events.emit(Events.UPDATE, self._identifier, update)
 
     def _volume_info_updated(self, volume_info: dict[str, str | bool]) -> None:
@@ -986,17 +1064,30 @@ class AndroidTv(CastStatusListener, MediaStatusListener, ConnectionStatusListene
     async def _handle_new_media_status(self, status: MediaStatus):
         update = {}
 
-        if (
-            status.player_state
-            and GOOGLE_CAST_MEDIA_STATES_MAP.get(status.player_state, media_player.States.PLAYING) != self._player_state
-        ):
-            # PLAYING, PAUSED, IDLE
-            self._player_state = GOOGLE_CAST_MEDIA_STATES_MAP.get(status.player_state, media_player.States.PLAYING)
-            self._last_update_position_time = 0
+        state = self._player_state
+        if status.player_state:
+            state = GOOGLE_CAST_MEDIA_STATES_MAP.get(status.player_state, media_player.States.PLAYING)
+        if state == media_player.States.PLAYING and status.playback_rate == 0:
+            # YouTube is "playing" with rate 0 after a seek until the video is loaded, but the Remote continues counting
+            state = media_player.States.BUFFERING
+        state_changed = state != self._player_state
+
+        if state == media_player.States.ON:
+            # The status of ended media still contains the old media information
+            await self._handle_media_ended()
+            return
+
+        if state_changed:
+            # PLAYING, PAUSED, BUFFERING
+            is_new = self._player_state == media_player.States.ON
+            self._player_state = state
+            if is_new or not self._cast_media_app:
+                # Also if the app was not known before, e.g. media paused in the background is continued
+                self._cast_media_app = None
+                self._cast_media_started = time.monotonic()
+                self._bind_cast_media(self._atv.current_app or "")
             update[MediaAttr.STATE] = self._player_state
-            # clear media info if stop playing
-            if self._player_state == media_player.States.ON:
-                self._clear_media_information()
+        self._start_media_status_requests()
 
         if status.album_name != self._media_album:
             self._media_album = status.album_name
@@ -1024,9 +1115,11 @@ class AndroidTv(CastStatusListener, MediaStatusListener, ConnectionStatusListene
             update[MediaAttr.MEDIA_DURATION] = self._media_duration
             changed_duration = True
 
-        # Update position every 30 seconds
-        if changed_duration or (
-            current_time != self._media_position and self._last_update_position_time + 30 < time.time()
+        # Update position every 30 seconds, and with every state change: the Remote only counts while playing
+        if (
+            changed_duration
+            or state_changed
+            or (current_time != self._media_position and self._last_update_position_time + 30 < time.time())
         ):
             self._media_position = current_time
             update[MediaAttr.MEDIA_POSITION] = self._media_position
@@ -1061,6 +1154,36 @@ class AndroidTv(CastStatusListener, MediaStatusListener, ConnectionStatusListene
                 )
 
             self.events.emit(Events.UPDATE, self._identifier, update)
+
+    async def _handle_media_ended(self) -> None:
+        """Clear the media information and show the current app, if media was active."""
+        if self._player_state == media_player.States.ON:
+            return
+        self._player_state = media_player.States.ON
+        self._clear_media_information()
+        current_app = self._atv.current_app
+        update = {}
+        if current_app:
+            update = await self._apply_current_app_metadata(current_app)
+            if self._player_state != media_player.States.ON:
+                # new media started in the meantime
+                return
+            if self._atv.current_app != current_app:
+                # another app was opened in the meantime and is already shown
+                update = {}
+        else:
+            update[MediaAttr.MEDIA_TITLE] = self.media_title or ""
+            update[MediaAttr.MEDIA_IMAGE_URL] = self._homescreen_image
+        if self._atv.is_on is False:
+            update[MediaAttr.STATE] = media_player.States.OFF.value
+        elif update.get(MediaAttr.STATE) == media_player.States.PLAYING.value or not current_app:
+            update[MediaAttr.STATE] = media_player.States.ON.value
+        update[MediaAttr.MEDIA_ALBUM] = ""
+        update[MediaAttr.MEDIA_ARTIST] = ""
+        update[MediaAttr.MEDIA_POSITION] = 0
+        update[MediaAttr.MEDIA_DURATION] = 0
+        _LOG.debug("[%s] Google Cast media ended", self.log_id)
+        self.events.emit(Events.UPDATE, self._identifier, update)
 
     def load_media_failed(self, queue_item_id: int, error_code: int) -> None:
         """Receive new media failed event from Google cast (MediaStatusListener)."""
