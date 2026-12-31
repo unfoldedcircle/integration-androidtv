@@ -50,3 +50,9 @@ the new connection asks for voice.
 - **GIVEN** a TV stored as not supporting voice, connected without voice, while a Remote uses it
 - **WHEN** the TV reports at that connection that it supports voice
 - **THEN** the driver connects to the TV once more and asks for voice, and the TV's entities stay available
+
+#### Scenario: A key press while voice support is added
+
+- **GIVEN** a TV stored as not supporting voice that supports it, and a Remote in standby
+- **WHEN** a key press wakes the Remote, and the TV is connected twice within its connection wait
+- **THEN** the key press reaches the TV on the second connection

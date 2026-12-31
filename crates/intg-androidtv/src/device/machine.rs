@@ -37,6 +37,11 @@ pub const ATTEMPT_LIMIT: Duration = Duration::from_secs(10);
 /// that takes longer counts as rejected (design D5).
 pub const VERIFY_LIMIT: Duration = Duration::from_secs(10);
 
+/// How long a connection that adds voice support is not told to the SDK as connected: the record
+/// that is written then connects once more, and a command the SDK passes on in between would be lost
+/// (design D2 of the change voice-by-support). Told after it if no record came.
+pub const VOICE_LIMIT: Duration = Duration::from_secs(1);
+
 /// How long a used TV is without success before the first search for a new address (design D6).
 pub const SEARCH_AFTER: Duration = Duration::from_secs(30);
 
@@ -1067,6 +1072,10 @@ impl Machine {
             Remote::Connecting(attempt) => Some(attempt.started + ATTEMPT_LIMIT),
             Remote::Verifying(verification) => Some(verification.started + VERIFY_LIMIT),
             Remote::Waiting { until } => *until,
+            // Not told yet, since it adds voice support.
+            Remote::Connected { since, .. } if self.link != Some(Link::Connected) => {
+                Some(*since + VOICE_LIMIT)
+            }
             Remote::Idle | Remote::Connected { .. } | Remote::Stopped => None,
         };
         let cast = match self.cast.state {
@@ -1374,7 +1383,13 @@ impl Machine {
         };
         self.settled = Link::Disconnected;
         self.unsuccessful_since = None;
-        self.link(Link::Connected, out);
+        // A connection only adds voice support, never removes it; the record's change connects
+        // again, asking for voice (design D1, D2 of the change voice-by-support). The SDK is told of
+        // that connection: it holds a key press that woke the Remote until then.
+        let adds_voice = info.offers_voice && !self.target.voice;
+        if !adds_voice {
+            self.link(Link::Connected, out);
+        }
         out.push(Effect::Present(Present::Connected(info.clone())));
         if self.marked {
             self.marked = false;
@@ -1396,9 +1411,7 @@ impl Machine {
             self.target.push_to_talk = info.offers_push_to_talk;
             out.push(Effect::Store(Store::PushToTalk(info.offers_push_to_talk)));
         }
-        // A connection only adds voice support, never removes it; the record's change connects
-        // again, asking for voice (design D1, D2 of the change voice-by-support).
-        if info.offers_voice && !self.target.voice {
+        if adds_voice {
             out.push(Effect::Store(Store::SupportsVoice));
         }
         let reported = |reported: &str, stored: &str| !reported.is_empty() && reported != stored;
@@ -1682,6 +1695,9 @@ impl Machine {
                 self.rejected(&verification, now, out);
             }
             Remote::Waiting { until: Some(until) } if now >= *until => self.attempt(now, out),
+            Remote::Connected { since, .. } if now >= *since + VOICE_LIMIT => {
+                self.link(Link::Connected, out);
+            }
             _ => {}
         }
     }
@@ -2956,8 +2972,9 @@ mod tests {
         };
         let mut tv = Tv::new(target());
         let generation = connect_of(&tv.wake()).expect("an attempt");
-        succeed_with(&mut tv, generation, &offering);
-        tv.wait(secs(1));
+        // Not told as connected: the SDK would pass on a held key press, which would be lost.
+        assert_eq!(links(&succeed_with(&mut tv, generation, &offering)), []);
+        tv.wait(Duration::from_millis(50));
         let effects = tv.on(Event::Configured(Target {
             voice: true,
             ..target()
@@ -2966,17 +2983,37 @@ mod tests {
             effects.contains(&Effect::Stop { generation }),
             "{effects:?}"
         );
+        assert_eq!(links(&effects), []);
         let next = match connect_of(&effects) {
             Some(next) => next,
             None => connect_of(&tv.next()).expect("an attempt after the gap"),
         };
-        assert!(voice_and_versions(&succeed_with(&mut tv, next, &offering)).is_empty());
+        let effects = succeed_with(&mut tv, next, &offering);
+        assert!(voice_and_versions(&effects).is_empty());
+        assert_eq!(links(&effects), [Link::Connected]);
         // The same record again: nothing more.
         let effects = tv.on(Event::Configured(Target {
             voice: true,
             ..target()
         }));
         assert!(effects.is_empty(), "{effects:?}");
+    }
+
+    /// The record that adds voice support may not come, as when it cannot be written: the connection
+    /// is told as connected after [`VOICE_LIMIT`], once.
+    #[test]
+    fn a_connection_is_told_when_the_voice_support_is_not_stored() {
+        let offering = TvInfo {
+            offers_voice: true,
+            ..info()
+        };
+        let mut tv = Tv::new(target());
+        let generation = connect_of(&tv.wake()).expect("an attempt");
+        assert_eq!(links(&succeed_with(&mut tv, generation, &offering)), []);
+        tv.wait(VOICE_LIMIT - Duration::from_millis(1));
+        assert_eq!(links(&tv.on(Event::Tick)), []);
+        assert_eq!(links(&tv.next()), [Link::Connected]);
+        assert_eq!(tv.m.deadline(), None);
     }
 
     /// The versions the TV reports are stored when one that is not empty differs from the
@@ -6272,7 +6309,10 @@ mod tests {
                 adb: u8,
                 adb_marked: bool,
             },
-            Succeed(usize),
+            /// The attempt succeeds, and the TV offers voice or not.
+            Succeed(usize, bool),
+            /// The record says that the TV supports voice.
+            AddVoice,
             Fail(usize, usize),
             End(usize, usize),
             Report(usize, Option<bool>),
@@ -6321,7 +6361,8 @@ mod tests {
                             }
                         },
                     ),
-                3 => any::<usize>().prop_map(Step::Succeed),
+                3 => (any::<usize>(), any::<bool>()).prop_map(|(i, voice)| Step::Succeed(i, voice)),
+                1 => Just(Step::AddVoice),
                 4 => (any::<usize>(), 0..KINDS.len()).prop_map(|(i, k)| Step::Fail(i, k)),
                 2 => (any::<usize>(), 0..KINDS.len()).prop_map(|(i, k)| Step::End(i, k)),
                 2 => (any::<usize>(), proptest::option::of(any::<bool>()))
@@ -6402,6 +6443,8 @@ mod tests {
             cast_end: Option<Instant>,
             link: Option<Link>,
             presented: bool,
+            /// The last connection added voice support to the record.
+            adds_voice: bool,
             wanted: bool,
             /// The machine stopped after a rejection, and no wake or new identity came since.
             blocked: bool,
@@ -6670,11 +6713,18 @@ mod tests {
                     "ADB without the remote connection"
                 );
                 self.check_adb(m)?;
-                prop_assert_eq!(
-                    self.presented,
-                    self.link == Some(Link::Connected),
-                    "Link(Connected) and Present(Connected) out of step"
-                );
+                if self.presented && self.link != Some(Link::Connected) {
+                    // Held back for a moment, for the record with the voice support.
+                    prop_assert_eq!(self.link, Some(Link::Connecting));
+                    prop_assert!(self.adds_voice, "a connection that was not told");
+                    prop_assert!(m.deadline().is_some(), "it is never told");
+                } else {
+                    prop_assert_eq!(
+                        self.presented,
+                        self.link == Some(Link::Connected),
+                        "Link(Connected) and Present(Connected) out of step"
+                    );
+                }
                 if !self.wanted {
                     prop_assert!(
                         !self.is_any_live(),
@@ -6851,15 +6901,23 @@ mod tests {
                     world.adb_target = target.adb;
                     Event::Configured(target)
                 }
-                Step::Succeed(index) => {
+                Step::AddVoice => Event::Configured(Target {
+                    voice: true,
+                    ..m.target.clone()
+                }),
+                Step::Succeed(index, offers_voice) => {
                     let generation = pick(world.attempts.iter().copied(), index)?;
                     world.attempts.remove(&generation);
                     world.sessions.insert(generation);
                     world.tv_off = false;
                     world.adb_tls = false;
+                    world.adds_voice = offers_voice && !m.target.voice;
                     Event::AttemptSucceeded {
                         generation,
-                        info: info(),
+                        info: TvInfo {
+                            offers_voice,
+                            ..info()
+                        },
                     }
                 }
                 Step::Fail(index, kind) => {

@@ -248,6 +248,11 @@ this is a short interruption that keeps the entities available (`connection-life
 interruption does not make entities unavailable"); it happens once per TV, since support is never
 removed by a connection. A second report before the record arrives writes nothing (D1).
 
+The SDK is told "connected" only of the second connection. It holds the key press that woke the Remote
+until then (change `connect-wait`); told of the first one, it passed the press on while that connection
+was replaced, and the press was lost. If no record comes, as when it cannot be written, the first
+connection is told after 1 s.
+
 `Tv::changed` keeps counting a change of `supports_voice` as `connection` and `entities`. A change
 of a version counts for neither: no reconnect, no entity changes.
 
@@ -460,8 +465,9 @@ unchanged. No identity and no PEM text is logged.
 |---|---|---|
 | A stored version | at most 64 characters, as reported | cut |
 | Reconnects for added support | one per TV, right after the connection that reported it | — (support is never removed by a connection) |
+| A connection that adds support is not told to the SDK | 1 s (`VOICE_LIMIT`) | told as connected |
 
-No queue, buffer, timeout or retry is added. The device page is built without I/O.
+No queue, buffer or retry is added. The device page is built without I/O.
 
 ### What the SDK does not provide
 
@@ -583,6 +589,9 @@ Recorded by the implementing pull request.
 - **The values of the device page that are stored as reported** (name, identifier, address,
   manufacturer, model, versions) are shown as they are in every language. The note under the fields
   carries the page title as its label, as the note of the options page does.
+
+- **The connection that adds support is not told to the SDK at once** (D2, tasks 3.4). Found by a test of
+  `connect-wait` that failed once in the CI: it restored a record from before the support was stored.
 
 ## Open Questions
 
