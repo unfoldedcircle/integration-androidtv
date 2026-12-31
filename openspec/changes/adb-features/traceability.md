@@ -30,6 +30,7 @@ yet.
 | The input being shown is the source | `adb-protocol` and `adb-helper` notes (the app in front is the same for every input) | new (design D7); device check 9.5 |
 | The TV is asked for its input when it can have changed | `adb-helper` notes (the TV does not tell a change of its input; the app in front is the same for every input); that the input app is in front before its input is assumed | new (design D7, Phase 6 deviations); 3 s are a choice |
 | What the app in front plays is shown | #49, #292; `adb-helper` D4 and its device checks | new (design D8); device check 8.6 |
+| What was shown stays between two titles | #292, the log of a Sony BRAVIA VH1 (YouTube, next video) | new (design D8); device check 8.6 |
 | Playback without a title shows the app | `media-player-entity` "The title shows the app when nothing else is known" | new (design D8) |
 | Google Cast media comes before ADB media | `cast-media-info`, seek belongs to the session of Google Cast | new; a choice (design D8); device check 8.6 |
 | The position is reported when it does not follow | `adb-helper` notes (repeated states); `entities/cast.rs:34` | new, the rule of Google Cast (design D8) |

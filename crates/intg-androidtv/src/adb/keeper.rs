@@ -38,7 +38,7 @@ use tracing::{debug, info, warn};
 use ucr_integration::artwork::{ArtworkError, ArtworkSource, ArtworkStore};
 
 use super::front::{Now, Told};
-use super::media::{Arrived, Covers, Media, Sessions};
+use super::media::{Arrived, Bridge, Covers, Media, Sessions};
 use super::program::{News, Program};
 use super::sources::{InputAnswers, Lists};
 use crate::apps::Apps;
@@ -97,7 +97,8 @@ struct Wish {
 /// [`AFTER_SWITCH`](super::front::AFTER_SWITCH) after the driver switched an input. Never beside a
 /// reading: the connection then has the helper, one question of the shell and one command of the
 /// user. A helper that failed the request to tell all this is asked again [`WATCH_AGAIN`] later,
-/// [`WATCH_TRIES`] times.
+/// [`WATCH_TRIES`] times. What plays stays for a moment when its title is gone, as between two videos
+/// ([`Bridge`]).
 ///
 /// **Images** (design D8, D9) are asked of the helper one at a time: the artwork of the session that
 /// is shown, of which the last one is held, and after each reading the image of every app that has
@@ -812,6 +813,8 @@ struct Session {
     switches: u64,
     /// The media sessions the helper tells.
     sessions: Sessions,
+    /// What was shown of them last, for the moment without a title between two videos.
+    bridge: Bridge,
     /// What is shown of them now.
     shown: Option<Media>,
     /// The artwork that is held, and the one the TV did not give.
@@ -836,7 +839,8 @@ enum Step {
     Input(Result<query::Inputs, Unanswered>),
     /// The image that was asked for is there, or is not.
     Image(Loaded),
-    /// The time of [`Told::deadline`] has come, or the one to ask the helper to watch again.
+    /// The time of [`Told::deadline`] or [`Bridge::deadline`] has come, or the one to ask the
+    /// helper to watch again.
     Tick,
     /// A question failed because the connection ended.
     ConnectionLost,
@@ -932,6 +936,7 @@ impl Session {
             input: None,
             switches: wish.switches,
             sessions: Sessions::default(),
+            bridge: Bridge::default(),
             shown: None,
             covers: Covers::default(),
             image: None,
@@ -952,6 +957,7 @@ impl Session {
             reading,
             told,
             input,
+            bridge,
             image,
             ..
         } = self;
@@ -961,8 +967,9 @@ impl Session {
             shell,
             labels,
         } = reading;
-        let deadline = told.deadline().map(Instant::from_std);
-        let deadline = [deadline, *watch_again].into_iter().flatten().min();
+        let times = [told.deadline(), bridge.deadline()];
+        let times = times.map(|time| time.map(Instant::from_std));
+        let deadline = times.into_iter().chain([*watch_again]).flatten().min();
         tokio::select! {
             biased;
             step = apps.next() => step,
@@ -1014,6 +1021,7 @@ impl Session {
                 // ends by itself; the images that are left are asked of the next helper.
                 self.told.ended();
                 self.sessions.clear();
+                self.bridge.clear();
                 self.covers.clear();
                 self.input = None;
             }
@@ -1041,10 +1049,8 @@ impl Session {
                 self.image = None;
                 match loaded {
                     Loaded::Art {
-                        session,
-                        image: Ok(image),
-                        ..
-                    } => self.covers.loaded(session, image),
+                        image: Ok(image), ..
+                    } => self.covers.loaded(image),
                     // A helper that ended tells it itself, and is not asked again.
                     Loaded::Art {
                         image: Err(Unanswered::HelperEnded),
@@ -1162,15 +1168,29 @@ impl Session {
 
     /// Works out what is shown of the media sessions, after anything changed.
     fn refresh(&mut self) {
-        self.shown = self.sessions.shown(self.told.playing());
-        let is_coming = self.missing_art().is_some();
+        let app = self.told.playing();
+        let shown = self.sessions.shown(app);
+        let shown = self.bridge.over(app, shown, Instant::now().into_std());
+        self.shown = shown;
+        let is_coming = self.is_art_coming();
         self.covers.follow(self.shown.as_ref(), is_coming);
+    }
+
+    /// Whether the image before stays if the shown session names one that is not held: while that
+    /// one is loaded, so that the image of the app does not show between two songs, and for the
+    /// moment without a title, in which nothing is to change.
+    fn is_art_coming(&self) -> bool {
+        self.bridge.deadline().is_some() || self.missing_art().is_some()
     }
 
     /// The artwork the shown session names and that is not held: its session and its hash. `None`
     /// also for one the TV did not give for the session ([`Covers`]), on a TV whose helper cannot
-    /// tell it, and while no helper runs that can be asked.
+    /// tell it, while no helper runs that can be asked, and while the media stays only for the
+    /// moment without a title: its session may be gone.
     fn missing_art(&self) -> Option<(SessionId, ImageHash)> {
+        if self.bridge.deadline().is_some() {
+            return None;
+        }
         let helper = self.program.helper()?;
         let can_be_asked = helper.info().has(Capability::Artwork);
         self.covers
@@ -1249,9 +1269,7 @@ impl Session {
 
     /// What the helper tells of the TV at this moment.
     fn now(&self) -> Now {
-        // The one before stays while the next one of the same session is loaded, so that the image
-        // of the app does not show between two songs.
-        let is_coming = self.missing_art().is_some();
+        let is_coming = self.is_art_coming();
         let art = self.shown.as_ref();
         let art = art.and_then(|media| self.covers.of(media, is_coming));
         Now {

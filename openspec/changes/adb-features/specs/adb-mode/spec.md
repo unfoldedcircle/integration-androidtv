@@ -455,16 +455,41 @@ or while the TV shows its home screen, its screensaver or an input, SHALL NOT be
 
 #### Scenario: Loading
 
-- **WHEN** the app in front reports that it plays at speed 0
+- **WHEN** the app in front reports a title, and that it plays at speed 0
 - **THEN** the state is `BUFFERING`
+
+### Requirement: What was shown stays between two titles
+
+When the app in front tells no title or no playback any more, the media player SHALL go on showing what
+it showed last of that app for up to 2 seconds, or until the app has a title. It SHALL NOT do so when
+another app, the home screen, the screensaver or an input comes to the front, when the TV goes to
+standby, or when the helper program ends.
+
+#### Scenario: The next video in a new session
+
+- **GIVEN** a video app in front that shows a title and artwork
+- **WHEN** the app ends its session and tells the title of the next video in a new session a second later
+- **THEN** the title and the artwork change to those of the next video, and the name of the app does not show in between
+
+#### Scenario: Playback ends
+
+- **WHEN** the app in front ends its session and starts no other one
+- **THEN** after 2 seconds the media player shows the app without media information
+
+#### Scenario: Another app within the two seconds
+
+- **WHEN** the app in front ends its session and another app comes to the front at once
+- **THEN** nothing of the app before is shown
 
 ### Requirement: Playback without a title shows the app
 
-When the app in front reports a playback state without a title, the media player SHALL show the
-state, with the name of the app as `media_title` and without artist, album, position and duration.
+When the app in front reports a playback state without a title, and nothing shown before stays, the
+media player SHALL show the state, with the name of the app as `media_title` and without artist, album,
+position and duration.
 
 #### Scenario: No title
 
+- **GIVEN** an app in front that has told no title yet
 - **WHEN** the app in front reports that it is paused and no title
 - **THEN** the state is `PAUSED` and `media_title` is the name of the app
 

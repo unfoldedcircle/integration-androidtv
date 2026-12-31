@@ -20,7 +20,7 @@ use fake_tv::adb::helper::{
 use fake_tv::adb::{AdbConfig, AdbRecord, Script};
 use intg_androidtv::adb::front::{AFTER_SWITCH, ASK_AGAIN, Front, HOME_HOLD, INPUT_INTERVAL, Now};
 use intg_androidtv::adb::keeper::{WATCH_AGAIN, WATCH_TRIES};
-use intg_androidtv::adb::media::Playing;
+use intg_androidtv::adb::media::{Playing, TITLE_GAP};
 use support::adb::{
     ALL_ANSWERS, HOME, asked, front_of, has_inputs, helper, input_id, looks_at_the_input,
     pass_connected, readings, requests, shows_input,
@@ -36,6 +36,7 @@ const TV_APP: &str = "com.example.tvinput";
 
 const RED: [u8; 3] = [200, 0, 0];
 const BLUE: [u8; 3] = [0, 0, 200];
+const GREEN: [u8; 3] = [0, 200, 0];
 
 /// A song the music app plays, with this cover.
 fn song(title: &str, cover: Option<[u8; 3]>) -> HelperSession {
@@ -171,12 +172,93 @@ async fn a_song_is_shown_with_its_cover_and_the_next_one_replaces_it() {
     assert_eq!(at.map(|(position, _)| position), Some(42));
     tv.adb
         .change_helper(HelperChange::SessionEnded("song".to_owned()));
+    settle().await;
+    pass(TITLE_GAP).await;
     let now = tv.wait_now("the end", |now| now.media.is_none()).await;
     assert_eq!(
         (now.art.clone(), &now.front),
         (None, &Front::App(MUSIC.to_owned()))
     );
     assert_eq!(requests(&tv.adb.record(), "artwork"), 2, "each cover once");
+    tv.assert_no_violation();
+}
+
+/// Spec "The next video in a new session" (#292, YouTube on a Sony TV): the session ends, and the next
+/// one has its title a moment later. Neither the title nor the cover is gone in between. A session
+/// that ends without a next one leaves nothing after two seconds.
+#[tokio::test]
+async fn the_next_video_in_a_new_session_shows_no_gap() {
+    let tv = tv_set(playing(MUSIC, vec![song("One", Some(RED))]), None).await;
+    tv.wait_now("the cover", |now| now.art.is_some()).await;
+    looked_twice(&tv, 2).await;
+    let seen = follow(&tv);
+
+    let ended = |id: &str| HelperChange::SessionEnded(id.to_owned());
+    let next = |title: Option<&str>, cover| HelperSession {
+        name: "next".to_owned(),
+        title: title.map(str::to_owned),
+        ..song("", cover)
+    };
+    tv.adb.change_helper(ended("song"));
+    settle().await;
+    tv.adb.change_helper(in_state(next(None, None), 3, 0));
+    settle().await;
+    pass(SECOND).await;
+    tv.adb.change_helper(next(Some("Two"), Some(BLUE)));
+    let two = |now: &Now| title(now) == Some("Two") && cover(now) == Some(png(BLUE));
+    tv.wait_now("the next video", two).await;
+    let published = std::mem::take(&mut *seen.lock().expect("a list"));
+    for now in &published {
+        assert!(title(now).is_some() && now.art.is_some(), "{published:?}");
+    }
+
+    tv.adb.change_helper(ended("next"));
+    settle().await;
+    pass(TITLE_GAP - SECOND).await;
+    settle().await;
+    assert_eq!(seen.lock().expect("a list").len(), 0, "it stays");
+    pass(SECOND).await;
+    let now = tv.wait_now("the end", |now| now.media.is_none()).await;
+    assert_eq!(now.art, None);
+    assert_eq!(requests(&tv.adb.record(), "artwork"), 2, "each cover once");
+    tv.assert_no_violation();
+}
+
+/// Review finding: "next" pressed twice. The session of the second video ends while its cover is
+/// still being loaded: the cover before stays until one of the next is there.
+#[tokio::test]
+async fn a_session_that_ends_before_its_cover_is_there_shows_no_gap() {
+    let tv = tv_set(playing(MUSIC, vec![song("One", Some(RED))]), None).await;
+    tv.wait_now("the cover", |now| now.art.is_some()).await;
+    looked_twice(&tv, 2).await;
+    let seen = follow(&tv);
+
+    tv.adb.set_helper_fault(Some(HelperFault::NoAnswers));
+    tv.adb.change_helper(song("Two", Some(BLUE)));
+    tv.wait_for("the cover is asked for", |record| {
+        requests(record, "artwork") == 2
+    })
+    .await;
+    tv.adb
+        .change_helper(HelperChange::SessionEnded("song".to_owned()));
+    settle().await;
+    let now = tv.now();
+    assert_eq!((title(&now), cover(&now)), (Some("Two"), Some(png(RED))));
+    tv.adb.change_helper(HelperSession {
+        name: "next".to_owned(),
+        ..song("Three", Some(GREEN))
+    });
+    let now = tv
+        .wait_now("the third video", |now| title(now) == Some("Three"))
+        .await;
+    assert_eq!(cover(&now), Some(png(RED)));
+    tv.adb.set_helper_fault(None);
+    tv.wait_now("its cover", |now| cover(now) == Some(png(GREEN)))
+        .await;
+    let published = seen.lock().expect("a list").clone();
+    for now in &published {
+        assert!(title(now).is_some() && now.art.is_some(), "{published:?}");
+    }
     tv.assert_no_violation();
 }
 
