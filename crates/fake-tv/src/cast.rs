@@ -87,6 +87,8 @@ pub struct CastMedia {
     pub player_state: String,
     /// The position in seconds; `None` leaves it out of the status.
     pub current_time: Option<f64>,
+    /// How fast it plays; `None` leaves it out. 0 is an app that loads after a seek.
+    pub playback_rate: Option<f64>,
     /// The length of the media in seconds; `None` leaves it out.
     pub duration: Option<f64>,
     /// The media session a seek names.
@@ -101,6 +103,7 @@ impl Default for CastMedia {
         Self {
             player_state: "PLAYING".to_owned(),
             current_time: Some(0.0),
+            playback_rate: None,
             duration: None,
             media_session_id: 1,
             metadata: None,
@@ -260,6 +263,19 @@ impl SimulatedCast {
         self.shared
             .status
             .send_modify(|s| change(s.media.as_mut().expect("media is set")));
+    }
+
+    /// The same without reporting it: a client learns it when it asks, as when the user leaves a
+    /// video in YouTube.
+    ///
+    /// # Panics
+    ///
+    /// If no media is set.
+    pub fn change_media_silently(&self, change: impl FnOnce(&mut CastMedia)) {
+        self.shared.status.send_if_modified(|s| {
+            change(s.media.as_mut().expect("media is set"));
+            false
+        });
     }
 
     /// Sets the volume and reports it to the open connections.
@@ -598,6 +614,7 @@ fn media_status(status: &Status, transport: &str, id: u32) -> Value {
             entry.insert("mediaSessionId".to_owned(), j!(media.media_session_id));
             entry.insert("playerState".to_owned(), j!(media.player_state));
             insert(&mut entry, "currentTime", media.current_time);
+            insert(&mut entry, "playbackRate", media.playback_rate);
             entry.insert(
                 "supportedMediaCommands".to_owned(),
                 j!(SUPPORTED_MEDIA_COMMANDS),
@@ -673,6 +690,7 @@ mod tests {
         CastMedia {
             player_state: "PLAYING".to_owned(),
             current_time: Some(12.5),
+            playback_rate: Some(1.0),
             duration: Some(215.4),
             media_session_id: 7,
             metadata: Some(CastMetadata {

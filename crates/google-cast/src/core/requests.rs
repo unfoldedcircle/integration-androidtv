@@ -22,7 +22,8 @@ pub(super) enum Owner {
     Caller(RequestId),
     /// The core's own receiver GET_STATUS: at the start and after a CLOSE of the receiver.
     Receiver,
-    /// The core's own media GET_STATUS: the join of an app or a refresh.
+    /// The core's own media GET_STATUS: the join of an app, a refresh, or the question whether an app
+    /// still plays.
     Media,
 }
 

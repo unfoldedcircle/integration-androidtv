@@ -18,7 +18,7 @@
 use std::time::{Duration, Instant, SystemTime};
 
 use google_cast::api::{
-    CastState, ControlType, Media, Metadata, MetadataType, PlayerState as Player,
+    CastState, ControlType, Media, MediaStatus, Metadata, MetadataType, PlayerState as Player,
 };
 use tracing::debug;
 
@@ -245,13 +245,14 @@ impl CastView {
             return;
         }
         let status = &media.status;
+        let state = player_state(status);
         let metadata = status.metadata.clone();
         let report = match &self.position {
             None => true,
             Some(last) => {
                 let since = media.taken.saturating_duration_since(last.taken);
                 let counts = last.state == Some(Player::Playing);
-                last.state != status.player_state
+                last.state.as_ref() != state
                     || last.duration != status.duration
                     || last.media_session != status.media_session_id
                     || last.metadata != metadata
@@ -266,7 +267,7 @@ impl CastView {
                 exact,
                 taken: media.taken,
                 wall: now.wall.checked_sub(age).unwrap_or(now.wall),
-                state: status.player_state.clone(),
+                state: state.cloned(),
                 duration: status.duration,
                 media_session: status.media_session_id,
                 metadata,
@@ -280,7 +281,7 @@ impl CastView {
     pub fn shown(&self, apps: &Apps) -> Option<Shown> {
         let media = self.media()?;
         let status = &media.status;
-        let state = match &status.player_state {
+        let state = match player_state(status) {
             None => None,
             Some(Player::Playing) => Some(Playback::Playing),
             Some(Player::Paused) => Some(Playback::Paused),
@@ -351,6 +352,16 @@ impl CastView {
         let volume = &state.receiver.as_ref()?.volume;
         let level = volume.level?;
         Some((percent(level), volume.muted))
+    }
+}
+
+/// The state of the player as it is shown. One that plays at speed 0 loads: YouTube says so for a
+/// second or two after a seek (#324), and the Remote would count on meanwhile. The rule of ADB as well
+/// ([`crate::adb::media::Playing::of`]).
+fn player_state(status: &MediaStatus) -> Option<&Player> {
+    match &status.player_state {
+        Some(Player::Playing) if status.playback_rate == Some(0.0) => Some(&Player::Buffering),
+        state => state.as_ref(),
     }
 }
 
@@ -572,6 +583,28 @@ mod tests {
                 position: Some((0, clock.now().wall)),
             }
         );
+    }
+
+    /// #324: only a player that plays at speed 0 loads; a paused one stays paused, and one that tells no
+    /// speed plays.
+    #[test]
+    fn playing_at_speed_0_is_buffering() {
+        for (state, rate, expected) in [
+            (Player::Playing, Some(0.0), Playback::Buffering),
+            (Player::Playing, Some(1.0), Playback::Playing),
+            (Player::Playing, None, Playback::Playing),
+            (Player::Paused, Some(0.0), Playback::Paused),
+        ] {
+            let clock = Clock::new();
+            let (mut view, apps) = with_app(SPOTIFY, &clock);
+            let status = MediaStatus {
+                playback_rate: rate,
+                ..status(state, Some(1.0))
+            };
+            view.cast(&snapshot("s1", Some(status), clock.instant()), clock.now());
+            let shown = view.shown(&apps).and_then(|shown| shown.state);
+            assert_eq!(shown, Some(expected), "{rate:?}");
+        }
     }
 
     /// "Next item without an album": the client replaced the metadata as a whole.

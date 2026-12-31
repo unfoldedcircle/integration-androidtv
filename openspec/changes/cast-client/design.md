@@ -235,9 +235,10 @@ of the app before is merged into the new one. That is the cause of #76 and #149 
 `MediaStatus.update` (`controllers/media.py:307-339`) is taken over for the fields the specs
 need:
 
-- `status: []` or no `status`: nothing changes.
-- From `status[0]`: `playerState`, `currentTime`, `mediaSessionId`, `supportedMediaCommands` keep
-  their value when absent; `idleReason` is cleared when absent.
+- `status: []` or no `status`: nothing changes; `status: []` in the answer to a question of the core is an
+  idle player without media, since the app has no media session (Deviations).
+- From `status[0]`: `playerState`, `currentTime`, `playbackRate`, `mediaSessionId`,
+  `supportedMediaCommands` keep their value when absent; `idleReason` is cleared when absent.
 - `media` is `status[0].media`, or `extendedStatus.media` when that is absent. From it:
   `duration` keeps its value when absent; `metadata` is **replaced as a whole** when present, so
   a new item without an album has no album (spec "Next item without an album"), and kept when
@@ -246,7 +247,7 @@ need:
 - A value of the wrong JSON type counts as absent. A `playerState` the client does not know is
   kept as text (`Other`); M6b maps it.
 
-Not taken: `contentId`, `contentType`, `customData`, tracks, playback rate, stream volume; the
+Not taken: `contentId`, `contentType`, `customData`, tracks, stream volume; the
 specs do not need them, and `contentId` and `customData` can hold tokens.
 
 ### D9 Receiver status
@@ -408,6 +409,7 @@ credited in `PARENT.md` if its structure is adapted.
 | A write not taken within 10 s ends the connection | this design, D11 |
 | Never LAUNCH, LOAD, STOP, queue; no app controllers, no DIAL, no multizone | ADR 0004 item 2 |
 | The CONNECT payload names `integration-androidtv` as user agent | this design, D6 |
+| An app whose player has media is asked again every 5 s; the parent asks at the join only | #149; Deviations |
 
 ### D17 `atv-probe cast` (for the maintainers to confirm)
 
@@ -458,6 +460,7 @@ read them, and they are what the TV sees.
 | Pending requests and command queue | 16 of the caller, plus at most 2 of the core | The caller waits |
 | State | one snapshot (`watch`) | Older snapshots are replaced |
 | Join of the Audible app | 1 s delay | — |
+| Question for the media status of an app whose player has media | 5 s after its last status and the last question, one at a time | — |
 | First answer after a join | the request limit, 10 s | Broadcasts are taken from then on |
 | Closing | 1 s for the CLOSE messages and the TLS close | The stream is dropped |
 | Request number | 1 to 2^32 − 1, wrapping | Skips 0; at most 18 pending, so no collision |
@@ -594,6 +597,15 @@ delta stays as it is unless a line says otherwise.
   whose notice a binary release has to carry.
 - **Stacked on M2:** the implementation started before #216 was merged, on its branch, as the
   maintainers asked; task 0.1's "after #216 is merged" holds for the merge, not for the start.
+
+- **An app that plays is asked again** (D6, D8; found by a user of a Google TV Streamer, #149, after this
+  change). YouTube does not tell that the user left a video with the back button: nothing came for 40 s, and
+  a GET_STATUS was answered IDLE at once. The core now asks the followed app 5 s after its last media status
+  while its player plays, is paused or loads (`MEDIA_INTERVAL`), and stops with the first idle status. An app
+  that reports by itself is not asked. The client still only observes. An answer with an empty `status` ends
+  the media as well, and a message without a position no longer renews the time the position was valid (both
+  found by the review).
+- **`playbackRate` is read** (D8; #324): YouTube plays at rate 0 after a seek until the video has loaded.
 
 ## Device results
 

@@ -679,6 +679,7 @@ async fn a_shield_app_shows_the_media_image_then_the_icon_then_the_android_tv_im
     running.cast().set_media(Some(CastMedia {
         player_state: "PLAYING".to_owned(),
         current_time: Some(42.0),
+        playback_rate: Some(1.0),
         duration: Some(600.0),
         media_session_id: 1,
         metadata: Some(CastMetadata {

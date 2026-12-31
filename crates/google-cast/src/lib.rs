@@ -94,6 +94,9 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const PING_INTERVAL: Duration = Duration::from_secs(10);
 /// The connection is lost when no PONG arrived for this long.
 pub const PONG_TIMEOUT: Duration = Duration::from_secs(20);
+/// The followed app is asked for its media status this long after its last one, while its player
+/// plays, is paused or loads: an app such as YouTube does not tell that the user left a video.
+pub const MEDIA_INTERVAL: Duration = Duration::from_secs(5);
 /// How long a request waits for its answer.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one write may take.

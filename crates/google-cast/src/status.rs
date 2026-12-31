@@ -114,6 +114,9 @@ pub struct MediaStatus {
     pub player_state: Option<PlayerState>,
     /// The position in seconds, at the time of the message (`currentTime`).
     pub current_time: Option<f64>,
+    /// How fast the position moves on while the player plays (`playbackRate`): 1 is normal speed. An
+    /// app such as YouTube plays at 0 until the video has loaded after a seek.
+    pub playback_rate: Option<f64>,
     /// Why the player is idle (`idleReason`), for example `FINISHED`; only in the message that
     /// says so.
     pub idle_reason: Option<String>,
@@ -199,6 +202,27 @@ impl App {
 }
 
 impl MediaStatus {
+    /// Whether the player has media: it plays, is paused or loads.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self.player_state,
+            Some(PlayerState::Playing | PlayerState::Paused | PlayerState::Buffering)
+        )
+    }
+
+    /// Whether the payload of a `MEDIA_STATUS` names no media session.
+    pub(crate) fn is_none(payload: &Map<String, Value>) -> bool {
+        let status = payload.get("status").and_then(Value::as_array);
+        status.is_some_and(Vec::is_empty)
+    }
+
+    /// Whether the payload of a `MEDIA_STATUS` has a position.
+    pub(crate) fn has_position(payload: &Map<String, Value>) -> bool {
+        let first = payload.get("status").and_then(|status| status.get(0));
+        first.is_some_and(|status| status.get("currentTime").is_some_and(Value::is_number))
+    }
+
     /// Merges the payload of a `MEDIA_STATUS` into this status, as the parent's
     /// `MediaStatus.update` does (design D8).
     ///
@@ -224,6 +248,12 @@ impl MediaStatus {
             v.as_str().map(PlayerState::from)
         });
         update(&mut self.current_time, status, "currentTime", Value::as_f64);
+        update(
+            &mut self.playback_rate,
+            status,
+            "playbackRate",
+            Value::as_f64,
+        );
         update(
             &mut self.media_session_id,
             status,
@@ -543,6 +573,7 @@ mod tests {
             "mediaSessionId": 1,
             "playerState": "PLAYING",
             "currentTime": 12.5,
+            "playbackRate": 1,
             "supportedMediaCommands": 274_447,
             "media": {
                 "contentId": "secret-id",
@@ -562,6 +593,7 @@ mod tests {
         MediaStatus {
             player_state: Some(PlayerState::Playing),
             current_time: Some(12.5),
+            playback_rate: Some(1.0),
             idle_reason: None,
             media_session_id: Some(1),
             supported_media_commands: Some(274_447),
@@ -715,6 +747,7 @@ mod tests {
         let mistyped = entry(json!({
             "playerState": 1,
             "currentTime": "40",
+            "playbackRate": "0",
             "mediaSessionId": "2",
             "supportedMediaCommands": -1,
             "media": {"duration": "1", "metadata": "Other song"},
@@ -724,6 +757,7 @@ mod tests {
         let null = entry(json!({
             "playerState": null,
             "currentTime": null,
+            "playbackRate": null,
             "mediaSessionId": null,
             "supportedMediaCommands": null,
             "media": {"duration": null, "metadata": null},
@@ -810,6 +844,7 @@ mod tests {
             "statusText",
             "playerState",
             "currentTime",
+            "playbackRate",
             "idleReason",
             "mediaSessionId",
             "supportedMediaCommands",
@@ -899,6 +934,7 @@ mod tests {
                 &[
                     "playerState",
                     "currentTime",
+                    "playbackRate",
                     "idleReason",
                     "mediaSessionId",
                     "supportedMediaCommands",

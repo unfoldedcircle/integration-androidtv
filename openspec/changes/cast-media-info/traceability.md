@@ -10,6 +10,8 @@ of the capabilities it completes. The Python driver is `main` at `7a498bb` (0.10
 |---|---|---|
 | Google Cast information belongs to the app it started with (ADDED) | #76, #149: media of the app before stays after a switch. Python takes every media status (`src/tv.py:986-1063`) and clears only on home screen and screensaver | D-CI-3, D-MP-7 Fix (design D7) |
 | A position that does not follow is reported at once (ADDED) | Python reports a jump only with the next 30 s interval (`src/tv.py:1027-1035`) | D-CI-4 Fix; threshold 5 s (design D8) |
+| Media that loads is shown as buffering (ADDED) | #324, with the messages of a Google TV Streamer: YouTube plays at rate 0 for 1 to 2 s after a seek. Python ignored the rate | Fix (design, Deviations) |
+| Media the user left is cleared (ADDED) | #149: YouTube reported nothing for 40 s after the back button, and answered IDLE when asked. Python asked only at the join | Fix (design, Deviations; `cast-client` "An app that plays is asked for its media status") |
 | A Google Cast connection that ends is cleared (ADDED) | Python never clears on a disconnect, and Cast is not re-opened until the TV is switched off and on (`src/tv.py:592-628`) | D-CI-1 Fix, with the immediate reconnect of D-CL-5 (design D3, D10) |
 
 | The artwork is the first image Google Cast reports (MODIFIED) | Python passes the address on, and the Remote loads it; a server the Remote cannot reach shows no image (#79; `src/tv.py:1043-1061`) | Maintainer decision 2026-12-17 on #241: through the SDK's artwork; the driver hands the address over unchanged, so D-CI-5 stays for the driver (design D11) |
