@@ -61,7 +61,7 @@ Remote's standard setup flow and is shown in the language of the Remote.
     ADB](#inputs-and-installed-apps-with-adb);
   - back up the configured TVs and restore a backup. ‼️ A backup holds the pairing keys of the TVs: keep it private
     and use it only for the Remotes of your household. A restore replaces all configured TVs; they connect without
-    pairing. A backup whose pairing cannot be read is refused and nothing changes;
+    pairing. A backup with a pairing or an ADB key that cannot be read is refused and nothing changes;
   - change the log level of the driver, for finding errors.
 
 ## Installed apps of an NVIDIA SHIELD

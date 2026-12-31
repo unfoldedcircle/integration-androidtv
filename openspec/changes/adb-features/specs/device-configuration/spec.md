@@ -7,7 +7,7 @@
 For a TV with ADB, the driver SHALL store with the TV its private key for this TV, the port, the mark
 that the TV does not know the key, and how often ADB was set up again with this key. A TV without a key
 has no ADB. They SHALL be part of a backup, and the key SHALL never be logged. A backup whose key cannot
-be read SHALL be refused.
+be read SHALL be refused with a message that names the TV and the ADB key.
 
 #### Scenario: Upgrade
 
@@ -19,6 +19,11 @@ be read SHALL be refused.
 
 - **WHEN** a backup with a TV with ADB is restored
 - **THEN** the TV has ADB again without a new dialog on the TV, as long as the TV knows the key
+
+#### Scenario: Damaged key in a backup
+
+- **WHEN** a backup is restored whose pairings can be read and whose ADB key of one TV cannot
+- **THEN** nothing is restored, and the message says that the ADB key of that TV cannot be read
 
 #### Scenario: Set up again with the same key
 

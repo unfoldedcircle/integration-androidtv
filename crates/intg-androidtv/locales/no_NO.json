@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "ADB-nøkkelen til {name} ({id}) i sikkerhetskopien kan ikke leses. Ingenting ble gjenopprettet. Bruk en annen sikkerhetskopi.",
     "identity": "Paringen av {name} ({id}) i sikkerhetskopien kan ikke leses. Ingenting ble gjenopprettet."
   },
   "search": {

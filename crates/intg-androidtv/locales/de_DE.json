@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "Der ADB-Schlüssel von {name} ({id}) in der Sicherung kann nicht gelesen werden. Es wurde nichts wiederhergestellt. Eine andere Sicherung verwenden.",
     "identity": "Die Kopplung von {name} ({id}) in der Sicherung kann nicht gelesen werden. Es wurde nichts wiederhergestellt."
   },
   "search": {

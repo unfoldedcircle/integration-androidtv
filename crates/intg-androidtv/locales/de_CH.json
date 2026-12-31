@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "Dr ADB-Schlüssel vo {name} ({id}) i dr Sicherig cha nid glese wärde. Es isch nüt wiederhergstellt worde. Nimm e anderi Sicherig.",
     "identity": "D Kopplig vo {name} ({id}) i dr Sicherig cha nid glese wärde. Es isch nüt wiederhergstellt worde."
   },
   "search": {

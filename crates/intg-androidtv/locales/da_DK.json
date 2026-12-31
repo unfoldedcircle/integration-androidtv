@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "ADB-nøglen til {name} ({id}) i sikkerhedskopien kan ikke læses. Intet blev gendannet. Brug en anden sikkerhedskopi.",
     "identity": "Parringen af {name} ({id}) i sikkerhedskopien kan ikke læses. Intet blev gendannet."
   },
   "search": {

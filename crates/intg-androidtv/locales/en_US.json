@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "The ADB key of {name} ({id}) in the backup cannot be read. Nothing was restored. Use another backup.",
     "identity": "The pairing of {name} ({id}) in the backup cannot be read. Nothing was restored."
   },
   "search": {

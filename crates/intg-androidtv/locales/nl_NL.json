@@ -75,6 +75,7 @@
     }
   },
   "restore": {
+    "adb_key": "De ADB-sleutel van {name} ({id}) in de back-up kan niet worden gelezen. Er is niets hersteld. Gebruik een andere back-up.",
     "identity": "De koppeling van {name} ({id}) in de back-up kan niet worden gelezen. Er is niets hersteld."
   },
   "search": {
